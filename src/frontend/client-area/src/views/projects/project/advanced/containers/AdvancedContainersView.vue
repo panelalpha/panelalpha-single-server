@@ -1,5 +1,6 @@
 <template>
   <ContainersView
+    :instance-id="instance.id"
     :server-ip="serverIp"
     :service="service"
     variant="project"

@@ -43,6 +43,27 @@ describe('addFtpModal', () => {
     expect(modal.initialValues).toEqual({ domain: 'example.com', unlimited_quota: true })
   })
 
+  it('uses a plain username field with user-part rules and no domain seed when the project has one domain', () => {
+    const modal = addFtpModal(t, { domains: [{ domain: 'example.com' }], usageSupported: true })
+
+    expect(modal.fields.map(field => [field.type, modalFieldName(field)])).toEqual([
+      ['text', 'user'],
+      ['generatePassword', 'password'],
+      ['text', 'directory'],
+      ['checkbox', 'unlimited_quota'],
+      ['text', 'quota'],
+    ])
+    expect(modal.fields[0]).not.toHaveProperty('suffix')
+    expect(modal.initialValues).toEqual({ unlimited_quota: true })
+
+    const rules = (modal.fields[0] as { rules: Array<(value: unknown) => unknown> }).rules
+    const check = (value: string) => rules.every(rule => rule(value) === true)
+    expect(check('blog')).toBe(true)
+    expect(check('')).toBe(false)
+    expect(check('blog@example.com')).toBe(false)
+    expect(check('a/b')).toBe(false)
+  })
+
   it('drops the unlimited and quota fields when usage is not supported, keeping the seed', () => {
     const modal = addFtpModal(t, { domains, usageSupported: false })
 
@@ -77,6 +98,13 @@ describe('buildCreatePayload', () => {
     expect(values.quota).toBe('')
   })
 
+  it('leaves an unset domain out of the payload', () => {
+    const values = { user: 'shop', password: 'secret123', directory: '/shop', unlimited_quota: false, quota: '512' }
+
+    expect(buildCreatePayload({ ...values, domain: undefined })).toEqual(values)
+    expect(buildCreatePayload({ ...values, domain: undefined })).not.toHaveProperty('domain')
+  })
+
   it('keeps the quota typed for a limited account', () => {
     const values = { domain: 'example.com', user: 'shop', password: 'secret123', directory: '/shop', unlimited_quota: false, quota: '512' }
 
@@ -87,32 +115,22 @@ describe('buildCreatePayload', () => {
 describe('infoFtpModal', () => {
   const item = { user: 'shop@example.com' }
 
-  it('lists username, host and port and escapes every API value', () => {
-    const modal = infoFtpModal(t, { user: '<i>shop</i>@example.com' }, { host: 'ftp.example.com', port: 21 })
+  it('is a login-details modal: title without the account name, key icon, details and no message', () => {
+    const modal = infoFtpModal(t, item, { host: '203.0.113.24', port: 21 })
 
     expect(modal.kind).toBe('info')
-    expect(modal.icon).toBe('$help')
-    expect(modal.title).toBe(String.raw`heading.hosting.ftp.modal.show.title:{"user":"<span class=\"text-break-long\">&lt;i&gt;shop&lt;/i&gt;@example.com</span>"}`)
-    expect(modal.message).toBe(
-      '<ul>'
-      + '<li><strong class="d-inline-block">heading.hosting.ftp.modal.show.info.username:</strong> <span class="d-inline-block">&lt;i&gt;shop&lt;/i&gt;@example.com</span></li>'
-      + '<li><strong class="d-inline-block">heading.hosting.ftp.modal.show.info.host:</strong> <span class="d-inline-block">ftp.example.com</span></li>'
-      + '<li><strong class="d-inline-block">heading.hosting.ftp.modal.show.info.port:</strong> <span class="d-inline-block">21</span></li>'
-      + '</ul>',
-    )
+    expect(modal.icon).toBe('$keyIcon')
+    expect(modal.title).toBe('heading.hosting.ftp.modal.loginDetails.title')
+    expect(modal.message).toBe('')
+    expect(modal.details).toEqual({ kind: 'ftp', username: 'shop@example.com', host: '203.0.113.24', port: 21 })
   })
 
-  it('has only the Cancel button and no fields', () => {
-    const modal = infoFtpModal(t, item, { host: 'ftp.example.com', port: 21 })
+  it('has one primary Close button with the id cancel and no fields', () => {
+    const modal = infoFtpModal(t, item, { host: '203.0.113.24', port: 21 })
 
-    expect(modal.buttons.map(button => button.id)).toEqual(['cancel'])
+    expect(modal.buttons).toEqual([{ id: 'cancel', label: 'button.close', type: 'cancel', color: 'primary' }])
     expect(modal.fields).toEqual([])
-  })
-
-  it('escapes a host that carries markup', () => {
-    const modal = infoFtpModal(t, item, { host: '"><script>', port: 21 })
-
-    expect(modal.message).toContain('<span class="d-inline-block">&quot;&gt;&lt;script&gt;</span>')
+    expect(modal.initialValues).toEqual({})
   })
 })
 
@@ -147,6 +165,18 @@ describe('toggleQuotaHidden', () => {
 
     toggleQuotaHidden(modal.fields, false)
     expect(modal.fields.find(field => modalFieldName(field) === 'quota')?.hidden).toBe(false)
+  })
+})
+
+describe('ftp password hint', () => {
+  // The server rule is `min:8|max:255`, nothing about the characters.
+  it('names the length under the password of Add and Update', () => {
+    const add = addFtpModal(t, { domains, usageSupported: false })
+    const edit = editFtpModal(t, { user: 'shop@example.com' })
+    const hint = 'form.hint.passwordMinLength:{"length":8,"defaultValue":"Use at least {{length}} characters."}'
+
+    expect(add.fields.find(field => field.type === 'generatePassword')).toMatchObject({ hint })
+    expect(edit.fields[0]).toMatchObject({ type: 'generatePassword', hint })
   })
 })
 

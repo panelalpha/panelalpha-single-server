@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   addVariable,
+  diffVariables,
   findDuplicateKey,
+  firstDuplicateKey,
   importVariables,
   isValidEnvKey,
   listVariables,
@@ -434,5 +436,28 @@ describe('EnvFileUtil', () => {
     it('drops the terminator of the new last line when an unterminated last line is removed', () => {
       expect(removeVariable('A=1\nB=2', 1)).toBe('A=1')
     })
+  })
+})
+
+describe('diffVariables / firstDuplicateKey (the raw editor)', () => {
+  it('lists the added and changed variables in the new order, then the removed ones; comments are no change', () => {
+    expect(diffVariables('A=1\nB=2\n# c\nC=3\n', 'C=3\nB=20\n# other\nD=4\n')).toEqual([
+      { kind: 'changed', key: 'B' },
+      { kind: 'added', key: 'D' },
+      { kind: 'removed', key: 'A' },
+    ])
+    expect(diffVariables('A=1\n', 'A="1"\n# new comment\n')).toEqual([])
+    expect(diffVariables('', 'A=1')).toEqual([{ kind: 'added', key: 'A' }])
+    expect(diffVariables(null, null)).toEqual([])
+  })
+
+  it('compares a key defined twice by its last value', () => {
+    expect(diffVariables('A=1\nA=2\n', 'A=2\n')).toEqual([])
+  })
+
+  it('finds the first key defined twice, ignoring comments', () => {
+    expect(firstDuplicateKey('A=1\n# A=2\nB=1\nA=3\nB=2\n')).toBe('A')
+    expect(firstDuplicateKey('A=1\nexport B=2\n')).toBeNull()
+    expect(firstDuplicateKey(undefined)).toBeNull()
   })
 })

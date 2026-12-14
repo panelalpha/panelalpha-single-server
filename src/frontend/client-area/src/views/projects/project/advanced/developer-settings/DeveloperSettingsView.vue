@@ -30,15 +30,6 @@
         @login="onControlPanelLogin"
       />
 
-      <SsoLoginCard
-        v-if="instance.hasPhpmyadminSsoPrivilege()"
-        button-key="button.login.phpmyadmin"
-        :loading="phpmyadminSso.state.loading"
-        subtitle-key="heading.instance.advanced.developer.phpmyadmin.subtitle"
-        title-key="heading.instance.advanced.developer.phpmyadmin.title"
-        @login="onPhpmyadminLogin"
-      />
-
       <template v-if="phpHosting">
         <PhpVersionCard
           v-if="instance.hasChangePhpVersionPrivilege()"
@@ -57,21 +48,11 @@
         </v-col>
       </template>
 
-      <v-col
-        v-else-if="showPhpContainerNote"
-        class="pb-2"
-        cols="12"
-      >
-        <AppMessage
-          data-testid="developer-php-container"
-          variant="info"
-        >
-          <p>{{ t('message.hosting.php.containerProject') }}</p>
-        </AppMessage>
-      </v-col>
+      <SearchReplaceCard
+        v-if="showSearchReplace"
+        :instance="instance"
+      />
     </AdvancedPageLayout>
-
-    <PhpMyAdminSsoDialogs :sso="phpmyadminSso" />
 
     <PhpVersionModal
       v-if="phpHosting && instance.hasChangePhpVersionPrivilege()"
@@ -91,54 +72,36 @@
   import { computed, onMounted, reactive, ref } from 'vue'
   import AdvancedPageLayout from '@/views/projects/project/advanced/ui/AdvancedPageLayout.vue'
   import { clearInstanceModeCache, getInstanceMode, updateInstanceMode } from '@/entities/project/instance-modes.api'
-  import PhpMyAdminSsoDialogs from '@/entities/sso/ui/PhpMyAdminSsoDialogs.vue'
   import { useControlPanelSso } from '@/entities/sso/use-control-panel-sso'
-  import { usePhpMyAdminSso } from '@/entities/sso/use-phpmyadmin-sso'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
-  import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import { useMobileScrollLock } from '@/shared/ui/modal/mobile-scroll-lock'
   import { getPhpVersion, getPhpVersions, type PhpVersion } from './developer-settings.api'
   import InstanceModeCard from './InstanceModeCard.vue'
   import PhpSettingsCard from './PhpSettingsCard.vue'
   import PhpVersionCard from './PhpVersionCard.vue'
   import PhpVersionModal from './PhpVersionModal.vue'
+  import SearchReplaceCard from './SearchReplaceCard.vue'
   import SsoLoginCard from './SsoLoginCard.vue'
 
   const props = defineProps<{
     instance: InstanceResource
   }>()
 
-  // The account details carry the phpMyAdmin SSO host; the resource types them `unknown`, so only this field is named here.
-  interface HostingAccountDetailsLike {
-    mysql_php_my_admin_sso_host?: string
-  }
-
   const { t } = useTranslation()
   const alerts = useAlertsStore()
 
   // The API refuses the PHP version and settings of a container (dind) project, whose PHP comes from its own image.
   const phpHosting = computed(() => !props.instance.isContainer)
-  const showPhpContainerNote = computed(() => !phpHosting.value
-    && (props.instance.hasChangePhpVersionPrivilege() || props.instance.hasManagePhpSettingsPrivilege()))
+
+  // Search and replace is a WordPress tool and needs the config privilege.
+  const showSearchReplace = computed(() => (props.instance.type || 'wordpress') === 'wordpress' && props.instance.hasManageConfigPrivilege())
 
   // One shared composable, the loader is its `loading`.
   const { open: openControlPanel, loading: controlPanelLoading } = useControlPanelSso()
 
   function onControlPanelLogin (): void {
     void openControlPanel(props.instance.hostingId as number)
-  }
-
-  // The login uses the instance's server type and SSO host; the dialogs are rendered once below.
-  const phpmyadminSso = usePhpMyAdminSso()
-
-  function onPhpmyadminLogin (): void {
-    const details = props.instance.hostingAccountDetails as HostingAccountDetailsLike | undefined
-    void phpmyadminSso.login(
-      props.instance.hostingId as number,
-      props.instance.hostingServerType,
-      details?.mysql_php_my_admin_sso_host,
-    )
   }
 
   interface ModeState {

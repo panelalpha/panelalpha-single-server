@@ -1,10 +1,9 @@
 import type { DnsRecordTypeOption } from './dns'
 import type { DnsRecord } from './dns.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
 // Pure builders: the view owns the modal, the values and the requests.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** The record types the legacy type change knows; every other type takes the `default` branch. */
 export type DnsTypeChangeKey = 'A' | 'AAAA' | 'CAA' | 'CNAME' | 'SRV' | 'TXT' | 'MX' | 'NS' | 'PTR' | 'default'

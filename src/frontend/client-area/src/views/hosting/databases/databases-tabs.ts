@@ -2,4 +2,3 @@
 // `data[tab]` reads the same slot.
 export const DATABASES = 0
 export const USERS = 1
-export const PHPMYADMIN = 2

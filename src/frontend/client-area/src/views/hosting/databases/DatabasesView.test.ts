@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clickOverlay, expectOverlayBeforeCard, openDialogs } from '@/views/hosting/dialog-shell.fixtures'
 import { makeService } from '@/views/hosting/hosting.fixtures'
-import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
 import { getPhpMyAdminSsoUrl, listPhpMyAdminDatabases } from '@/entities/sso/phpmyadmin-sso.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { formatBytes } from '@/shared/format/format-bytes'
@@ -17,6 +17,7 @@ import { mountKit } from '@/test/mount-kit'
 import { normalizeHtml } from '@/test/normalize-html'
 import * as databasesApi from './databases.api'
 import DatabasesView from './DatabasesView.vue'
+import ImportSqlModal from './ImportSqlModal.vue'
 
 vi.mock('./databases.api', () => ({
   listDatabases: vi.fn(),
@@ -143,17 +144,17 @@ describe('DatabasesView', () => {
     vi.mocked(databasesApi.listDatabasesCached).mockResolvedValue(databasesResponse.data)
   })
 
-  it('shows the Databases and Users tabs for hosting.manage_mysql and the PHPMyAdmin tab for the SSO privilege', async () => {
+  it('shows the Databases and Users tabs for hosting.manage_mysql and no PHPMyAdmin tab', async () => {
     const { wrapper } = await mountDatabases()
 
-    expect(tabTestIds(wrapper)).toEqual(['databases-tab-databases', 'databases-tab-users', 'databases-tab-phpmyadmin'])
+    expect(tabTestIds(wrapper)).toEqual(['databases-tab-databases', 'databases-tab-users'])
     wrapper.unmount()
   })
 
-  it('keeps only the PHPMyAdmin tab without hosting.manage_mysql and loads no databases', async () => {
+  it('shows no tab without hosting.manage_mysql and loads no databases', async () => {
     const { wrapper } = await mountDatabases(service({ privileges: ['hosting.phpmyadmin_sso'] }))
 
-    expect(tabTestIds(wrapper)).toEqual(['databases-tab-phpmyadmin'])
+    expect(tabTestIds(wrapper)).toEqual([])
     expect(databasesApi.listDatabases).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -229,29 +230,17 @@ describe('DatabasesView', () => {
     wrapper.unmount()
   })
 
-  it('renders only the Delete icon of a database row on mobile', async () => {
+  it('renders the same Edit and Delete icons of a database row on mobile as on desktop', async () => {
+    const desktop = await mountDatabases()
+    const onDesktop = await iconButtonsSnapshot(desktop.wrapper.get('.v-window-item--active'))
+    desktop.wrapper.unmount()
+
     window.innerWidth = 500
     try {
       const { wrapper } = await mountDatabases()
 
-      expect(await iconButtonsSnapshot(wrapper.get('.v-window-item--active'))).toMatchInlineSnapshot(`
-        [
-          {
-            "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.delete" data-testid="databases-row-delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
-            "tooltip": {
-              "className": "v-overlay__content",
-              "html": "<span>button.database.delete</span>",
-            },
-          },
-          {
-            "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.delete" data-testid="databases-row-delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
-            "tooltip": {
-              "className": "v-overlay__content",
-              "html": "<span>button.database.delete</span>",
-            },
-          },
-        ]
-      `)
+      expect(onDesktop.length).toBe(4)
+      expect(await iconButtonsSnapshot(wrapper.get('.v-window-item--active'))).toEqual(onDesktop)
       wrapper.unmount()
     } finally {
       window.innerWidth = 1024
@@ -265,6 +254,13 @@ describe('DatabasesView', () => {
 
     expect(await iconButtonsSnapshot(wrapper.get('.v-window-item--active'), 'td button.v-btn--icon')).toMatchInlineSnapshot(`
       [
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.login.phpmyadmin" data-testid="users-row-phpmyadmin"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.login.phpmyadmin</span>",
+          },
+        },
         {
           "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.managePrivileges" data-testid="users-row-privileges"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
           "tooltip": {
@@ -291,6 +287,13 @@ describe('DatabasesView', () => {
           "tooltip": {
             "className": "v-overlay__content",
             "html": "<span>button.user.delete</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.login.phpmyadmin" data-testid="users-row-phpmyadmin"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.login.phpmyadmin</span>",
           },
         },
         {
@@ -349,6 +352,13 @@ describe('DatabasesView', () => {
     expect(await iconButtonsSnapshot(wrapper.get('.v-window-item--active'), 'td button.v-btn--icon')).toMatchInlineSnapshot(`
       [
         {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.login.phpmyadmin" data-testid="users-row-phpmyadmin"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.login.phpmyadmin</span>",
+          },
+        },
+        {
           "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.edit" data-testid="users-row-edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
           "tooltip": {
             "className": "v-overlay__content",
@@ -367,6 +377,13 @@ describe('DatabasesView', () => {
           "tooltip": {
             "className": "v-overlay__content",
             "html": "<span>button.user.delete</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.login.phpmyadmin" data-testid="users-row-phpmyadmin"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.login.phpmyadmin</span>",
           },
         },
         {
@@ -401,6 +418,37 @@ describe('DatabasesView', () => {
 
     expect(wrapper.get('.page-title__filter-controls').isVisible()).toBe(false)
     expect(wrapper.get('[data-testid="databases-empty"]').text()).toContain('message.emptyTable.databases.database.title')
+    wrapper.unmount()
+  })
+
+  it('keeps the account selector of several accounts while the list is empty, without the search and Add', async () => {
+    vi.mocked(databasesApi.listDatabases).mockResolvedValue({ data: [], meta: { actions: { rename: true } } })
+    const accounts = [
+      { id: 11, domain: 'example.com', diagnostic_mode: false },
+      { id: 12, domain: 'second.example.com', diagnostic_mode: false },
+    ]
+    const { wrapper } = await mountDatabases(service({ server_accounts: accounts }))
+
+    expect(wrapper.get('.page-title__filter-controls').isVisible()).toBe(true)
+    expect(wrapper.getComponent(ActiveServerAccountSelector).isVisible()).toBe(true)
+    expect(wrapper.get('[data-testid="databases-filter-controls"]').isVisible()).toBe(false)
+    expect(wrapper.get('[data-testid="databases-add"]').isVisible()).toBe(false)
+
+    wrapper.getComponent(ActiveServerAccountSelector).vm.$emit('update:modelValue', accounts[1])
+    await flushPromises()
+    expect(databasesApi.listDatabases).toHaveBeenLastCalledWith(12)
+    wrapper.unmount()
+  })
+
+  it('keeps the account selector of several accounts for an account in diagnostic mode', async () => {
+    const accounts = [
+      { id: 11, domain: 'example.com', diagnostic_mode: true },
+      { id: 12, domain: 'second.example.com', diagnostic_mode: false },
+    ]
+    const { wrapper } = await mountDatabases(service({ server_accounts: accounts }))
+
+    expect(databasesApi.listDatabases).not.toHaveBeenCalled()
+    expect(wrapper.getComponent(ActiveServerAccountSelector).isVisible()).toBe(true)
     wrapper.unmount()
   })
 
@@ -555,6 +603,29 @@ describe('DatabasesView', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['a space', 'my shop', 'form.validation.space'],
+    ['more than 64 characters', 'a'.repeat(65), 'form.validation.maxLength'],
+  ])('shows the rule message of a name with %s when Submit is clicked while the field keeps the focus, and sends nothing', async (_case, name, message) => {
+    const { wrapper } = await mountDatabases(prefixedService())
+
+    wrapper.get('[data-testid="databases-add"]').trigger('click')
+    await flushPromises()
+    const input = bodyQuery('[data-testid="databases-modal"] input') as HTMLInputElement
+    input.focus()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    typeInModal(name)
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect(databasesApi.createDatabase).not.toHaveBeenCalled()
+    expect(bodyQuery('[data-testid="databases-modal"] .v-messages__message')?.textContent).toContain(message)
+    expect(modalIsOpen()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('keeps the add dialog open and shows the error alert when the create request fails', async () => {
     vi.mocked(databasesApi.createDatabase).mockRejectedValue({ response: { data: { message: 'Server Error' } } })
     const { wrapper, alerts } = await mountDatabases(prefixedService())
@@ -569,6 +640,45 @@ describe('DatabasesView', () => {
     expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Server Error'])
     expect(modalIsOpen()).toBe(true)
     expect(databasesApi.listDatabases).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('holds a refused name under the Database field, keeps the dialog open and clears it when the name changes (PA-1149 F6)', async () => {
+    const refusal = 'Database with given name already exists.'
+    vi.mocked(databasesApi.createDatabase).mockRejectedValue({ response: { status: 422, data: { message: refusal, errors: { name: [refusal] } } } })
+    const { wrapper, alerts } = await mountDatabases(prefixedService())
+
+    wrapper.get('[data-testid="databases-add"]').trigger('click')
+    await flushPromises()
+    typeInModal('select')
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+
+    expect((modalField(wrapper, 'name').props('field') as { errorMessages?: string[] }).errorMessages).toEqual([refusal])
+    expect(bodyQuery('[data-testid="databases-modal"] .v-messages__message')?.textContent).toContain(refusal)
+    expect(alerts.activeAlerts).toHaveLength(0)
+    expect(modalIsOpen()).toBe(true)
+
+    typeInModal('select2')
+    await flushPromises()
+    expect((modalField(wrapper, 'name').props('field') as { errorMessages?: string[] }).errorMessages).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('still sends a 422 that no field of the dialog shows to the toast', async () => {
+    vi.mocked(databasesApi.createDatabase).mockRejectedValue({ response: { status: 422, data: { message: 'Limit reached.', errors: { limit: ['Limit reached.'] } } } })
+    const { wrapper, alerts } = await mountDatabases(prefixedService())
+
+    wrapper.get('[data-testid="databases-add"]').trigger('click')
+    await flushPromises()
+    typeInModal('shop')
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Limit reached.'])
+    expect(modalIsOpen()).toBe(true)
     wrapper.unmount()
   })
 
@@ -763,6 +873,88 @@ describe('DatabasesView', () => {
     wrapper.unmount()
   })
 
+  it('says why a user delete was refused inside the Delete dialog, which stays open', async () => {
+    const refusal = 'The MySQL user \'example_admin\' is the one the project\'s WordPress connects as (DB_USER in wp-config.php) and cannot be deleted while the site uses it.'
+    vi.mocked(databasesApi.listUsers).mockResolvedValue(usersResponse)
+    vi.mocked(databasesApi.deleteUser).mockRejectedValue({ response: { status: 422, data: { message: refusal, errors: [[refusal]] } } })
+    const { wrapper, alerts } = await mountDatabases(prefixedService())
+    await openUsersTab(wrapper)
+
+    wrapper.findAll('[data-testid="users-row-delete"]')[0]!.trigger('click')
+    await flushPromises()
+    bodyQuery('[data-testid="databases-modal"] .checkbox input')!.click()
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+
+    expect(bodyQuery('[data-testid="databases-modal"] [data-testid="modal-error"]')?.textContent).toContain(refusal)
+    expect(alerts.activeAlerts).toHaveLength(0)
+    expect(modalIsOpen()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('closes the Delete dialog of a database that is already gone (404), says so and reads the lists again', async () => {
+    vi.mocked(databasesApi.deleteDatabase).mockRejectedValue({ response: { status: 404, data: { message: 'MySQL database not found' } } })
+    const { wrapper, alerts } = await mountDatabases(prefixedService())
+
+    wrapper.findAll('[data-testid="databases-row-delete"]')[1]!.trigger('click')
+    await flushPromises()
+    bodyQuery('[data-testid="databases-modal"] .checkbox input')!.click()
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+
+    expect(modalIsOpen()).toBe(false)
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['notification.hosting.databases.database.delete.alreadyGone'])
+    expect(databasesApi.listDatabases).toHaveBeenCalledTimes(2)
+    expect(databasesApi.listUsers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('reads the users again after a database rename, so their assigned databases carry the new name', async () => {
+    vi.mocked(databasesApi.renameDatabase).mockResolvedValue(undefined)
+    const { wrapper } = await mountDatabases(prefixedService())
+
+    wrapper.findAll('[data-testid="databases-row-edit"]')[0]!.trigger('click')
+    await flushPromises()
+    typeInModal('blog2')
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+
+    expect(databasesApi.listUsers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('reads the users again after a database delete, so no user lists the deleted one', async () => {
+    vi.mocked(databasesApi.deleteDatabase).mockResolvedValue(undefined)
+    const { wrapper } = await mountDatabases(prefixedService())
+
+    wrapper.findAll('[data-testid="databases-row-delete"]')[1]!.trigger('click')
+    await flushPromises()
+    bodyQuery('[data-testid="databases-modal"] .checkbox input')!.click()
+    await flushPromises()
+    modalSubmit().click()
+    await flushPromises()
+
+    expect(databasesApi.listUsers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('reads the users again when an assigned database is gone (404), so the stale entry goes away', async () => {
+    vi.mocked(databasesApi.listUsers).mockResolvedValue(usersResponse)
+    vi.mocked(databasesApi.getPrivileges).mockRejectedValue({ response: { status: 404, data: { message: 'MySQL database not found' } } })
+    const { wrapper } = await mountDatabases()
+    await openUsersTab(wrapper)
+
+    wrapper.findAll('[data-testid="users-row-database"]')[0]!.trigger('click')
+    await flushPromises()
+
+    expect(modalIsOpen()).toBe(false)
+    expect(databasesApi.listUsers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('on mobile shows the user name and the actions of each row, and an action gets its row', async () => {
     // Deliberate fix of legacy: the mobile actions got no row.
     vi.mocked(databasesApi.listUsers).mockResolvedValue(usersResponse)
@@ -784,13 +976,14 @@ describe('DatabasesView', () => {
     }
   })
 
-  it('hides the Edit button of a database row on mobile and keeps Delete (decision K, as legacy mobile)', async () => {
+  it('shows the Edit button of a database row on mobile beside Delete, as the API allows a rename', async () => {
+    // Legacy mobile showed only Delete (decision K), so a database could not be renamed from a phone.
     window.innerWidth = 500
     try {
       const { wrapper } = await mountDatabases(prefixedService())
 
       const row = wrapper.findAll('.v-window-item--active tbody tr')[0]!
-      expect(row.find('[data-testid="databases-row-edit"]').exists()).toBe(false)
+      expect(row.find('[data-testid="databases-row-edit"]').exists()).toBe(true)
       expect(row.find('[data-testid="databases-row-delete"]').exists()).toBe(true)
       wrapper.unmount()
     } finally {
@@ -804,9 +997,9 @@ describe('DatabasesView', () => {
     window.innerWidth = 500
     try {
       const { wrapper } = await mountDatabases(prefixedService())
-      expect(normalizeHtml(wrapper.findAll('.v-window-item--active tbody tr')[0]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.database</div><div class="mobile-table-item__value"><span class="bold p-3">example_shop</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.size</div><div class="mobile-table-item__value"><span class="bold p-3">5 MB</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.delete" data-testid="databases-row-delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button></div></div></div></div></td></tr>"`)
+      expect(normalizeHtml(wrapper.findAll('.v-window-item--active tbody tr')[0]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.database</div><div class="mobile-table-item__value"><span class="bold p-3">example_shop</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.size</div><div class="mobile-table-item__value"><span class="bold p-3">5 MB</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.edit" data-testid="databases-row-edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.delete" data-testid="databases-row-delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button></div></div></div></div></td></tr>"`)
       await openUsersTab(wrapper)
-      expect(normalizeHtml(wrapper.findAll('.v-window-item--active tbody tr')[0]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.user</div><div class="mobile-table-item__value"><span class="bold p-3">example_admin</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.managePrivileges" data-testid="users-row-privileges"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.edit" data-testid="users-row-edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.showAccessDetails" data-testid="users-row-info"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light" style="font-size: 24px; height: 24px; width: 24px;" aria-hidden="true"><div><svg></svg></div></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.delete" data-testid="users-row-delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button></div></div></div></div></td></tr>"`)
+      expect(normalizeHtml(wrapper.findAll('.v-window-item--active tbody tr')[0]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.user</div><div class="mobile-table-item__value"><span class="bold p-3">example_admin</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.login.phpmyadmin" data-testid="users-row-phpmyadmin"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.database.managePrivileges" data-testid="users-row-privileges"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.edit" data-testid="users-row-edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.showAccessDetails" data-testid="users-row-info"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light" style="font-size: 24px; height: 24px; width: 24px;" aria-hidden="true"><div><svg></svg></div></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.delete" data-testid="users-row-delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button></div></div></div></div></td></tr>"`)
       wrapper.unmount()
     } finally {
       window.innerWidth = 1024
@@ -828,7 +1021,7 @@ describe('DatabasesView', () => {
     expect(databasesApi.getPrivileges).toHaveBeenCalledWith(11, 'example_admin', 'example_shop')
     expect(databasesApi.getPrivileges).toHaveBeenCalledWith(11, 'example_admin', 'example_blog')
     expect(modalIsOpen()).toBe(true)
-    expect(bodyQuery('[data-testid="databases-modal"]')?.textContent).toContain('Database Privileges:')
+    expect(bodyQuery('[data-testid="databases-modal"]')?.textContent).toContain('heading.hosting.databases.modal.user.privileges.title')
     expect(modalField(wrapper, 'database').props('modelValue')).toBe('example_shop')
     expect(modalField(wrapper, 'privileges_preset').props('modelValue')).toBe('custom')
     expect(modalField(wrapper, 'SELECT').props('modelValue')).toBe(true)
@@ -992,40 +1185,57 @@ describe('DatabasesView', () => {
     wrapper.unmount()
   })
 
-  describe('the PHPMyAdmin tab', () => {
+  describe('the phpMyAdmin row button', () => {
     beforeEach(() => {
       vi.mocked(getPhpMyAdminSsoUrl).mockResolvedValue('https://pma.example.com/sso')
+      vi.mocked(databasesApi.listUsers).mockResolvedValue(usersResponse)
     })
 
-    it('shows the card, and its login opens the SSO URL of a non-Plesk account', async () => {
+    it('is the first action of each user row, with the tooltip and the aria-label of the login', async () => {
+      const { wrapper } = await mountDatabases()
+      await openUsersTab(wrapper)
+
+      const rows = wrapper.findAll('.v-window-item--active tbody tr')
+      expect(rows).toHaveLength(2)
+      for (const row of rows) {
+        const actions = row.findAll('td button.v-btn--icon').map(button => button.attributes('data-testid'))
+        expect(actions).toEqual(['users-row-phpmyadmin', 'users-row-privileges', 'users-row-edit', 'users-row-info', 'users-row-delete'])
+      }
+      expect(rows[0]!.get('[data-testid="users-row-phpmyadmin"]').attributes('aria-label')).toBe('button.login.phpmyadmin')
+      wrapper.unmount()
+    })
+
+    it('shows the key icon on the privileges action', async () => {
+      const { wrapper } = await mountDatabases()
+      await openUsersTab(wrapper)
+
+      const icon = (testId: string) => wrapper.get(`[data-testid="${testId}"]`).findComponent({ name: 'VIcon' }).props('icon')
+      expect(icon('users-row-privileges')).toBe('$keyIcon')
+      expect(icon('users-row-phpmyadmin')).toBe('$database')
+      wrapper.unmount()
+    })
+
+    it('is hidden without hosting.phpmyadmin_sso', async () => {
+      const { wrapper } = await mountDatabases(service({ privileges: ['hosting.manage_mysql'] }))
+      await openUsersTab(wrapper)
+
+      expect(wrapper.find('[data-testid="users-row-phpmyadmin"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="users-row-privileges"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('opens the SSO URL of a non-Plesk account', async () => {
       // No host and no SSO flag: the login goes straight through, without a database.
       const open = vi.spyOn(window, 'open').mockReturnValue(null)
       const { wrapper } = await mountDatabases()
+      await openUsersTab(wrapper)
 
-      await wrapper.get('[data-testid="databases-tab-phpmyadmin"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('[data-testid="phpmyadmin-card"]').exists()).toBe(true)
-
-      await wrapper.get('[data-testid="phpmyadmin-login"]').trigger('click')
+      await wrapper.get('[data-testid="users-row-phpmyadmin"]').trigger('click')
       await flushPromises()
 
       expect(getPhpMyAdminSsoUrl).toHaveBeenCalledWith(11)
       expect(open).toHaveBeenCalledWith('https://pma.example.com/sso')
       open.mockRestore()
-      wrapper.unmount()
-    })
-
-    it('shows the title, the subtitle, the hint and the login label of the phpMyAdmin card', async () => {
-      const { wrapper } = await mountDatabases()
-
-      await wrapper.get('[data-testid="databases-tab-phpmyadmin"]').trigger('click')
-      await flushPromises()
-
-      const card = wrapper.get('[data-testid="phpmyadmin-card"]')
-      expect(card.get('h6').text()).toBe('heading.hosting.databases.phpmyadmin.title')
-      expect(card.text()).toContain('heading.hosting.databases.phpmyadmin.subtitle')
-      expect(card.text()).toContain('heading.hosting.databases.phpmyadmin.alert')
-      expect(wrapper.get('[data-testid="phpmyadmin-login"]').text()).toBe('button.login.phpmyadmin')
       wrapper.unmount()
     })
 
@@ -1035,14 +1245,36 @@ describe('DatabasesView', () => {
       const { wrapper } = await mountDatabases(service({
         server_accounts: [{ id: 11, domain: 'example.com', diagnostic_mode: false, server_type: 'plesk' }],
       }))
+      await openUsersTab(wrapper)
 
-      await wrapper.get('[data-testid="databases-tab-phpmyadmin"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('[data-testid="phpmyadmin-login"]').trigger('click')
+      await wrapper.get('[data-testid="users-row-phpmyadmin"]').trigger('click')
       await flushPromises()
 
       expect(listPhpMyAdminDatabases).toHaveBeenCalledWith(11)
       expect(getPhpMyAdminSsoUrl).toHaveBeenCalledWith(11, 5)
+      open.mockRestore()
+      wrapper.unmount()
+    })
+
+    it('shows the spinner only on the row that started the login', async () => {
+      let finish: (url: string) => void = () => undefined
+      vi.mocked(getPhpMyAdminSsoUrl).mockReturnValue(new Promise<string>(resolve => {
+        finish = resolve
+      }))
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      const { wrapper } = await mountDatabases()
+      await openUsersTab(wrapper)
+
+      const buttons = wrapper.findAll('[data-testid="users-row-phpmyadmin"]')
+      await buttons[1]!.trigger('click')
+      await flushPromises()
+
+      expect(buttons[1]!.classes()).toContain('v-btn--loading')
+      expect(buttons[0]!.classes()).not.toContain('v-btn--loading')
+
+      finish('https://pma.example.com/sso')
+      await flushPromises()
+      expect(buttons[1]!.classes()).not.toContain('v-btn--loading')
       open.mockRestore()
       wrapper.unmount()
     })
@@ -1148,13 +1380,38 @@ describe('DatabasesView', () => {
       wrapper.unmount()
     })
 
-    it('keeps only the phpMyAdmin tab and makes no list request with only hosting.phpmyadmin_sso', async () => {
+    it('shows no tab strip and makes no list request with only hosting.phpmyadmin_sso, and its title button logs in', async () => {
+      vi.mocked(getPhpMyAdminSsoUrl).mockResolvedValue('https://pma.example.com/sso')
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
       const { wrapper } = await mountProject(service({ privileges: ['hosting.phpmyadmin_sso'] }))
 
-      expect(tabTestIds(wrapper)).toEqual(['databases-tab-phpmyadmin'])
+      expect(tabTestIds(wrapper)).toEqual([])
+      expect(wrapper.find('.v-tabs').exists()).toBe(false)
       expect(databasesApi.listDatabases).not.toHaveBeenCalled()
       expect(databasesApi.listUsers).not.toHaveBeenCalled()
+      expect(wrapper.get('[data-testid="databases-phpmyadmin-login"]').text()).toContain('button.login.phpmyadmin')
+
+      await wrapper.get('[data-testid="databases-phpmyadmin-login"]').trigger('click')
+      await flushPromises()
+
+      expect(getPhpMyAdminSsoUrl).toHaveBeenCalledWith(11)
+      expect(open).toHaveBeenCalledWith('https://pma.example.com/sso')
+      open.mockRestore()
       wrapper.unmount()
+    })
+
+    it('shows no title button for a user with both privileges and none for a diagnostic account', async () => {
+      const { wrapper } = await mountProject()
+      expect(wrapper.find('[data-testid="databases-phpmyadmin-login"]').exists()).toBe(false)
+      wrapper.unmount()
+
+      const diagnostic = await mountProject(service({
+        privileges: ['hosting.phpmyadmin_sso'],
+        server_accounts: [{ id: 11, domain: 'example.com', diagnostic_mode: true }],
+      }))
+      expect(diagnostic.wrapper.find('[data-testid="databases-phpmyadmin-login"]').exists()).toBe(false)
+      expect(diagnostic.wrapper.find('[data-testid="import-sql-open"]').exists()).toBe(false)
+      diagnostic.wrapper.unmount()
     })
   })
   it('opens Add after the legacy overlay, with the legacy transition, and closes it on an overlay click (kit-dialog-hosting)', async () => {
@@ -1281,6 +1538,80 @@ describe('tabela (kit-data-table)', () => {
     expect(cards).toHaveLength(2)
     expect(cards[0]!.text()).toContain('example_admin')
     expect(cards[0]!.find('[data-testid="users-row-delete"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('DatabasesView SQL import button', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(databasesApi.listDatabases).mockResolvedValue(databasesResponse as never)
+    vi.mocked(databasesApi.listUsers).mockResolvedValue(usersResponse as never)
+    vi.mocked(databasesApi.listDatabasesCached).mockResolvedValue([])
+    vi.mocked(databasesApi.getServerInfo).mockResolvedValue({} as never)
+  })
+
+  async function mountProject (props: Record<string, unknown>) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountKit(DatabasesView, { props: { service: service(), variant: 'project', instanceId: 9, ...props }, global: { plugins: [pinia] } })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('shows no import button unless the frame allows it', async () => {
+    const wrapper = await mountProject({})
+
+    expect(wrapper.find('[data-testid="import-sql-open"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows no import button on the hosting page', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountKit(DatabasesView, { props: { service: service() }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-sql-open"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the import button in the page title and opens the dialog with it', async () => {
+    const wrapper = await mountProject({ importSqlFolder: 'shop.example' })
+
+    expect(wrapper.get('[data-testid="import-sql-open"]').text()).toBe('button.databaseImport')
+    expect(wrapper.findComponent(ImportSqlModal).props('modelValue')).toBe(false)
+
+    await wrapper.get('[data-testid="import-sql-open"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(ImportSqlModal).props()).toMatchObject({ modelValue: true, instanceId: 9, folder: 'shop.example' })
+    wrapper.unmount()
+  })
+
+  it('shows the import button on the Users tab too', async () => {
+    const wrapper = await mountProject({ importSqlFolder: 'shop.example' })
+    await openUsersTab(wrapper)
+
+    expect(wrapper.find('[data-testid="import-sql-open"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows the import button with empty lists', async () => {
+    vi.mocked(databasesApi.listDatabases).mockResolvedValue({ data: [], meta: { actions: { rename: true } } } as never)
+    vi.mocked(databasesApi.listUsers).mockResolvedValue({ data: [], meta: usersResponse.meta } as never)
+    const wrapper = await mountProject({ importSqlFolder: 'shop.example' })
+
+    expect(wrapper.find('[data-testid="import-sql-open"]').isVisible()).toBe(true)
+    await openUsersTab(wrapper)
+    expect(wrapper.find('[data-testid="import-sql-open"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows the import button for a user with hosting.manage_mysql and without hosting.phpmyadmin_sso', async () => {
+    const wrapper = await mountProject({ importSqlFolder: 'shop.example', service: service({ privileges: ['hosting.manage_mysql'] }) })
+
+    expect(wrapper.find('[data-testid="import-sql-open"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

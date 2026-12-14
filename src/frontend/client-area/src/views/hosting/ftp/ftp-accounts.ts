@@ -1,7 +1,6 @@
 import type { FtpAccount } from './ftp.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** A list row: the API item plus the fields the page computes while mapping the response. */
 export interface FtpRow extends FtpAccount {

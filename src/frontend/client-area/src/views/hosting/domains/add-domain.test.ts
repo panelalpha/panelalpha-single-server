@@ -5,10 +5,12 @@ import {
   addDomainPayload,
   addedDomainTypeLabel,
   canOpenAddDomain,
+  dnsDomainOfTypedName,
   domainInputsHiddenAfterTypeChange,
   initialAddDomainValues,
   initialDomainInputsHidden,
   isRefusedDomainAdd,
+  isValidAddonDomain,
   parentDomains,
   showsAddDomainDnsOptions,
 } from './add-domain'
@@ -59,15 +61,15 @@ describe('opening', () => {
   })
 
   it('starts from the first type and the first parent', () => {
-    expect(initialAddDomainValues(['addon', 'sub'], ['a.com', 'b.com'])).toEqual({ type: 'addon', parent_domain: 'a.com', target_domain: 'a.com', domain: null })
+    expect(initialAddDomainValues(['addon', 'sub'], ['a.com', 'b.com'])).toEqual({ type: 'addon', parent_domain: 'a.com', target_domain: 'a.com', domain: null, no_ssl: false })
   })
 })
 
 describe('fields', () => {
   it('lists alias, alias target, subdomain, addon and type in legacy order', () => {
     const fields = addDomainFields(['addon', 'sub'], ['a.com'], initialDomainInputsHidden('addon'), t)
-    expect(fields.map(field => field.type)).toEqual(['text', 'select', 'text-select', 'domain-input', 'select'])
-    expect(fields.map(field => field.hidden)).toEqual([true, true, true, false, undefined])
+    expect(fields.map(field => field.type)).toEqual(['text', 'select', 'text-select', 'domain-input', 'select', 'checkbox'])
+    expect(fields.map(field => field.hidden)).toEqual([true, true, true, false, undefined, false])
   })
 
   it('translates the types with form.option.*', () => {
@@ -76,6 +78,11 @@ describe('fields', () => {
       { label: 'form.option.addon', value: 'addon' },
       { label: 'form.option.sub', value: 'sub' },
     ])
+  })
+
+  it('gives the addon input a translated placeholder, not a raw key', () => {
+    const addon = addDomainFields(['addon', 'sub'], ['a.com'], initialDomainInputsHidden('addon'), t)[3]!
+    expect((addon as { placeholder?: string }).placeholder).toBe('form.placeholder.domain')
   })
 
   it('rejects www. for an addon and a subdomain but not for an alias', () => {
@@ -89,12 +96,46 @@ describe('fields', () => {
     const rules = rulesOf(3)
     expect(rules[0]!('')).toContain('form.validation.required')
     expect(rules.map(rule => rule('bad domain!'))).toContainEqual(expect.stringContaining('form.validation.valid'))
-    expect(rules.every(rule => rule('good-domain_1.org') === true)).toBe(true)
+    expect(rules.every(rule => rule('good-domain-1.org') === true)).toBe(true)
+    expect(rules.every(rule => rule('Example.COM') === true)).toBe(true)
+  })
+
+  // Engine/panel: packages/client-area/src/Hosting/DomainValidation.php:25 (NAME), the grammar the 422 of the add comes from.
+  it.each(['a_b.com', 'abc', 'a..com', '-a.com', 'a-.com', 'a.c', 'a.c0m', 'bad domain!', `${'a'.repeat(64)}.com`, `${'a'.repeat(230)}.com`])(
+    'refuses %s as an addon domain, as the panel does', name => {
+      expect(rulesOf(3).map(rule => rule(name))).toContainEqual(expect.stringContaining('form.validation.valid'))
+      expect(isValidAddonDomain(name)).toBe(false)
+    })
+
+  it.each(['example.com', 'Example.COM', 'a-b.co.uk', 'x1.io', `${'a'.repeat(63)}.com`])('accepts %s as an addon domain', name => {
+    expect(rulesOf(3).every(rule => rule(name) === true)).toBe(true)
+    expect(isValidAddonDomain(name)).toBe(true)
+  })
+
+  it.each([['api', true], ['a.b', true], ['a-b', true], ['a_b', false], ['-a', false], ['a.', false], ['a..b', false]])(
+    'checks the subdomain prefix %s (valid: %s)', (prefix, ok) => {
+      const results = rulesOf(2).map(rule => rule(prefix))
+      expect(results.every(result => result === true)).toBe(ok)
+    })
+
+  it('shows the DNS records for the name the panel stores', () => {
+    expect(dnsDomainOfTypedName('O4UPPER.com')).toBe('o4upper.com')
+    expect(dnsDomainOfTypedName('  Example.ORG ')).toBe('example.org')
+    expect(dnsDomainOfTypedName('o4_upper.com')).toBe('')
+    expect(dnsDomainOfTypedName('example.')).toBe('')
+    expect(dnsDomainOfTypedName(null)).toBe('')
   })
 
   it('caps the domain at 255 characters', () => {
     const long = `${'a'.repeat(260)}.org`
     expect(rulesOf(0).map(rule => rule(long))).toContainEqual(expect.stringContaining('form.validation.maxLength'))
+  })
+
+  it('offers the no SSL checkbox, off by default, and hides it for an alias', () => {
+    const box = addDomainFields(['addon', 'sub'], ['a.com'], initialDomainInputsHidden('addon'), t)[5]
+    expect(box).toMatchObject({ type: 'checkbox', name: 'no_ssl', label: 'form.label.noSsl', hidden: false })
+    expect(initialAddDomainValues(['addon'], ['a.com']).no_ssl).toBe(false)
+    expect(addDomainFields(['alias'], ['a.com'], initialDomainInputsHidden('alias'), t)[5]).toMatchObject({ hidden: true })
   })
 
   it('has the add button before cancel', () => {
@@ -103,10 +144,14 @@ describe('fields', () => {
 })
 
 describe('payload', () => {
-  const values = { type: 'sub', domain: 'blog', parent_domain: 'example.com', target_domain: 'example.com' }
+  const values = { type: 'sub', domain: 'blog', parent_domain: 'example.com', target_domain: 'example.com', no_ssl: false }
 
   it('appends the parent to a subdomain and sends the whole form', () => {
-    expect(addDomainPayload(values)).toEqual({ type: 'sub', domain: 'blog.example.com', parent_domain: 'example.com', target_domain: 'example.com' })
+    expect(addDomainPayload(values)).toEqual({ type: 'sub', domain: 'blog.example.com', parent_domain: 'example.com', target_domain: 'example.com', no_ssl: false })
+  })
+
+  it('sends no_ssl as chosen', () => {
+    expect(addDomainPayload({ ...values, type: 'addon', domain: 'new.org', no_ssl: true })).toMatchObject({ domain: 'new.org', no_ssl: true })
   })
 
   it('sends an addon as typed', () => {

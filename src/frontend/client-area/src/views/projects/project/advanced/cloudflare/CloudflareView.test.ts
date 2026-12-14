@@ -6,6 +6,8 @@ import { nextTick } from 'vue'
 import { VDialog, VSelect } from 'vuetify/components'
 import { cloudflareNsDetected } from '@/entities/domain/verify-domain-resolving'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
+import { useSessionStore } from '@/shared/session/session.store'
 import ButtonSwitch from '@/shared/ui/buttons/ButtonSwitch.vue'
 import BasicModal from '@/shared/ui/modal/BasicModal.vue'
 import SettingCardSkeleton from '@/shared/ui/setting-card/SettingCardSkeleton.vue'
@@ -52,9 +54,11 @@ function deferred<T> () {
   return { promise, resolve, reject }
 }
 
-async function mountView (instance: InstanceResource = makeInstance()) {
+// `pages`: the My Server pages the backend offers the user (`user.hosting.pages`); Manage Records needs the DNS page among them.
+async function mountView (instance: InstanceResource = makeInstance(), pages: string[] = ['usage', 'containers', 'dns'], edition = 'multi-server-business') {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useSessionStore().hydrateHome({ app: editionApp(edition), user: { hosting: { pages, service_switcher: false } } } as never)
   const wrapper = await mountKit(CloudflareView, { props: { instance }, global: { plugins: [pinia] } })
   await flushPromises()
   return wrapper
@@ -168,6 +172,20 @@ describe('CloudflareView', () => {
       path: '/hosting/dns',
       state: { instance: { service_id: 'svc-7' } },
     })
+  })
+
+  it.each(['single-server-community', 'single-server-pro', 'multi-server-business'])('shows Manage Records wherever the backend offers the DNS page, whatever the edition: %s', async edition => {
+    expect(manageButton(await mountView(makeInstance(), ['containers', 'dns'], edition))).toBeDefined()
+    expect(manageButton(await mountView(makeInstance(), ['usage', 'containers'], edition))).toBeUndefined()
+  })
+
+  it('has no Manage Records before /home names the edition', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountKit(CloudflareView, { props: { instance: makeInstance() }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(manageButton(wrapper)).toBeUndefined()
   })
 
   it('reads the browser check and the development mode of the instance on mount', async () => {

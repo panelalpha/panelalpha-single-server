@@ -42,7 +42,7 @@
 </template>
 
 <script lang="ts" setup>
-  import type { HostingAccountItem } from './hosting.types'
+  import type { HostingAccountItem } from '@/entities/hosting-account/hosting-account.types'
   import { useTranslation } from 'i18next-vue'
 
   defineProps<{

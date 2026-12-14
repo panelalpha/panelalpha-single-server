@@ -114,7 +114,6 @@
             @click="emit('download')"
           >
             <v-icon
-              color="white"
               icon="$downloadcloud"
               size="24"
             />

@@ -8,7 +8,7 @@
     >
       <template #filters>
         <data-iterator-filter-controls
-          v-if="items.length > 0"
+          v-if="isKeyValue && items.length > 0"
           class="ml-4 my-hostings-search"
           data-testid="env-search"
           :full-width-lg="false"
@@ -20,7 +20,7 @@
         />
 
         <AppButton
-          v-if="items.length > 0"
+          v-if="isKeyValue && items.length > 0"
           class="p-2 mr-2 page-title__add-button"
           data-testid="env-import"
           kind="field"
@@ -35,7 +35,7 @@
         </AppButton>
 
         <PageAddButton
-          v-if="items.length > 0"
+          v-if="isKeyValue && items.length > 0"
           data-testid="env-add"
           :label="t('heading.instance.advanced.envFile.addVariable')"
           @click="showAddModal"
@@ -60,63 +60,190 @@
           </v-card>
         </v-col>
 
-        <v-col
-          v-else
-          cols="12"
-        >
-          <env-vars-table
-            :items="items"
-            :items-loading="itemsLoading"
-            :items-per-page="itemsPerPage"
-            :page="page"
-            :search-term="searchTerm"
-            :sort-by="sortBy"
-            :sort-desc="sortDesc"
-            @clear-filters="searchTerm = ''"
-            @delete-item="showDeleteModal"
-            @edit-item="showEditModal"
-            @update:items-per-page="changePerPage"
-            @update:page="changePage"
-            @update:sort-by="changeSortBy"
-            @update:sort-desc="changeSortDesc"
+        <template v-else>
+          <!-- The file and the mode: the path (fixed for a container project, whose variables the Engine keeps), the key/value
+               table or the raw text, and the raw text's Save, which opens the confirm dialog with the changes. -->
+          <v-col
+            class="pb-2"
+            cols="12"
           >
-            <template #no-data>
-              <!-- The empty state carries Import (outlined) and Add in its action slot, `large` on desktop and `small` below
-                   `smAndDown`; their labels are empty on mobile. Their modals are the Import and Add modals of the header. -->
-              <EmptyState
-                data-testid="env-empty"
-                :desc="t('heading.instance.advanced.envFile.empty.description')"
-                :title="t('heading.instance.advanced.envFile.empty.title')"
-              >
-                <template #image>
-                  <hosting-databases-illustration />
-                </template>
-
-                <template #action>
-                  <AppButton
-                    class="p-2"
-                    data-testid="env-empty-import"
-                    kind="field"
-                    :size="smAndDown ? 'small' : 'large'"
-                    @click="showImportModal"
-                  >
-                    <v-icon
-                      :class="mobile ? 'mr-0' : ''"
-                      icon="$download"
+            <v-card
+              class="env-toolbar"
+              data-testid="env-toolbar"
+              elevation="4"
+            >
+              <v-card-text class="pb-6">
+                <LabeledField :label="t(`${T}.pathLabel`)">
+                  <div class="d-flex align-start flex-wrap env-toolbar__row">
+                    <v-text-field
+                      v-model="pathInput"
+                      :aria-label="t(`${T}.pathLabel`)"
+                      class="v-input--sm env-toolbar__path"
+                      data-testid="env-path"
+                      density="compact"
+                      :disabled="busy"
+                      hide-details="auto"
+                      :hint="pathLocked ? t(`${T}.pathFixed`, { defaultValue: 'A container project keeps its variables with the project. Only this file can be edited.' }) : undefined"
+                      :persistent-hint="pathLocked"
+                      :readonly="pathLocked"
+                      variant="outlined"
+                      @blur="applyPath"
+                      @keydown.enter.prevent="applyPath"
                     />
-                    {{ ` ${mobile ? '' : t('heading.instance.advanced.envFile.import')} ` }}
-                  </AppButton>
 
-                  <page-add-button
-                    data-testid="env-empty-add"
-                    :label="t('heading.instance.advanced.envFile.addVariable')"
-                    @click="showAddModal"
-                  />
-                </template>
-              </EmptyState>
-            </template>
-          </env-vars-table>
-        </v-col>
+                    <div class="d-flex align-center flex-wrap env-toolbar__actions">
+                      <v-btn-toggle
+                        class="env-toolbar__mode"
+                        data-testid="env-mode"
+                        density="compact"
+                        mandatory
+                        :model-value="mode"
+                        @update:model-value="setMode"
+                      >
+                        <AppButton
+                          data-testid="env-mode-kv"
+                          :disabled="busy"
+                          size="small"
+                          value="kv"
+                        >
+                          {{ t(`${T}.mode.kv`) }}
+                        </AppButton>
+
+                        <AppButton
+                          data-testid="env-mode-raw"
+                          :disabled="busy"
+                          size="small"
+                          value="raw"
+                        >
+                          {{ t(`${T}.mode.raw`) }}
+                        </AppButton>
+                      </v-btn-toggle>
+
+                      <AppButton
+                        v-if="!isKeyValue"
+                        class="env-toolbar__save"
+                        data-testid="env-raw-save"
+                        :disabled="busy || !rawDirty"
+                        kind="primary"
+                        @click="showConfirmModal"
+                      >
+                        {{ t(`${T}.confirm.save`) }}
+                      </AppButton>
+                    </div>
+                  </div>
+                </LabeledField>
+              </v-card-text>
+            </v-card>
+          </v-col>
+
+          <v-col
+            v-if="!fileExists && !itemsLoading"
+            class="pb-2"
+            cols="12"
+          >
+            <AppMessage
+              data-testid="env-missing"
+              variant="info"
+            >
+              {{ t(`${T}.missing`) }}
+            </AppMessage>
+          </v-col>
+
+          <v-col
+            v-if="!isKeyValue"
+            cols="12"
+          >
+            <v-card elevation="4">
+              <v-card-text>
+                <p
+                  v-if="masked"
+                  class="p-3 text-gray-darken-1 mb-3"
+                  data-testid="env-raw-masked-notice"
+                >
+                  {{ t(`${T}.rawMaskedNotice`, { defaultValue: 'Values are hidden as ••••••••. Leave a hidden value as it is to keep it, or type a new value to change it. To see a value, use the eye in the Key / Value view.' }) }}
+                </p>
+
+                <p
+                  v-if="meta.is_dind"
+                  class="p-3 text-gray-darken-1 mb-3"
+                  data-testid="env-raw-notice"
+                >
+                  {{ t(`${T}.rawContainerNotice`, { defaultValue: 'Comments and blank lines are not kept. The project stores each variable on its own.' }) }}
+                </p>
+
+                <v-textarea
+                  v-model="rawText"
+                  class="env-raw"
+                  data-testid="env-raw"
+                  :disabled="busy"
+                  hide-details
+                  rows="20"
+                  spellcheck="false"
+                  variant="outlined"
+                />
+              </v-card-text>
+            </v-card>
+          </v-col>
+
+          <v-col
+            v-else
+            cols="12"
+          >
+            <env-vars-table
+              :items="items"
+              :items-loading="itemsLoading"
+              :items-per-page="itemsPerPage"
+              :page="page"
+              :search-term="searchTerm"
+              :sort-by="sortBy"
+              :sort-desc="sortDesc"
+              @clear-filters="searchTerm = ''"
+              @delete-item="showDeleteModal"
+              @edit-item="showEditModal"
+              @show-item="showValue"
+              @update:items-per-page="changePerPage"
+              @update:page="changePage"
+              @update:sort-by="changeSortBy"
+              @update:sort-desc="changeSortDesc"
+            >
+              <template #no-data>
+                <!-- The empty state carries Import (outlined) and Add in its action slot, `large` on desktop and `small` below
+                   `smAndDown`; their labels are empty on mobile. Their modals are the Import and Add modals of the header. -->
+                <EmptyState
+                  data-testid="env-empty"
+                  :desc="t('heading.instance.advanced.envFile.empty.description')"
+                  :title="t('heading.instance.advanced.envFile.empty.title')"
+                >
+                  <template #image>
+                    <hosting-databases-illustration />
+                  </template>
+
+                  <template #action>
+                    <AppButton
+                      class="p-2"
+                      data-testid="env-empty-import"
+                      kind="field"
+                      :size="smAndDown ? 'small' : 'large'"
+                      @click="showImportModal"
+                    >
+                      <v-icon
+                        :class="mobile ? 'mr-0' : ''"
+                        icon="$download"
+                      />
+                      {{ ` ${mobile ? '' : t('heading.instance.advanced.envFile.import')} ` }}
+                    </AppButton>
+
+                    <page-add-button
+                      data-testid="env-empty-add"
+                      :label="t('heading.instance.advanced.envFile.addVariable')"
+                      @click="showAddModal"
+                    />
+                  </template>
+                </EmptyState>
+              </template>
+            </env-vars-table>
+          </v-col>
+        </template>
       </v-row>
     </v-container>
 
@@ -157,11 +284,45 @@
         />
       </basic-modal>
     </AppDialog>
+
+    <!-- One value, shown only here. -->
+    <AppDialog
+      :model-value="revealed !== null"
+      overlay
+      scroll-lock="mobile"
+      transition="custom-dialog-transition"
+      @update:model-value="revealed = null"
+    >
+      <env-value-modal
+        v-if="revealed"
+        :name="revealed.key"
+        :value="revealed.value"
+        @modal-close="revealed = null"
+      />
+    </AppDialog>
+
+    <!-- The password or authenticator code a reveal or a save asks for (its 423); above the edit dialog that waits for it. -->
+    <AppDialog
+      :model-value="confirmMethod !== null"
+      overlay
+      persistent
+      scroll-lock="mobile"
+      transition="custom-dialog-transition"
+    >
+      <env-confirm-modal
+        v-if="confirmMethod"
+        :hosting-id="(props.instance.hostingId as number)"
+        :instance-id="props.instance.id"
+        :method="confirmMethod"
+        @confirmed="settleConfirmation(true)"
+        @modal-close="settleConfirmation(false)"
+      />
+    </AppDialog>
   </div>
 </template>
 
 <script lang="ts" setup>
-  import type { EnvFileMeta } from './env-file.api'
+  import type { EnvConfirmMethod, EnvFileMeta } from './env-file.api'
   import type { EnvVariable } from './env-vars'
   import type { EnvFormValues, EnvModal } from './env-vars-modals'
   import type { InstanceResource } from '@/entities/project/instance-resource'
@@ -177,16 +338,20 @@
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
+  import LabeledField from '@/shared/ui/form/LabeledField.vue'
   import HostingDatabasesIllustration from '@/shared/ui/illustrations/HostingDatabasesIllustration.vue'
+  import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
   import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'
   import { initialFormValues } from '@/shared/ui/modal/initial-form-values'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
-  import { getEnvFile, getEnvFileMeta, putEnvFile } from './env-file.api'
-  import { addVariable, importVariables, listVariables, removeVariable, updateVariable } from './env-vars'
-  import { addModal, deleteModal, editModal, importModal } from './env-vars-modals'
+  import { envConfirmMethod, getEnvFile, getEnvFileMeta, putEnvFile, revealEnvVariable } from './env-file.api'
+  import { addVariable, diffVariables, firstDuplicateKey, importVariables, listVariables, removeVariable, updateVariable } from './env-vars'
+  import { addModal, confirmModal, deleteModal, editModal, ENV_VALUE_MASK, importModal } from './env-vars-modals'
+  import EnvConfirmModal from './EnvConfirmModal.vue'
+  import EnvValueModal from './EnvValueModal.vue'
   import EnvVarsTable from './EnvVarsTable.vue'
 
   const props = defineProps<{
@@ -213,6 +378,28 @@
   })
   const isWordpress = computed(() => meta.value.app_type === 'wordpress')
 
+  // The file the page edits: the meta's default path first, then any path typed into the field (a classic project only: a container
+  // project's variables are the Engine's, and the server takes no other path for it).
+  const path = ref('')
+  const pathInput = ref('')
+  const pathLocked = computed(() => meta.value.is_dind)
+  // Whether the file is there (a classic project's `.env` may not be yet; the first save creates it).
+  const fileExists = ref(true)
+  // `kv` is the variables table, `raw` the file's text; a raw edit is saved as a whole through the confirm dialog.
+  const mode = ref<'kv' | 'raw'>('kv')
+  const isKeyValue = computed(() => mode.value === 'kv')
+  const rawText = ref('')
+  const rawDirty = computed(() => rawText.value !== snapshot.value)
+  // The server sent every value as the mask (a browser session): a value comes from the reveal, and a save keeps the masked ones.
+  const masked = ref(false)
+  // The one value the dialog shows; null when it is closed.
+  const revealed = ref<{ key: string, value: string } | null>(null)
+  // The confirmation the server asked for (a 423), and how the request waiting for it goes on.
+  const confirmMethod = ref<EnvConfirmMethod | null>(null)
+  let confirmationSettled: ((confirmed: boolean) => void) | null = null
+  /** The user closed the confirmation instead of giving it. */
+  class ConfirmationCancelled extends Error {}
+
   // The modal is rebuilt on every open (`modalRender`); `submitting` also keeps the dialog persistent.
   const modal = ref<EnvModal | null>(null)
   const modalOpen = ref(false)
@@ -226,6 +413,8 @@
   const deleteItem = ref<EnvVariable | null>(null)
   // The required `confirm` checkbox of Delete gates its button.
   const confirmed = computed(() => formValues.value.confirm === true)
+  // A read or a save in flight: the path, the mode and the raw text wait for it.
+  const busy = computed(() => itemsLoading.value || submitting.value)
   // The modal's exposed `validate()` (`BasicModal.vue` defineExpose).
   const modalInstance = useTemplateRef<{ validate: () => Promise<{ valid: boolean }> }>('modalRef')
   // Legacy dispatches `lockBodyScroll` on open: the body lock is here, the mobile lock is the `scroll-lock` of `AppDialog`.
@@ -274,6 +463,8 @@
         return
       }
       meta.value = nextMeta
+      path.value = nextMeta.default_env_path ?? ''
+      pathInput.value = path.value
       if (nextMeta.app_type === 'wordpress') {
         return
       }
@@ -290,22 +481,32 @@
     }
   }
 
-  /** A fresh read of the default path; no default path means no rows. */
-  async function reloadData (): Promise<void> {
+  /**
+   * A fresh read of the page's path; no path means no rows. `syncRaw` (after a save) puts the saved text into the raw editor too; a
+   * reload after a refused save keeps the raw draft.
+   */
+  async function reloadData ({ syncRaw = false }: { syncRaw?: boolean } = {}): Promise<void> {
     itemsLoading.value = true
     try {
-      const path = meta.value.default_env_path
-      if (!path) {
+      if (!path.value) {
         snapshot.value = ''
         items.value = []
+        fileExists.value = true
+        rawText.value = ''
         return
       }
-      const { contents } = await getEnvFile(props.instance.hostingId as number, props.instance.id, path)
+      const file = await getEnvFile(props.instance.hostingId as number, props.instance.id, path.value)
+      const { contents, exists } = file
       if (disposed) {
         return
       }
       snapshot.value = contents || ''
+      masked.value = file.masked === true
+      fileExists.value = exists !== false
       items.value = listVariables(snapshot.value)
+      if (syncRaw) {
+        rawText.value = snapshot.value
+      }
     } catch (error) {
       if (disposed) {
         return
@@ -318,7 +519,7 @@
     }
   }
 
-  /** The file text of the default path, `''` when the server sends none. */
+  /** The file text of a path, `''` when the server sends none. */
   async function fetchContents (path: string): Promise<string> {
     const { contents } = await getEnvFile(props.instance.hostingId as number, props.instance.id, path)
     return contents || ''
@@ -362,31 +563,93 @@
    */
   async function mutate (fn: (text: string) => string, restart: boolean, successMessage?: (restarted: boolean) => string): Promise<void> {
     submitting.value = true
-    const path = meta.value.default_env_path ?? ''
+    const target = path.value
     try {
-      const fresh = await fetchContents(path)
+      const fresh = await fetchContents(target)
       if (fresh !== snapshot.value) {
         alerts.addAlert({ success: false, errorMessage: t(`${T}.staleError`) })
         modalOpen.value = false
         void reloadData()
         return
       }
-      const result = await putEnvFile(props.instance.hostingId as number, props.instance.id, {
-        path,
+      const contents = fn(snapshot.value)
+      const result = await withConfirmation(() => putEnvFile(props.instance.hostingId as number, props.instance.id, {
+        path: target,
         mode: 'raw',
-        contents: fn(snapshot.value),
+        contents,
         restart: restart && meta.value.supports_restart,
-      })
+      }))
       modalOpen.value = false
-      void reloadData()
+      void reloadData({ syncRaw: true })
       const message = successMessage
         ? successMessage(result.restarted)
         : t(result.restarted ? `${T}.restarted` : `${T}.saved`)
       alerts.addAlert({ success: true, successMessage: message })
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: t(`${T}.saveError`) + ' ' + getErrorMessage(error) })
+      // A confirmation the user cancelled leaves the dialog open with what they typed.
+      if (!(error instanceof ConfirmationCancelled)) {
+        alerts.addAlert({ success: false, errorMessage: t(`${T}.saveError`) + ' ' + getErrorMessage(error) })
+      }
     } finally {
       submitting.value = false
+    }
+  }
+
+  /** Opens the confirmation dialog and resolves with whether it was given. */
+  function askConfirmation (method: EnvConfirmMethod): Promise<boolean> {
+    settleConfirmation(false)
+    confirmMethod.value = method
+    return new Promise(resolve => {
+      confirmationSettled = resolve
+    })
+  }
+
+  function settleConfirmation (confirmed: boolean): void {
+    const settle = confirmationSettled
+    confirmationSettled = null
+    confirmMethod.value = null
+    settle?.(confirmed)
+  }
+
+  /** A request that answers 423 runs again once the user has confirmed; a cancelled confirmation throws `ConfirmationCancelled`. */
+  async function withConfirmation<R> (call: () => Promise<R>): Promise<R> {
+    try {
+      return await call()
+    } catch (error) {
+      const method = envConfirmMethod(error)
+      if (method === null) {
+        throw error
+      }
+      if (!(await askConfirmation(method))) {
+        throw new ConfirmationCancelled()
+      }
+      return await call()
+    }
+  }
+
+  /** The real value of a row, read through the reveal (the row's own line among those with its key); null when it failed. */
+  async function revealValue (item: EnvVariable): Promise<string | null> {
+    const occurrence = items.value.filter(other => other.key === item.key && other.line < item.line).length
+    try {
+      const result = await withConfirmation(() => revealEnvVariable(props.instance.hostingId as number, props.instance.id, {
+        path: path.value,
+        key: item.key,
+        occurrence,
+      }))
+      return result.value
+    } catch (error) {
+      if (!(error instanceof ConfirmationCancelled)) {
+        alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      }
+      return null
+    }
+  }
+
+  /** The eye of a row: the value in its own dialog. Without a mask from the server the row already holds it. */
+  async function showValue (item: EnvVariable): Promise<void> {
+    const value = masked.value ? await revealValue(item) : item.value
+    if (value !== null) {
+      revealed.value = { key: item.key, value }
     }
   }
 
@@ -439,9 +702,17 @@
   }
 
   // The key is validated against the snapshot without the row's own line; the value starts as the current one.
-  function showEditModal (item: EnvVariable): void {
+  // A masked value is revealed first, so the field holds the real one and an unchanged save writes it back as it was.
+  async function showEditModal (item: EnvVariable): Promise<void> {
+    let value: string | null = item.value
+    if (masked.value && item.value === ENV_VALUE_MASK) {
+      value = await revealValue(item)
+      if (value === null) {
+        return
+      }
+    }
     editItem.value = item
-    openModal(editModal(t, item, snapshot.value, { supportsRestart: meta.value.supports_restart }))
+    openModal(editModal(t, { ...item, value }, snapshot.value, { supportsRestart: meta.value.supports_restart }))
   }
 
   // The Delete save: `mutate` removes the row's own line (`item.line`).
@@ -484,6 +755,13 @@
 
         break
       }
+      case 'save-raw': {
+        if (modal.value?.kind === 'confirm') {
+          void submitRaw()
+        }
+
+        break
+      }
       case 'cancel': {
         modalClose()
 
@@ -493,7 +771,135 @@
     }
   }
 
+  /** A typed path is read once it is left or confirmed with Enter; an empty or unchanged one puts the current path back. */
+  function applyPath (): void {
+    const next = pathInput.value.trim()
+    if (pathLocked.value || next === '' || next === path.value) {
+      pathInput.value = path.value
+      return
+    }
+    path.value = next
+    pathInput.value = next
+    void reloadData({ syncRaw: true })
+  }
+
+  /** The raw editor starts from the file as last read; leaving it drops an unsaved draft (the table shows the file). */
+  function setMode (next: unknown): void {
+    if (next !== 'kv' && next !== 'raw') {
+      return
+    }
+    if (next === 'raw') {
+      rawText.value = snapshot.value
+    }
+    mode.value = next
+  }
+
+  // The raw Save: the confirm dialog lists the variables the text adds, changes and removes against the file as last read.
+  function showConfirmModal (): void {
+    openModal(confirmModal(t, diffVariables(snapshot.value, rawText.value), firstDuplicateKey(rawText.value), {
+      supportsRestart: meta.value.supports_restart,
+    }))
+  }
+
+  // The confirm dialog's Save: the whole raw text replaces the file (`mutate` still refuses a file changed since it was read).
+  async function submitRaw (): Promise<void> {
+    if (firstDuplicateKey(rawText.value) !== null) {
+      return
+    }
+    const text = rawText.value
+    await submitValidated(async ({ restart }) => {
+      await mutate(() => text, restart === true)
+    })
+  }
+
   onMounted(() => {
     void loadMetaAndFile()
   })
 </script>
+
+<style lang="scss" scoped>
+.env-toolbar {
+  // The one height of the controls in the row. The field has this height through `v-input--sm` (the legacy size scale, `_inputs.scss`);
+  // `density="compact"` does not size it. The switch and the raw Save follow the field.
+  --env-toolbar-control-height: 40px;
+}
+
+.env-toolbar__row {
+  gap: 12px;
+}
+
+.env-toolbar__path {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+
+.env-toolbar__actions {
+  gap: 12px;
+  min-height: var(--env-toolbar-control-height);
+}
+
+.env-toolbar__mode,
+.env-toolbar__mode :deep(.v-btn),
+.env-toolbar__save {
+  height: var(--env-toolbar-control-height);
+}
+
+.env-toolbar__path :deep(.v-messages__message) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+// The legacy input styles pull the message area 12px below the input (`margin-bottom: -12px`, the space a form leaves under a field).
+// This card has no such space, so the card clipped the hint. Giving the area its own height makes the card grow with it.
+.env-toolbar__path :deep(.v-input__details) {
+  margin-bottom: 0 !important;
+}
+
+.env-raw :deep(textarea) {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 13px;
+}
+</style>
+
+<style lang="scss">
+// The confirm dialog's list is the modal's HTML message, rendered outside this page (the dialog is teleported), so not scoped.
+.env-diff {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.env-diff__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--v-gray-lighten4);
+
+  &:last-child {
+    border-bottom: none;
+  }
+
+  &--added {
+    color: rgb(var(--v-theme-success));
+  }
+
+  &--removed {
+    color: rgb(var(--v-theme-error));
+  }
+
+  &--changed {
+    color: rgb(var(--v-theme-primary));
+  }
+}
+
+.env-diff__key {
+  font-family: 'Roboto Mono', monospace;
+  word-break: break-all;
+}
+
+.env-diff__error {
+  color: rgb(var(--v-theme-error));
+}
+</style>

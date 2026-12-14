@@ -27,7 +27,7 @@ export interface HostingSectionDefinition {
   visible: (instance: AdvancedHostingSource) => boolean
 }
 
-/** Every section in legacy order, with its privilege predicate (the single-server check is in `isAdvancedHostingSectionVisible`). */
+/** Every section in order, with its privilege predicate (what the panel offers is checked in `isAdvancedHostingSectionVisible`). */
 export const HOSTING_SECTION_DEFINITIONS: HostingSectionDefinition[] = [
   { key: 'file-manager', path: 'file-manager', titleKey: 'heading.hosting.fileManager.title', visible: i => i.hasManageFileManagerPrivilege() },
   { key: 'domains', path: 'domains', titleKey: 'heading.hosting.domains.title', visible: i => i.hasManageDomainsPrivilege() },
@@ -45,9 +45,10 @@ export const ADVANCED_HOSTING_SECTIONS: HostingSectionDefinition[] = HOSTING_SEC
   section => SHIPPED_SECTION_KEYS.includes(section.key),
 )
 
-export function isAdvancedHostingSectionVisible (instance: AdvancedHostingSource, singleServer: boolean, key: string): boolean {
+/** A section shows when the panel offers it (`offeredSections`: `capabilities.hosting_sections`) and the instance's privileges allow it. */
+export function isAdvancedHostingSectionVisible (instance: AdvancedHostingSource, offeredSections: readonly string[], key: string): boolean {
   const section = ADVANCED_HOSTING_SECTIONS.find(candidate => candidate.key === key)
-  return singleServer && !!section && section.visible(instance)
+  return !!section && offeredSections.includes(section.key) && section.visible(instance)
 }
 
 /**
@@ -59,9 +60,9 @@ export function hiddenHostingSectionRedirect (
   id: string,
   section: string | undefined,
   instance: AdvancedHostingSource,
-  singleServer: boolean,
+  offeredSections: readonly string[],
 ): string | null {
-  if (!section || isAdvancedHostingSectionVisible(instance, singleServer, section)) {
+  if (!section || isAdvancedHostingSectionVisible(instance, offeredSections, section)) {
     return null
   }
   const base: AdvancedResourceBase = resourceBaseFor(path)

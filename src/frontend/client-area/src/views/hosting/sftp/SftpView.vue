@@ -57,6 +57,7 @@
             :items="items"
             :items-loading="itemsLoading"
             :items-per-page="itemsPerPage"
+            :kill-sessions="canKillSessions"
             :page="page"
             :possible-items-per-page="possibleItemsPerPage"
             :search-term="searchTerm"
@@ -67,6 +68,7 @@
             @action-button-delete="showDeleteModal"
             @action-button-edit="showEditModal"
             @action-button-info="loadInfoModal"
+            @action-button-kill-sessions="showKillSessionsModal"
             @clear-filters="clearFilters"
             @update:items-per-page="changePerPage"
             @update:page="changePage"
@@ -136,6 +138,13 @@
         @button-click="onModalButton"
         @modal-close="modalClose"
       >
+        <template
+          v-if="modal.details"
+          #custom
+        >
+          <LoginDetails v-bind="modal.details" />
+        </template>
+
         <basic-modal-field
           v-for="(field, index) in modal.fields"
           :key="index"
@@ -159,11 +168,13 @@
   import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
   import { ftpRowClass } from '@/views/hosting/ftp/ftp-accounts'
   import { modalFieldName } from '@/views/hosting/ftp/ftp-modals'
-  import { sftpPageType } from '@/views/hosting/hosting-sidebar-items'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
   import HostingFtpTable from '@/views/hosting/ui/HostingFtpTable.vue'
+  import LoginDetails from '@/views/hosting/ui/LoginDetails.vue'
+  import { sftpPageType } from '@/entities/hosting-account/hosting-sidebar-items'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { placeFieldRefusals, withoutFieldRefusal } from '@/shared/api/field-refusals'
   import { fromNow } from '@/shared/time/from-now'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import QuickActionsButton from '@/shared/ui/buttons/QuickActionsButton.vue'
@@ -178,19 +189,26 @@
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
   import { sftpHeaders, sftpMenuActions, toSftpRow } from './sftp-accounts'
-  import { accessSftpModal, addSftpModal, deleteSftpModal, disconnectSftpModal, editSftpModal, infoSftpModal, toggleAuthFields } from './sftp-modals'
-  import { createSftpAccount, deleteSftpAccount, disconnectAllSftp, getSftpServerInfo, listSftpAccounts, setSftpAccessType, updateSftpAccount } from './sftp.api'
+  import { accessSftpModal, addSftpModal, deleteSftpModal, disconnectSftpModal, editSftpModal, infoSftpModal, killSessionsSftpModal, toggleAuthFields } from './sftp-modals'
+  import { createSftpAccount, deleteSftpAccount, disconnectAllSftp, getSftpServerInfo, killSftpAccountSessions, listSftpAccounts, setSftpAccessType, updateSftpAccount } from './sftp.api'
 
   // `project` is the frame of the project Advanced tab: a different header, no account selector,
   // the page is always `sftp`, a menu with "Disconnect all" only and a reload only for a new, truthy account id.
   const props = withDefaults(defineProps<{
     service: HostingService
     variant?: 'hosting' | 'project'
+    /** `project`: the project id, for the per-account "Disconnect sessions" tool route. */
+    instanceId?: number
+    /** `project`: the user may manage SFTP, so each row gets "Disconnect sessions" (it also needs `instanceId`). */
+    manageSessions?: boolean
   }>(), {
     variant: 'hosting',
+    instanceId: undefined,
+    manageSessions: false,
   })
 
   const isProject = computed(() => props.variant === 'project')
+  const canKillSessions = computed(() => isProject.value && props.manageSessions && props.instanceId !== undefined)
 
   const { t } = useTranslation()
   const alerts = useAlertsStore()
@@ -201,6 +219,7 @@
   const menuActions = computed(() => sftpMenuActions(t, props.service, props.variant))
 
   const serverAccount = ref<HostingServerAccount | null>(null)
+
   const items = ref<SftpRow[]>([])
   // It starts true and is only cleared: later reloads keep the list on screen until the response arrives.
   const itemsLoading = ref(true)
@@ -209,7 +228,7 @@
   // Set from the list response; the Manage access modal starts from it and a change never updates it.
   const accessType = ref<'ssh' | 'sftp' | null>(null)
   // What the table emits for a row (`HostingFtpTableRow`): the fields the row actions read.
-  type SftpTableItem = Pick<SftpRow, 'user'> & { infoButtonLoading?: boolean }
+  type SftpTableItem = Pick<SftpRow, 'user' | 'auth_method'> & { infoButtonLoading?: boolean }
   // The account edited last, read by `itemClass` (cleared 1 s after the Update).
   const highlightUser = ref<string>()
   let highlightTimer: ReturnType<typeof setTimeout> | undefined
@@ -341,6 +360,12 @@
 
   function setFieldValue (field: SftpModalField, value: unknown): void {
     formValues.value = { ...formValues.value, [modalFieldName(field)]: value }
+    if (modal.value) {
+      const fields = withoutFieldRefusal(modal.value.fields, modalFieldName(field))
+      if (fields !== modal.value.fields) {
+        modal.value = { ...modal.value, fields }
+      }
+    }
   }
 
   // On a change of the authentication method: the password and the public key fields swap places.
@@ -379,10 +404,24 @@
       alerts.addAlert({ success: true, successMessage: t(`notification.hosting.${pageType.value}.add.success`) })
       modalClose()
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      showAddRefusal(error)
     } finally {
       modalPersistent.value = false
       modalSubmitting.value = false
+    }
+  }
+
+  // A 422 is held under the fields it names and the dialog stays open (the toast alone is easy to miss); what no
+  // visible field can show, and any other failure, goes to the toast.
+  function showAddRefusal (error: unknown): void {
+    const placed = modal.value ? placeFieldRefusals(modal.value.fields, error) : null
+    if (placed === null || !modal.value) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return
+    }
+    modal.value = { ...modal.value, fields: placed.fields }
+    if (placed.rest.length > 0) {
+      alerts.addAlert({ success: false, errorMessage: placed.rest.join(' ') })
     }
   }
 
@@ -416,7 +455,8 @@
       void reloadData()
       modalClose()
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      // As the Add: a 422 is held under its field, not only in a toast.
+      showAddRefusal(error)
     } finally {
       modalPersistent.value = false
       modalSubmitting.value = false
@@ -485,6 +525,31 @@
     }
   }
 
+  // The row's account is the one whose sessions end.
+  function showKillSessionsModal (item: SftpTableItem): void {
+    modalItem.value = item
+    openModal(killSessionsSftpModal(t, { item }))
+  }
+
+  // The modal stays open on error and closes after a success; the alert tells how many sessions ended.
+  async function submitKillSessions (item: SftpTableItem): Promise<void> {
+    if (props.instanceId === undefined) {
+      return
+    }
+    modalPersistent.value = true
+    modalSubmitting.value = true
+    try {
+      const killed = await killSftpAccountSessions(props.instanceId, item.user)
+      alerts.addAlert({ success: true, successMessage: t('notification.hosting.sftp.killSessions.success', { count: killed }) })
+      modalClose()
+    } catch (error) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+    } finally {
+      modalPersistent.value = false
+      modalSubmitting.value = false
+    }
+  }
+
   // No validation and no loader, so the flags are only set in `finally`; the modal closes on success.
   // No reload, and `accessType` stays as it was.
   async function submitAccess (accessMethod: 'ssh' | 'sftp'): Promise<void> {
@@ -524,6 +589,12 @@
       }
       case 'disconnect': {
         void submitDisconnect()
+        break
+      }
+      case 'killSessions': {
+        if (modalItem.value) {
+          void submitKillSessions(modalItem.value)
+        }
         break
       }
       case 'setAccessMethod': {

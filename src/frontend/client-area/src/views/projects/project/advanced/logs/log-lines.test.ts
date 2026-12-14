@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatLineTimestamp } from '@/entities/project/ui/deploy/deploy-log-ui'
+import { formatDate } from '@/shared/time/date-format'
 import { deployRows, logKindForFile, normalizeLogLevel, parseLogPage } from './log-lines'
 
 const ACCESS = '1.2.3.4 - - [05/Nov/2026:12:00:00 +0000] "GET /x HTTP/1.1" 200 512 "https://ref/" "Mozilla/5.0"'
@@ -190,17 +191,17 @@ describe('log-lines deployRows', () => {
       { ts: 1_762_344_000, stage: 'build', level: 'info', msg: 'start' },
       { ts: '1762344001', stage: 'build', level: 'warn', msg: 'slow' },
       { ts: 1_762_344_001, stage: 'release', level: 'ok', msg: 'done' },
-    ])
+    ], formatDate)
 
     expect(rows).toEqual([
-      { id: '2', sortKey: 2, time: formatLineTimestamp(1_762_344_001), stage: 'release', level: 'ok', message: 'done' },
-      { id: '1', sortKey: 1, time: formatLineTimestamp('1762344001'), stage: 'build', level: 'warning', message: 'slow' },
-      { id: '0', sortKey: 0, time: formatLineTimestamp(1_762_344_000), stage: 'build', level: 'info', message: 'start' },
+      { id: '2', sortKey: 2, time: formatLineTimestamp(1_762_344_001, formatDate), stage: 'release', level: 'ok', message: 'done' },
+      { id: '1', sortKey: 1, time: formatLineTimestamp('1762344001', formatDate), stage: 'build', level: 'warning', message: 'slow' },
+      { id: '0', sortKey: 0, time: formatLineTimestamp(1_762_344_000, formatDate), stage: 'build', level: 'info', message: 'start' },
     ])
   })
 
   it('keeps a line without ts, stage, level or msg', () => {
-    expect(deployRows([{ ts: null, stage: null, level: null, msg: null }]))
+    expect(deployRows([{ ts: null, stage: null, level: null, msg: null }], formatDate))
       .toEqual([{ id: '0', sortKey: 0, time: null, message: '' }])
   })
 })

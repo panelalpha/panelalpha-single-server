@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { resolveARecord } from '@/entities/domain/dns-google'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { getPhpMyAdminSsoUrl, listPhpMyAdminDatabases } from './phpmyadmin-sso.api'
 import { usePhpMyAdminSso } from './use-phpmyadmin-sso'
@@ -24,9 +25,9 @@ const ONE_DATABASE = [{ value: 5, label: 'example_shop' }]
 const TWO_DATABASES = [{ value: 5, label: 'example_shop' }, { value: 6, label: 'example_blog' }]
 
 /** Sets the app flags of `/home`: single server and the preview site provider. */
-function setFlags ({ singleServer = false, preview = false }: { singleServer?: boolean, preview?: boolean }) {
+function setFlags ({ previewOffered = false, preview = false }: { previewOffered?: boolean, preview?: boolean }) {
   useSessionStore().hydrateHome({
-    app: { integrations: { preview_site_provider_enabled: preview }, single_server: { active: singleServer } },
+    app: { integrations: { preview_site_provider_enabled: preview }, ...editionApp(previewOffered ? 'single-server-pro' : 'multi-server-business'), single_server: { active: previewOffered } },
     user: {},
   } as never)
 }
@@ -87,7 +88,7 @@ describe('usePhpMyAdminSso', () => {
     })
 
     it('opens the SSO modal with the databases and the DNS warning for Plesk', async () => {
-      setFlags({ singleServer: true })
+      setFlags({ previewOffered: true })
       vi.mocked(resolveARecord).mockResolvedValue(null)
       vi.mocked(listPhpMyAdminDatabases).mockResolvedValue(TWO_DATABASES)
       const { sso } = create()

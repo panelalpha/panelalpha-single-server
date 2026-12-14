@@ -122,6 +122,20 @@
       </AppButton>
 
       <AppButton
+        v-if="type === 'sftp' && killSessions"
+        :aria-label="t('button.sftp.killSessions')"
+        data-testid="sftp-kill-sessions"
+        kind="row-action"
+        :tooltip="t('button.sftp.killSessions')"
+        @click="emit('action-button-kill-sessions', listRow(asRow(row)))"
+      >
+        <v-icon
+          icon="$logout"
+          size="24"
+        />
+      </AppButton>
+
+      <AppButton
         :aria-label="actionLabel('delete')"
         kind="row-action"
         :tooltip="actionLabel('delete')"
@@ -208,6 +222,8 @@
     sortDesc?: boolean
     itemClass?: (item: HostingFtpTableRow) => string | undefined
     usageSupported?: boolean
+    /** SFTP only: the row gets the button that ends the sessions of that account. It needs the project id, so only the project page sets it. */
+    killSessions?: boolean
   }>(), {
     type: 'ftp',
     headers: () => [],
@@ -221,12 +237,14 @@
     sortDesc: false,
     itemClass: undefined,
     usageSupported: false,
+    killSessions: false,
   })
 
   const emit = defineEmits<{
     'action-button-info': [item: HostingFtpTableRow]
     'action-button-edit': [item: HostingFtpTableRow]
     'action-button-delete': [item: HostingFtpTableRow]
+    'action-button-kill-sessions': [item: HostingFtpTableRow]
     'clear-filters': []
     'update:sort-by': [value: LegacySortHeader]
     'update:sort-desc': [value: boolean]

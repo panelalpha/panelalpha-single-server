@@ -101,8 +101,8 @@ export function resolveNsRecords (domain: string): Promise<string[]> {
 }
 
 /**
- * Kept as in legacy: legacy calls `ns.endsWith(".")` on each RDAP nameserver, which is an object
- * (`{ ldhName }`), so a response with nameservers throws inside the chain and the `.catch` returns `[]`. Not fixed here (parity).
+ * The nameservers of the domain from its registry (RDAP). Each entry of `nameservers` is an object whose host name is
+ * `ldhName`; a plain string is accepted too. The trailing dot is dropped and an entry without a name is skipped.
  */
 export async function resolveNsRecordsByRdap (domain: string): Promise<string[]> {
   try {
@@ -110,13 +110,13 @@ export async function resolveNsRecordsByRdap (domain: string): Promise<string[]>
       referrerPolicy: 'no-referrer',
       cache: 'no-cache',
     })
-    const json = await response.json() as { nameservers?: any[] }
+    const json = await response.json() as { nameservers?: unknown }
     const nameservers: string[] = []
-    for (let ns of json.nameservers ?? []) {
-      if (ns.endsWith('.')) {
-        ns = ns.slice(0, -1)
+    for (const ns of Array.isArray(json.nameservers) ? json.nameservers : []) {
+      const hostname: unknown = typeof ns === 'string' ? ns : (ns as { ldhName?: unknown } | null)?.ldhName
+      if (typeof hostname === 'string' && hostname !== '') {
+        nameservers.push(hostname.endsWith('.') ? hostname.slice(0, -1) : hostname)
       }
-      nameservers.push(ns.ldhName)
     }
     return nameservers
   } catch {

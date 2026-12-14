@@ -6,6 +6,8 @@ import { api } from '@/shared/api/client'
 /** One item of `GET /server-accounts/{id}/sftp-accounts`. There is no directory or quota: SFTP accounts have no usage. */
 export interface SftpAccount {
   user: string
+  /** `password` or `public_key`; the panel answers `password` when the Engine names none. */
+  auth_method?: string
   created_at: string | null
   updated_at: string | null
 }
@@ -56,4 +58,13 @@ export async function disconnectAllSftp (accountId: number): Promise<void> {
 /** `POST /server-accounts/{id}/sftp-accounts/set-access-type` with `{ access_type }`, as legacy. No reload. */
 export async function setSftpAccessType (accountId: number, accessType: 'ssh' | 'sftp'): Promise<void> {
   await api.post(`/server-accounts/${accountId}/sftp-accounts/set-access-type`, { access_type: accessType })
+}
+
+/**
+ * `POST /instances/{id}/sftp-accounts/{user}/kill-sessions` (a project tool route, so the id is the project's, not the server account's):
+ * ends the open sessions of one account. The answer is `{ data: { killed } }`; an account with no open session gives 0.
+ */
+export async function killSftpAccountSessions (projectId: number | string, sftpUser: string): Promise<number> {
+  const { data } = await api.post<{ data: { killed: number } }>(`/instances/${projectId}/sftp-accounts/${encodeURIComponent(sftpUser)}/kill-sessions`)
+  return data.data.killed
 }

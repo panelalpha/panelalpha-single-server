@@ -28,7 +28,7 @@ function domain (name: string, overrides: Record<string, unknown> = {}) {
   return { domain: name, type: 'addon', has_dns_zone: false, capabilities: {}, updated_at: null, ...overrides }
 }
 
-function setup (accountValue: unknown = account, serviceOverrides = {}, options: { singleServer?: boolean, reloadOnIdOnly?: boolean, instanceId?: number } = {}) {
+function setup (accountValue: unknown = account, serviceOverrides = {}, options: { reloadOnIdOnly?: boolean, instanceId?: number } = {}) {
   const selected = ref<never>(accountValue as never)
   const service = makeService({ dns_settings: { verification_methods: [] }, dns_server_enabled: false, ...serviceOverrides })
   const scope = effectScope()
@@ -66,9 +66,9 @@ describe('useDomainsList', () => {
   describe('proxy rules ("Points to")', () => {
     const rule = { id: 1, transport: 'http', upstream_host: 'app', upstream_port: 8080, upstream_protocol: 'http', listen_port: 80, server_name: 'a.test' }
 
-    it('asks them for single-server and writes points_to', async () => {
+    it('asks them for a service on a PanelAlpha Engine and writes points_to', async () => {
       vi.mocked(listProxyRules).mockResolvedValue([rule])
-      const { list } = setup(account, {}, { singleServer: true })
+      const { list } = setup(account, { hosting_server_type: 'panelalpha' })
 
       await list.reload()
 
@@ -76,18 +76,20 @@ describe('useDomainsList', () => {
       expect(list.items.value[0]!.points_to).toBe('app:8080')
     })
 
-    it('does not ask them for a multi-server service of another type', async () => {
-      const { list } = setup(account, { hosting_server_type: 'cpanel' }, { singleServer: false })
+    it('does not ask them for a service of another server type, or without one', async () => {
+      for (const overrides of [{ hosting_server_type: 'cpanel' }, {}]) {
+        const { list } = setup(account, overrides)
 
-      await list.reload()
+        await list.reload()
 
-      expect(listProxyRules).not.toHaveBeenCalled()
-      expect(list.items.value[0]!.points_to).toBeNull()
+        expect(listProxyRules).not.toHaveBeenCalled()
+        expect(list.items.value[0]!.points_to).toBeNull()
+      }
     })
 
     it('reads failed rules as none, without an alert', async () => {
       vi.mocked(listProxyRules).mockRejectedValue(new Error('boom'))
-      const { list } = setup(account, {}, { singleServer: true })
+      const { list } = setup(account, { hosting_server_type: 'panelalpha' })
 
       await list.reload()
 
@@ -100,7 +102,7 @@ describe('useDomainsList', () => {
       vi.mocked(listProxyRules).mockReturnValue(new Promise(resolve => {
         answer = resolve as never
       }))
-      const { list } = setup(account, {}, { singleServer: true })
+      const { list } = setup(account, { hosting_server_type: 'panelalpha' })
 
       const pending = list.reload()
       await flushPromises()

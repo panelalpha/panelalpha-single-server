@@ -1,5 +1,6 @@
-import type { Translate } from './ftp-accounts'
+import type { LoginDetails } from '@/views/hosting/ui/login-details'
 import type { FtpDomain, FtpServerInfo } from './ftp.api'
+import type { Translate } from '@/shared/i18n/translate'
 // Pure builders: the view owns the modal state, the values and the requests.
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
@@ -31,6 +32,8 @@ export interface FtpModal {
   fields: FtpModalField[]
   /** What the form starts with (the seed of Add). */
   initialValues: FtpFormValues
+  /** The login details the Info modal shows in its body. */
+  details?: LoginDetails
 }
 
 /**
@@ -59,13 +62,29 @@ function usernameRules (t: Translate): FieldRule[] {
   ]
 }
 
+/** The username rules for a project with one domain: the field holds only the user part (no `@`, no characters that change the DELETE path). */
+function userPartRules (t: Translate): FieldRule[] {
+  const label = t('form.label.username')
+  return [
+    value => !!value || t('form.validation.required', { field: label }),
+    value => !/[@/?#%]/.test(String(value ?? '')) || t('form.validation.invalid', { field: label }),
+  ]
+}
+
+/** The server asks an FTP password only for a length (`min:8`), no character classes. */
+const FTP_PASSWORD_MIN_LENGTH = 8
+
 function passwordRules (t: Translate): FieldRule[] {
   const label = t('form.label.password')
   return [
     value => !!value || t('form.validation.required', { field: label }),
-    value => (!!value && String(value).length >= 8) || t('form.validation.minLength', { field: label, length: 8 }),
+    value => (!!value && String(value).length >= FTP_PASSWORD_MIN_LENGTH) || t('form.validation.minLength', { field: label, length: FTP_PASSWORD_MIN_LENGTH }),
     value => String(value ?? '').length <= 255 || t('form.validation.maxLength', { field: label, length: 255 }),
   ]
+}
+
+function ftpPasswordHint (t: Translate): string {
+  return t('form.hint.passwordMinLength', { length: FTP_PASSWORD_MIN_LENGTH, defaultValue: 'Use at least {{length}} characters.' })
 }
 
 /**
@@ -78,23 +97,35 @@ export function isUsernameValid (t: Translate, user: string, domain: string): bo
 }
 
 export function addFtpModal (t: Translate, options: { domains: FtpDomain[], homedir?: string, usageSupported: boolean }): FtpModal {
+  // One domain: a plain username field and no domain is sent (the server uses the main domain). Otherwise the user picks the domain.
+  const singleDomain = options.domains.length === 1
+  const usernameField: FtpModalField = singleDomain
+    ? {
+        type: 'text',
+        label: t('form.label.username'),
+        name: 'user',
+        tooltip: 'tooltip.add_ftp_account.username',
+        rules: userPartRules(t),
+      }
+    : {
+        type: 'text-select',
+        label: t('form.label.username'),
+        tooltip: 'tooltip.add_ftp_account.username',
+        textName: 'user',
+        selectName: 'domain',
+        suffix: '@',
+        options: options.domains.map(item => ({ label: item.domain, value: item.domain })),
+        rules: usernameRules(t),
+      }
   const fields: FtpModalField[] = [
-    {
-      type: 'text-select',
-      label: t('form.label.username'),
-      tooltip: 'tooltip.add_ftp_account.username',
-      textName: 'user',
-      selectName: 'domain',
-      suffix: '@',
-      options: options.domains.map(item => ({ label: item.domain, value: item.domain })),
-      rules: usernameRules(t),
-    },
+    usernameField,
     {
       type: 'generatePassword',
       label: t('form.label.password'),
       name: 'password',
       tooltip: 'tooltip.add_ftp_account.password',
       rules: passwordRules(t),
+      hint: ftpPasswordHint(t),
     },
     {
       type: 'text',
@@ -129,13 +160,17 @@ export function addFtpModal (t: Translate, options: { domains: FtpDomain[], home
     icon: '$plus',
     buttons: [{ id: 'add', label: t('button.ftp.add'), color: 'primary' }, cancelButton(t)],
     fields,
-    initialValues: { domain: options.domains[0]?.domain, unlimited_quota: true },
+    initialValues: singleDomain ? { unlimited_quota: true } : { domain: options.domains[0]?.domain, unlimited_quota: true },
   }
 }
 
-/** An unlimited account is sent with `quota = 0`; the other values go as they are. */
+/** An unlimited account is sent with `quota = 0`; the other values go as they are. An unset domain is left out. */
 export function buildCreatePayload (values: FtpFormValues): FtpFormValues {
-  return values.unlimited_quota ? { ...values, quota: 0 } : { ...values }
+  const payload: FtpFormValues = values.unlimited_quota ? { ...values, quota: 0 } : { ...values }
+  if (!payload.domain) {
+    delete payload.domain
+  }
+  return payload
 }
 
 export function editFtpModal (t: Translate, item: { user: string }): FtpModal {
@@ -152,6 +187,7 @@ export function editFtpModal (t: Translate, item: { user: string }): FtpModal {
         name: 'password',
         tooltip: 'tooltip.edit_ftp_account.password',
         rules: passwordRules(t),
+        hint: ftpPasswordHint(t),
       },
     ],
     initialValues: { password: null },
@@ -183,21 +219,17 @@ export function withoutFtpPasswordMessage (modal: FtpModal): FtpModal {
   }
 }
 
-/** The server's host and port, the account name escaped. Only Cancel, as legacy. */
+/** The server's host and port for the account, shown by the login-details view. One primary Close. */
 export function infoFtpModal (t: Translate, item: { user: string }, info: FtpServerInfo): FtpModal {
-  const rows = { username: item.user, host: info.host, port: info.port }
-  const list = Object.entries(rows)
-    .map(([key, value]) => `<li><strong class="d-inline-block">${t(`heading.hosting.ftp.modal.show.info.${key}`)}:</strong> <span class="d-inline-block">${escapeHtml(String(value))}</span></li>`)
-    .join('')
-
   return {
     kind: 'info',
-    title: t('heading.hosting.ftp.modal.show.title', { user: `<span class="text-break-long">${escapeHtml(item.user)}</span>` }),
-    icon: '$help',
-    message: `<ul>${list}</ul>`,
-    buttons: [cancelButton(t)],
+    title: t('heading.hosting.ftp.modal.loginDetails.title'),
+    icon: '$keyIcon',
+    message: '',
+    buttons: [{ ...cancelButton(t), label: t('button.close'), color: 'primary', customClass: undefined }],
     fields: [],
     initialValues: {},
+    details: { kind: 'ftp', username: item.user, host: info.host, port: info.port },
   }
 }
 

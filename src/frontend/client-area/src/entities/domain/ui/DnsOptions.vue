@@ -191,11 +191,11 @@
             <ol class="mb-4">
               <li>{{ t('heading.instance.modal.setDomain.config.tab.dnsRecords.list.first') }}</li>
 
-              <li v-if="currentNameservers.length > 0">
+              <li v-if="toRemove.length > 0">
                 <span>{{ t('heading.instance.modal.setDomain.config.tab.nameservers.list.first') }}</span>
 
                 <div
-                  v-for="(ns, index) in currentNameservers"
+                  v-for="(ns, index) in toRemove"
                   :key="index"
                   class="well p-d pa-3 mt-1"
                 >
@@ -259,6 +259,7 @@
     dnsServerRecordsToDisplay,
     ipv4AddressesToDisplay,
     isApexARecord,
+    nameserversToRemove,
     recordTypeLabel,
   } from './dns-options'
 
@@ -301,6 +302,7 @@
   const baseDomain = computed(() => computedDomain(props.domain))
   const ipv4Display = computed(() => ipv4AddressesToDisplay(props.ipv4Addresses))
   const zoneRecords = computed(() => dnsServerRecordsToDisplay(props))
+  const toRemove = computed(() => nameserversToRemove(currentNameservers.value, props.nameservers))
 
   onMounted(async () => {
     if (view.value.showNameservers) {

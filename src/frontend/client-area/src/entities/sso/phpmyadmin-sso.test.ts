@@ -56,10 +56,10 @@ describe('hasARecord', () => {
 })
 
 describe('shouldOpenSsoModal', () => {
-  const base = { hasARecord: false, isSingleServer: false, previewSiteProviderEnabled: false }
+  const base = { hasARecord: false, previewOffered: false, previewSiteProviderEnabled: false }
 
   it('opens the modal when there is no A record and the single server flag is on', () => {
-    expect(shouldOpenSsoModal({ ...base, isSingleServer: true })).toBe(true)
+    expect(shouldOpenSsoModal({ ...base, previewOffered: true })).toBe(true)
   })
 
   it('opens the modal when there is no A record and the preview site provider is on', () => {
@@ -67,7 +67,7 @@ describe('shouldOpenSsoModal', () => {
   })
 
   it('does not open the modal when the host has an A record', () => {
-    expect(shouldOpenSsoModal({ ...base, hasARecord: true, isSingleServer: true, previewSiteProviderEnabled: true })).toBe(false)
+    expect(shouldOpenSsoModal({ ...base, hasARecord: true, previewOffered: true, previewSiteProviderEnabled: true })).toBe(false)
   })
 
   it('does not open the modal without a flag, even with no A record', () => {

@@ -1,4 +1,5 @@
 import type { DatabaseRow } from './databases-table'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
@@ -6,8 +7,6 @@ import { cancelButton } from '@/shared/ui/modal/action-modal'
 
 // Add, rename and delete a database. Plain builders: the view owns the `BasicModal` state,
 // the submit and the alerts, as `views/projects/instance-mass-actions.ts` does. Every modal gets a Cancel button, as in legacy.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Longest database name the form accepts (legacy `v.length <= 64`). */
 export const DATABASE_NAME_MAX_LENGTH = 64

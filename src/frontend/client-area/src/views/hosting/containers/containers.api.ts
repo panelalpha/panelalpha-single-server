@@ -9,14 +9,36 @@ export interface ContainerAccount {
   domain: string | null
 }
 
-/** One container as `docker ps` reports it. The keys are the Docker field names, capitalised as the backend sends them. */
+/** One published port of a container: `published_port` is the port on the project's host that a proxy rule's `upstream_port` names. */
+export interface ContainerPort {
+  target_port: number
+  published_port: number
+  protocol: string
+  host_ip: string | null
+}
+
+/**
+ * One container of a project, in the shape the Engine documents (its `Container` schema), passed through by the panel. Its published
+ * ports are read only when the row carries them: the Engine's container list does not report them yet.
+ */
 export interface Container {
-  Service: string
-  Image: string
-  State: string
-  Status: string
-  /** Docker port string, e.g. `0.0.0.0:8080->80/tcp, :::8080->80/tcp`. */
-  Ports: string
+  /** The container name, e.g. `project-app-1`. */
+  name: string
+  /** The compose service: the key of the container actions and logs. */
+  service: string
+  /** Docker's state: `created`, `running`, `paused`, `restarting`, `removing`, `exited` or `dead`. */
+  status: string
+  /** The status as `docker ps` words it, e.g. `Up 5 hours (healthy)`. */
+  status_text: string
+  /** The healthcheck result of a running container (`starting`, `healthy`, `unhealthy`); `null` without a healthcheck. */
+  health: string | null
+  image: string
+  /** ISO 8601, UTC. */
+  created_at: string | null
+  /** The exit code of an exited or dead container; 0 otherwise. */
+  exit_code: number
+  /** Absent when the Engine does not report ports, which is not the same as `[]` (no ports). */
+  ports?: ContainerPort[]
 }
 
 /** One item of `GET /services/{id}/containers`: the containers of one server account (empty when the engine failed for it). */
@@ -30,25 +52,13 @@ export interface ProxyRule {
   id: number
   transport: string
   upstream_port: number
-  upstream_protocol: string
+  upstream_protocol: string | null
   listen_port: number
   server_name: string | null
   upstream_host: string
   enabled?: boolean
-  /** Owner of the rule (app-lite). Read only by the project scope; hosting ignores it. */
+  /** The project the rule belongs to (its engine username). */
   username?: string
-}
-
-/** Body of `POST /services/{id}/proxy-rules`. */
-export interface ProxyRulePayload {
-  transport: string
-  listen_ip: string | null
-  listen_port: number
-  server_name: string | null
-  upstream_host: string
-  upstream_port: number
-  upstream_protocol: string
-  enabled: boolean
 }
 
 /** Legacy `data.data ?? data`; a body that is not an array reads as empty. */
@@ -57,15 +67,28 @@ function asList<T> (body: unknown): T[] {
   return Array.isArray(list) ? list as T[] : []
 }
 
-/** `GET /services/{id}/containers`. */
-export async function listContainerGroups (serviceId: number): Promise<ContainerGroup[]> {
-  const { data } = await api.get<unknown>(`/services/${serviceId}/containers`)
+/** `GET /services/{id}/containers`; with `accountId` only of that project, as the panel asks the Engine once per project. */
+export async function listContainerGroups (serviceId: number, accountId?: number): Promise<ContainerGroup[]> {
+  const { data } = await api.get<unknown>(`/services/${serviceId}/containers${accountId === undefined ? '' : `?account=${accountId}`}`)
   return asList<ContainerGroup>(data)
 }
 
+/** Body of `POST /services/{id}/proxy-rules`. `server_name` is the domain of an HTTP rule; a TCP or UDP rule has none. */
+export interface ProxyRulePayload {
+  transport: string
+  listen_ip: string | null
+  listen_port: number
+  server_name: string | null
+  upstream_host: string
+  upstream_port: number
+  upstream_protocol: string | null
+  enabled: boolean
+}
+
 /**
- * `GET /services/{id}/proxy-rules`. Asked by Containers only with the `hosting.manage_proxy_routing` privilege; the second consumer
- * is Domains (the "Points to" column), which asks without that privilege, only for a panelalpha service or single-server (app-lite).
+ * `GET /services/{id}/proxy-rules`. Asked by Containers only with the `hosting.manage_proxy_routing` privilege (the Public URLs
+ * dialog); the second consumer is Domains (the "Points to" column), which asks without that privilege, only for a panelalpha service or
+ * single-server (app-lite).
  */
 export async function listProxyRules (serviceId: number): Promise<ProxyRule[]> {
   const { data } = await api.get<unknown>(`/services/${serviceId}/proxy-rules`)
@@ -94,6 +117,19 @@ export async function containerLogs (serviceId: number, accountId: number, servi
 /** `POST /services/{id}/proxy-rules`. */
 export async function createProxyRule (serviceId: number, body: ProxyRulePayload): Promise<void> {
   await api.post(`/services/${serviceId}/proxy-rules`, body)
+}
+
+/** Body of `PUT /services/{id}/proxy-rules/{ruleId}`: only the target and the on/off state change. `upstream_host` is the project's own username. */
+export interface ProxyRuleUpdatePayload {
+  upstream_host: string
+  upstream_port: number
+  upstream_protocol: string | null
+  enabled: boolean
+}
+
+/** `PUT /services/{id}/proxy-rules/{ruleId}`. */
+export async function updateProxyRule (serviceId: number, ruleId: number, body: ProxyRuleUpdatePayload): Promise<void> {
+  await api.put(`/services/${serviceId}/proxy-rules/${ruleId}`, body)
 }
 
 /** `DELETE /services/{id}/proxy-rules/{ruleId}`. */

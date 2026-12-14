@@ -17,15 +17,6 @@
     >
       {{ t('heading.hosting.databases.users.title') }}
     </v-tab>
-
-    <v-tab
-      v-if="canPhpmyadminSso"
-      data-testid="databases-tab-phpmyadmin"
-      :ripple="false"
-      :value="PHPMYADMIN"
-    >
-      {{ t('heading.hosting.databases.phpmyadmin.title') }}
-    </v-tab>
   </v-tabs>
 </template>
 
@@ -33,11 +24,10 @@
   // The tab strip: the same tabs in both frames
   // (the hosting header puts them beside the filters, the project header in a second row), so the screen mounts this one fragment.
   import { useTranslation } from 'i18next-vue'
-  import { DATABASES, PHPMYADMIN, USERS } from './databases-tabs'
+  import { DATABASES, USERS } from './databases-tabs'
 
   defineProps<{
     canManageMysql: boolean
-    canPhpmyadminSso: boolean
   }>()
 
   const tab = defineModel<number>({ required: true })
@@ -53,7 +43,7 @@
 }
 
 // `_buttons.scss` paints the V4 text-variant border black; the V2 tab border was the text colour (`currentColor`). Scoped to this
-// screen: a global rule regressed the hosting usage tabs (`graphs-tab`), whose border already matched legacy.
+// screen: a global rule would break the hosting usage tabs (`graphs-tab`), whose border already matches legacy.
 .page-title__tabs .v-tab.v-btn--variant-text {
   border-color: currentColor;
 }

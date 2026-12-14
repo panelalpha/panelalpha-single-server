@@ -26,14 +26,14 @@ export async function hasARecord (host: string): Promise<boolean> {
 
 export interface SsoModalDecision {
   hasARecord: boolean
-  isSingleServer: boolean
+  previewOffered: boolean
   previewSiteProviderEnabled: boolean
 }
 
 /**
- * The DNS does not point at a record and the app is single server or has the
+ * The DNS does not point at a record and the panel offers the project preview (`capabilities.preview`) or has the
  * preview site provider. Only then the SSO modal is offered; otherwise the login goes straight through.
  */
 export function shouldOpenSsoModal (input: SsoModalDecision): boolean {
-  return !input.hasARecord && (input.isSingleServer || input.previewSiteProviderEnabled)
+  return !input.hasARecord && (input.previewOffered || input.previewSiteProviderEnabled)
 }

@@ -37,6 +37,10 @@ describe('cronForHumans', () => {
     expect(cronForHumans('0 2 * * *', INVALID)).toBe('At 02:00 AM')
   })
 
+  it('says "or" for a job restricted by both day fields, which cron runs on either day', () => {
+    expect(cronForHumans('0 0 31 * 1', INVALID)).toBe('At 12:00 AM, on day 31 of the month, or on Monday')
+  })
+
   it('returns the invalid label when the expression does not parse', () => {
     expect(cronForHumans('60 * * * *', INVALID)).toBe(INVALID)
     expect(cronForHumans('* * 32 * *', INVALID)).toBe(INVALID)

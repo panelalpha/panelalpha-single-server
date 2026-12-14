@@ -117,8 +117,18 @@ describe('resolveNsRecordsByRdap', () => {
     expect(fetchMock).toHaveBeenCalledWith('https://rdap.org/domain/example.com', { referrerPolicy: 'no-referrer', cache: 'no-cache' })
   })
 
-  it('returns [] for a response with nameserver objects (legacy calls endsWith on them and swallows the error)', async () => {
-    vi.stubGlobal('fetch', answer({ nameservers: [{ ldhName: 'ns1.host.test' }] }))
+  it('reads the host name of each nameserver object from ldhName, without the trailing dot', async () => {
+    vi.stubGlobal('fetch', answer({ nameservers: [{ ldhName: 'NS1.HOST.TEST' }, { ldhName: 'ns2.host.test.' }] }))
+    await expect(resolveNsRecordsByRdap('example.com')).resolves.toEqual(['NS1.HOST.TEST', 'ns2.host.test'])
+  })
+
+  it('accepts plain host names and skips entries without a name', async () => {
+    vi.stubGlobal('fetch', answer({ nameservers: ['ns1.host.test.', {}, null, { ldhName: '' }] }))
+    await expect(resolveNsRecordsByRdap('example.com')).resolves.toEqual(['ns1.host.test'])
+  })
+
+  it('is empty when the request fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     await expect(resolveNsRecordsByRdap('example.com')).resolves.toEqual([])
   })
 })

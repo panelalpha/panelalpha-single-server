@@ -15,10 +15,13 @@ import * as envFileApi from './env-file.api'
 import EnvFileView from './EnvFileView.vue'
 import EnvVarsTable from './EnvVarsTable.vue'
 
-vi.mock('./env-file.api', () => ({
+vi.mock('./env-file.api', async importOriginal => ({
+  ...await importOriginal<typeof envFileApi>(),
   getEnvFileMeta: vi.fn(),
   getEnvFile: vi.fn(),
   putEnvFile: vi.fn(),
+  revealEnvVariable: vi.fn(),
+  confirmEnvFile: vi.fn(),
 }))
 
 const HOSTING_ID = 77
@@ -90,12 +93,13 @@ describe('EnvFileView', () => {
     expect(wrapper.text()).toContain('APP_ENV')
   })
 
-  it('shows a value as plain text, without a mask or an eye, and the dash for an empty value', async () => {
+  it('shows a value as the mask with an eye, and the dash without an eye for an empty value', async () => {
     const { wrapper } = await mountView()
 
-    expect(wrapper.find('.env-value__text').text()).toBe('production')
+    expect(wrapper.find('.env-value__text').text()).toBe('••••••••')
     expect(wrapper.findAll('.env-value__text')[1]!.text()).toBe('---')
-    expect(wrapper.find('.env-value .v-btn').exists()).toBe(false)
+    expect(wrapper.findAll('.env-value .v-btn')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('production')
   })
 
   it('lists a multi-line quoted value as a readonly row with no Edit or Delete', async () => {
@@ -763,11 +767,8 @@ describe('EnvVarsTable mobile card', () => {
       const wrapper = await mountKit(EnvVarsTable, { props: { items } })
 
       const rows = wrapper.findAll('tbody tr')
-      expect(normalizeHtml(rows[0]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.key</div><div class="mobile-table-item__value"><span class="bold p-3">APP_ENV</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.value</div><div class="mobile-table-item__value d-flex align-center"><span class="bold p-3 env-value__text">production</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button></div></div></div></div></td></tr>"`)
-      expect(normalizeHtml(rows[1]!.html())).toMatchInlineSnapshot(`
-        "<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.key</div><div class="mobile-table-item__value"><span class="bold p-3">APP_MULTI</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.value</div><div class="mobile-table-item__value d-flex align-center"><span class="bold p-3 env-value__text">a
-        b</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"></div></div></div></div></td></tr>"
-      `)
+      expect(normalizeHtml(rows[0]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.key</div><div class="mobile-table-item__value"><span class="bold p-3">APP_ENV</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.value</div><div class="mobile-table-item__value d-flex align-center"><span class="bold p-3 env-value__text" data-testid="env-value">••••••••</span><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text ml-1" aria-label="Show Value" data-testid="env-value-show"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button></div></div></div></div></td></tr>"`)
+      expect(normalizeHtml(rows[1]!.html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.key</div><div class="mobile-table-item__value"><span class="bold p-3">APP_MULTI</span></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.value</div><div class="mobile-table-item__value d-flex align-center"><span class="bold p-3 env-value__text" data-testid="env-value">••••••••</span><button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text ml-1" aria-label="Show Value" data-testid="env-value-show"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">table.header.actions</div><div class="mobile-table-item__value"></div></div></div></div></td></tr>"`)
       wrapper.unmount()
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
@@ -815,5 +816,344 @@ describe('EnvFileView dialog shell (kit-dialog-advanced)', () => {
     await clickOverlay(expectOverlayBeforeCard('[data-testid="env-modal"]'))
 
     expect(openDialogs(wrapper)).toBe(1)
+  })
+})
+
+describe('EnvFileView path, raw mode and confirm dialog (the old editor)', () => {
+  const T = 'heading.instance.advanced.envFile'
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(envFileApi.getEnvFileMeta).mockResolvedValue(META)
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValue(FILE)
+    vi.mocked(envFileApi.putEnvFile).mockResolvedValue({ success: true, path: ENV_PATH, restarted: false })
+  })
+
+  type Wrapper = Awaited<ReturnType<typeof mountView>>['wrapper']
+
+  async function toRaw (wrapper: Wrapper): Promise<void> {
+    await wrapper.get('[data-testid="env-mode-raw"]').trigger('click')
+    await flushPromises()
+  }
+
+  async function typeRaw (wrapper: Wrapper, text: string): Promise<void> {
+    await wrapper.get('[data-testid="env-raw"] textarea').setValue(text)
+    await flushPromises()
+  }
+
+  async function openConfirm (wrapper: Wrapper) {
+    await wrapper.get('[data-testid="env-raw-save"]').trigger('click')
+    await flushPromises()
+    return wrapper.findComponent(BasicModal)
+  }
+
+  it('sizes the path field with v-input--sm and keeps room under the toolbar', async () => {
+    const { wrapper } = await mountView()
+
+    expect(wrapper.get('[data-testid="env-path"]').classes()).toContain('v-input--sm')
+    expect(wrapper.get('[data-testid="env-toolbar"] .v-card-text').classes()).toContain('pb-6')
+  })
+
+  it('puts the mode switch in the same labeled field as the path', async () => {
+    const { wrapper } = await mountView()
+
+    const field = wrapper.get('[data-testid="env-path"]').element.closest('.labeled-field')
+    expect(field).not.toBeNull()
+    expect(field?.contains(wrapper.get('[data-testid="env-mode"]').element)).toBe(true)
+  })
+
+  it('shows the path field with the default path, editable on a classic project', async () => {
+    const { wrapper } = await mountView()
+
+    const field = wrapper.get('[data-testid="env-path"] input')
+    expect((field.element as HTMLInputElement).value).toBe(ENV_PATH)
+    expect((field.element as HTMLInputElement).disabled).toBe(false)
+    expect((field.element as HTMLInputElement).readOnly).toBe(false)
+    // The label sits above the field, in its own element before the input, and the input carries the same text as its name.
+    const labeled = wrapper.get('.labeled-field')
+    expect(labeled.get('label').text()).toBe(`${T}.pathLabel`)
+    expect(labeled.find('label').element.compareDocumentPosition(labeled.get('input').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(field.attributes('aria-label')).toBe(`${T}.pathLabel`)
+    expect(wrapper.text()).not.toContain('A container project keeps its variables')
+  })
+
+  it('reads the typed path once it is confirmed, and saves to it', async () => {
+    const other = '/var/www/app/config/.env.local'
+    const { wrapper } = await mountView()
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValue({ ...FILE, path: other, contents: 'LOCAL=1\n' })
+
+    const field = wrapper.get('[data-testid="env-path"] input')
+    await field.setValue(other)
+    await field.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(envFileApi.getEnvFile).toHaveBeenLastCalledWith(HOSTING_ID, INSTANCE_ID, other)
+    expect(wrapper.findComponent(EnvVarsTable).props('items').map((item: { key: string }) => item.key)).toEqual(['LOCAL'])
+
+    await toRaw(wrapper)
+    await typeRaw(wrapper, 'LOCAL=2\n')
+    const modal = await openConfirm(wrapper)
+    await modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(envFileApi.putEnvFile).mock.calls[0]![2]).toMatchObject({ path: other, mode: 'raw', contents: 'LOCAL=2\n' })
+  })
+
+  it('puts the current path back for an empty or unchanged one, without a read', async () => {
+    const { wrapper } = await mountView()
+    vi.mocked(envFileApi.getEnvFile).mockClear()
+
+    const field = wrapper.get('[data-testid="env-path"] input')
+    await field.setValue('  ')
+    await field.trigger('blur')
+    await flushPromises()
+
+    expect((field.element as HTMLInputElement).value).toBe(ENV_PATH)
+    expect(envFileApi.getEnvFile).not.toHaveBeenCalled()
+  })
+
+  it('locks the path of a container project, whose variables the Engine keeps, and says why', async () => {
+    vi.mocked(envFileApi.getEnvFileMeta).mockResolvedValue({ ...META, is_dind: true, default_env_path: 'project/.env' })
+    const { wrapper } = await mountView()
+
+    const input = wrapper.get('[data-testid="env-path"] input').element as HTMLInputElement
+    // Read-only, not disabled: the field is not dimmed and its text can be selected.
+    expect(input.readOnly).toBe(true)
+    expect(input.disabled).toBe(false)
+    // Not on the deploy yet: the copy is the view's `defaultValue`.
+    expect(wrapper.text()).toContain('A container project keeps its variables with the project')
+    await toRaw(wrapper)
+    expect(wrapper.find('[data-testid="env-raw-notice"]').exists()).toBe(true)
+  })
+
+  it('raw mode: the file text in the textarea, the table and its buttons gone, Save only once the text changed', async () => {
+    const { wrapper } = await mountView()
+
+    await toRaw(wrapper)
+
+    expect(wrapper.findComponent(EnvVarsTable).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="env-add"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="env-import"]').exists()).toBe(false)
+    expect((wrapper.get('[data-testid="env-raw"] textarea').element as HTMLTextAreaElement).value).toBe(FILE.contents)
+    expect(wrapper.find('[data-testid="env-raw-notice"]').exists()).toBe(false)
+    expect((wrapper.get('[data-testid="env-raw-save"]').element as HTMLButtonElement).disabled).toBe(true)
+
+    await typeRaw(wrapper, 'APP_ENV=staging\n')
+    expect((wrapper.get('[data-testid="env-raw-save"]').element as HTMLButtonElement).disabled).toBe(false)
+
+    // Back to the table: the file as last read, and the draft dropped.
+    await wrapper.get('[data-testid="env-mode-kv"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(EnvVarsTable).props('items')).toHaveLength(2)
+    await toRaw(wrapper)
+    expect((wrapper.get('[data-testid="env-raw"] textarea').element as HTMLTextAreaElement).value).toBe(FILE.contents)
+  })
+
+  it('the confirm dialog lists the added, changed and removed variables, and the restart box starts off', async () => {
+    const { wrapper } = await mountView()
+    await toRaw(wrapper)
+    await typeRaw(wrapper, 'APP_ENV=staging\n# a comment\nNEW_<b>=1\nNEW=1\n')
+
+    const modal = await openConfirm(wrapper)
+
+    expect(modal.props('title')).toBe(`${T}.confirm.title`)
+    const message = String(modal.props('message'))
+    expect(message).toContain('<span class="env-diff__key">APP_ENV</span><span class="env-diff__kind">heading.instance.advanced.envFile.confirm.diff.changed</span>')
+    expect(message).toContain('<span class="env-diff__key">NEW</span><span class="env-diff__kind">heading.instance.advanced.envFile.confirm.diff.added</span>')
+    expect(message).toContain('<span class="env-diff__key">APP_KEY</span><span class="env-diff__kind">heading.instance.advanced.envFile.confirm.diff.removed</span>')
+    expect(wrapper.findAllComponents(BasicModalField).map(item => item.props('field').name)).toEqual(['restart'])
+    expect(wrapper.findAllComponents(BasicModalField)[0]!.props('modelValue')).toBe(false)
+  })
+
+  it('saves the whole raw text with the restart flag, then shows the saved text', async () => {
+    const { wrapper, alerts } = await mountView()
+    await toRaw(wrapper)
+    await typeRaw(wrapper, '# keep me\nAPP_ENV=staging\n')
+    const modal = await openConfirm(wrapper)
+    wrapper.findAllComponents(BasicModalField)[0]!.vm.$emit('update:modelValue', true)
+    await flushPromises()
+    // The fresh read before the write is the file as loaded; the read after it is the saved text.
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValueOnce(FILE).mockResolvedValue({ ...FILE, contents: '# keep me\nAPP_ENV=staging\n' })
+
+    await modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+    await flushPromises()
+
+    expect(envFileApi.putEnvFile).toHaveBeenCalledWith(HOSTING_ID, INSTANCE_ID, {
+      path: ENV_PATH,
+      mode: 'raw',
+      contents: '# keep me\nAPP_ENV=staging\n',
+      restart: true,
+    })
+    expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: `${T}.saved` })
+    expect((wrapper.get('[data-testid="env-raw-save"]').element as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says when nothing a variable changes, and refuses a text that defines a key twice', async () => {
+    const { wrapper } = await mountView()
+    await toRaw(wrapper)
+    await typeRaw(wrapper, `${FILE.contents}# only a comment\n`)
+    let modal = await openConfirm(wrapper)
+    expect(String(modal.props('message'))).toContain('env-diff__none')
+    await modal.findAll('.v-card-actions .v-btn')[1]!.trigger('click')
+    await flushPromises()
+
+    await typeRaw(wrapper, 'A=1\nA=2\n')
+    modal = await openConfirm(wrapper)
+    expect(String(modal.props('message'))).toContain('env-diff__error')
+    expect(modal.findAll('.v-card-actions .v-btn')[0]!.attributes('disabled')).toBeDefined()
+    await modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+    await flushPromises()
+    expect(envFileApi.putEnvFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps the raw draft when the file changed since it was read (staleError)', async () => {
+    const { wrapper, alerts } = await mountView()
+    await toRaw(wrapper)
+    await typeRaw(wrapper, 'APP_ENV=staging\n')
+    const modal = await openConfirm(wrapper)
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValue({ ...FILE, contents: 'CHANGED=1\n' })
+
+    await modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+    await flushPromises()
+
+    expect(envFileApi.putEnvFile).not.toHaveBeenCalled()
+    expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: `${T}.staleError` })
+    expect((wrapper.get('[data-testid="env-raw"] textarea').element as HTMLTextAreaElement).value).toBe('APP_ENV=staging\n')
+  })
+
+  it('tells that a classic project file does not exist yet', async () => {
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValue({ path: ENV_PATH, exists: false, contents: null, parsed: [] })
+    const { wrapper } = await mountView()
+
+    expect(wrapper.get('[data-testid="env-missing"]').text()).toContain(`${T}.missing`)
+  })
+})
+
+// The browser gets every value masked; a value is shown only in its own dialog, after the account's confirmation. Fake values only.
+describe('EnvFileView hidden values', () => {
+  const MASK = '••••••••'
+  const MASKED: EnvFileContents = {
+    path: ENV_PATH,
+    exists: true,
+    contents: `API_TOKEN=${MASK}\nEMPTY=\nAPI_TOKEN=${MASK}\n`,
+    parsed: [],
+    masked: true,
+  }
+  const needsConfirmation = (confirm: 'password' | 'code') => ({ response: { status: 423, data: { confirm } } })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(envFileApi.getEnvFileMeta).mockResolvedValue(META)
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValue(MASKED)
+    vi.mocked(envFileApi.confirmEnvFile).mockResolvedValue()
+    vi.mocked(envFileApi.putEnvFile).mockResolvedValue({ success: true, path: ENV_PATH, restarted: false })
+  })
+
+  it('never shows a value in the table: each row reads as the mask, an empty one as the dash', async () => {
+    vi.mocked(envFileApi.getEnvFile).mockResolvedValue({ ...FILE, contents: 'API_TOKEN=fake-token-0001\nEMPTY=\n', masked: false })
+    const { wrapper } = await mountView()
+
+    expect(wrapper.findAll('[data-testid="env-value"]').map(cell => cell.text())).toEqual([MASK, '---'])
+    expect(wrapper.text()).not.toContain('fake-token-0001')
+  })
+
+  it('shows one value in a dialog after the password, for the row it was asked for', async () => {
+    vi.mocked(envFileApi.revealEnvVariable)
+      .mockRejectedValueOnce(needsConfirmation('password'))
+      .mockResolvedValue({ key: 'API_TOKEN', value: 'fake-token-0002' })
+    const { wrapper } = await mountView()
+
+    await wrapper.findAll('[data-testid="env-value-show"]')[1]!.trigger('click')
+    await flushPromises()
+    const confirm = wrapper.findComponent({ name: 'EnvConfirmModal' })
+    expect(confirm.props('method')).toBe('password')
+    expect(document.body.textContent).not.toContain('fake-token-0002')
+
+    confirm.vm.$emit('confirmed')
+    await flushPromises()
+
+    expect(envFileApi.confirmEnvFile).not.toHaveBeenCalled()
+    expect(envFileApi.revealEnvVariable).toHaveBeenLastCalledWith(HOSTING_ID, INSTANCE_ID, { path: ENV_PATH, key: 'API_TOKEN', occurrence: 1 })
+    expect(wrapper.findComponent({ name: 'EnvValueModal' }).props('value')).toBe('fake-token-0002')
+    expect(wrapper.findAll('[data-testid="env-value"]').map(cell => cell.text())).toEqual([MASK, '---', MASK])
+    wrapper.unmount()
+  })
+
+  it('asks for the authenticator code when the account has two-factor authentication on', async () => {
+    vi.mocked(envFileApi.revealEnvVariable).mockRejectedValueOnce(needsConfirmation('code'))
+    const { wrapper } = await mountView()
+
+    await wrapper.find('[data-testid="env-value-show"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'EnvConfirmModal' }).props('method')).toBe('code')
+    wrapper.unmount()
+  })
+
+  it('shows nothing when the confirmation is cancelled', async () => {
+    vi.mocked(envFileApi.revealEnvVariable).mockRejectedValueOnce(needsConfirmation('password'))
+    const { wrapper } = await mountView()
+
+    await wrapper.find('[data-testid="env-value-show"]').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'EnvConfirmModal' }).vm.$emit('modal-close')
+    await flushPromises()
+
+    expect(envFileApi.revealEnvVariable).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent({ name: 'EnvValueModal' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'EnvConfirmModal' }).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('edits a hidden value from its real value, and keeps the other masks in the saved text', async () => {
+    vi.mocked(envFileApi.revealEnvVariable).mockResolvedValue({ key: 'API_TOKEN', value: 'fake-token-0003' })
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent(EnvVarsTable)
+
+    table.vm.$emit('edit-item', table.props('items')[0])
+    await flushPromises()
+    const value = wrapper.findAllComponents(BasicModalField).find(field => field.props('field').name === 'value')
+    expect(value?.props('field').type).toBe('password')
+    expect(value?.props('modelValue')).toBe('fake-token-0003')
+
+    wrapper.findComponent(BasicModal).vm.$emit('button-click', 'save')
+    await flushPromises()
+
+    expect(envFileApi.putEnvFile).toHaveBeenCalledWith(HOSTING_ID, INSTANCE_ID, expect.objectContaining({
+      contents: `API_TOKEN=fake-token-0003\nEMPTY=\nAPI_TOKEN=${MASK}\n`,
+    }))
+    wrapper.unmount()
+  })
+
+  it('sends a save again once the confirmation it asked for is given', async () => {
+    vi.mocked(envFileApi.putEnvFile)
+      .mockRejectedValueOnce(needsConfirmation('password'))
+      .mockResolvedValue({ success: true, path: ENV_PATH, restarted: false })
+    const { wrapper } = await mountView()
+    const table = wrapper.findComponent(EnvVarsTable)
+
+    table.vm.$emit('delete-item', table.props('items')[1])
+    await flushPromises()
+    wrapper.findAllComponents(BasicModalField).find(field => field.props('field').name === 'confirm')?.vm.$emit('update:model-value', true)
+    await flushPromises()
+    wrapper.findComponent(BasicModal).vm.$emit('button-click', 'delete')
+    await flushPromises()
+    wrapper.findComponent({ name: 'EnvConfirmModal' }).vm.$emit('confirmed')
+    await flushPromises()
+
+    expect(envFileApi.putEnvFile).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(envFileApi.putEnvFile).mock.calls[1]![2].contents).toBe(`API_TOKEN=${MASK}\nAPI_TOKEN=${MASK}\n`)
+    wrapper.unmount()
+  })
+
+  it('raw mode shows the masked text and says how hidden values are kept', async () => {
+    const { wrapper } = await mountView()
+
+    await wrapper.find('[data-testid="env-mode-raw"]').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.find('[data-testid="env-raw"] textarea').element as HTMLTextAreaElement).value).toBe(MASKED.contents)
+    expect(wrapper.find('[data-testid="env-raw-masked-notice"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 })

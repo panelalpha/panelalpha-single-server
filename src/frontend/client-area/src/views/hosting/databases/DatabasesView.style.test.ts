@@ -1,6 +1,8 @@
 // The tab window of the Databases screen carried a 32px side padding with an equal negative side margin and `width: calc(100% + 64px)`:
 // the padding and the margin cancelled out for the content, but the box itself reached 32px past its column on both sides, so the page
 // scrolled sideways wherever the column has no side padding of its own (the project frame below 1296px, the My server frame).
+// The window must also not clip: Vuetify gives `.v-window` `overflow: hidden`, and the table card shadow (DataTable elevation 4)
+// reaches about 30px past the card on each side and 38px below, so a clipping window cuts the shadow off.
 // jsdom applies no stylesheet, so this guard reads the screen's own style block.
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
@@ -54,5 +56,27 @@ describe('DatabasesView: the tab window stays inside its column', () => {
 
   it('gives the window the width of its column', () => {
     expect(['100%', 'auto']).toContain(declarations.get('width') ?? '100%')
+  })
+
+  it('does not clip the card shadow', () => {
+    expect(declarations.get('overflow')).toBe('visible')
+    for (const axis of ['overflow-x', 'overflow-y']) {
+      expect(['visible', undefined]).toContain(declarations.get(axis))
+    }
+  })
+})
+
+// At 390px the project header's search sat under Add Database and Import SQL (one row that does not wrap) and could not be focused.
+describe('DatabasesView: the project header search keeps a row of its own on a phone', () => {
+  const phone = /@media \(max-width: #\{map\.get\(v\.\$grid-breakpoints, sm\) - 0\.02\}\) \{([\s\S]*?)\n\}/.exec(style)?.[1] ?? ''
+
+  it('wraps the filter column below sm', () => {
+    const column = /\.advanced-hosting-page :deep\(\.page-title__filter-controls\)\s*\{([^}]*)\}/.exec(phone)?.[1] ?? ''
+    expect(column).toMatch(/flex-wrap:\s*wrap;/)
+  })
+
+  it('gives the search the whole first row below sm', () => {
+    const search = /\.advanced-hosting-page \.data-iterator-filter-controls\s*\{([^}]*)\}/.exec(phone)?.[1] ?? ''
+    expect(search).toMatch(/flex:\s*1 1 100%;/)
   })
 })

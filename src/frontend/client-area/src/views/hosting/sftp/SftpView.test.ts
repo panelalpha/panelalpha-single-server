@@ -7,8 +7,9 @@ import { nextTick } from 'vue'
 import { VDialog, VSelect } from 'vuetify/components'
 import { clickOverlay, expectLegacyTransition, expectOverlayBeforeCard, openDialogs } from '@/views/hosting/dialog-shell.fixtures'
 import { makeService } from '@/views/hosting/hosting.fixtures'
-import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
 import HostingFtpTable from '@/views/hosting/ui/HostingFtpTable.vue'
+import * as planUsageApi from '@/entities/hosting-account/plan-usage.api'
+import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
 import BasicModal from '@/shared/ui/modal/BasicModal.vue'
@@ -16,6 +17,8 @@ import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
 import { mountKit } from '@/test/mount-kit'
 import * as sftpApi from './sftp.api'
 import SftpView from './SftpView.vue'
+
+vi.mock('@/entities/hosting-account/plan-usage.api', () => ({ getServerAccountUsage: vi.fn() }))
 
 vi.mock('./sftp.api', () => ({
   listSftpAccounts: vi.fn(),
@@ -25,6 +28,7 @@ vi.mock('./sftp.api', () => ({
   getSftpServerInfo: vi.fn(),
   disconnectAllSftp: vi.fn(),
   setSftpAccessType: vi.fn(),
+  killSftpAccountSessions: vi.fn(),
 }))
 
 const accounts = [
@@ -148,13 +152,14 @@ describe('SftpView', () => {
       wrapper.unmount()
     })
 
-    it('offers Manage SSH access as the second item when the plan allows SSH access', async () => {
+    it('offers only Disconnect all, without Manage SSH access, also when the plan allows SSH access', async () => {
       const { wrapper } = await mountSftp(sshService)
 
       const items = await openActionsMenu(wrapper)
 
-      expect(items).toHaveLength(2)
-      expect(items[1]!.textContent).toContain('button.manageSshAccess')
+      expect(items).toHaveLength(1)
+      expect(items[0]!.textContent).toContain('button.disconnect.all')
+      expect(wrapper.text()).not.toContain('button.manageSshAccess')
       wrapper.unmount()
     })
   })
@@ -243,10 +248,10 @@ describe('SftpView', () => {
   })
 
   describe('project variant', () => {
-    async function mountProject (service = makeService()) {
+    async function mountProject (service = makeService(), instanceId?: number, manageSessions = true) {
       const pinia = createPinia()
       setActivePinia(pinia)
-      const wrapper = await mountKit(SftpView, { props: { service, variant: 'project' }, global: { plugins: [pinia] } })
+      const wrapper = await mountKit(SftpView, { props: { service, variant: 'project', instanceId, manageSessions }, global: { plugins: [pinia] } })
       await flushPromises()
       return { wrapper, alerts: useAlertsStore() }
     }
@@ -290,6 +295,55 @@ describe('SftpView', () => {
       const menu = await openActionsMenu(wrapper)
       expect(menu).toHaveLength(1)
       expect(menu[0]!.textContent).toContain('button.disconnect.all')
+      wrapper.unmount()
+    })
+
+    it('has no Disconnect sessions button without the project id', async () => {
+      const { wrapper } = await mountProject()
+
+      expect(wrapper.find('[data-testid="sftp-kill-sessions"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('shows no usage line and no Disconnect sessions button for a user who may not manage SFTP', async () => {
+      const { wrapper } = await mountProject(makeService(), 9, false)
+
+      expect(planUsageApi.getServerAccountUsage).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="sftp-usage"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="sftp-kill-sessions"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('ends the sessions of one account after a confirm and alerts the count', async () => {
+      vi.mocked(sftpApi.killSftpAccountSessions).mockResolvedValue(2)
+      const { wrapper, alerts } = await mountProject(makeService(), 9)
+
+      await wrapper.findAll('[data-testid="sftp-kill-sessions"]')[0]!.trigger('click')
+      await flushPromises()
+      const modal = wrapper.findComponent(BasicModal)
+      expect(modal.props('title')).toBe('heading.hosting.sftp.modal.killSessions.title')
+      expect(sftpApi.killSftpAccountSessions).not.toHaveBeenCalled()
+
+      await modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+      await flushPromises()
+
+      expect(sftpApi.killSftpAccountSessions).toHaveBeenCalledWith(9, 'example_deploy')
+      expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: 'notification.hosting.sftp.killSessions.success' })
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('keeps the dialog open and alerts the error when ending the sessions fails', async () => {
+      vi.mocked(sftpApi.killSftpAccountSessions).mockRejectedValue({ response: { data: { message: 'Server busy' } } })
+      const { wrapper, alerts } = await mountProject(makeService(), 9)
+
+      await wrapper.findAll('[data-testid="sftp-kill-sessions"]')[0]!.trigger('click')
+      await flushPromises()
+      await wrapper.findComponent(BasicModal).findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+      await flushPromises()
+
+      expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: 'Server busy' })
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
       wrapper.unmount()
     })
 
@@ -489,6 +543,34 @@ describe('SftpView', () => {
       wrapper.unmount()
     })
 
+    it('holds a refused password under its field, keeps Add open without a toast and clears it when the password changes (PA-998 #2)', async () => {
+      const refusal = ['The password field must contain at least one uppercase and one lowercase letter.', 'The password field must contain at least one symbol.']
+      vi.mocked(sftpApi.createSftpAccount).mockRejectedValue({
+        response: { status: 422, data: { message: `${refusal[0]} (and 1 more error)`, errors: { password: refusal } } },
+      })
+      const { wrapper, alerts } = await mountSftp()
+      const modal = await openAdd(wrapper)
+
+      fieldAt(wrapper, 0).find('input').setValue('blog')
+      fieldAt(wrapper, 2).find('input').setValue('nosymbols1234')
+      await flushPromises()
+      submitOf(modal).trigger('click')
+      await flushPromises()
+
+      expect(fieldAt(wrapper, 2).props('field').errorMessages).toEqual(refusal)
+      expect(fieldAt(wrapper, 2).get('.v-messages__message').text()).toBe(refusal[0])
+      expect(alerts.activeAlerts).toHaveLength(0)
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
+      expect(wrapper.findComponent(BasicModal).props('submitting')).toBe(false)
+
+      fieldAt(wrapper, 2).find('input').setValue('Better-pass1')
+      await flushPromises()
+      expect(fieldAt(wrapper, 2).props('field').errorMessages).toEqual([])
+      // The requirements hint comes back in place of the refusal.
+      expect(fieldAt(wrapper, 2).get('.v-messages__message').text()).toBe(fieldAt(wrapper, 2).props('field').hint)
+      wrapper.unmount()
+    })
+
     it('switches the password field for the public key when the method changes to SSH Key', async () => {
       const { wrapper } = await mountSftp()
       await openAdd(wrapper)
@@ -528,7 +610,49 @@ describe('SftpView', () => {
       wrapper.unmount()
     })
 
-    it('spins the row info button while the server info loads, then shows the escaped host and port', async () => {
+    it('opens Edit of a key account on SSH Key and sends the key method, not a password (PA-1136 #4)', async () => {
+      vi.mocked(sftpApi.listSftpAccounts).mockResolvedValue({
+        data: [{ user: 'example_key', auth_method: 'public_key', created_at: null, updated_at: null }],
+        meta: { access_type: 'sftp', actions: ['edit_password'] },
+      })
+      const { wrapper } = await mountSftp()
+      const modal = await clickRowAction(wrapper, 1)
+
+      expect(fieldAt(wrapper, 0).findComponent(VSelect).props('modelValue')).toBe('public_key')
+      expect(fieldAt(wrapper, 1).find('input').isVisible()).toBe(false)
+      expect(fieldAt(wrapper, 2).find('input').isVisible()).toBe(true)
+      fieldAt(wrapper, 2).find('input').setValue('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample')
+      await flushPromises()
+      submitOf(modal).trigger('click')
+      await flushPromises()
+
+      expect(sftpApi.updateSftpAccount).toHaveBeenCalledWith(11, 'example_key', {
+        type: 'public_key',
+        password: null,
+        public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample',
+      })
+      wrapper.unmount()
+    })
+
+    it('holds a refused Edit under its field and keeps the dialog open, as the Add (PA-1136 #4)', async () => {
+      const refusal = ['The password field is required when type is password.']
+      vi.mocked(sftpApi.updateSftpAccount).mockRejectedValue({
+        response: { status: 422, data: { message: refusal[0], errors: { password: refusal } } },
+      })
+      const { wrapper, alerts } = await mountSftp()
+      const modal = await clickRowAction(wrapper, 1)
+
+      submitOf(modal).trigger('click')
+      await flushPromises()
+
+      expect(fieldAt(wrapper, 1).props('field').errorMessages).toEqual(refusal)
+      expect(fieldAt(wrapper, 1).get('.v-messages__message').text()).toBe(refusal[0])
+      expect(alerts.activeAlerts).toHaveLength(0)
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('spins the row info button while the server info loads, then shows the login details', async () => {
       let resolveInfo: (info: { host: string, port: number }) => void = () => {}
       vi.mocked(sftpApi.getSftpServerInfo).mockReturnValue(new Promise(resolve => {
         resolveInfo = resolve
@@ -539,14 +663,35 @@ describe('SftpView', () => {
       await nextTick()
       expect(wrapper.findAll('.actions-row .v-btn')[0]!.classes()).toContain('v-btn--loading')
 
-      resolveInfo({ host: 'sftp<b>.example.com', port: 2222 })
+      resolveInfo({ host: '203.0.113.24', port: 2222 })
       await flushPromises()
 
       expect(sftpApi.getSftpServerInfo).toHaveBeenCalledWith(11)
       const modal = wrapper.findComponent(BasicModal)
-      expect(modal.props('message')).toContain('<span class="d-inline-block">sftp&lt;b&gt;.example.com</span>')
+      expect(modal.props('title')).toBe('heading.hosting.sftp.modal.loginDetails.title')
       expect(modal.props('buttons').map((button: { id: string }) => button.id)).toEqual(['cancel'])
+      const details = modal.get('[data-testid="login-details"]')
+      expect(details.get('[data-testid="login-details-host-value"] input').element).toHaveProperty('value', '203.0.113.24')
+      expect(details.get('[data-testid="login-details-command-value"]').text()).toBe('sftp -P 2222 example_deploy@203.0.113.24')
       expect(wrapper.findAll('.actions-row .v-btn')[0]!.classes()).not.toContain('v-btn--loading')
+      wrapper.unmount()
+    })
+
+    it('shows the SSH title and the sftp command on the SSH page type, and Close closes the dialog', async () => {
+      vi.mocked(sftpApi.listSftpAccounts).mockResolvedValue({ data: accounts, meta: { access_type: 'ssh', actions: [] } })
+      vi.mocked(sftpApi.getSftpServerInfo).mockResolvedValue({ host: '203.0.113.24', port: 2222 })
+      const { wrapper } = await mountSftp(sshService)
+
+      await wrapper.findAll('.actions-row .v-btn')[0]!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findComponent(BasicModal).props('title')).toBe('heading.hosting.ssh.modal.loginDetails.title')
+      expect(wrapper.findComponent(BasicModal).get('[data-testid="login-details-command-value"]').text()).toBe('sftp -P 2222 example_deploy@203.0.113.24')
+
+      const close = wrapper.findComponent(BasicModal).findAll('button').find(button => button.text() === 'button.close')
+      await close!.trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(false)
       wrapper.unmount()
     })
 
@@ -598,10 +743,9 @@ describe('SftpView', () => {
   describe('server modals', () => {
     beforeEach(() => {
       vi.mocked(sftpApi.disconnectAllSftp).mockResolvedValue(undefined)
-      vi.mocked(sftpApi.setSftpAccessType).mockResolvedValue(undefined)
     })
 
-    /** Opens the Actions menu and clicks one item: 0 Disconnect all, 1 Manage SSH access (SSH plans only). */
+    /** Opens the Actions menu and clicks one item: 0 Disconnect all, the only one. */
     async function clickActionsItem (wrapper: Mounted, index: number) {
       const items = await openActionsMenu(wrapper)
       items[index]!.click()
@@ -612,10 +756,6 @@ describe('SftpView', () => {
     /** The submit button is the first button of the card actions; Cancel is the second. */
     function submitOf (modal: { findAll: (selector: string) => DOMWrapper<Element>[] }): DOMWrapper<Element> {
       return modal.findAll('.v-card-actions .v-btn')[0]!
-    }
-
-    function fieldAt (wrapper: Mounted, index: number) {
-      return wrapper.findAllComponents(BasicModalField)[index]!
     }
 
     it('opens Disconnect all from the Actions menu with its title and message', async () => {
@@ -654,51 +794,6 @@ describe('SftpView', () => {
       expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: 'Server busy' })
       expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
       expect(wrapper.findComponent(BasicModal).props('submitting')).toBe(false)
-      wrapper.unmount()
-    })
-
-    it('opens Manage access with the page access type and posts the chosen one without a loader or a reload', async () => {
-      let resolveSet: () => void = () => {}
-      vi.mocked(sftpApi.setSftpAccessType).mockReturnValueOnce(new Promise<void>(resolve => {
-        resolveSet = resolve
-      }))
-      const { wrapper, alerts } = await mountSftp(sshService)
-      const modal = await clickActionsItem(wrapper, 1)
-
-      expect(modal.props('title')).toBe('heading.hosting.ssh.modal.manageSSH.title')
-      expect(fieldAt(wrapper, 0).findComponent(VSelect).props('modelValue')).toBe('sftp')
-
-      fieldAt(wrapper, 0).findComponent(VSelect).vm.$emit('update:modelValue', 'ssh')
-      await flushPromises()
-      submitOf(modal).trigger('click')
-      await nextTick()
-
-      expect(sftpApi.setSftpAccessType).toHaveBeenCalledWith(11, 'ssh')
-      expect(wrapper.findComponent(BasicModal).props('submitting')).toBe(false)
-      expect(wrapper.findComponent(BasicModal).find('.v-btn--loading').exists()).toBe(false)
-
-      resolveSet()
-      await flushPromises()
-
-      expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: 'notification.hosting.ssh.setAccessType.success' })
-      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(false)
-      expect(sftpApi.listSftpAccounts).toHaveBeenCalledTimes(1)
-
-      await clickActionsItem(wrapper, 1)
-      expect(fieldAt(wrapper, 0).findComponent(VSelect).props('modelValue')).toBe('sftp')
-      wrapper.unmount()
-    })
-
-    it('shows the API error and keeps Manage access open when the set request fails', async () => {
-      vi.mocked(sftpApi.setSftpAccessType).mockRejectedValue({ response: { data: { message: 'Access locked' } } })
-      const { wrapper, alerts } = await mountSftp(sshService)
-      const modal = await clickActionsItem(wrapper, 1)
-
-      submitOf(modal).trigger('click')
-      await flushPromises()
-
-      expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: 'Access locked' })
-      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
       wrapper.unmount()
     })
   })

@@ -4,6 +4,7 @@ import DataIteratorFooter from '@/shared/ui/data-iterator/DataIteratorFooter.vue
 import DataIteratorNoResultsContainer from '@/shared/ui/data-iterator/DataIteratorNoResultsContainer.vue'
 import { iconButtonsSnapshot } from '@/test/icon-buttons'
 import { mountKit } from '@/test/mount-kit'
+import { ENV_VALUE_MASK } from './env-vars-modals'
 import EnvVarsTable from './EnvVarsTable.vue'
 
 const items: EnvVariable[] = [
@@ -35,17 +36,10 @@ describe('EnvVarsTable row actions', () => {
     expect(await iconButtonsSnapshot(wrapper.get('tbody'))).toMatchInlineSnapshot(`
       [
         {
-          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text ml-1" aria-label="Show Value" data-testid="env-value-show"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
           "tooltip": {
             "className": "v-overlay__content env-vars-tooltip",
-            "html": "<span>button.config.edit</span>",
-          },
-        },
-        {
-          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
-          "tooltip": {
-            "className": "v-overlay__content env-vars-tooltip",
-            "html": "<span>button.config.delete</span>",
+            "html": "<span>Show Value</span>",
           },
         },
         {
@@ -60,6 +54,27 @@ describe('EnvVarsTable row actions', () => {
           "tooltip": {
             "className": "v-overlay__content env-vars-tooltip",
             "html": "<span>button.config.delete</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content env-vars-tooltip",
+            "html": "<span>button.config.edit</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content env-vars-tooltip",
+            "html": "<span>button.config.delete</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text ml-1" aria-label="Show Value" data-testid="env-value-show"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content env-vars-tooltip",
+            "html": "<span>Show Value</span>",
           },
         },
       ]
@@ -73,18 +88,8 @@ describe('EnvVarsTable row actions', () => {
     expect(await iconButtonsSnapshot(wrapper.get('tbody'))).toMatchInlineSnapshot(`
       [
         {
-          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
-          "tooltip": {
-            "className": "v-overlay__content env-vars-tooltip",
-            "html": "<span>button.config.edit</span>",
-          },
-        },
-        {
-          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
-          "tooltip": {
-            "className": "v-overlay__content env-vars-tooltip",
-            "html": "<span>button.config.delete</span>",
-          },
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text ml-1" aria-label="Show Value" data-testid="env-value-show"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": null,
         },
         {
           "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
@@ -99,22 +104,61 @@ describe('EnvVarsTable row actions', () => {
             "className": "v-overlay__content env-vars-tooltip",
             "html": "<span>button.config.delete</span>",
           },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content env-vars-tooltip",
+            "html": "<span>button.config.edit</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.config.delete"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><svg></svg></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content env-vars-tooltip",
+            "html": "<span>button.config.delete</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text ml-1" aria-label="Show Value" data-testid="env-value-show"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": null,
         },
       ]
     `)
     wrapper.unmount()
   })
 
-  it('emits edit-item and delete-item from the desktop icons', async () => {
+  it('emits show-item, edit-item and delete-item from the desktop icons', async () => {
     const wrapper = await mountTable(1600)
     const buttons = wrapper.findAll('tbody button.v-btn--icon')
 
-    // Row 1: Edit, Delete.
+    // Row 1: Show, Edit, Delete.
     await buttons[0]!.trigger('click')
     await buttons[1]!.trigger('click')
+    await buttons[2]!.trigger('click')
 
+    expect(wrapper.emitted('show-item')).toEqual([[items[0]]])
     expect(wrapper.emitted('edit-item')).toEqual([[items[0]]])
     expect(wrapper.emitted('delete-item')).toEqual([[items[0]]])
+    wrapper.unmount()
+  })
+})
+
+// Values stay off the screen: a screen share or a screenshot of the list shows the names only. Fake values only.
+describe('EnvVarsTable hidden values', () => {
+  const width = window.innerWidth
+
+  afterEach(() => {
+    window.innerWidth = width
+  })
+
+  it.each([1600, 500])('shows every value as the mask and never the value itself (width %i)', async size => {
+    const wrapper = await mountTable(size)
+
+    expect(wrapper.text()).not.toContain('secret')
+    expect(wrapper.findAll('[data-testid="env-value"]').map(cell => cell.text())).toEqual([ENV_VALUE_MASK, '---', ENV_VALUE_MASK])
+    // An empty value has nothing to show.
+    expect(wrapper.findAll('[data-testid="env-value-show"]')).toHaveLength(2)
     wrapper.unmount()
   })
 })

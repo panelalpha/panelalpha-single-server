@@ -1,5 +1,3 @@
-import type { HostingService } from './hosting.types'
-
 // Port of the legacy hosting privilege methods (union of app and app-lite) and the
 // `hosting.*` privilege constants. Legacy puts the methods on the service object; here they are
 // pure functions of the privilege list. Privileges are read from the **service**, not from a server account.
@@ -24,7 +22,9 @@ export const HOSTING_PRIVILEGES = {
   MANAGE_CONTAINERS: 'hosting.manage_containers',
 } as const
 
-type WithPrivileges = Pick<HostingService, 'privileges'>
+interface WithPrivileges {
+  privileges?: string[]
+}
 
 /** `privileges.includes(permission)`; a missing list counts as empty. */
 export function hasPrivilege (holder: WithPrivileges | null | undefined, permission: string): boolean {

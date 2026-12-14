@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
 import {
+  envConfirmMethod,
   getEnvFile,
   getEnvFileMeta,
   putEnvFile,
@@ -44,5 +45,28 @@ describe('env-file.api', () => {
 
     await expect(putEnvFile(11, 7, body)).resolves.toEqual(result)
     expect(api.put).toHaveBeenCalledWith('/server-accounts/11/instances/7/env-file', body)
+  })
+
+  describe('envConfirmMethod', () => {
+    const answer = (status: number, confirm?: unknown) => ({ response: { status, data: { message: 'confirm_required', confirm } } })
+
+    it.each([
+      ['code', 'code'],
+      ['set_password', 'password'],
+      ['password', 'password'],
+      ['something_new', 'password'],
+    ])('reads a 423 with confirm %s as %s', (confirm, expected) => {
+      expect(envConfirmMethod(answer(423, confirm))).toBe(expected)
+    })
+
+    it('reads a 423 without a confirm value as password', () => {
+      expect(envConfirmMethod({ response: { status: 423, data: {} } })).toBe('password')
+    })
+
+    it('is null for any other failure', () => {
+      expect(envConfirmMethod(answer(422, 'code'))).toBeNull()
+      expect(envConfirmMethod(new Error('network'))).toBeNull()
+      expect(envConfirmMethod(null)).toBeNull()
+    })
   })
 })

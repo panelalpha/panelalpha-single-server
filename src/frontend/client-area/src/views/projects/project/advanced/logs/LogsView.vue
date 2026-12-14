@@ -106,7 +106,7 @@
             <template #selection="{ item }">
               <div class="d-flex justify-space-between align-center w-100">
                 <div class="text-truncate">
-                  {{ deploySelectLabel(item, t) }}
+                  {{ deploySelectLabel(item, t, formatDate) }}
                   <span
                     v-if="item.status === 'running'"
                     class="ml-2 p-xxs font-weight-bold text-uppercase logs-live-badge"
@@ -122,7 +122,7 @@
               >
                 <div class="d-flex justify-space-between align-center w-100">
                   <div class="text-truncate">
-                    {{ deploySelectLabel(item, t) }}
+                    {{ deploySelectLabel(item, t, formatDate) }}
                     <span
                       v-if="item.status === 'running'"
                       class="ml-2 p-xxs font-weight-bold text-uppercase logs-live-badge"
@@ -160,10 +160,16 @@
       <template #bottom>
         <v-row>
           <v-col class="page-title__tabs d-flex align-center">
+            <!-- `show-arrows` and `scroll-snap`, as the other tab strips: on a phone the strip overflows, and without arrows V4 gave no
+                 sign or control to reach the last tabs (Webserver Logs sat outside the screen). -->
             <v-tabs
               v-if="tabs.length > 0"
               v-model="tab"
               class="logs-tabs"
+              next-icon="$chevronright"
+              prev-icon="$chevronleft"
+              scroll-snap="start"
+              show-arrows
             >
               <v-tab
                 v-if="tabs.includes('instance')"
@@ -450,6 +456,7 @@
   import { formatDuration, pickDefaultDeployLog } from '@/entities/project/ui/deploy/deploy-log-ui'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
@@ -472,6 +479,7 @@
   }>()
 
   const { t } = useTranslation()
+  const formatDate = useDateFormat()
 
   const tabs = computed(() => availableLogTabs(props.instance))
 
@@ -509,7 +517,7 @@
   // Only the newest response counts: a quick change of page, size, sort or term can overlap an earlier request (legacy had no guard).
   let latestInstanceLogsRequest = 0
 
-  // Legacy swallowed a failed request. Now the error is shown in the content, not as an alert.
+  // Unlike legacy, which swallowed a failed request, the error is shown in the content, not as an alert.
   async function loadInstanceLogs (): Promise<void> {
     const request = ++latestInstanceLogsRequest
     itemsLoading.value = true

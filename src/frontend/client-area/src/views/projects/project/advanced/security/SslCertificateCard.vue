@@ -4,9 +4,9 @@
     cols="12"
   >
     <SettingCard
-      :description="t('heading.instance.advanced.security.certificate.subtitle')"
+      :description="cardSubtitle"
       :loading="loading"
-      :title="t('heading.instance.advanced.security.certificate.title')"
+      :title="cardTitle"
     >
       <template #action>
         <span
@@ -30,6 +30,16 @@
             :ssl="clientSslInfo"
           />
         </span>
+
+        <AppButton
+          class="security-ssl-check mt-0 pt-0 mr-2"
+          data-testid="security-ssl-check"
+          kind="secondary"
+          size="small"
+          @click="openSslCheck"
+        >
+          <span class="heading--text font-weight-bold">{{ t('button.sslCheck') }}</span>
+        </AppButton>
 
         <span class="d-inline-block">
           <v-tooltip
@@ -64,8 +74,11 @@
       </template>
     </SettingCard>
 
+    <SslCheckModal ref="sslCheckModal" />
+
     <SslEditModal
       ref="sslModal"
+      v-bind="sslOwnDomainActions"
       :order-link="orderCustomSslLink"
       @ssl-certificate-installed="emit('ssl-certificate-installed')"
       @ssl-certificate-ordered="emit('ssl-certificate-ordered')"
@@ -81,13 +94,18 @@
   import type { SslInfo } from '@/entities/ssl/ui/ssl-status'
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, useTemplateRef } from 'vue'
+  import { useRoute, useRouter } from 'vue-router'
+  import { ownDomainActions } from '@/views/projects/project/own-domain-actions'
   import { isSslOrderBlocking, isValidDetectedSslCert, shouldShowSslOrderStatus, sslPointsElsewhere } from '@/entities/ssl/ssl-order-status'
   import PendingSslIndicator from '@/entities/ssl/ui/PendingSslIndicator.vue'
   import SslEditModal from '@/entities/ssl/ui/SslEditModal.vue'
   import SslIndicator from '@/entities/ssl/ui/SslIndicator.vue'
+  import { projectHostingSections } from '@/shared/session/home-access'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import SettingCard from '@/shared/ui/setting-card/SettingCard.vue'
+  import { certificateCardCopy } from './certificate-card-copy'
+  import SslCheckModal from './SslCheckModal.vue'
 
   const props = defineProps<{
     instance: InstanceResource
@@ -104,7 +122,17 @@
   const session = useSessionStore()
 
   const sslModal = useTemplateRef<{ open: (payload: SslEditPayload<InstanceResource>) => Promise<void> }>('sslModal')
+  const sslCheckModal = useTemplateRef<{ open: (instanceId: number | string, domain: string) => Promise<void> }>('sslCheckModal')
   const sslButtonLoading = ref(false)
+
+  // The card names the certificate it has (a self-signed one is not "SSL Certificate Applied").
+  const cardTitle = computed(() => cardLine(certificateCardCopy(props.clientSslInfo).title))
+  const cardSubtitle = computed(() => cardLine(certificateCardCopy(props.clientSslInfo).subtitle))
+
+  /** A copy line: the translated key, or its English text while the backend translations do not carry it. */
+  function cardLine (line: { key: string, defaultValue?: string }): string {
+    return String(line.defaultValue ? t(line.key, { defaultValue: line.defaultValue }) : t(line.key))
+  }
 
   // The pending or failed order replaces the certificate label.
   const showSslOrder = computed(() => shouldShowSslOrderStatus(props.instance.ssl_order_status, {
@@ -115,7 +143,20 @@
   const isBlocking = computed(() => isSslOrderBlocking(props.instance.ssl_order_status))
   const sslOrderBlockingTooltip = computed(() => t('tooltip.hosting.dns.status.pending.alert').replace('{domain}', props.instance.domain ?? ''))
   const sslOrderDomain = computed(() => ({ domain: props.instance.domain, ssl_order_status: props.instance.ssl_order_status }))
+  const route = useRoute()
+  const router = useRouter()
+  // A name that cannot get a trusted certificate: the SSL dialog offers Add Domain / Change Domain.
+  const sslOwnDomainActions = computed(() => ownDomainActions(props.instance, {
+    offeredSections: projectHostingSections(session.home),
+    base: () => route?.path.split('/', 2)[1] || 'projects',
+    push: path => router?.push(path),
+  }))
   const orderCustomSslLink = computed(() => String(session.home?.app?.order_custom_ssl_certificate_link ?? ''))
+
+  /** "Check what visitors see": the dialog asks the Engine for the certificate the domain serves. */
+  function openSslCheck (): void {
+    void sslCheckModal.value?.open(props.instance.id, props.instance.domain ?? '')
+  }
 
   /** The Manage button spins until the modal is ready. */
   async function openSslDialog (): Promise<void> {

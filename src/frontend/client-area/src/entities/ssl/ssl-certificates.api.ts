@@ -1,5 +1,6 @@
 import type { SslCertificate } from '@/entities/ssl/ui/ssl-status'
 import { api } from '@/shared/api/client'
+import { whileSignedIn } from '@/shared/api/while-signed-in'
 import { onSessionCleared } from '@/shared/session/session-reset'
 
 // Identical in app and app-lite: the certificates of one server account, cached per account until
@@ -59,8 +60,14 @@ async function fetchCertificate (
     return store.get(domain) ?? null
   }
   // Legacy interpolates the domain unescaped; for a valid host name the encoded form is the same string.
-  const { data } = await api.get<{ data: SslCertificate | null }>(`/server-accounts/${accountId}/ssl/certificate/${kind}?domain=${encodeURIComponent(domain)}`)
-  const certificate = data.data
+  // Once the session ended (sign-out, 401) nothing is asked: the answer is `null`, as for a domain without a certificate.
+  const certificate = await whileSignedIn(async signal => {
+    const { data } = await api.get<{ data: SslCertificate | null }>(
+      `/server-accounts/${accountId}/ssl/certificate/${kind}?domain=${encodeURIComponent(domain)}`,
+      { signal },
+    )
+    return data.data
+  }, null)
   // Only a certificate is cached: a `null` is asked again next time.
   if (certificate) {
     store.set(domain, certificate)
@@ -76,7 +83,10 @@ export function getInstalledCertificate (accountId: number, domain: string): Pro
   return fetchCertificate('installed', accountId, domain, false)
 }
 
-/** `GET /server-accounts/{id}/ssl/certificate/detected?domain=`; `skipCache` asks again even for a cached certificate. */
+/**
+ * `GET /server-accounts/{id}/ssl/certificate/detected?domain=`; `skipCache` asks again even for a cached certificate. After a
+ * sign-out or a 401 it sends nothing and gives `null` (`whileSignedIn`).
+ */
 export function getDetectedCertificate (accountId: number, domain: string, skipCache = false): Promise<SslCertificate | null> {
   return fetchCertificate('detected', accountId, domain, skipCache)
 }
@@ -86,8 +96,10 @@ export function getDetectedCertificate (accountId: number, domain: string, skipC
  * address. Legacy keeps no cache for this endpoint, so none is kept here either.
  */
 export async function getDetectedCertificateByUrl (instanceId: number): Promise<SslCertificate | null> {
-  const { data } = await api.get<{ data: SslCertificate | null }>(`/instances/${instanceId}/ssl/certificate/detected-by-url`)
-  return data.data ?? null
+  return whileSignedIn(async signal => {
+    const { data } = await api.get<{ data: SslCertificate | null }>(`/instances/${instanceId}/ssl/certificate/detected-by-url`, { signal })
+    return data.data ?? null
+  }, null)
 }
 
 /** `GET /ssl-offer`, cached as in legacy: the request promise lives 36000 s. */
@@ -139,4 +151,82 @@ export async function removeCertificate (accountId: number, domain: string): Pro
 /** `POST /server-accounts/{id}/ssl/certificates/retry` (wp-cloud): orders the certificate of the domain again. */
 export async function retryCertificate (accountId: number, domain: string): Promise<void> {
   await api.post(`/server-accounts/${accountId}/ssl/certificates/retry`, { domain })
+}
+
+/** Whether a certificate can be ordered for a domain; `null` when the Engine could not say. */
+export interface CertificateEligibility {
+  issuable: boolean | null
+  reason: string | null
+}
+
+const UNKNOWN_ELIGIBILITY: CertificateEligibility = { issuable: null, reason: null }
+
+/**
+ * `GET /server-accounts/{id}/ssl/certificates/eligibility?domain=`: the Engine's dry run of the order, so the dialog says why a name
+ * cannot get a trusted certificate (a panel-made name under a shared zone) before Generate. A failed or odd answer is "unknown": the
+ * dialog then orders as before and shows the refusal.
+ */
+export async function getCertificateEligibility (accountId: number, domain: string): Promise<CertificateEligibility> {
+  try {
+    const { data } = await api.get<{ data?: Partial<CertificateEligibility> | null }>(
+      `/server-accounts/${accountId}/ssl/certificates/eligibility?domain=${encodeURIComponent(domain)}`,
+    )
+    const issuable = data.data?.issuable
+    const reason = data.data?.reason
+    return {
+      issuable: typeof issuable === 'boolean' ? issuable : null,
+      reason: typeof reason === 'string' && reason.trim() !== '' ? reason : null,
+    }
+  } catch {
+    return { ...UNKNOWN_ELIGIBILITY }
+  }
+}
+
+/** The ten verdicts of the Engine's `ssl-check`: the public one comes from the certificate, or from the failed probe when there is none. */
+export type SslCheckStatus
+  = | 'trusted'
+    | 'self_signed'
+    | 'untrusted_issuer'
+    | 'expired'
+    | 'not_yet_valid'
+    | 'domain_mismatch'
+    | 'unreadable'
+    | 'not_resolving'
+    | 'refused_address'
+    | 'unreachable'
+
+/** The certificate a probe read; only the fields the dialog shows are typed. */
+export interface SslCheckCertificate {
+  status: SslCheckStatus
+  issuer?: string | null
+  names?: string[] | null
+  expires_at?: string | null
+  days_remaining?: number | null
+}
+
+/** One look at the domain: from the internet (`public`) or from the address of the project's webserver (`engine`). */
+export interface SslCheckProbe {
+  address?: string
+  answered?: boolean
+  refused?: boolean
+  error?: string | null
+  certificate: SslCheckCertificate | null
+  /** `engine` only: false when the webserver serves something other than the installed certificate. */
+  serves_installed?: boolean | null
+}
+
+export interface SslCheckResult {
+  domain?: string
+  status: SslCheckStatus
+  public: SslCheckProbe | null
+  engine: SslCheckProbe | null
+}
+
+/**
+ * `GET /instances/{id}/domains/{domain}/ssl-check` (a project tool route, open to anyone with access): the certificate the domain really
+ * serves, read once from the public side and once from the server side. The Engine answers `{ data }`; a bare body is read too.
+ */
+export async function getSslCheck (instanceId: number | string, domain: string): Promise<SslCheckResult> {
+  const { data } = await api.get<{ data?: SslCheckResult } & Partial<SslCheckResult>>(`/instances/${instanceId}/domains/${encodeURIComponent(domain)}/ssl-check`)
+  return (data.data ?? data) as SslCheckResult
 }

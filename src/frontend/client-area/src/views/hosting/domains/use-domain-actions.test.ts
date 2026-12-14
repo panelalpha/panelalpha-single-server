@@ -39,6 +39,20 @@ describe('openAdd', () => {
     expect(actions.showDnsOptions.value).toBe(true)
   })
 
+  // base#411 note 616712: the records name the domain as the panel stores it, and none for a name it refuses.
+  it.each([
+    ['O4UPPER.com', 'o4upper.com'],
+    ['  Example.ORG ', 'example.org'],
+    ['o4_upper.com', ''],
+    ['example', ''],
+    ['', ''],
+  ])('passes %j to the DNS options as %j while adding', (typed, shown) => {
+    const { actions } = setup()
+    actions.openAdd()
+    actions.values.domain = typed
+    expect(actions.dnsOptionsDomain.value).toBe(shown)
+  })
+
   it('does nothing and does not throw without a parent domain', () => {
     const { actions } = setup({ rows: () => [] })
     expect(() => actions.openAdd()).not.toThrow()
@@ -74,13 +88,23 @@ describe('submit', () => {
     expect(deps.addDomain).not.toHaveBeenCalled()
   })
 
+  it('sends no_ssl when the box is checked', async () => {
+    const { actions, deps } = setup()
+    actions.openAdd()
+    actions.values.type = 'addon'
+    actions.values.domain = 'new.org'
+    actions.values.no_ssl = true
+    await actions.onButton('submit', valid)
+    expect(deps.addDomain).toHaveBeenCalledWith(11, expect.objectContaining({ domain: 'new.org', no_ssl: true }))
+  })
+
   it('adds a subdomain with the parent appended, highlights it and reloads newest first', async () => {
     const { actions, deps } = setup()
     actions.openAdd()
     actions.values.type = 'sub'
     actions.values.domain = 'shop'
     await actions.onButton('submit', valid)
-    expect(deps.addDomain).toHaveBeenCalledWith(11, { type: 'sub', domain: 'shop.example.com', parent_domain: 'example.com', target_domain: 'example.com' })
+    expect(deps.addDomain).toHaveBeenCalledWith(11, { type: 'sub', domain: 'shop.example.com', parent_domain: 'example.com', target_domain: 'example.com', no_ssl: false })
     expect(deps.highlight).toHaveBeenCalledWith('shop.example.com')
     expect(deps.resetCertificateCache).toHaveBeenCalledWith(11)
     expect(deps.reload).toHaveBeenCalledWith(true)
@@ -175,6 +199,44 @@ describe('submit', () => {
     expect(actions.fields.value.find(field => field.type === 'domain-input')).toMatchObject({ errorMessages: ['The domain field format is invalid.'] })
     actions.openAdd()
     expect(actions.fields.value.find(field => field.type === 'domain-input')).toMatchObject({ errorMessages: [] })
+  })
+
+  it('shows a 422 under the subdomain field too (PA-1025 F4: an empty prefix was refused with nothing shown)', async () => {
+    const refusal = { isAxiosError: true, response: { status: 422, data: { message: 'The domain field format is invalid.', errors: { domain: ['The domain field format is invalid.'] } } } }
+    const { actions } = setup({ addDomain: vi.fn().mockRejectedValue(refusal), getErrorMessage: () => 'The domain field format is invalid.' })
+    actions.openAdd()
+    actions.values.type = 'sub'
+    actions.onTypeChange('sub')
+    actions.values.domain = ''
+    await actions.onButton('submit', valid)
+    expect(actions.fields.value.find(field => field.type === 'text-select')).toMatchObject({ hidden: false, errorMessages: ['The domain field format is invalid.'] })
+
+    actions.values.domain = 'blog'
+    await vi.waitFor(() => expect(actions.fields.value.find(field => field.type === 'text-select')).toMatchObject({ errorMessages: [] }))
+  })
+
+  it('shows a 422 under the alias field too', async () => {
+    const refusal = { isAxiosError: true, response: { status: 422, data: { message: 'The domain field format is invalid.', errors: { domain: ['The domain field format is invalid.'] } } } }
+    const { actions } = setup({ addDomain: vi.fn().mockRejectedValue(refusal), getErrorMessage: () => 'The domain field format is invalid.', supportedDomainTypes: () => ['alias'] })
+    actions.openAdd()
+    actions.values.domain = '10.10.14.99'
+    await actions.onButton('submit', valid)
+
+    const alias = actions.fields.value.find(field => 'name' in field && field.name === 'domain' && field.type === 'text')
+    expect(alias).toMatchObject({ hidden: false, errorMessages: ['The domain field format is invalid.'] })
+  })
+
+  it('shows the refusal of the transfer check under the domain field, and sends no add', async () => {
+    const refusal = { isAxiosError: true, response: { status: 422, data: { message: 'Invalid domain name.', errors: { domain: ['Invalid domain name.'] } } } }
+    const addDomain = vi.fn().mockResolvedValue(undefined)
+    const { actions } = setup({ verifyDomain: vi.fn().mockRejectedValue(refusal), addDomain, getErrorMessage: () => 'Invalid domain name.' }, { server_settings: { domain_transfer_allowed: true } })
+    actions.openAdd()
+    actions.values.domain = '10.10.14.99'
+    await actions.onButton('submit', valid)
+
+    expect(addDomain).not.toHaveBeenCalled()
+    expect(actions.open.value).toBe(true)
+    expect(actions.fields.value.find(field => field.type === 'domain-input')).toMatchObject({ errorMessages: ['Invalid domain name.'] })
   })
 
   it('keeps a server failure other than a refused answer a toast only', async () => {
@@ -381,7 +443,7 @@ describe('delete', () => {
     const { actions } = setup()
     actions.openDelete(row)
     expect(actions.modal.value).toMatchObject({ mode: 'delete-domain', color: 'error', icon: '$alertwarning', confirmRequired: true })
-    expect(actions.fields.value).toMatchObject([{ type: 'checkbox', name: 'confirm', required: true, message: '<b>message.confirmAction</b>' }])
+    expect(actions.fields.value).toMatchObject([{ type: 'checkbox', name: 'confirm', required: true, message: '<p class="mb-4">heading.hosting.domains.modal.delete.filesKept</p><b>message.confirmAction</b>' }])
   })
 
   it('deletes on the account of the row, not the one the screen shows now', async () => {

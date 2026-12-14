@@ -12,7 +12,7 @@ import AdvancedDomainsView from './AdvancedDomainsView.vue'
 vi.mock('@/views/hosting/domains/DomainsView.vue', () => ({
   default: {
     name: 'DomainsView',
-    props: ['service', 'variant', 'instanceId'],
+    props: ['service', 'variant', 'instanceId', 'isContainer'],
     emits: ['primary-domain-set'],
     template: '<div class="domains-view-stub" />',
   },
@@ -49,6 +49,19 @@ describe('AdvancedDomainsView', () => {
     expect(domains.props('instanceId')).toBe(9)
     expect(domains.props('service').server_accounts[0]!.id).toBe(77)
     wrapper.unmount()
+  })
+
+  it('tells the screen whether the project is a container project (Cloudflare public addresses)', async () => {
+    const classic = await mountKit(AdvancedDomainsView, { props: { instance: makeInstance() }, global: { plugins: [createPinia()] } })
+    expect(classic.findComponent(DomainsView).props('isContainer')).toBe(false)
+    classic.unmount()
+
+    const container = await mountKit(AdvancedDomainsView, {
+      props: { instance: { ...makeInstance(), type: 'custom', isContainer: true } as unknown as InstanceResource },
+      global: { plugins: [createPinia()] },
+    })
+    expect(container.findComponent(DomainsView).props('isContainer')).toBe(true)
+    container.unmount()
   })
 
   it('gives the frame resource the address the switch set, without a reload', async () => {

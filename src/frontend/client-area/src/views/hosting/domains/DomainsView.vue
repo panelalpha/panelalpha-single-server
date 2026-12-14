@@ -3,17 +3,18 @@
     <!-- `project` uses the global `.page-title--advanced` frame. -->
     <PageTitle
       filters-testid="domains-controls"
-      :filters-visible="items.length > 0"
+      :filters-visible="items.length > 0 || showAccountSelector"
       :title="t('heading.hosting.domains.title')"
       title-testid="domains-title"
       :variant="isProject ? 'advanced' : 'section'"
     >
       <template
-        v-if="selectedAccount && !selectedAccount.diagnostic_mode"
+        v-if="selectedAccount && (!selectedAccount.diagnostic_mode || showAccountSelector)"
         #filters
       >
+        <!-- Visible without domains and in diagnostic mode too: the user must be able to switch to another account. -->
         <active-server-account-selector
-          v-if="!isProject && service.server_accounts.length > 1"
+          v-if="showAccountSelector"
           v-model="selectedAccount"
           class="mr-4"
           data-testid="domains-account-selector"
@@ -21,6 +22,8 @@
         />
 
         <data-iterator-filter-controls
+          v-if="!selectedAccount.diagnostic_mode"
+          v-show="items.length > 0"
           class="my-hostings-search"
           :full-width-lg="false"
           full-width-md
@@ -32,6 +35,8 @@
         />
 
         <PageAddButton
+          v-if="!selectedAccount.diagnostic_mode"
+          v-show="items.length > 0"
           data-testid="domains-add"
           :label="t('button.domain.add')"
           @click="actions.openAdd()"
@@ -45,6 +50,7 @@
           <div>
             <hosting-domains-table
               v-if="selectedAccount && !selectedAccount.diagnostic_mode"
+              :container="isContainer"
               :documentation-link="documentationLink"
               :headers="headers"
               :item-class="itemClass"
@@ -53,6 +59,7 @@
               :items-per-page="itemsPerPage"
               :page="page"
               :possible-items-per-page="possibleItemsPerPage"
+              :public-address="publicAddressEnabled"
               :search-term="searchTerm"
               :server-account="selectedAccount"
               :service="service"
@@ -60,6 +67,7 @@
               :sort-desc="sortDesc"
               @action-button-delete="actions.openDelete($event)"
               @action-button-edit="actions.openEdit($event)"
+              @action-button-public-address="openPublicAddress"
               @action-button-set-primary-domain="actions.openSetPrimary($event)"
               @action-button-ssl-edit="openSslModal"
               @clear-filters="searchTerm = ''"
@@ -112,9 +120,16 @@
 
     <ssl-edit-modal
       ref="sslModal"
+      :add-domain="sslAddDomain"
       :order-link="orderCustomSslLink"
       @ssl-certificate-installed="onSslCertificateInstalled($event as HostingDomain)"
       @ssl-certificate-ordered="onSslCertificateOrdered($event as HostingDomain)"
+    />
+
+    <public-address-modal
+      v-if="publicAddressEnabled"
+      ref="publicAddressDialog"
+      :is-container="isContainer"
     />
 
     <transfer-domain-modal
@@ -129,20 +144,19 @@
 </template>
 
 <script lang="ts" setup>
-  // The SSL parts follow app-lite, and so do the proxy rules behind "Points to": a panelalpha service or single-server.
+  // The SSL parts follow app-lite, and so do the proxy rules behind "Points to": a service on a PanelAlpha Engine.
   import type { HostingServerAccount, HostingService } from '@/views/hosting/hosting.types'
   import type { HostingDomain } from './domains.types'
   import type { SslEditPayload } from '@/entities/ssl/ui/ssl-edit-modal'
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, useTemplateRef, watch } from 'vue'
   import { addDomain, deleteDomain, setPrimaryDomain, updateDomain, verifyDomain } from '@/views/hosting/hosting.api'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import { resetCertificateCache } from '@/entities/ssl/ssl-certificates.api'
   import SslEditModal from '@/entities/ssl/ui/SslEditModal.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { useSessionStore } from '@/shared/session/session.store'
-  import { useSingleServer } from '@/shared/session/use-single-server'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
@@ -153,6 +167,7 @@
   import { domainHeaders, usesProxyPointsTo } from './domains-list'
   import DomainsActionModal from './DomainsActionModal.vue'
   import HostingDomainsTable from './HostingDomainsTable.vue'
+  import PublicAddressModal from './PublicAddressModal.vue'
   import TransferDomainModal from './TransferDomainModal.vue'
   import { useDomainActions } from './use-domain-actions'
   import { useDomainsList } from './use-domains-list'
@@ -163,12 +178,18 @@
     service: HostingService
     variant?: 'hosting' | 'project'
     instanceId?: number
+    /** `project` only: a container project can use Cloudflare for a public address. */
+    isContainer?: boolean
   }>(), {
     variant: 'hosting',
     instanceId: undefined,
+    isContainer: false,
   })
 
   const isProject = computed(() => props.variant === 'project')
+  // The tunnel routes belong to one project, so the public address dialog exists on the project page only.
+  const publicAddressEnabled = computed(() => isProject.value && props.instanceId !== undefined)
+  const showAccountSelector = computed(() => !isProject.value && props.service.server_accounts.length > 1)
 
   // The project frame owns the page's resource (the top bar's address, Set Your Domain, the details cards): a new main
   // domain is its, so the screen just says the switch happened.
@@ -186,14 +207,23 @@
 
   const orderCustomSslLink = computed(() => String(session.home?.app?.order_custom_ssl_certificate_link ?? ''))
 
-  const singleServer = useSingleServer()
   const { items, loading, loadError, itemClass, supportedDomainTypes, reload, highlight, onSslCertificateInstalled, onSslCertificateOrdered } = useDomainsList(() => props.service, selectedAccount, {
-    singleServer,
     reloadOnIdOnly: isProject.value,
     instanceId: () => (isProject.value ? props.instanceId : undefined),
   })
 
   const sslModal = useTemplateRef<{ open: (payload: SslEditPayload<HostingDomain>) => Promise<void> }>('sslModal')
+
+  const publicAddressDialog = useTemplateRef<{ open: (instanceId: number | string, domain: string) => Promise<void> }>('publicAddressDialog')
+
+  function openPublicAddress (row: HostingDomain): void {
+    if (props.instanceId !== undefined) {
+      void publicAddressDialog.value?.open(props.instanceId, row.domain)
+    }
+  }
+
+  // A name that cannot get a trusted certificate: the SSL dialog's Add Domain opens this page's own.
+  const sslAddDomain = computed(() => (selectedAccount.value && !selectedAccount.value.diagnostic_mode ? () => actions.openAdd() : undefined))
 
   /** The button spins until the dialog is ready. */
   async function openSslModal (row: HostingDomain): Promise<void> {
@@ -249,7 +279,7 @@
     handleSearchTermChange,
   } = useDataIteratorPageState({ load: () => undefined, serverProvided: false, itemsPerPage: 8, possibleItemsPerPage: [[8, 16, 24]] })
 
-  const headers = computed(() => domainHeaders(props.service, usesProxyPointsTo(props.service, singleServer.value)))
+  const headers = computed(() => domainHeaders(props.service, usesProxyPointsTo(props.service)))
 
   // Another service, another first account (and a reload through the account watcher).
   watch(() => props.service, service => {

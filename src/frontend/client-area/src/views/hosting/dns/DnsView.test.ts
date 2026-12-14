@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clickOverlay, expectLegacyTransition, expectOverlayBeforeCard, openDialogs } from '@/views/hosting/dialog-shell.fixtures'
 import { makeService } from '@/views/hosting/hosting.fixtures'
-import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
 import DataTable from '@/shared/ui/data-table/DataTable.vue'
@@ -92,6 +92,25 @@ describe('DnsView', () => {
     expect(rows[0]!.text()).toContain('Auto')
     expect(rows[1]!.text()).toContain('3600')
     expect(wrapper.find('[data-testid="dns-add"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows each record name as text: no link to www.<name>, which was wrong for the apex and for MX, TXT, NS and SRV', async () => {
+    vi.mocked(listRecords).mockResolvedValue({
+      data: [
+        { name: 'example.com.', ttl: 3600, type: 'A', content: '1.2.3.4', line: 1 },
+        { name: 'example.com.', ttl: 3600, type: 'MX', content: '10 mail.example.com', line: 2 },
+      ],
+      meta: { allow_proxy: false },
+    })
+    const { wrapper } = await mountDns()
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(row.text()).toContain('example.com.')
+      expect(row.find('a').exists()).toBe(false)
+    }
     wrapper.unmount()
   })
 
@@ -866,12 +885,13 @@ describe('tabela (kit-data-table)', () => {
     wrapper.unmount()
   })
 
-  it('renders the proxy cell through the item slot, and the name as a link', async () => {
+  it('renders the proxy cell through the item slot, and the name as text', async () => {
     vi.mocked(listRecords).mockResolvedValue({ data: proxyRecords, meta: { allow_proxy: true } })
     const { wrapper } = await mountDns()
 
     const rows = wrapper.findAll('tbody tr')
-    expect(rows[0]!.get('a').text()).toBe('a.example.com')
+    expect(rows[0]!.text()).toContain('a.example.com')
+    expect(rows[0]!.find('a').exists()).toBe(false)
     expect(rows[0]!.find('[data-testid="dns-proxy-on"]').exists()).toBe(false)
     expect(rows[2]!.find('[data-testid="dns-proxy-on"]').exists()).toBe(true)
     wrapper.unmount()

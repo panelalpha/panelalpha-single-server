@@ -32,9 +32,27 @@
       <b>{{ asRow(item).key }}</b>
     </template>
 
+    <!-- The value is always the mask here: the eye opens it in a dialog, after the account's confirmation. -->
     <template #item.value="{ item }">
       <div class="d-flex align-center env-value">
-        <span class="env-value__text">{{ displayValue(asRow(item), true) }}</span>
+        <span
+          class="env-value__text"
+          data-testid="env-value"
+        >{{ displayValue(asRow(item), false) }}</span>
+
+        <AppButton
+          v-if="asRow(item).value"
+          :aria-label="showLabel"
+          class="ml-1"
+          data-testid="env-value-show"
+          kind="row-action"
+          :tooltip="showLabel"
+          tooltip-class="env-vars-tooltip"
+          :tooltip-offset="14"
+          @click="emit('show-item', asRow(item))"
+        >
+          <v-icon icon="$eye" />
+        </AppButton>
       </div>
     </template>
 
@@ -77,7 +95,21 @@
         :label="t('table.header.value')"
         value-class="d-flex align-center"
       >
-        <span class="bold p-3 env-value__text">{{ displayValue(asRow(item), true) }}</span>
+        <span
+          class="bold p-3 env-value__text"
+          data-testid="env-value"
+        >{{ displayValue(asRow(item), false) }}</span>
+
+        <AppButton
+          v-if="asRow(item).value"
+          :aria-label="showLabel"
+          class="ml-1"
+          data-testid="env-value-show"
+          kind="row-action"
+          @click="emit('show-item', asRow(item))"
+        >
+          <v-icon icon="$eye" />
+        </AppButton>
       </MobileTableField>
     </template>
   </DataTable>
@@ -87,7 +119,7 @@
   import type { EnvVariable } from './env-vars'
   import type { LegacySortBy, LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
   import { useTranslation } from 'i18next-vue'
-  // Headers, the value column and its reveal, the actions,
+  // Headers, the masked value column with its show button, the actions,
   // the mobile item and the footer. Search matches the key only (the value and actions columns are not filterable in legacy).
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
@@ -113,6 +145,7 @@
   })
 
   const emit = defineEmits<{
+    'show-item': [item: EnvVariable]
     'edit-item': [item: EnvVariable]
     'delete-item': [item: EnvVariable]
     'clear-filters': []
@@ -123,6 +156,7 @@
   }>()
 
   const { t } = useTranslation()
+  const showLabel = t('heading.instance.advanced.envFile.show', { defaultValue: 'Show Value' })
 
   const POSSIBLE_ITEMS_PER_PAGE = [[8, 16, 24]]
   // Search: the `key` column only (the `value` and `actions` headers are `filterable: false`).

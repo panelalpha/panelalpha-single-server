@@ -5,8 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { clickOverlay, expectLegacyTransition, expectOverlayBeforeCard, openDialogs } from '@/views/hosting/dialog-shell.fixtures'
 import { makeService } from '@/views/hosting/hosting.fixtures'
-import { hostingRoutes } from '@/views/hosting/hosting.routes'
-import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
 import { mountKit } from '@/test/mount-kit'
@@ -184,6 +183,28 @@ describe('CronView', () => {
 
     expect(listCronJobs).toHaveBeenCalledTimes(2)
     expect(listCronJobs).toHaveBeenLastCalledWith(12)
+    wrapper.unmount()
+  })
+
+  it('keeps the selector of several accounts when the current one has no jobs, without the search and Add', async () => {
+    vi.mocked(listCronJobs).mockResolvedValue(list([]))
+    const { wrapper } = await mountCron(service([{ id: 11, domain: 'a.test' }, { id: 12, domain: 'b.test' }]))
+
+    expect(wrapper.get('[data-testid="cron-account-selector"]').isVisible()).toBe(true)
+    expect(wrapper.get('.my-hostings-search').isVisible()).toBe(false)
+    expect(wrapper.get('[data-testid="cron-add"]').isVisible()).toBe(false)
+
+    wrapper.findComponent(ActiveServerAccountSelector).vm.$emit('update:modelValue', { id: 12, domain: 'b.test' })
+    await flushPromises()
+    expect(listCronJobs).toHaveBeenLastCalledWith(12)
+    wrapper.unmount()
+  })
+
+  it('keeps the selector of several accounts for an account in diagnostic mode', async () => {
+    const { wrapper } = await mountCron(service([{ id: 11, domain: 'a.test', diagnostic_mode: true }, { id: 12, domain: 'b.test' }]))
+
+    expect(listCronJobs).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="cron-account-selector"]').isVisible()).toBe(true)
     wrapper.unmount()
   })
 
@@ -497,6 +518,62 @@ describe('CronView Add and Edit modal', () => {
     wrapper.unmount()
   })
 
+  it('holds a refused command under the Command field, keeps the dialog open and clears it when the command changes (PA-1149 F6)', async () => {
+    const refusal = 'The command field must be at most 640 bytes for a job on PHP hosting.'
+    vi.mocked(createCronJob).mockRejectedValueOnce({ response: { status: 422, data: { message: refusal, errors: { command: [refusal] } } } })
+    const { wrapper, alerts } = await mountCron()
+
+    await saveAdd(wrapper, 'backup.sh')
+
+    expect(document.body.querySelector('[data-testid="cron-command"] .v-messages__message')?.textContent).toContain(refusal)
+    expect(alerts.activeAlerts).toHaveLength(0)
+    expect(modalOpen()).toBe(true)
+
+    await typeInto(inputsOf('cron-command')[0]!, 'backup2.sh')
+    expect(document.body.querySelector('[data-testid="cron-command"] .v-messages__message')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('holds a refused schedule field under the cron expression, keeps the dialog open and clears it when the expression changes', async () => {
+    const refusal = 'Value 999 out of bounds (0-59)'
+    vi.mocked(createCronJob).mockRejectedValueOnce({ response: { status: 422, data: { message: refusal, errors: { minute: [refusal] } } } })
+    const { wrapper, alerts } = await mountCron()
+
+    await saveAdd(wrapper, 'backup.sh')
+
+    expect(bodyQuery('[data-testid="cron-expression"] .v-messages__message')?.textContent).toContain(refusal)
+    expect(alerts.activeAlerts).toHaveLength(0)
+    expect(modalOpen()).toBe(true)
+
+    await typeInto(inputsOf('cron-expression')[0]!, '5')
+    expect(bodyQuery('[data-testid="cron-expression"] .v-messages__message')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('still sends a refusal of a field the dialog does not show to the toast', async () => {
+    const refusal = 'The service field is only for container projects: a PHP hosting project runs its cron jobs in its own container.'
+    vi.mocked(createCronJob).mockRejectedValueOnce({ response: { status: 422, data: { message: refusal, errors: { service: [refusal] } } } })
+    const { wrapper, alerts } = await mountCron()
+
+    await saveAdd(wrapper, 'backup.sh')
+
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual([refusal])
+    expect(modalOpen()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('a save that answers a server error (5xx) reads the list again and closes the dialog, so no second submit duplicates the job (PA-989 F1)', async () => {
+    vi.mocked(createCronJob).mockRejectedValueOnce({ response: { status: 502, data: { message: 'container h26aleadcr is not running' } } })
+    const { wrapper, alerts } = await mountCron()
+
+    await saveAdd(wrapper, 'backup.sh')
+
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['container h26aleadcr is not running'])
+    expect(listCronJobs).toHaveBeenCalledTimes(2)
+    expect(modalOpen()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('does not send a job while the command is empty', async () => {
     const { wrapper } = await mountCron()
 
@@ -734,6 +811,21 @@ describe('CronView Add and Edit modal', () => {
     wrapper.unmount()
   })
 
+  it('an Edit of a job another tab changed (404) reads the list again and closes the dialog (PA-975 #10)', async () => {
+    vi.mocked(updateCronJob).mockRejectedValueOnce({ response: { status: 404, data: { message: 'Not found' } } })
+    const { wrapper, alerts } = await mountCron()
+
+    await wrapper.findAll('[data-testid="cron-row-edit"]')[0]!.trigger('click')
+    await flushPromises()
+    modalButtons()[0]!.click()
+    await flushPromises()
+
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Not found'])
+    expect(listCronJobs).toHaveBeenCalledTimes(2)
+    expect(modalOpen()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('offers the seven WP Cloud frequencies to a WP Cloud host and the eleven standard ones otherwise', async () => {
     const standard = await mountCron()
     await openAdd(standard.wrapper)
@@ -848,6 +940,38 @@ describe('CronView Delete modal', () => {
     wrapper.unmount()
   })
 
+  it('a delete of a job another tab changed (404) reads the list again and closes the dialog (PA-975 #10)', async () => {
+    vi.mocked(deleteCronJob).mockRejectedValueOnce({ response: { status: 404, data: { message: 'Not found' } } })
+    const { wrapper, alerts } = await mountCron()
+    await openDelete(wrapper, 0)
+    confirmBox().click()
+    await flushPromises()
+
+    modalButtons()[0]!.click()
+    await flushPromises()
+
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Not found'])
+    expect(listCronJobs).toHaveBeenCalledTimes(2)
+    expect(modalOpen()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('a delete that answers a server error (5xx) reads the list again and closes the dialog (PA-989 F1)', async () => {
+    vi.mocked(deleteCronJob).mockRejectedValueOnce({ response: { status: 502, data: { message: 'container h26aleadcr is not running' } } })
+    const { wrapper, alerts } = await mountCron()
+    await openDelete(wrapper, 0)
+    confirmBox().click()
+    await flushPromises()
+
+    modalButtons()[0]!.click()
+    await flushPromises()
+
+    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['container h26aleadcr is not running'])
+    expect(listCronJobs).toHaveBeenCalledTimes(2)
+    expect(modalOpen()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('on a mobile layout Delete still gets the row line of the row it was opened from', async () => {
     window.innerWidth = 500
     const { wrapper } = await mountCron()
@@ -892,16 +1016,6 @@ describe('CronView Delete modal', () => {
       expect(content.closest('.v-tooltip')!.classList.contains('v-overlay--active')).toBe(true)
     }
     wrapper.unmount()
-  })
-})
-
-describe('hosting routes (cron)', () => {
-  it('has /hosting/cron as a child of the frame with the cron title', () => {
-    const frame = hostingRoutes.find(route => route.name === 'hosting')!
-    const cron = frame.children!.find(route => route.path === '/hosting/cron')!
-
-    expect(cron.name).toBe('hosting-cron')
-    expect(cron.meta).toEqual({ title: 'cron' })
   })
 })
 

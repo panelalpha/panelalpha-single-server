@@ -1,12 +1,11 @@
 import type { MetricsPeriod, ServerMetricsBucket } from '@/views/hosting/hosting.types'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ApexOptions } from '@/shared/ui/charts/chart-types'
 import { escapeHtml } from '@/shared/format/escape-html'
 import { formatDate } from '@/shared/time/date-format'
 import { COPY_ONE_HOUR, COPY_TWELVE_HOURS } from './usage-copy'
 
 // The period selector and the five graphs (cards in a grid).
-
-type Translate = (key: string, options?: { defaultValue?: string }) => string
 
 export interface PeriodOption {
   title: string
@@ -142,6 +141,8 @@ export interface GraphDisplay {
   dateFormat?: string
   /** Periods whose label also carries the date: the first point and the first point of each new day (built by `datePeriods`). */
   datePeriods?: ReadonlySet<string>
+  /** Apex `xaxis.tickAmount`, from the chart width (`xTickAmount`). */
+  tickAmount?: number
 }
 
 const PERIOD_FULL = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
@@ -165,11 +166,11 @@ const PERIOD_TIME = /(\d{2}:\d{2})(:\d{2})?\s*$/
 /**
  * Short x label from a bucket period such as `2026-11-09 15:13:30` (legacy prints the whole string
  * and the labels touch). Live has a point every 5 s, so it keeps the seconds (`HH:mm:ss`); 1 hour and 12 hours show `HH:mm`.
- * With `display.datePeriods` the first point and the first point of a new day also show the date;
- * a longer label can be dropped by `hideOverlappingLabels`, which is accepted.
+ * With `display.datePeriods` the first point and the first point of a new day also show the date, on a second line (Apex draws an
+ * array as lines), so that label is no wider than the date and the times stay on one row.
  * The value is read as text, not as a `Date`, so the label does not depend on the browser time zone.
  */
-export function formatAxisLabel (period: unknown, display: GraphDisplay = {}): string {
+export function formatAxisLabel (period: unknown, display: GraphDisplay = {}): string | string[] {
   const text = String(period ?? '')
   const match = PERIOD_TIME.exec(text)
   if (!match) {
@@ -177,7 +178,7 @@ export function formatAxisLabel (period: unknown, display: GraphDisplay = {}): s
   }
   const time = display.period === 'last-5-minutes' && match[2] ? `${match[1]}${match[2]}` : match[1]!
   if (display.datePeriods?.has(text)) {
-    return `${formatDate(text.slice(0, match.index).trim(), { format: display.dateFormat })} ${time}`
+    return [time, formatDate(text.slice(0, match.index).trim(), { format: display.dateFormat })]
   }
   return time
 }
@@ -224,9 +225,23 @@ interface TooltipContext {
   w: { globals: { seriesNames?: string[], categoryLabels?: unknown[] } }
 }
 
-/** x labels: about 7 on a wide chart, about 3 under 600px. */
+/** Tick amount of a full-width chart; a narrower one gets fewer (`xTickAmount`). */
 const TICK_AMOUNT = 7
-const TICK_AMOUNT_NARROW = 3
+/** Room for one x label: the widest is a date (10 characters) with the time under it. */
+const LABEL_SLOT = 80
+/** The part of the chart width outside the plot: the y labels and the grid padding. */
+const PLOT_INSET = 96
+
+/**
+ * Apex `xaxis.tickAmount` for a chart `width` px wide. With a tick amount Apex shows every n-th category label and does not apply
+ * `hideOverlappingLabels`, so the count has to fit the plot: one label per `LABEL_SLOT` px.
+ */
+export function xTickAmount (width: number | undefined): number {
+  if (width === undefined) {
+    return TICK_AMOUNT
+  }
+  return Math.min(TICK_AMOUNT, Math.max(1, Math.floor((width - PLOT_INSET) / LABEL_SLOT) - 1))
+}
 
 /** Returns the buckets the chart shows now. */
 export type MetricsSource = () => ServerMetricsBucket[] | null
@@ -260,10 +275,10 @@ export function graphOptions (metrics: MetricsSource, config: GraphConfig, t: Tr
     xaxis: {
       axisBorder: { show: false },
       axisTicks: { show: false },
-      tickAmount: TICK_AMOUNT,
+      tickAmount: display.tickAmount ?? TICK_AMOUNT,
       crosshairs: { show: true, stroke: { dashArray: 3 } },
       labels: {
-        // Sized for the mockup's one or two label lines (the date joins the time on the first point of a day).
+        // Sized for the mockup's one or two label lines (the date goes under the time on the first point of a day).
         minHeight: 32,
         rotate: 0,
         hideOverlappingLabels: true,
@@ -300,6 +315,5 @@ export function graphOptions (metrics: MetricsSource, config: GraphConfig, t: Tr
     dataLabels: { enabled: false },
     markers: { size: 0 },
     legend: { show: false },
-    responsive: [{ breakpoint: 600, options: { xaxis: { tickAmount: TICK_AMOUNT_NARROW } } }],
   } as ApexOptions
 }

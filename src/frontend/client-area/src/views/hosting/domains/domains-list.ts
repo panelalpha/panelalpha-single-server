@@ -1,13 +1,12 @@
 import type { ProxyRule } from '@/views/hosting/containers/containers.api'
 import type { HostingServerAccount, HostingService } from '@/views/hosting/hosting.types'
 import type { HostingDomain, RawDomain } from './domains.types'
+import type { Translate } from '@/shared/i18n/translate'
 import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
 import { fromNow } from '@/shared/time/from-now'
 
 // The model of the Domains list, as pure functions: the mapping of every element and the headers. App-lite differs in the CDN addresses of
 // `domainIpv4Addresses` (app wins) and in the proxy rules behind the "Points to" column.
-
-type Translate = (key: string) => string
 
 export function isWpCloud (service: Pick<HostingService, 'hosting_server_type'> | null | undefined): boolean {
   return service?.hosting_server_type === 'wp-cloud'
@@ -86,9 +85,9 @@ export function zoneConfigurationRecords (row: Pick<RawDomain, 'domain_zone'>) {
   return row.domain_zone?.details?.configuration_records ?? []
 }
 
-/** Proxy rules are asked for, and "Points to" shown, for a panelalpha service or single-server (app-lite). */
-export function usesProxyPointsTo (service: Pick<HostingService, 'hosting_server_type'>, singleServer: boolean): boolean {
-  return service.hosting_server_type === 'panelalpha' || singleServer
+/** Proxy rules are asked for, and "Points to" shown, for a service on a PanelAlpha Engine (`hosting_server_type`). */
+export function usesProxyPointsTo (service: Pick<HostingService, 'hosting_server_type'>): boolean {
+  return service.hosting_server_type === 'panelalpha'
 }
 
 /**

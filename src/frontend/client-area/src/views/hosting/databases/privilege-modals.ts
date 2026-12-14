@@ -1,6 +1,6 @@
-import type { Translate } from './database-modals'
 import type { UserDatabase } from './databases-table'
 import type { UserModal } from './user-modals'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
 import { escapeHtml } from '@/shared/format/escape-html'
 import { cancelButton } from '@/shared/ui/modal/action-modal'
@@ -39,8 +39,7 @@ export function buildUserPrivilegesModal (
   const preset = selected?.privileges_preset ?? 'none'
   return {
     kind: 'privileges-user',
-    // Legacy hardcodes the English title, not an i18n key: lite has no such key, so a key shows raw there.
-    title: `Database Privileges: <span class="text-break-long">${escapeHtml(options.user)}</span>`,
+    title: t('heading.hosting.databases.modal.user.privileges.title', { user: `<span class="text-break-long">${escapeHtml(options.user)}</span>` }),
     icon: '$database',
     fields: [
       {

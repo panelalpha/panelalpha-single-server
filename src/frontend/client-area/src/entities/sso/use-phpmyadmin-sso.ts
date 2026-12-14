@@ -5,7 +5,7 @@ import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
 import { popupBlocked } from '@/shared/browser/popup'
 import { useSessionStore } from '@/shared/session/session.store'
-import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
+import { useCapabilities } from '@/shared/session/use-capabilities'
 import { hasARecord, shouldOpenSsoModal } from './phpmyadmin-sso'
 import { getPhpMyAdminSsoUrl, listPhpMyAdminDatabases } from './phpmyadmin-sso.api'
 
@@ -40,7 +40,7 @@ export function usePhpMyAdminSso () {
   const { t } = useTranslation()
   const alerts = useAlertsStore()
   const session = useSessionStore()
-  const { isSingleServer } = useSpaResourcePath()
+  const offered = useCapabilities()
 
   const state = reactive<PhpMyAdminSsoState>({
     loading: false,
@@ -116,7 +116,7 @@ export function usePhpMyAdminSso () {
       const dnsResolves = await hasARecord(ssoHost ?? '')
       const previewSiteProviderEnabled = Boolean(session.home?.app?.integrations?.preview_site_provider_enabled)
 
-      if (shouldOpenSsoModal({ hasARecord: dnsResolves, isSingleServer: isSingleServer.value, previewSiteProviderEnabled })) {
+      if (shouldOpenSsoModal({ hasARecord: dnsResolves, previewOffered: offered.value.preview, previewSiteProviderEnabled })) {
         const databases = await fetchDatabases(accountId, serverType)
         if (databases === null) {
           return

@@ -53,6 +53,7 @@
             </div>
 
             <AppButton
+              v-if="dnsRecordsAvailable"
               kind="setting-action"
               @click="openDnsRecords"
             >
@@ -205,6 +206,8 @@
   import { cloudflareNsDetected } from '@/entities/domain/verify-domain-resolving'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { hostingPageOffered } from '@/shared/session/home-access'
+  import { useSessionStore } from '@/shared/session/session.store'
   import AlertSm from '@/shared/ui/alerts/AlertSm.vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ButtonSwitch from '@/shared/ui/buttons/ButtonSwitch.vue'
@@ -232,8 +235,11 @@
   const { t } = useTranslation()
   const router = useRouter()
   const alerts = useAlertsStore()
+  const session = useSessionStore()
 
   const cloudflareActivated = ref(false)
+  // The DNS records are a My Server page (`/hosting/dns`): the link shows where the backend offers it (`user.hosting.pages`).
+  const dnsRecordsAvailable = computed(() => hostingPageOffered(session.home, 'dns'))
 
   const fetchingDevelopmentMode = ref(false)
   const fetchingBrowserCheck = ref(false)

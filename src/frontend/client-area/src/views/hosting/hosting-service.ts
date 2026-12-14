@@ -1,6 +1,6 @@
 import type { HostingService } from './hosting.types'
-import { hasAnyHostingPrivilege, hasPrivilege, HOSTING_PRIVILEGES as P } from './hosting-privileges'
-import { sidebarItems } from './hosting-sidebar-items'
+import { hasAnyHostingPrivilege } from '@/entities/hosting-account/hosting-privileges'
+import { hostingPagePath, MY_SERVER_PATH, type SidebarContext, sidebarItems } from '@/entities/hosting-account/hosting-sidebar-items'
 
 // Pure part of the hosting frame.
 
@@ -34,6 +34,18 @@ export interface SortedServices {
   services: HostingService[]
   /** The last suspended or cancelled service. */
   suspended: HostingService | null
+}
+
+/**
+ * `"<plan> - <domain>"` (built by `sortServices`) into the plan and the domain. A plan name may itself contain
+ * `" - "` and a domain never does, so the split is at the last separator. A name without one is all plan.
+ */
+export function splitServiceName (name: string): [string, string | undefined] {
+  const index = name.lastIndexOf(' - ')
+  if (index === -1) {
+    return [name, undefined]
+  }
+  return [name.slice(0, index), name.slice(index + 3)]
 }
 
 export function sortServices (raw: HostingService[]): SortedServices {
@@ -101,76 +113,78 @@ export function resolveRequestedService ({ fromParams, fromSession, fromQuery }:
   return { id: null, consumeQuery: false }
 }
 
-/** On single-server a plan change lands on Usage, unless the path is already Usage or Summary (`includes`, so subpaths stay too). */
-export function needsUsageRedirect (path: string): boolean {
-  return !path.includes('/hosting/usage') && !path.includes('/hosting/summary')
-}
-
-/** The page segment of a My Server route (`/hosting/<page>`), or `null` (a trailing slash is allowed, deeper paths are not). */
+/** The page segment of a My Server route (`/my-server` or `/hosting/<page>`), or `null` (a trailing slash is allowed, deeper paths are not). */
 export function hostingPageSegment (path: string): string | null {
+  if (path.replace(/\/$/, '') === MY_SERVER_PATH) {
+    return 'usage'
+  }
   const match = /^\/hosting\/([^/]+)\/?$/.exec(path)
   return match ? match[1]! : null
 }
 
-/** Pages this rule leaves alone: Summary has its own entry rule (`summaryEntry`), and the app-lite Containers page stays reachable by direct URL. */
-const PAGES_WITH_OWN_ENTRY_RULE: ReadonlySet<string> = new Set(['summary', 'containers'])
+/** The all-projects Containers page opens by its address when it is offered; the menu has no item for it. */
+const PAGES_WITHOUT_MENU_ITEM: ReadonlySet<string> = new Set(['containers'])
 
 /**
- * The redirect for a My Server page the sidebar does not offer, or `null` when it does. Single-server's sidebar is the list of
- * pages the server has: Usage and the server pages the service offers (DNS, e-mail); the other sections live in the project's
- * Advanced tab, so a direct URL to one of them must not mount the page on Free. Multi-server keeps its privilege rule
- * (`needsSummaryRedirect`).
+ * Where an e-mail page leads when there is no e-mail server to manage (the plan has none, or the selected service): a page that says
+ * so, instead of another page with no word why (e.g. Containers for `/hosting/email-addresses`).
  */
-export function hiddenHostingPageRedirect (path: string, service: HostingService, singleServer: boolean): string | null {
+export const NO_EMAIL_SERVER_PATH = '/hosting/no-email-server'
+const EMAIL_PAGES: ReadonlySet<string> = new Set(['email-addresses', 'email-forwarders'])
+
+/**
+ * The redirect for a page the selected service does not offer, or `null` when it does (the route gate, `hostingPageEntry`, has
+ * already checked that the panel offers the page). The menu is the list of pages the service has: Usage and the server pages
+ * (DNS, e-mail); a direct address of another one must not mount the page, and leads to the first one the menu lists, or to `/`.
+ */
+export function hiddenHostingPageRedirect (
+  path: string,
+  service: HostingService,
+  context: Pick<SidebarContext, 'pages'>,
+): string | null {
   const segment = hostingPageSegment(path)
-  if (segment === null || PAGES_WITH_OWN_ENTRY_RULE.has(segment)) {
+  if (segment === null || PAGES_WITHOUT_MENU_ITEM.has(segment)) {
     return null
   }
-  if (!singleServer) {
-    return needsSummaryRedirect(path, service) ? '/hosting/summary' : null
+  const items = sidebarItems(service, { ...context, emailRecordsDot: false })
+  if (path === NO_EMAIL_SERVER_PATH) {
+    // The page that says there is no e-mail server stands for a service without one; a service with one goes to its e-mail page, or
+    // its first page. Only the frame knows the selected service: the route gate (`noEmailServerEntry`) knows the panel's pages.
+    if (service.email_server_enabled !== true) {
+      return null
+    }
+    return items.find(item => EMAIL_PAGES.has(item.key))?.to ?? items[0]?.to ?? '/'
   }
-  const offered = sidebarItems(service, { singleServer, emailRecordsDot: false }).some(item => item.to === `/hosting/${segment}`)
-  return offered ? null : '/hosting/usage'
+  if (items.some(item => item.to === hostingPagePath(segment))) {
+    return null
+  }
+  // Without an e-mail server the e-mail pages say so; without the privilege they lead on like any other page.
+  return EMAIL_PAGES.has(segment) && service.email_server_enabled !== true ? NO_EMAIL_SERVER_PATH : (items[0]?.to ?? '/')
 }
 
-/** The service server pages (DNS, e-mail) that single-server keeps besides Usage. */
-export function isServiceServerPage (path: string): boolean {
-  return path.includes('/hosting/dns') || path.includes('/hosting/email-addresses') || path.includes('/hosting/email-forwarders')
-}
-
-/** The subpage the new service has no access to sends the user to Summary. */
-export function needsSummaryRedirect (path: string, service: HostingService): boolean {
-  if (path.includes('/hosting/domains')) {
-    return !hasPrivilege(service, P.MANAGE_DOMAINS)
-  }
-  if (path.includes('/hosting/ftp')) {
-    return !hasPrivilege(service, P.MANAGE_FTP)
-  }
-  if (path.includes('/hosting/sftp')) {
-    return !hasPrivilege(service, P.MANAGE_SFTP)
-  }
-  if (path.includes('/hosting/databases')) {
-    return !hasPrivilege(service, P.MANAGE_MYSQL) && !hasPrivilege(service, P.PHPMYADMIN_SSO)
-  }
-  if (path.includes('/hosting/cron')) {
-    return !hasPrivilege(service, P.MANAGE_CRON)
-  }
-  if (path.includes('/hosting/file-manager')) {
-    return !hasPrivilege(service, P.MANAGE_FILE_MANAGER)
-  }
-  if (path.includes('/hosting/dns')) {
-    return !service.dns_server_enabled || !hasPrivilege(service, P.MANAGE_DNS) || !service.plan_settings.dns_management_enabled
-  }
-  if (path.includes('/hosting/email-addresses') || path.includes('/hosting/email-forwarders')) {
-    return !hasPrivilege(service, P.MANAGE_EMAIL) || !service.email_server_enabled
-  }
-  return false
+/** The first hosting page to open ({@link hostingPagePath}): the first one the menu lists, else the first offered one, or `/` without any. */
+export function firstHostingPage (pages: readonly string[]): string {
+  const first = pages.find(page => !PAGES_WITHOUT_MENU_ITEM.has(page)) ?? pages[0]
+  return first === undefined ? '/' : hostingPagePath(first)
 }
 
 /**
- * Entry to `/hosting/summary`: single-server has no Summary (legacy pushes to Usage in `created`), so the route
- * goes straight to Usage before the Summary skeleton renders. Runs after the global guard, so `/home` is known.
+ * Entry to a hosting page: it opens when the backend offers it (`user.hosting.pages`), otherwise the user lands on the
+ * first offered page, or `/` without any; an e-mail page on the page that says there is no e-mail server. Runs after the global
+ * guard, so `/home` is known.
  */
-export function summaryEntry (singleServer: boolean): true | string {
-  return singleServer ? '/hosting/usage' : true
+export function hostingPageEntry (pages: readonly string[], segment: string): true | string {
+  if (pages.includes(segment)) {
+    return true
+  }
+  return EMAIL_PAGES.has(segment) && pages.length > 0 ? NO_EMAIL_SERVER_PATH : firstHostingPage(pages)
+}
+
+/**
+ * Entry to the no-e-mail-server page: it stands while the panel offers hosting pages. The e-mail pages are offered when any service
+ * has an e-mail server, so whether the selected one has is the frame's call (`hiddenHostingPageRedirect`); sending the page back to
+ * the e-mail page here, which the frame sends to this page for a service without one, would leave both pages blank.
+ */
+export function noEmailServerEntry (pages: readonly string[]): true | string {
+  return pages.length === 0 ? '/' : true
 }

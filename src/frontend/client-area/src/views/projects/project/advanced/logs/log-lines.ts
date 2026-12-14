@@ -1,3 +1,4 @@
+import type { DateFormatter } from '@/shared/time/date-format'
 import type { DeployLogLine } from '@/entities/project/ui/deploy/deploy-log.types'
 import { formatLineTimestamp } from '@/entities/project/ui/deploy/deploy-log-ui'
 
@@ -178,11 +179,11 @@ export function parseLogPage (kind: FileLogKind, lines: readonly string[], page 
 }
 
 /** Rows of one deploy run, newest first; the time is local like the deploy console (`formatLineTimestamp`), `null` without `ts`. */
-export function deployRows (lines: readonly DeployLogLine[]): LogRow[] {
+export function deployRows (lines: readonly DeployLogLine[], formatDate: DateFormatter): LogRow[] {
   const rows = lines.map((line, index): LogRow => {
     const row: LogRow = {
       id: String(index),
-      time: Number(line.ts) ? formatLineTimestamp(line.ts) : null,
+      time: Number(line.ts) ? formatLineTimestamp(line.ts, formatDate) : null,
       sortKey: index,
       message: line.msg ?? '',
     }

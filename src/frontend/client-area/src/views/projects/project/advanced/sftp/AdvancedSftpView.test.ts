@@ -14,9 +14,10 @@ vi.mock('@/views/hosting/sftp/sftp.api', () => ({
   getSftpServerInfo: vi.fn(),
   disconnectAllSftp: vi.fn(),
   setSftpAccessType: vi.fn(),
+  killSftpAccountSessions: vi.fn(),
 }))
 
-function makeInstance (): InstanceResource {
+function makeInstance (manageSftp = true): InstanceResource {
   return {
     id: 9,
     service_id: 5,
@@ -25,6 +26,7 @@ function makeInstance (): InstanceResource {
     hostingAccountDetails: { homedir: '/home/shop' },
     diagnostic_mode: false,
     privileges: ['hosting.manage_ftp'],
+    hasManageSftpPrivilege: () => manageSftp,
   } as unknown as InstanceResource
 }
 
@@ -42,5 +44,19 @@ describe('AdvancedSftpView', () => {
     expect(sftp.props('variant')).toBe('project')
     expect(sftp.props('service').server_accounts[0]!.id).toBe(77)
     wrapper.unmount()
+  })
+
+  it('always passes the project id, and allows Disconnect sessions only for a user who may manage SFTP', async () => {
+    const allowed = await mountKit(AdvancedSftpView, { props: { instance: makeInstance(true) }, global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(allowed.findComponent(SftpView).props('instanceId')).toBe(9)
+    expect(allowed.findComponent(SftpView).props('manageSessions')).toBe(true)
+    allowed.unmount()
+
+    const denied = await mountKit(AdvancedSftpView, { props: { instance: makeInstance(false) }, global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(denied.findComponent(SftpView).props('instanceId')).toBe(9)
+    expect(denied.findComponent(SftpView).props('manageSessions')).toBe(false)
+    denied.unmount()
   })
 })

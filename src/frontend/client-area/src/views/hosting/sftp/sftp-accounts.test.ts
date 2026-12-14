@@ -64,13 +64,11 @@ describe('sftpMenuActions', () => {
     expect(sftpMenuActions(t, service).map(action => action.id)).toEqual(['disconnect'])
   })
 
-  it('adds Manage SSH access as the second item when the plan allows the user to enable SSH', () => {
+  it('hides Manage SSH access even when the plan allows the user to enable SSH, as the panel cannot change it yet', () => {
     const service: HostingService = makeService({ plan_settings: { allow_user_enable_ssh_access: true } })
-    const actions = sftpMenuActions(t, service)
 
-    expect(actions).toEqual([
+    expect(sftpMenuActions(t, service)).toEqual([
       { id: 'disconnect', title: 'button.disconnect.all', icon: '$logout', iconSize: '20' },
-      { id: 'access', title: 'button.manageSshAccess', icon: '$settings', iconSize: '20' },
     ])
   })
 

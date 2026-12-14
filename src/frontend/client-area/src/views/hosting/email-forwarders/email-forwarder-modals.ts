@@ -1,5 +1,5 @@
-import type { Translate } from '@/views/hosting/email-addresses/email-accounts'
 import type { EmailDomain } from '@/views/hosting/email-domain-records'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'

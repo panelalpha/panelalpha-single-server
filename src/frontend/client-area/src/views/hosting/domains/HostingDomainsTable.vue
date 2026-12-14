@@ -74,6 +74,15 @@
             </template>
           </i18next>
         </span>
+
+        <!-- The domain's aliases (the Engine's `details.aliases`), read only: neither panel adds one. -->
+        <span
+          v-if="aliasesOf(item).length > 0"
+          class="d-block p-4 text-gray-darken-1"
+          data-testid="domains-row-aliases"
+        >
+          {{ t('heading.hosting.domains.aliases', { aliases: aliasesOf(item).join(', ') }) }}
+        </span>
       </div>
     </template>
 
@@ -99,11 +108,14 @@
          table renders and whose loading flags (`editSslButtonLoading`) the buttons read. -->
     <template #actions="row">
       <domain-row-actions
+        :container="container"
         :item="listRow(asDomain(row))"
         :mobile="mobile"
+        :public-address="publicAddress"
         :service="service"
         @delete="emit('action-button-delete', $event)"
         @edit="emit('action-button-edit', $event)"
+        @public-address="emit('action-button-public-address', $event)"
         @set-primary="emit('action-button-set-primary-domain', $event)"
         @ssl-edit="emit('action-button-ssl-edit', $event)"
       />
@@ -158,6 +170,14 @@
                 </a>
               </template>
             </i18next>
+          </span>
+
+          <span
+            v-if="aliasesOf(item).length > 0"
+            class="d-block p-4 text-gray-darken-1"
+            data-testid="domains-row-aliases"
+          >
+            {{ t('heading.hosting.domains.aliases', { aliases: aliasesOf(item).join(', ') }) }}
           </span>
         </div>
       </MobileTableField>
@@ -216,6 +236,10 @@
     service: HostingService
     serverAccount?: HostingServerAccount | null
     documentationLink?: string
+    /** A project page: the rows may offer the public address button. */
+    publicAddress?: boolean
+    /** A container project: its rows have no Edit. */
+    container?: boolean
     searchTerm?: string
     sortBy?: LegacySortBy
     sortDesc?: boolean
@@ -230,6 +254,8 @@
     itemClass: undefined,
     serverAccount: null,
     documentationLink: '',
+    publicAddress: false,
+    container: false,
     searchTerm: '',
     sortBy: false,
     sortDesc: true,
@@ -247,6 +273,7 @@
     'clear-filters': []
     'action-button-ssl-edit': [item: HostingDomain]
     'action-button-edit': [item: HostingDomain]
+    'action-button-public-address': [item: HostingDomain]
     'action-button-delete': [item: HostingDomain]
     'action-button-set-primary-domain': [item: HostingDomain]
   }>()
@@ -276,6 +303,11 @@
 
   function asDomain (item: unknown): HostingDomain {
     return item as HostingDomain
+  }
+
+  /** The alias names of a row (`aliases` is a list of names; anything else is left out). */
+  function aliasesOf (item: unknown): string[] {
+    return (asDomain(item).aliases ?? []).filter((alias): alias is string => typeof alias === 'string' && alias !== '')
   }
 </script>
 

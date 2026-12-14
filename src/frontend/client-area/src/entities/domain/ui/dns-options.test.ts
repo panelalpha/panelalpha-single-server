@@ -9,6 +9,7 @@ import {
   hasDomainDnsInstructions,
   ipv4AddressesToDisplay,
   isApexARecord,
+  nameserversToRemove,
   recordTypeLabel,
 } from './dns-options'
 
@@ -18,6 +19,17 @@ const cdn = [
   { type: 'TXT', name: '_acme-challenge.example.org', value: 'token' },
   { type: 'A', name: 'ignored.example.org', value: '' },
 ]
+
+describe('nameserversToRemove', () => {
+  it('lists the current nameservers that are not expected, ignoring letter case and the trailing dot', () => {
+    expect(nameserversToRemove(['NS1.HOST.TEST', 'ns.old.test', 'ns2.host.test.'], ['ns1.host.test', 'ns2.host.test'])).toEqual(['ns.old.test'])
+  })
+
+  it('is every current nameserver without expected ones, and empty once they all match', () => {
+    expect(nameserversToRemove(['ns.old.test'], undefined)).toEqual(['ns.old.test'])
+    expect(nameserversToRemove(['ns1.host.test'], ['NS1.HOST.TEST.'])).toEqual([])
+  })
+})
 
 describe('displayDnsOptions', () => {
   it('is the display_options array and nothing otherwise', () => {

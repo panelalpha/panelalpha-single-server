@@ -127,6 +127,13 @@
         @button-click="onModalButton"
         @modal-close="modalClose"
       >
+        <template
+          v-if="modal.details"
+          #custom
+        >
+          <LoginDetails v-bind="modal.details" />
+        </template>
+
         <basic-modal-field
           v-for="(field, index) in modal.fields"
           :key="index"
@@ -148,10 +155,12 @@
   import type { FtpFormValues, FtpModal, FtpModalField } from './ftp-modals'
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
   import HostingFtpTable from '@/views/hosting/ui/HostingFtpTable.vue'
+  import LoginDetails from '@/views/hosting/ui/LoginDetails.vue'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { placeFieldRefusals, withoutFieldRefusal } from '@/shared/api/field-refusals'
   import { fromNow } from '@/shared/time/from-now'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
@@ -184,8 +193,11 @@
   const props = withDefaults(defineProps<{
     service: HostingService
     variant?: 'hosting' | 'project'
+    /** `project` only: the project's id. */
+    instanceId?: number
   }>(), {
     variant: 'hosting',
+    instanceId: undefined,
   })
 
   const isProject = computed(() => props.variant === 'project')
@@ -194,6 +206,7 @@
   const alerts = useAlertsStore()
 
   const serverAccount = ref<HostingServerAccount | null>(null)
+
   // What the table emits for a row (`HostingFtpTableRow`): the fields the row actions read.
   type FtpTableItem = Pick<FtpRow, 'user'> & { infoButtonLoading?: boolean }
 
@@ -203,6 +216,8 @@
   const loadError = ref<string | null>(null)
   const usageSupportedByServer = ref(false)
   const addButtonLoading = ref(false)
+  // The only domain of the project while Add is open (it has no domain field then); undefined with several domains.
+  const singleDomain = ref<string>()
   // The `user@domain` of the account added last, read by `itemClass` (cleared 1 s after the Add).
   const highlightUser = ref<string>()
   let highlightTimer: ReturnType<typeof setTimeout> | undefined
@@ -331,7 +346,7 @@
     formValues.value = field.type === 'text-select'
       ? value as FtpFormValues
       : { ...formValues.value, [modalFieldName(field)]: value }
-    clearHeldPasswordMessage(field)
+    clearHeldMessages(field)
   }
 
   function onFieldChange (field: FtpModalField, value: unknown): void {
@@ -340,9 +355,15 @@
     }
   }
 
-  function clearHeldPasswordMessage (field: FtpModalField): void {
+  function clearHeldMessages (field: FtpModalField): void {
     if (modal.value && modalFieldName(field) === 'password') {
       modal.value = withoutFtpPasswordMessage(modal.value)
+    }
+    if (modal.value) {
+      const fields = withoutFieldRefusal(modal.value.fields, modalFieldName(field))
+      if (fields !== modal.value.fields) {
+        modal.value = { ...modal.value, fields }
+      }
     }
   }
 
@@ -360,6 +381,7 @@
         alerts.addAlert({ success: false, errorMessage: getErrorMessage(undefined) })
         return
       }
+      singleDomain.value = domains.length === 1 ? domains[0]!.domain : undefined
       openModal(addFtpModal(t, { domains, homedir: account.homedir, usageSupported: usageSupportedByServer.value }))
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
@@ -373,9 +395,11 @@
     const account = serverAccount.value
     const values = formValues.value
     const user = String(values.user ?? '')
-    const domain = String(values.domain ?? '')
+    // Without a domain field (a project with one domain) the form rules check the user part and the server picks the domain.
+    const hasDomainField = (modal.value?.fields ?? []).some(field => field.type === 'text-select')
+    const domain = hasDomainField ? String(values.domain ?? '') : String(singleDomain.value ?? '')
     const formValid = (await modalInstance.value?.validate())?.valid === true
-    if (!account || !formValid || !isUsernameValid(t, user, domain)) {
+    if (!account || !formValid || (hasDomainField && !isUsernameValid(t, user, domain))) {
       return
     }
 
@@ -392,10 +416,24 @@
       alerts.addAlert({ success: true, successMessage: t('notification.hosting.ftp.add.success') })
       modalClose()
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      showAddRefusal(error)
     } finally {
       modalPersistent.value = false
       modalSubmitting.value = false
+    }
+  }
+
+  // A 422 is held under the fields it names and the dialog stays open (the toast alone is easy to miss); what no
+  // visible field can show, and any other failure, goes to the toast.
+  function showAddRefusal (error: unknown): void {
+    const placed = modal.value ? placeFieldRefusals(modal.value.fields, error) : null
+    if (placed === null || !modal.value) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return
+    }
+    modal.value = { ...modal.value, fields: placed.fields }
+    if (placed.rest.length > 0) {
+      alerts.addAlert({ success: false, errorMessage: placed.rest.join(' ') })
     }
   }
 

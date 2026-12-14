@@ -17,6 +17,10 @@ vi.mock('@/views/hosting/containers/containers.api', () => ({
   listDomains: vi.fn().mockResolvedValue([]),
 }))
 
+vi.mock('@/entities/project/project-metrics.api', () => ({
+  listContainerMetrics: vi.fn().mockResolvedValue([]),
+}))
+
 function makeInstance (overrides: Record<string, unknown> = {}): InstanceResource {
   return {
     id: 9,
@@ -51,6 +55,7 @@ describe('AdvancedContainersView', () => {
     expect(containers.props('variant')).toBe('project')
     expect(containers.props('service').id).toBe(5)
     expect(containers.props('service').server_accounts[0]!.id).toBe(77)
+    expect(containers.props('instanceId')).toBe(9)
     wrapper.unmount()
   })
 

@@ -1,9 +1,3 @@
-// Legacy hosting account item as ActiveServerAccountSelector lists it (`item-text="domain"`, `item-value="id"`).
-export interface HostingAccountItem {
-  id: number | string
-  domain: string
-}
-
 /** An email domain as the records selector lists it (`item-value="id"`, `item-text="domain"`). */
 export interface EmailDomainOption {
   id: number | string

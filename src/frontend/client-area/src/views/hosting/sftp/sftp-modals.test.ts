@@ -60,6 +60,19 @@ describe('addSftpModal', () => {
   })
 })
 
+describe('sftp password hint', () => {
+  // The server rule is `Password::defaults()`: 8 characters, mixed case, a number and a symbol.
+  it('lists the requirements under the password of Add and Update, SSH pages too', () => {
+    const add = addSftpModal(t, { pageType: 'ssh', serverAccount: panelalpha })
+    const edit = editSftpModal(t, { pageType: 'sftp', item: { user: 'example_deploy' } })
+    const password = (fields: typeof add.fields) => fields.find(field => modalFieldName(field) === 'password')
+    const hint = 'form.hint.passwordPolicy:{"length":8,"defaultValue":"Use at least {{length}} characters, with an uppercase letter, a lowercase letter, a number and a symbol."}'
+
+    expect(password(add.fields)).toMatchObject({ type: 'generatePassword', hint })
+    expect(password(edit.fields)).toMatchObject({ type: 'generatePassword', hint })
+  })
+})
+
 describe('editSftpModal', () => {
   it('names the account in the message and escapes it', () => {
     const modal = editSftpModal(t, { pageType: 'sftp', item: { user: '<i>example_deploy</i>' } })
@@ -91,38 +104,49 @@ describe('editSftpModal', () => {
 
     expect(modal.initialValues).toEqual({ type: 'password', password: null, public_key: null })
   })
+
+  it('opens a key account on SSH Key with the public key field instead of the password (PA-1136 #4)', () => {
+    const modal = editSftpModal(t, { pageType: 'sftp', item: { user: 'example_key', auth_method: 'public_key' } })
+
+    expect(modal.initialValues).toEqual({ type: 'public_key', password: null, public_key: null })
+    expect(modal.fields[1]).toMatchObject({ name: 'password', hidden: true })
+    expect(modal.fields[2]).toMatchObject({ name: 'public_key', hidden: false })
+  })
+
+  it('opens a password account on Password with the public key hidden', () => {
+    const modal = editSftpModal(t, { pageType: 'sftp', item: { user: 'example_deploy', auth_method: 'password' } })
+
+    expect(modal.initialValues).toMatchObject({ type: 'password' })
+    expect(modal.fields[1]?.hidden ?? false).toBe(false)
+    expect(modal.fields[2]).toMatchObject({ name: 'public_key', hidden: true })
+  })
 })
 
 describe('infoSftpModal', () => {
-  it('lists username, host and port, escaping every API value, and has only Cancel', () => {
+  it.each(['sftp', 'ssh'] as const)('is a login-details modal for %s: title without the account name, key icon, details, no message', pageType => {
     const modal = infoSftpModal(t, {
-      pageType: 'sftp',
-      item: { user: '<i>example_deploy</i>' },
-      info: { host: 'sftp.example.com', port: 2222 },
+      pageType,
+      item: { user: 'example_deploy' },
+      info: { host: '203.0.113.24', port: 2222 },
     })
 
     expect(modal.kind).toBe('info')
-    expect(modal.icon).toBe('$help')
-    expect(modal.title).toBe(String.raw`heading.hosting.sftp.modal.show.title:{"user":"<span class=\"text-break-long\">&lt;i&gt;example_deploy&lt;/i&gt;</span>"}`)
-    expect(modal.message).toBe(
-      '<ul>'
-      + '<li><strong class="d-inline-block">heading.hosting.sftp.modal.show.info.username:</strong> <span class="d-inline-block">&lt;i&gt;example_deploy&lt;/i&gt;</span></li>'
-      + '<li><strong class="d-inline-block">heading.hosting.sftp.modal.show.info.host:</strong> <span class="d-inline-block">sftp.example.com</span></li>'
-      + '<li><strong class="d-inline-block">heading.hosting.sftp.modal.show.info.port:</strong> <span class="d-inline-block">2222</span></li>'
-      + '</ul>',
-    )
-    expect(modal.buttons.map(button => button.id)).toEqual(['cancel'])
-    expect(modal.fields).toEqual([])
+    expect(modal.icon).toBe('$keyIcon')
+    expect(modal.title).toBe(`heading.hosting.${pageType}.modal.loginDetails.title`)
+    expect(modal.message).toBe('')
+    expect(modal.details).toEqual({ kind: pageType, username: 'example_deploy', host: '203.0.113.24', port: 2222 })
   })
 
-  it('escapes a host that carries markup', () => {
+  it('has one primary Close button with the id cancel and no fields', () => {
     const modal = infoSftpModal(t, {
-      pageType: 'ssh',
+      pageType: 'sftp',
       item: { user: 'example_deploy' },
-      info: { host: '"><script>', port: 22 },
+      info: { host: '203.0.113.24', port: 2222 },
     })
 
-    expect(modal.message).toContain('<span class="d-inline-block">&quot;&gt;&lt;script&gt;</span>')
+    expect(modal.buttons).toEqual([{ id: 'cancel', label: 'button.close', type: 'cancel', color: 'primary' }])
+    expect(modal.fields).toEqual([])
+    expect(modal.initialValues).toEqual({})
   })
 })
 

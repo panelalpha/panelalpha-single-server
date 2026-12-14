@@ -72,6 +72,7 @@
 <script lang="ts" setup>
   import type { HostingService } from './hosting.types'
   import Loader from '@/shared/ui/loader/Loader.vue'
+  import { splitServiceName } from './hosting-service'
 
   defineProps<{
     items: HostingService[]
@@ -95,10 +96,7 @@
   }
 
   /** `"<plan> - <domain>"` into its two lines. */
-  function splitName (name: string): [string, string | undefined] {
-    const split = name.split(' - ')
-    return [split[0]!, split[1]]
-  }
+  const splitName = splitServiceName
 </script>
 
 <style lang="scss" scoped>

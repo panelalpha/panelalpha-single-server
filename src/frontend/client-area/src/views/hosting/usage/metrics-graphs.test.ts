@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSeries, datePeriods, formatAxisLabel, formatBps, formatIops, formatPercent, formatPps, formatTooltipDate, graphConfig, graphOptions, GRAPHS, periodOptions, tooltipHtml, tooltipTime } from './metrics-graphs'
+import { buildSeries, datePeriods, formatAxisLabel, formatBps, formatIops, formatPercent, formatPps, formatTooltipDate, graphConfig, graphOptions, GRAPHS, periodOptions, tooltipHtml, tooltipTime, xTickAmount } from './metrics-graphs'
 
 describe('periodOptions', () => {
   it('lists 1 hour, 12 hours and Live in legacy order, Live from deployLogs.live', () => {
@@ -82,7 +82,25 @@ describe('CPU graph', () => {
     expect(options.grid?.strokeDashArray).toBe(4)
     expect(options.xaxis?.crosshairs).toMatchObject({ show: true, stroke: { dashArray: 3 } })
     expect(options.xaxis?.tickAmount).toBe(7)
-    expect(options.responsive?.[0]).toMatchObject({ breakpoint: 600, options: { xaxis: { tickAmount: 3 } } })
+    expect(options.responsive).toBeUndefined()
+  })
+
+  it('takes the x tick amount from the display', () => {
+    expect(graphOptions(() => metrics, config, t, colors, { tickAmount: 3 }).xaxis?.tickAmount).toBe(3)
+  })
+
+  it('fits the number of x labels to the chart width', () => {
+    // Apex shows about tickAmount + 1 labels; each needs 80 px of the plot (the chart less 96 px of y labels and padding).
+    expect(xTickAmount(undefined)).toBe(7)
+    expect(xTickAmount(1296)).toBe(7) // CPU card at 1440 px
+    expect(xTickAmount(612)).toBe(5) // half-width card at 1440 px
+    expect(xTickAmount(420)).toBe(3)
+    expect(xTickAmount(310)).toBe(1) // phone
+    expect(xTickAmount(0)).toBe(1)
+    // From two 80 px slots on, every label gets its slot.
+    for (let width = 256; width <= 1600; width += 4) {
+      expect((width - 96) / (xTickAmount(width) + 1)).toBeGreaterThanOrEqual(80)
+    }
   })
 
   it('fills the area for a single series only', () => {
@@ -157,19 +175,19 @@ describe('x axis labels and tooltip', () => {
 
   it('wires the formatter into the options', () => {
     const options = graphOptions(() => metrics, graphConfig('cpu-percent'), t, colors, { period: 'last-hour' })
-    const labels = options.xaxis?.labels as { formatter: (v: string) => string, hideOverlappingLabels: boolean }
+    const labels = options.xaxis?.labels as { formatter: (v: string) => string | string[], hideOverlappingLabels: boolean }
     expect(labels.hideOverlappingLabels).toBe(true)
-    expect(labels.formatter('2026-11-09 15:13:30')).toBe('2026-11-09 15:13') // first point carries the date
+    expect(labels.formatter('2026-11-09 15:13:30')).toEqual(['15:13', '2026-11-09']) // first point carries the date
     expect(labels.formatter('2026-11-09 15:14:00')).toBe('15:14')
   })
 
   it('reads the buckets when a label is drawn, so a new answer moves the date without new options', () => {
     let current: typeof metrics = metrics
     const options = graphOptions(() => current, graphConfig('cpu-percent'), t, colors, { period: 'last-hour' })
-    const format = (options.xaxis?.labels as { formatter: (v: string) => string }).formatter
-    expect(format('2026-11-09 15:13:30')).toBe('2026-11-09 15:13')
+    const format = (options.xaxis?.labels as { formatter: (v: string) => string | string[] }).formatter
+    expect(format('2026-11-09 15:13:30')).toEqual(['15:13', '2026-11-09'])
     current = [{ period: '2026-11-09 15:14:00', cpu_percent: 2 }, { period: '2026-11-09 15:14:30', cpu_percent: 3 }]
-    expect(format('2026-11-09 15:14:00')).toBe('2026-11-09 15:14')
+    expect(format('2026-11-09 15:14:00')).toEqual(['15:14', '2026-11-09'])
     expect(format('2026-11-09 15:14:30')).toBe('15:14')
   })
 
@@ -178,7 +196,7 @@ describe('x axis labels and tooltip', () => {
     expect(formatTooltipDate('2026-11-09 15:13:30', { dateFormat: 'DD.MM.YYYY' })).toBe('09.11.2026 15:13:30')
   })
 
-  it('adds the date to the first point and the first point of a new day (12 h over midnight)', () => {
+  it('adds the date under the time of the first point and the first point of a new day (12 h over midnight)', () => {
     const across = [
       { period: '2026-11-09 23:00:00', cpu_percent: 1 },
       { period: '2026-11-09 23:30:00', cpu_percent: 1 },
@@ -187,10 +205,10 @@ describe('x axis labels and tooltip', () => {
     ]
     expect([...datePeriods(across)]).toEqual(['2026-11-09 23:00:00', '2026-11-10 00:00:00'])
     const options = graphOptions(() => across, graphConfig('cpu-percent'), t, colors, { period: 'last-12-hours', dateFormat: 'DD.MM.YYYY' })
-    const format = (options.xaxis?.labels as { formatter: (v: string) => string }).formatter
-    expect(format('2026-11-09 23:00:00')).toBe('09.11.2026 23:00')
+    const format = (options.xaxis?.labels as { formatter: (v: string) => string | string[] }).formatter
+    expect(format('2026-11-09 23:00:00')).toEqual(['23:00', '09.11.2026'])
     expect(format('2026-11-09 23:30:00')).toBe('23:30')
-    expect(format('2026-11-10 00:00:00')).toBe('10.11.2026 00:00')
+    expect(format('2026-11-10 00:00:00')).toEqual(['00:00', '10.11.2026'])
     expect(format('2026-11-10 00:30:00')).toBe('00:30')
   })
 })

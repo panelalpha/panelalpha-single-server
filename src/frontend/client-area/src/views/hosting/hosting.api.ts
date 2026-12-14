@@ -25,17 +25,6 @@ export async function getEmailDomains (serviceId: number): Promise<EmailDomainsR
   return data
 }
 
-export interface ServerAccountUsage {
-  data: Record<string, { usage: number, maximum: number | null } | undefined>
-  supported_metrics: Record<string, boolean | undefined>
-}
-
-/** `GET /server-accounts/{id}/usage`: a new request on every later second. */
-export async function getServerAccountUsage (accountId: number): Promise<ServerAccountUsage> {
-  const { data } = await cachedGet<ServerAccountUsage>(`/server-accounts/${accountId}/usage`, 0)
-  return data
-}
-
 export interface HostingInstancesPage {
   data: unknown[]
   meta: { total: number }

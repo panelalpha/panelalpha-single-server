@@ -106,6 +106,27 @@ describe('HostingFtpTable', () => {
     sftp.unmount()
   })
 
+  it('shows Disconnect sessions only on the SFTP page and only when killSessions is on', async () => {
+    window.innerWidth = 1600
+    const rows = [row({ actions: [] })]
+    const labelOf = (wrapper: Awaited<ReturnType<typeof mountKit>>) => wrapper.findAll('[data-testid="sftp-kill-sessions"]')
+
+    const on = await mountKit(HostingFtpTable, { props: { ...base, items: rows, type: 'sftp', killSessions: true }, slots })
+    expect(labelOf(on)).toHaveLength(rows.length)
+    expect(labelOf(on)[0]!.attributes('aria-label')).toBe('button.sftp.killSessions')
+    await labelOf(on)[0]!.trigger('click')
+    expect(on.emitted('action-button-kill-sessions')).toHaveLength(1)
+    on.unmount()
+
+    const off = await mountKit(HostingFtpTable, { props: { ...base, items: rows, type: 'sftp' }, slots })
+    expect(labelOf(off)).toHaveLength(0)
+    off.unmount()
+
+    const ftp = await mountKit(HostingFtpTable, { props: { ...base, items: rows, type: 'ftp', killSessions: true }, slots })
+    expect(labelOf(ftp)).toHaveLength(0)
+    ftp.unmount()
+  })
+
   it('emits the row when the info button is clicked', async () => {
     window.innerWidth = 1600
     const wrapper = await mountKit(HostingFtpTable, { props: base, slots })

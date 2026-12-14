@@ -8,6 +8,24 @@
     >
       <!-- No Refresh button: the list reloads by itself every `POLL_INTERVAL_MS`. -->
       <template #filters>
+        <!-- `project`: the shared Public URLs button is only a fallback (a container with unknown ports, or a rule that matches no container);
+             the URLs of a container are in its row. Then the Actions menu. -->
+        <AppButton
+          v-if="showSharedUrlsButton"
+          :aria-label="copy.publicUrls"
+          class="mr-2"
+          data-testid="containers-public-urls"
+          kind="secondary"
+          @click="projectGroup && openPublicUrls(projectGroup)"
+        >
+          <v-icon
+            :class="mobile ? 'mr-0' : 'mr-1'"
+            icon="$globe"
+            size="small"
+          />
+          {{ mobile ? '' : copy.publicUrls }}
+        </AppButton>
+
         <!-- `project`: the Actions menu; disabled without containers and while an action runs. -->
         <quick-actions-button
           v-if="isProject"
@@ -173,6 +191,37 @@
 
               <span>{{ t('heading.hosting.containers.action.pull') }}</span>
             </v-tooltip>
+
+            <!-- The project's public URLs (its proxy rules), with the proxy routing privilege. -->
+            <v-tooltip
+              v-if="canManageUrls"
+              location="bottom"
+              :offset="4"
+              open-delay="150"
+              transition="custom-tooltip"
+              :z-index="99"
+            >
+              <template #activator="{ props: activatorProps }">
+                <AppButton
+                  v-bind="activatorProps"
+                  :aria-label="copy.publicUrls"
+                  class="ml-1"
+                  data-testid="containers-public-urls"
+                  kind="secondary"
+                  size="small"
+                  @click="openPublicUrls(group)"
+                >
+                  <v-icon
+                    :class="mobile ? 'mr-0' : 'mr-1'"
+                    icon="$globe"
+                    size="small"
+                  />
+                  {{ mobile ? '' : copy.publicUrls }}
+                </AppButton>
+              </template>
+
+              <span>{{ copy.publicUrls }}</span>
+            </v-tooltip>
           </v-col>
         </v-row>
 
@@ -182,7 +231,7 @@
           :data-testid="isProject ? 'containers-card' : undefined"
           :headers="tableHeaders"
           hide-footer
-          :item-slots="['Image', 'State', 'Status', 'ports']"
+          :item-slots="['image', 'status', 'status_text', 'public_urls', 'cpu', 'memory']"
           :items="group.containers"
           :items-per-page="-1"
           :sort-by="sortOf(group).by"
@@ -192,71 +241,80 @@
           @update:sort-desc="setSort(group, { desc: $event })"
         >
           <!-- A long image name is cut with an ellipsis; the full name is in the tooltip. -->
-          <template #item.Image="{ item }">
+          <template #item.image="{ item }">
             <span
               class="containers-image"
-              :title="asContainer(item).Image"
-            >{{ asContainer(item).Image }}</span>
+              :title="asContainer(item).image"
+            >{{ asContainer(item).image }}</span>
           </template>
 
-          <template #item.State="{ item }">
+          <template #item.status="{ item }">
             <StatusLabel
-              :status="stateColor(asContainer(item).State)"
-              :value="asContainer(item).State"
+              :status="stateColor(asContainer(item).status)"
+              :value="asContainer(item).status"
             />
           </template>
 
-          <!-- Uptime from the Docker status (`Up 59 seconds` → `59 seconds`); the full status is in the tooltip. -->
-          <template #item.Status="{ item }">
+          <!-- Uptime from the `docker ps` status (`Up 59 seconds` → `59 seconds`); the full status is in the tooltip. -->
+          <template #item.status_text="{ item }">
             <span
               class="containers-uptime"
-              :title="asContainer(item).Status"
-            >{{ containerUptime(asContainer(item).Status) }}</span>
+              :title="asContainer(item).status_text"
+            >{{ containerUptime(asContainer(item).status_text) }}</span>
           </template>
 
-          <template #item.ports="{ item }">
-            <ContainerPorts
-              :container="asContainer(item)"
-              :proxy-rules="proxyRules"
-              :server-ip="serverIp"
+          <!-- Public URLs of the container (a project page with the proxy routing privilege). The reason of an empty cell is in its text. -->
+          <template #item.public_urls="{ item }">
+            <ContainerUrlsCell
+              :cell="urlsCellOf(group, asContainer(item))"
+              @open="openPublicUrls(group, asContainer(item))"
             />
           </template>
 
-          <!-- One Start/Stop button by the state, Restart, Public URLs and Logs; the loader is in the button of the running action. -->
+          <!-- Latest CPU and memory of the container (a project page). A failed or empty metrics call shows the hyphen, without an alert. -->
+          <template #item.cpu="{ item }">
+            <span data-testid="containers-cpu">{{ formatCpu(metricOf(metrics, asContainer(item))) }}</span>
+          </template>
+
+          <template #item.memory="{ item }">
+            <span data-testid="containers-memory">{{ formatMemory(metricOf(metrics, asContainer(item))) }}</span>
+          </template>
+
+          <!-- One Start/Stop button by the state, Restart and Logs; the loader is in the button of the running action. -->
           <template #actions="container">
             <AppButton
-              :aria-label="toggleLabel(asContainer(container).State)"
-              :disabled="rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), toggleAction(asContainer(container).State))"
+              :aria-label="toggleLabel(asContainer(container).status)"
+              :disabled="rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), toggleAction(asContainer(container).status))"
               kind="row-action"
-              :loading="rowActing(group, asContainer(container), toggleAction(asContainer(container).State))"
-              :tooltip="toggleLabel(asContainer(container).State)"
+              :loading="rowActing(group, asContainer(container), toggleAction(asContainer(container).status))"
+              :tooltip="toggleLabel(asContainer(container).status)"
               :tooltip-offset="4"
-              @click="requestServiceAction(group, asContainer(container).Service, toggleAction(asContainer(container).State))"
+              @click="requestServiceAction(group, asContainer(container).service, toggleAction(asContainer(container).status))"
             >
-              <v-icon :icon="canStop(asContainer(container).State) ? '$pauseLine' : '$play'" />
+              <v-icon :icon="canStop(asContainer(container).status) ? '$pauseLine' : '$play'" />
             </AppButton>
 
             <AppButton
               :aria-label="t('heading.hosting.containers.service.restart')"
-              :disabled="(rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), 'restart')) || !canStop(asContainer(container).State)"
+              :disabled="(rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), 'restart')) || !canStop(asContainer(container).status)"
               kind="row-action"
               :loading="rowActing(group, asContainer(container), 'restart')"
               :tooltip="t('heading.hosting.containers.service.restart')"
               :tooltip-offset="4"
-              @click="requestServiceAction(group, asContainer(container).Service, 'restart')"
+              @click="requestServiceAction(group, asContainer(container).service, 'restart')"
             >
               <v-icon icon="$restore" />
             </AppButton>
 
             <AppButton
-              v-if="canManageUrls"
+              v-if="withPublicUrls"
               :aria-label="copy.publicUrls"
-              data-testid="containers-public-urls"
-              :disabled="rowBusy(group, asContainer(container)) || parseHostPorts(asContainer(container).Ports).length === 0"
+              data-testid="containers-row-public-urls"
+              :disabled="!hasPublishedPorts(asContainer(container))"
               kind="row-action"
               :tooltip="copy.publicUrls"
               :tooltip-offset="4"
-              @click="openManageUrls(group, asContainer(container))"
+              @click="openPublicUrls(group, asContainer(container))"
             >
               <v-icon icon="$globe" />
             </AppButton>
@@ -267,7 +325,7 @@
               kind="row-action"
               :tooltip="t('heading.hosting.containers.logs.title')"
               :tooltip-offset="4"
-              @click="openLogs(group, asContainer(container).Service)"
+              @click="openLogs(group, asContainer(container).service)"
             >
               <v-icon icon="$filetext" />
             </AppButton>
@@ -275,40 +333,54 @@
 
           <template #mobile="{ item, headers: columns }">
             <MobileTableField
-              :label="columnTitles[0]"
-              :value="asContainer(item).Service"
+              :label="titleOf('service')"
+              :value="asContainer(item).service"
               @sort="clickSort(group, columns[0]!)"
             />
 
             <MobileTableField
-              :label="columnTitles[1]"
+              :label="titleOf('image')"
               @sort="clickSort(group, columns[1]!)"
             >
               <span
                 class="containers-image"
-                :title="asContainer(item).Image"
-              >{{ asContainer(item).Image }}</span>
+                :title="asContainer(item).image"
+              >{{ asContainer(item).image }}</span>
             </MobileTableField>
 
-            <MobileTableField :label="columnTitles[2]">
+            <MobileTableField :label="titleOf('status')">
               <StatusLabel
-                :status="stateColor(asContainer(item).State)"
-                :value="asContainer(item).State"
+                :status="stateColor(asContainer(item).status)"
+                :value="asContainer(item).status"
               />
             </MobileTableField>
 
             <MobileTableField
-              :label="columnTitles[3]"
-              :value="containerUptime(asContainer(item).Status)"
+              :label="titleOf('status_text')"
+              :value="containerUptime(asContainer(item).status_text)"
             />
 
-            <MobileTableField :label="columnTitles[4]">
-              <ContainerPorts
-                :container="asContainer(item)"
-                :proxy-rules="proxyRules"
-                :server-ip="serverIp"
+            <MobileTableField
+              v-if="withPublicUrls"
+              :label="titleOf('public_urls')"
+            >
+              <ContainerUrlsCell
+                :cell="urlsCellOf(group, asContainer(item))"
+                @open="openPublicUrls(group, asContainer(item))"
               />
             </MobileTableField>
+
+            <template v-if="withMetrics">
+              <MobileTableField
+                :label="titleOf('cpu')"
+                :value="formatCpu(metricOf(metrics, asContainer(item)))"
+              />
+
+              <MobileTableField
+                :label="titleOf('memory')"
+                :value="formatMemory(metricOf(metrics, asContainer(item)))"
+              />
+            </template>
           </template>
 
           <template #no-data>
@@ -350,8 +422,8 @@
     </v-container>
 
     <!-- Danger dialog of an action that stops or recreates containers: Restart, Stop All and Pull &
-         Redeploy of the project, Stop and Restart of one container, and the removal of a public URL (over the URLs dialog). No checkbox;
-         the action runs after the click, with the loader in its own button. -->
+         Redeploy of the project, Stop and Restart of one container. No checkbox; the action runs after the click, with the loader in its
+         own button. -->
     <AppDialog
       v-model="actionConfirm.open"
       overlay
@@ -403,6 +475,9 @@
       </basic-modal>
     </AppDialog>
 
+    <!-- Public URLs of one project: its proxy rules, each removable after the danger dialog, and the form that adds one. A rule forwards a
+         domain (HTTP) or a listen port of the server (TCP, UDP) to a container port of the project's app; the container port is typed, or
+         picked from the published ports when the container list reports them. -->
     <AppDialog
       v-model="urlsDialog.open"
       overlay
@@ -412,122 +487,280 @@
     >
       <basic-modal
         :buttons="urlsButtons"
-        class="card-width-560"
+        class="card-width-640"
+        data-testid="containers-urls-dialog"
+        icon="$globe"
         :loading="urlsDialog.saving"
+        :message="urlsDialog.container ? copy.containerIntro : copy.projectIntro"
         :title="urlsTitle"
         @button-click="onUrlsButton"
         @modal-close="urlsDialog.open = false"
       >
         <template #custom>
           <div class="urls-dialog-body">
-            <!-- A container with several public ports: the port whose URLs the dialog shows and adds. -->
-            <v-select
-              v-if="urlsDialog.hostPorts.length > 1"
-              class="mb-4"
-              density="compact"
-              hide-details
-              :items="urlsDialog.hostPorts"
-              :label="copy.portLabel"
-              :model-value="urlsDialog.upstreamPort"
-              variant="outlined"
-              @update:model-value="selectUrlsPort($event)"
-            />
+            <AddressList v-if="urlsRules.length > 0">
+              <AddressListRow
+                v-for="rule in urlsRules"
+                :key="rule.id"
+                :address="ruleAddress(rule, serverIp)"
+                :copy-label="copy.copyAddress"
+                copy-test-id="containers-urls-copy"
+                :copy-text="ruleAddress(rule, serverIp)"
+                data-testid="containers-urls-rule"
+                :href="rule.transport === 'http' ? ruleAddress(rule, serverIp) : undefined"
+              >
+                <template #meta>
+                  {{ copy.ruleSubtitle(rule) }}
+                </template>
 
-            <div
-              v-if="urlsDialog.rulesForContainer.length > 0"
-              class="mb-4"
-            >
-              <v-list density="compact">
-                <v-list-item
-                  v-for="rule in urlsDialog.rulesForContainer"
-                  :key="rule.id"
-                  class="px-0 urls-rule"
-                >
-                  <v-list-item-title>
-                    <a
-                      class="urls-rule-link"
-                      :href="buildUrlFromRule(rule, serverIp)"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >{{ buildUrlFromRule(rule, serverIp) }}</a>
-                  </v-list-item-title>
+                <template #actions>
+                  <AppButton
+                    :aria-label="`${copy.editUrlAria}: ${ruleAddress(rule, serverIp)}`"
+                    class="urls-rule-edit"
+                    data-testid="containers-urls-edit"
+                    :disabled="urlsBusy"
+                    kind="row-action"
+                    :tooltip="copy.editUrlAria"
+                    @click="startEditUrl(rule)"
+                  >
+                    <v-icon icon="$edit" />
+                  </AppButton>
 
-                  <v-list-item-subtitle class="urls-rule-sub">
-                    {{ copy.listenPortLabel(rule.listen_port) }}
-                    <span v-if="rule.server_name">{{ copy.serverNameLabel(rule.server_name) }}</span>
-                  </v-list-item-subtitle>
+                  <AppButton
+                    :aria-label="`${t('button.remove')}: ${ruleAddress(rule, serverIp)}`"
+                    class="urls-rule-remove"
+                    data-testid="containers-urls-remove"
+                    kind="row-action"
+                    :loading="urlsDialog.deletingId === rule.id"
+                    :tooltip="t('button.remove')"
+                    @click="confirmRemoveUrl(rule)"
+                  >
+                    <v-icon icon="$thrash" />
+                  </AppButton>
+                </template>
+              </AddressListRow>
+            </AddressList>
 
-                  <template #append>
-                    <AppButton
-                      :aria-label="t('button.remove')"
-                      class="urls-rule-remove"
-                      kind="icon"
-                      :loading="urlsDialog.deletingId === rule.id"
-                      size="small"
-                      @click="confirmRemoveUrl(rule)"
-                    >
-                      <v-icon
-                        color="error"
-                        icon="$trash"
-                        size="small"
-                      />
-                    </AppButton>
-                  </template>
-                </v-list-item>
-              </v-list>
-
-              <v-divider class="mb-4" />
-            </div>
-
-            <div
+            <p
               v-else
-              class="text-gray mb-4 text-center py-2"
+              class="text-gray mb-4 text-start"
+              data-testid="containers-urls-empty"
             >
-              {{ copy.noPublicUrls }}
-            </div>
-
-            <!-- Add new URL form: domain + listen port (domain required, no IP listen) -->
-            <p class="text-subtitle-2 mb-2">
-              {{ copy.addPublicUrl }}
+              {{ urlsDialog.container ? copy.noContainerPublicUrls : copy.noPublicUrls }}
             </p>
 
+            <AddressListHeading data-testid="containers-urls-form-title">
+              {{ editing ? copy.editPublicUrl : copy.addPublicUrl }}
+
+              <template
+                v-if="editing"
+                #actions
+              >
+                <AppButton
+                  data-testid="containers-urls-cancel-edit"
+                  kind="secondary"
+                  size="small"
+                  @click="stopEditUrl"
+                >
+                  {{ copy.cancelEdit }}
+                </AppButton>
+              </template>
+            </AddressListHeading>
+
             <div
-              v-if="!urlsDialog.domainsLoading && urlsDialog.domainOptions.length === 0"
-              class="text-caption text-error mb-2"
+              v-if="editing"
+              class="text-caption text-gray mb-3"
+              data-testid="containers-urls-edit-hint"
             >
-              {{ copy.noDomain }}
+              {{ copy.editReadOnlyHint }}
             </div>
 
-            <div class="d-flex align-center urls-form-row">
-              <v-select
-                v-model="urlsDialog.newDomain"
-                class="urls-domain-select"
-                density="compact"
-                :disabled="urlsDialog.domainOptions.length === 0"
-                hide-details
-                item-title="label"
-                item-value="value"
-                :items="urlsDialog.domainOptions"
-                :label="copy.domainLabel"
-                :loading="urlsDialog.domainsLoading"
-                variant="outlined"
-              />
+            <!-- Quick picks: the published ports of the project's containers, once the container list reports them. -->
+            <div
+              v-if="!urlsDialog.container && urlsQuickPorts.length > 0 && !editing"
+              class="mb-3"
+              data-testid="containers-urls-quick-ports"
+            >
+              <span
+                id="containers-urls-quick-ports-label"
+                class="base--text d-block mb-2"
+              >{{ copy.publishedPortsLabel }}</span>
 
-              <span class="text-grey-darken-1 text-body-2">{{ copy.portSeparator }}</span>
-
-              <v-text-field
-                v-model="urlsDialog.newListenPort"
-                :aria-label="copy.portLabel"
-                class="urls-port-field"
-                density="compact"
-                hide-details
-                type="number"
-                variant="outlined"
-              />
+              <div
+                aria-labelledby="containers-urls-quick-ports-label"
+                class="d-flex flex-wrap align-center urls-quick-ports"
+                role="group"
+              >
+                <AppButton
+                  v-for="port in urlsQuickPorts"
+                  :key="port"
+                  kind="secondary"
+                  size="small"
+                  @click="pickContainerPort(port)"
+                >
+                  {{ port }}
+                </AppButton>
+              </div>
             </div>
 
-            <div class="caption containers-hint mt-1 ml-1">
-              {{ copy.arrow }} {{ urlPreview }}
+            <div class="urls-fields">
+              <div class="urls-field">
+                <label
+                  class="base--text mb-2"
+                  for="containers-urls-container-port-input"
+                >{{ copy.containerPortLabel }}</label>
+
+                <!-- From a container row: the container port is one of the ports that container publishes. -->
+                <v-select
+                  v-if="urlsDialog.container"
+                  id="containers-urls-container-port-input"
+                  v-model="urlsForm.containerPort"
+                  data-testid="containers-urls-container-port"
+                  density="compact"
+                  :error-messages="urlsShowErrors ? urlsErrors.containerPort ?? [] : []"
+                  :items="urlsContainerPortItems"
+                  variant="outlined"
+                  @update:model-value="onContainerPortInput"
+                />
+
+                <v-text-field
+                  v-else
+                  id="containers-urls-container-port-input"
+                  v-model="urlsForm.containerPort"
+                  data-testid="containers-urls-container-port"
+                  density="compact"
+                  :error-messages="urlsShowErrors ? urlsErrors.containerPort ?? [] : []"
+                  type="number"
+                  variant="outlined"
+                  @update:model-value="onContainerPortInput"
+                />
+              </div>
+
+              <div class="urls-field">
+                <label
+                  class="base--text mb-2"
+                  for="containers-urls-transport-input"
+                >{{ copy.transportLabel }}</label>
+
+                <v-select
+                  id="containers-urls-transport-input"
+                  v-model="urlsForm.transport"
+                  data-testid="containers-urls-transport"
+                  density="compact"
+                  :disabled="editing"
+                  hide-details
+                  item-title="title"
+                  item-value="value"
+                  :items="transports"
+                  variant="outlined"
+                />
+              </div>
+
+              <!-- Edit mode only: the protocol the project's app speaks, and the on/off state of the rule. -->
+              <template v-if="editing">
+                <div
+                  v-if="urlsForm.transport === 'http'"
+                  class="urls-field"
+                >
+                  <label
+                    class="base--text mb-2"
+                    for="containers-urls-upstream-protocol-input"
+                  >{{ copy.upstreamProtocolLabel }}</label>
+
+                  <v-select
+                    id="containers-urls-upstream-protocol-input"
+                    v-model="urlsForm.upstreamProtocol"
+                    data-testid="containers-urls-upstream-protocol"
+                    density="compact"
+                    hide-details
+                    item-title="title"
+                    item-value="value"
+                    :items="upstreamProtocols"
+                    variant="outlined"
+                  />
+                </div>
+
+                <!-- A stream rule has no protocol field, so Enabled takes its own row and Listen port starts the next one in column 1. -->
+                <div
+                  class="urls-field justify-end"
+                  :class="{ 'urls-field--wide': urlsForm.transport !== 'http' }"
+                >
+                  <AppSwitch
+                    class="my-0 py-0"
+                    data-testid="containers-urls-enabled"
+                    kind="toggle"
+                    :label="copy.enabledLabel"
+                    :model-value="urlsForm.enabled"
+                    @update:model-value="urlsForm.enabled = Boolean($event)"
+                  />
+                </div>
+              </template>
+
+              <div
+                v-if="!editing && urlsForm.transport === 'http' && !urlsDialog.domainsLoading && urlsDialog.domainOptions.length === 0"
+                class="text-caption text-error mb-2 urls-field--wide"
+              >
+                {{ copy.noDomain }}
+              </div>
+
+              <div
+                v-if="urlsForm.transport === 'http'"
+                class="urls-field urls-field--wide"
+              >
+                <label
+                  class="base--text mb-2"
+                  for="containers-urls-domain-input"
+                >{{ copy.domainLabel }}</label>
+
+                <v-select
+                  id="containers-urls-domain-input"
+                  v-model="urlsForm.domain"
+                  data-testid="containers-urls-domain"
+                  density="compact"
+                  :disabled="editing || urlsDialog.domainOptions.length === 0"
+                  hide-details
+                  item-title="label"
+                  item-value="value"
+                  :items="urlsDialog.domainOptions"
+                  :loading="urlsDialog.domainsLoading"
+                  variant="outlined"
+                />
+
+                <div
+                  class="caption urls-preview mt-1"
+                  data-testid="containers-urls-preview"
+                >
+                  {{ copy.arrow }} {{ urlPreview }}
+                </div>
+              </div>
+
+              <div class="urls-field">
+                <label
+                  class="base--text mb-2"
+                  for="containers-urls-listen-port-input"
+                >{{ copy.listenPortLabel }}</label>
+
+                <v-text-field
+                  id="containers-urls-listen-port-input"
+                  v-model="urlsForm.listenPort"
+                  data-testid="containers-urls-listen-port"
+                  density="compact"
+                  :disabled="editing"
+                  :error-messages="urlsShowErrors ? urlsErrors.listenPort ?? [] : []"
+                  type="number"
+                  variant="outlined"
+                  @update:model-value="urlsDialog.listenPortTouched = true"
+                />
+
+                <!-- TCP and UDP have no domain: the address preview sits under the listen port. -->
+                <div
+                  v-if="urlsForm.transport !== 'http'"
+                  class="caption urls-preview mt-1"
+                  data-testid="containers-urls-preview"
+                >
+                  {{ copy.arrow }} {{ urlPreview }}
+                </div>
+              </div>
             </div>
           </div>
         </template>
@@ -538,20 +771,25 @@
 
 <script lang="ts" setup>
   import type { HostingService } from '@/views/hosting/hosting.types'
-  import type { ConfirmedAction } from './containers'
+  import type { ConfirmedAction, PublicUrlForm } from './containers'
   import type { Container, ContainerGroup, ProxyRule } from './containers.api'
   import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
   import type { DataTableHeader } from '@/shared/ui/data-table/data-table'
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
   import { useDisplay } from 'vuetify'
-  import { hasPrivilege, HOSTING_PRIVILEGES } from '@/views/hosting/hosting-privileges'
+  import { hasPrivilege, HOSTING_PRIVILEGES } from '@/entities/hosting-account/hosting-privileges'
+  import { type ContainerMetric, listContainerMetrics } from '@/entities/project/project-metrics.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { isPageHidden } from '@/shared/browser/page-visibility'
   import { escapeHtml } from '@/shared/format/escape-html'
+  import AddressList from '@/shared/ui/address-list/AddressList.vue'
+  import AddressListHeading from '@/shared/ui/address-list/AddressListHeading.vue'
+  import AddressListRow from '@/shared/ui/address-list/AddressListRow.vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
+  import AppSwitch from '@/shared/ui/buttons/AppSwitch.vue'
   import QuickActionsButton from '@/shared/ui/buttons/QuickActionsButton.vue'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
@@ -561,23 +799,28 @@
   import LogLinesSkeleton from '@/shared/ui/skeletons/LogLinesSkeleton.vue'
   import StatusLabel from '@/shared/ui/status-label/StatusLabel.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
-  import ContainerPorts from './ContainerPorts.vue'
-  import { buildUrlFromRule, canStop, confirmCopy, confirmedProjectAction, confirmedServiceAction, containerHeaders, CONTAINERS_COPY, containerUptime, isGroupActing, parseHostPorts, previewPublicUrl, projectActions, serviceKey, stateColor } from './containers'
-  import { scopeGroups, scopeRules } from './containers-scope'
-  import { containerLogs, createProxyRule, deleteProxyRule, listContainerGroups, listDomains, listProxyRules, projectAction, serviceAction } from './containers.api'
+  import { canStop, confirmCopy, confirmedProjectAction, confirmedServiceAction, containerHeaders, containerPublishedPorts, containerRules, CONTAINERS_COPY, containerUptime, formatCpu, formatMemory, isGroupActing, metricOf, parsePort, previewPublicUrl, projectActions, projectRules, PUBLIC_URL_TRANSPORTS, publicUrlErrors, publicUrlFormFromRule, publicUrlPayload, publicUrlsCell, publicUrlUpdatePayload, publishedPorts, ruleAddress, serviceKey, stateColor, unmatchedRules } from './containers'
+  import { scopeGroups } from './containers-scope'
+  import { containerLogs, createProxyRule, deleteProxyRule, listContainerGroups, listDomains, listProxyRules, projectAction, serviceAction, updateProxyRule } from './containers.api'
   import ContainersEmpty from './ContainersEmpty.vue'
+  import ContainerUrlsCell from './ContainerUrlsCell.vue'
 
   const props = withDefaults(defineProps<{
     service: HostingService
     variant?: 'hosting' | 'project'
     /** `project` only: the server IP from the instance. */
     serverIp?: string | null
+    /** `project` only: the project's id. With it the table shows the latest CPU and memory of each container. */
+    instanceId?: number
   }>(), {
     variant: 'hosting',
     serverIp: undefined,
+    instanceId: undefined,
   })
 
   const isProject = computed(() => props.variant === 'project')
+  // The metrics routes belong to one project, so the CPU and Memory columns exist on the project page only.
+  const withMetrics = computed(() => isProject.value && props.instanceId !== undefined)
 
   const { t } = useTranslation()
   const { mobile } = useDisplay()
@@ -599,7 +842,10 @@
     }
     return projectGroup.value ? [projectGroup.value] : []
   })
+  // The proxy rules of the service (with the proxy routing privilege only); the Public URLs dialog shows those of its project.
   const proxyRules = ref<ProxyRule[]>([])
+  // The latest sample of each container of the project, matched by container name. Empty when the call fails.
+  const metrics = ref<ContainerMetric[]>([])
   // Keyed by account id (project actions) and by `serviceKey` (container actions). Filled by the action handlers.
   const actionLoading = ref<Record<number, string | undefined>>({})
   // The running action of a container (`start`, `stop`, `restart`): its button shows the loader, the other buttons of the row are disabled.
@@ -615,56 +861,103 @@
     service: '',
     content: '',
   })
-  // The Manage Public URLs dialog. `upstreamPort` is the container port the rules point to.
+  // The Public URLs dialog of one project (`group`). The rules it lists follow `proxyRules`, so a reload updates them.
   const urlsDialog = ref<{
     open: boolean
     saving: boolean
     deletingId: number | null
+    /** The rule the form edits; `null` means the form adds a rule. */
+    editingId: number | null
     group: ContainerGroup | null
-    containerService: string
-    /** Public host ports of the container; the dialog shows a port select when there is more than one. */
-    hostPorts: number[]
-    upstreamPort: number | null
-    rulesForContainer: ProxyRule[]
-    newListenPort: string
-    newDomain: string | null
+    /** Opened from a container row: the dialog shows the rules of this container only. `null` for the project dialog. */
+    container: Container | null
     domainOptions: { label: string, value: string }[]
     domainsLoading: boolean
+    /** The domain the Add form starts with (the primary one, else the first); the form goes back to it after an edit. */
+    defaultDomain: string | null
+    /** The listen port was typed: it no longer follows the container port. */
+    listenPortTouched: boolean
+    /** An Add was tried: the field errors show from then on. */
+    submitted: boolean
   }>({
     open: false,
     saving: false,
     deletingId: null,
+    editingId: null,
     group: null,
-    containerService: '',
-    hostPorts: [],
-    upstreamPort: null,
-    rulesForContainer: [],
-    newListenPort: '',
-    newDomain: null,
+    container: null,
     domainOptions: [],
     domainsLoading: false,
+    defaultDomain: null,
+    listenPortTouched: false,
+    submitted: false,
   })
-  // The preview under the form: the https scheme only for port 443, the dash while there is no domain.
-  const urlPreview = computed(() => previewPublicUrl(urlsDialog.value.newDomain, Number.parseInt(urlsDialog.value.newListenPort) || 0))
+  const urlsForm = ref<PublicUrlForm>({ containerPort: '', transport: 'http', listenPort: '', domain: null, enabled: true })
+  const transports = PUBLIC_URL_TRANSPORTS.map(item => ({ ...item }))
+  const upstreamProtocols = [{ title: 'HTTP', value: 'http' }, { title: 'HTTPS', value: 'https' }]
+  const editing = computed(() => urlsDialog.value.editingId !== null)
+  // The container of a row dialog as the last list has it (a poll may have changed its ports), else the one the dialog opened with.
+  const urlsContainer = computed<Container | null>(() => {
+    const opened = urlsDialog.value.container
+    if (!opened) {
+      return null
+    }
+    return groups.value.flatMap(group => group.containers).find(item => item.name === opened.name) ?? opened
+  })
+  const urlsRules = computed(() => {
+    const username = urlsDialog.value.group?.account.username
+    return urlsContainer.value ? containerRules(proxyRules.value, username, urlsContainer.value) : projectRules(proxyRules.value, username)
+  })
+  const urlsContainerPortItems = computed(() => (urlsContainer.value ? containerPublishedPorts(urlsContainer.value) ?? [] : []).map(port => ({ title: String(port), value: String(port) })))
+  const urlsQuickPorts = computed(() => publishedPorts(urlsDialog.value.group?.containers ?? []))
+  const urlsErrors = computed(() => publicUrlErrors(urlsForm.value))
+  // A field error shows once the field has a value or an Add was tried, so an empty form opens without red text.
+  const urlsShowErrors = computed(() => urlsDialog.value.submitted || urlsForm.value.containerPort !== '' || urlsForm.value.listenPort !== '')
+  // The preview under the form: an HTTP URL (https only on 443, the dash without a domain) or the server address of a stream.
+  const urlPreview = computed(() => previewPublicUrl(urlsForm.value.transport, urlsForm.value.domain, parsePort(urlsForm.value.listenPort), serverIp.value))
   // A rule is being added or deleted: the dialog is persistent and a second request is not started.
   const urlsBusy = computed(() => urlsDialog.value.saving || urlsDialog.value.deletingId !== null)
 
-  // The rules are asked and the proxied and external
-  // chips are clickable only with this privilege.
+  // The rules are asked, and Public URLs is offered, only with this privilege.
   const canManageUrls = computed(() => hasPrivilege(props.service, HOSTING_PRIVILEGES.MANAGE_PROXY_ROUTING))
+  // The Public URLs column and the globe of a row: a project page with the privilege.
+  const withPublicUrls = computed(() => isProject.value && canManageUrls.value)
+  // The shared Public URLs button of the title is the fallback: a container whose ports are unknown (its URLs cannot be matched), or a rule that
+  // belongs to no container.
+  const showSharedUrlsButton = computed(() => {
+    const group = projectGroup.value
+    if (!withPublicUrls.value || !group) {
+      return false
+    }
+    // No container (before the first deploy, a stopped project): no row has a globe, so the button is the only way to add a URL.
+    return group.containers.length === 0
+      || group.containers.some(item => containerPublishedPorts(item) === null)
+      || unmatchedRules(proxyRules.value, group.account.username, group.containers).length > 0
+  })
+  function urlsCellOf (group: ContainerGroup, container: Container) {
+    return publicUrlsCell(proxyRules.value, group.account.username, container, serverIp.value)
+  }
+  // The globe of a row needs at least one published port.
+  function hasPublishedPorts (container: Container): boolean {
+    return (containerPublishedPorts(container)?.length ?? 0) > 0
+  }
   // The server IP: the first address of the first server account (`hosting`); in `project` it comes from the instance (prop).
   const serverIp = computed(() => isProject.value
     ? (props.serverIp ?? null)
     : (props.service.server_accounts[0]?.ipv4_addresses?.[0] ?? null))
   // `containerHeaders` yields `{ title, key, sortable, align }` columns; the table takes them as sort headers with the title as label.
-  const tableHeaders = computed<DataTableHeader[]>(() => containerHeaders(key => t(key)).map(column => ({
+  const tableHeaders = computed<DataTableHeader[]>(() => containerHeaders(key => t(key), withMetrics.value, withPublicUrls.value).map(column => ({
     text: column.key.toLowerCase(),
     label: column.title,
     value: column.key,
     sortable: column.sortable,
     align: column.align,
   })))
-  const columnTitles = computed(() => tableHeaders.value.map(column => String(column.label ?? '')))
+  // The mobile card reads its labels by column key, so an optional column does not move the others.
+  const columnTitles = computed(() => Object.fromEntries(tableHeaders.value.map(column => [String(column.value), String(column.label ?? '')])) as Record<string, string>)
+  function titleOf (key: string): string {
+    return columnTitles.value[key] ?? ''
+  }
   // The sort of each table (the v-for renders one table per group): a click on a sortable header sorts by it, a second one flips the direction.
   const sorts = reactive<Record<number, { by: LegacySortHeader | false, desc: boolean }>>({})
   // Reading does not write (the template calls it while rendering); the entry of a group is made by its first sort.
@@ -693,8 +986,8 @@
     cancelButton(t),
   ])
   const urlsButtons = computed<ModalButton[]>(() => [
-    { id: 'add', label: copy.addUrl, color: 'primary', disabled: !urlsDialog.value.newDomain || !urlsDialog.value.newListenPort },
-    closeButton.value,
+    { id: 'add', label: editing.value ? copy.saveUrl : copy.addUrl, color: 'primary', disabled: urlsDialog.value.deletingId !== null },
+    cancelButton(t),
   ])
   const logsButtons = computed<ModalButton[]>(() => [
     { id: 'refresh', label: t('button.refresh'), color: 'primary' },
@@ -709,9 +1002,15 @@
     logsModal.value.open = false
   }
 
-  // `BasicModal` renders the title as HTML: the service name and the port title are escaped.
+  // `BasicModal` renders the title as HTML: the service and project names are escaped.
   const logsTitle = computed(() => `${t('heading.hosting.containers.logs.title')}: ${escapeHtml(logsModal.value.service)}`)
-  const urlsTitle = computed(() => escapeHtml(copy.portDialogTitle(urlsDialog.value.upstreamPort, urlsDialog.value.containerService)))
+  const urlsTitle = computed(() => {
+    if (urlsDialog.value.container) {
+      return escapeHtml(copy.containerDialogTitle(urlsDialog.value.container.service))
+    }
+    const account = urlsDialog.value.group?.account
+    return escapeHtml(account ? `${copy.publicUrls} (${account.domain || account.username})` : copy.publicUrls)
+  })
 
   // Confirm closes the dialog and runs the action, whose loader is in its own button; Cancel and X only close it.
   function onConfirmButton (id: string): void {
@@ -731,7 +1030,7 @@
 
   function onUrlsButton (id: string): void {
     if (id === 'add') {
-      void addPublicUrl()
+      void (editing.value ? savePublicUrl() : addPublicUrl())
       return
     }
     urlsDialog.value.open = false
@@ -741,6 +1040,7 @@
   // Every load takes a ticket: only the newest answer is written (see `loadAll`).
   let loadTicket = 0
   let logsTicket = 0
+  let metricsLoading = false
   let refreshTimer: ReturnType<typeof setInterval> | undefined
 
   function asContainer (item: unknown): Container {
@@ -748,31 +1048,47 @@
   }
 
   /**
-   * A silent load (the poll) shows no spinner and no alert. The rules are asked only with
-   * the privilege and their error is dropped. The answer of an older load is not written; `loading` is reset by a non-silent load
-   * whatever its ticket, so a poll that overtakes it cannot leave the spinner on.
+   * The CPU and memory cells load apart from the list, so a slow metrics call does not hold the rows back. Only one call runs at a time:
+   * a load that starts while one is running asks nothing, so the answer of a call slower than the poll is still written. A failed call is
+   * not an error of the page: the cells show the hyphen.
+   */
+  function loadMetrics (): void {
+    if (!withMetrics.value || metricsLoading) {
+      return
+    }
+    metricsLoading = true
+    listContainerMetrics(props.instanceId!)
+      .catch((): ContainerMetric[] => [])
+      .then(next => {
+        metrics.value = next
+      })
+      .finally(() => {
+        metricsLoading = false
+      })
+  }
+
+  /**
+   * A silent load (the poll) shows no spinner and no alert. The rules are asked only with the privilege and their error is dropped. The
+   * answer of an older load is not written; `loading` is reset by a non-silent load whatever its ticket, so a poll that overtakes it
+   * cannot leave the spinner on.
    */
   async function loadAll (silent = false): Promise<void> {
     const ticket = ++loadTicket
     const serviceId = props.service.id
+    const accountId = isProject.value ? props.service.server_accounts[0]?.id : undefined
     if (!silent) {
       loading.value = true
     }
+    loadMetrics()
     try {
       const [nextGroups, nextRules] = await Promise.all([
-        listContainerGroups(serviceId),
+        accountId === undefined ? listContainerGroups(serviceId) : listContainerGroups(serviceId, accountId),
         canManageUrls.value ? listProxyRules(serviceId).catch((): ProxyRule[] => []) : Promise.resolve<ProxyRule[]>([]),
       ])
       if (ticket === loadTicket) {
-        if (isProject.value) {
-          // The response lists every project of the user; keep this project and the rules of its owner.
-          const scoped = scopeGroups(nextGroups, props.service.server_accounts[0]?.id)
-          groups.value = scoped
-          proxyRules.value = scopeRules(nextRules, scoped[0]?.account?.username)
-        } else {
-          groups.value = nextGroups
-          proxyRules.value = nextRules
-        }
+        // `project`: a panel that ignores `account` lists every project of the user; keep this one.
+        groups.value = isProject.value ? scopeGroups(nextGroups, accountId) : nextGroups
+        proxyRules.value = nextRules
         loaded.value = true
       }
     } catch (error) {
@@ -844,12 +1160,12 @@
    */
   /** A project action or an action of this container is running. */
   function rowBusy (group: ContainerGroup, container: Container): boolean {
-    return !!actionLoading.value[group.account.id] || !!serviceLoading.value[serviceKey(group.account.id, container.Service)]
+    return !!actionLoading.value[group.account.id] || !!serviceLoading.value[serviceKey(group.account.id, container.service)]
   }
 
   /** `action` of this container is running (its button shows the loader). */
   function rowActing (group: ContainerGroup, container: Container, action: string): boolean {
-    return serviceLoading.value[serviceKey(group.account.id, container.Service)] === action
+    return serviceLoading.value[serviceKey(group.account.id, container.service)] === action
   }
 
   /** The one Start/Stop button: a running (or restarting) container stops, any other starts. */
@@ -907,40 +1223,38 @@
   }
 
   /**
-   * The dialog opens at once with the rules of the port and the domain select loading;
-   * the domains of the account are asked after that, and a failure only leaves the select without options.
+   * The dialog opens at once with the project's rules and the domain select loading; the domains of the account are asked after that,
+   * and a failure only leaves the select without options (a TCP or UDP URL needs none).
    */
-  async function openManageUrls (group: ContainerGroup, container: Container, presetPort: number | null = null): Promise<void> {
-    const hostPorts = parseHostPorts(container.Ports)
-    const upstreamPort = presetPort || (hostPorts.length > 0 ? hostPorts[0] : null)
-    const rulesForContainer = proxyRules.value.filter(rule => rule.transport === 'http' && rule.upstream_port === upstreamPort)
-
+  async function openPublicUrls (group: ContainerGroup, container: Container | null = null): Promise<void> {
     urlsDialog.value = {
       open: true,
       saving: false,
       deletingId: null,
+      editingId: null,
       group,
-      containerService: container.Service,
-      hostPorts,
-      upstreamPort,
-      rulesForContainer,
-      newListenPort: String(upstreamPort || ''),
-      newDomain: null,
+      container,
       domainOptions: [],
       domainsLoading: true,
+      defaultDomain: null,
+      listenPortTouched: false,
+      submitted: false,
     }
+    urlsForm.value = emptyForm('http', null)
     // The dialog object is kept: a later open replaces `urlsDialog.value`, and a slow answer for this account must not reach it.
     const dialog = urlsDialog.value
+    const form = urlsForm.value
 
     try {
       const domainItems = (await listDomains(group.account.id))
         .filter((item): item is { domain: string } => !!item.domain)
         .map(item => ({ label: item.domain, value: item.domain }))
       dialog.domainOptions = domainItems
-      // Legacy prefers the account's primary domain when it is in the list.
+      // The account's primary domain when it is in the list, else the first one.
       const primary = group.account.domain
-      dialog.newDomain = (primary && domainItems.some(item => item.value === primary) ? primary : null)
+      form.domain = (primary && domainItems.some(item => item.value === primary) ? primary : null)
         || (domainItems.length > 0 ? domainItems[0].value : null)
+      dialog.defaultDomain = form.domain
     } catch {
       dialog.domainOptions = []
     } finally {
@@ -948,49 +1262,129 @@
     }
   }
 
-  /** Another port of the container in the dialog: its rules and the listen port follow it. */
-  function selectUrlsPort (port: number): void {
-    const dialog = urlsDialog.value
-    dialog.upstreamPort = port
-    dialog.rulesForContainer = proxyRules.value.filter(rule => rule.transport === 'http' && rule.upstream_port === port)
-    dialog.newListenPort = String(port)
+  /**
+   * The Add form as it opens. From a container row the container port is the first port that container publishes and the listen port is its
+   * default; the project dialog starts with both empty.
+   */
+  function emptyForm (transport: PublicUrlForm['transport'], domain: string | null): PublicUrlForm {
+    const container = urlsContainer.value
+    const containerPort = container ? String(containerPublishedPorts(container)?.[0] ?? '') : ''
+    return { containerPort, transport, listenPort: container ? defaultListenPort(transport, containerPort) : '', domain, enabled: true }
+  }
+
+  /** From a container row: 443 for an HTTP URL, the container port for a TCP or UDP stream. */
+  function defaultListenPort (transport: PublicUrlForm['transport'], containerPort: string): string {
+    return transport === 'http' ? '443' : containerPort
   }
 
   /**
-   * A port outside 1–65535 does nothing. The alert comes first, then the reload, then the
-   * dialog closes; a failure keeps the dialog open.
+   * Until the listen port is typed, it follows the container port (the legacy default: the same port outside as inside). From a container
+   * row it is 443 for HTTP and follows the container port for a stream.
+   */
+  function onContainerPortInput (value: string): void {
+    if (!urlsDialog.value.listenPortTouched) {
+      urlsForm.value.listenPort = urlsDialog.value.container ? defaultListenPort(urlsForm.value.transport, value) : value
+    }
+  }
+
+  // A change of the protocol in a container dialog moves the default listen port too, until it is typed.
+  watch(() => urlsForm.value.transport, transport => {
+    const dialog = urlsDialog.value
+    if (dialog.container && !editing.value && !dialog.listenPortTouched) {
+      urlsForm.value.listenPort = defaultListenPort(transport, urlsForm.value.containerPort)
+    }
+  })
+
+  // A poll may drop the port the select shows: the form goes back to the first port that is still published, so Add never sends a port the
+  // container no longer publishes. A rule that is being edited keeps its port.
+  watch(urlsContainerPortItems, items => {
+    const dialog = urlsDialog.value
+    if (!dialog.open || !dialog.container || editing.value || items.length === 0 || items.some(item => item.value === urlsForm.value.containerPort)) {
+      return
+    }
+    urlsForm.value.containerPort = items[0]!.value
+    onContainerPortInput(items[0]!.value)
+  })
+
+  /** A quick pick fills the container port as typing it would. */
+  function pickContainerPort (port: number): void {
+    urlsForm.value.containerPort = String(port)
+    onContainerPortInput(String(port))
+  }
+
+  /**
+   * A form with an error shows it and sends nothing. The alert comes first, then the reload; the dialog stays open with the new rule
+   * listed and the ports emptied. A failure keeps the form.
    */
   async function addPublicUrl (): Promise<void> {
     const dialog = urlsDialog.value
     // A request is already running (Enter on the focused button still clicks it while it shows the spinner).
-    if (dialog.saving || dialog.deletingId !== null) {
+    if (dialog.saving || dialog.deletingId !== null || !dialog.group) {
       return
     }
-    const listenPort = Number.parseInt(dialog.newListenPort)
-    const { group, upstreamPort, newDomain } = dialog
-    if (!listenPort || listenPort < 1 || listenPort > 65_535 || !group || upstreamPort === null) {
-      return
-    }
-    if (!newDomain) {
-      alerts.addAlert({ success: false, errorMessage: copy.selectDomain })
+    dialog.submitted = true
+    const payload = publicUrlPayload(urlsForm.value, dialog.group.account.username)
+    if (!payload) {
+      if (urlsErrors.value.domain && !urlsErrors.value.containerPort && !urlsErrors.value.listenPort) {
+        alerts.addAlert({ success: false, errorMessage: urlsErrors.value.domain })
+      }
       return
     }
 
     dialog.saving = true
     try {
-      await createProxyRule(props.service.id, {
-        transport: 'http',
-        listen_ip: null,
-        listen_port: listenPort,
-        server_name: newDomain,
-        upstream_host: group.account.username,
-        upstream_port: upstreamPort,
-        upstream_protocol: 'http',
-        enabled: true,
-      })
+      await createProxyRule(props.service.id, payload)
       alerts.addAlert({ success: true, successMessage: copy.publicUrlAdded })
       await loadAll()
-      dialog.open = false
+      urlsForm.value = emptyForm(urlsForm.value.transport, urlsForm.value.domain)
+      dialog.listenPortTouched = false
+      dialog.submitted = false
+    } catch (error) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+    } finally {
+      dialog.saving = false
+    }
+  }
+
+  /** The pencil of a rule fills the form with its values; the domain and the listen port stay as they are. */
+  function startEditUrl (rule: ProxyRule): void {
+    const dialog = urlsDialog.value
+    if (dialog.saving || dialog.deletingId !== null) {
+      return
+    }
+    dialog.editingId = rule.id
+    dialog.submitted = false
+    urlsForm.value = publicUrlFormFromRule(rule)
+  }
+
+  /** Back to the Add form, empty as when the dialog opened (with the default domain, not the one of the rule that was edited). */
+  function stopEditUrl (): void {
+    const dialog = urlsDialog.value
+    dialog.editingId = null
+    dialog.submitted = false
+    dialog.listenPortTouched = false
+    urlsForm.value = emptyForm('http', dialog.defaultDomain)
+  }
+
+  /** The Save of the edit mode: the same alert and reload as Add; the dialog stays open and goes back to the Add form. */
+  async function savePublicUrl (): Promise<void> {
+    const dialog = urlsDialog.value
+    const ruleId = dialog.editingId
+    if (dialog.saving || dialog.deletingId !== null || !dialog.group || ruleId === null) {
+      return
+    }
+    dialog.submitted = true
+    const payload = publicUrlUpdatePayload(urlsForm.value, dialog.group.account.username)
+    if (!payload) {
+      return
+    }
+
+    dialog.saving = true
+    try {
+      await updateProxyRule(props.service.id, ruleId, payload)
+      alerts.addAlert({ success: true, successMessage: copy.publicUrlUpdated })
+      await loadAll()
+      stopEditUrl()
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
@@ -1007,14 +1401,11 @@
     actionConfirm.value = {
       open: true,
       group: dialog.group,
-      target: { scope: 'url', rule, url: buildUrlFromRule(rule, serverIp.value), service: dialog.containerService },
+      target: { scope: 'url', rule, url: ruleAddress(rule, serverIp.value), service: dialog.group.account.username },
     }
   }
 
-  /**
-   * After the confirmation: alert, then reload. Unlike legacy the URLs dialog stays
-   * open (only the confirmation closes) and lists the URLs of its port as the reload left them.
-   */
+  /** After the confirmation: alert, then reload. The URLs dialog stays open and lists the project's rules without the removed one. */
   async function deletePublicUrl (rule: ProxyRule): Promise<void> {
     const dialog = urlsDialog.value
     if (dialog.saving || dialog.deletingId !== null) {
@@ -1024,10 +1415,12 @@
     try {
       await deleteProxyRule(props.service.id, rule.id)
       alerts.addAlert({ success: true, successMessage: copy.publicUrlRemoved })
+      // Without the removed rule also when the reload fails (its alert is up and the old list stays).
+      proxyRules.value = proxyRules.value.filter(item => item.id !== rule.id)
+      if (dialog.editingId === rule.id) {
+        stopEditUrl()
+      }
       await loadAll()
-      // Without the removed rule also when the reload failed (its alert is up and `proxyRules` still holds the rule).
-      dialog.rulesForContainer = proxyRules.value
-        .filter(item => item.transport === 'http' && item.upstream_port === dialog.upstreamPort && item.id !== rule.id)
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
@@ -1069,11 +1462,6 @@
   line-height: 1.75rem;
 }
 
-// V2 `grey--text` (#9E9E9E) of the hint texts (no-data, URL preview), not the project `gray`.
-.containers-hint {
-  color: var(--v-grey-base-material);
-}
-
 // A long image name (`registry/owner/name:tag`) stays on one line and is cut with an ellipsis.
 .containers-image {
   display: block;
@@ -1093,71 +1481,42 @@
   overflow-y: auto;
 }
 
-// Legacy `<v-card-text style="max-height: 70vh; overflow-y: auto;">` (Manage public URLs dialog).
+// Legacy `<v-card-text style="max-height: 70vh; overflow-y: auto;">` (Public URLs dialog).
 .urls-dialog-body {
   max-height: 70vh;
   overflow-y: auto;
 }
 
-// V2 dense `v-list-item` of the existing URLs: 56px row without the V4 compact padding, 13px/500 green link, 12px/500 subtitle
-// (0.6 grey), 32px icon button with the 0.54 icon colour (V4: 52px row, 16px link in the browser blue, 14px subtitle, 44px button).
-.urls-rule.v-list-item {
-  min-height: 56px;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
-.urls-rule .v-list-item-title {
-  line-height: 1.0625rem;
-  margin-bottom: 1.5px;
-}
-
-.urls-rule :deep(.v-list-item__append) {
-  margin-inline-start: 16px;
-}
-
-.urls-rule-link {
-  color: var(--v-primary-base);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1rem;
-}
-
-.urls-rule-sub.v-list-item-subtitle {
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  font-size: 0.75rem;
-  font-weight: 500;
-  opacity: 1;
-}
-
-.urls-rule-remove.v-btn {
-  width: 32px;
-  height: 32px;
-}
-
-.v-theme--dark .urls-rule-sub.v-list-item-subtitle {
-  color: rgba(var(--v-theme-on-surface), 0.7);
-}
-
-.v-theme--light .urls-rule-remove.v-btn {
-  color: rgba(var(--v-theme-on-surface), 0.54);
-}
-
-// Legacy `<div style="gap: 6px">` (domain select and listen port row).
-.urls-form-row {
+// The quick picks sit side by side, 6px apart.
+.urls-quick-ports {
   gap: 6px;
 }
 
-// Legacy `<v-select style="flex: 1">`; the V2 select keeps its natural width (158px) on a narrow dialog, the V4 one shrinks to 94px.
-.urls-domain-select {
-  flex: 1;
-  min-width: 158px;
+// Two columns like the Public address form, one under 600px. A wide field takes the whole row.
+.urls-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+  align-items: start;
+
+  @media (max-width: 599px) {
+    grid-template-columns: 1fr;
+  }
 }
 
-// Legacy `<v-text-field style="width: 90px; flex: none">`.
-.urls-port-field {
-  width: 90px;
-  flex: none;
+.urls-field {
+  min-width: 0;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.urls-field--wide {
+  grid-column: 1 / -1;
+}
+
+.urls-preview {
+  color: var(--v-text-darken1);
 }
 
 // A dark console block in both themes.

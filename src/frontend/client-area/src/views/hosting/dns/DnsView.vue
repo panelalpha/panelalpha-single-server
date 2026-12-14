@@ -138,15 +138,9 @@
                 </EmptyState>
               </template>
 
+              <!-- A record name is not a web address (an MX, TXT or apex name has no site), so it is no link. -->
               <template #item.name="{ item }">
-                <a
-                  class="font-weight-bold"
-                  :href="`https://www.${item.name}`"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  {{ item.name }}
-                </a>
+                <span class="font-weight-bold">{{ item.name }}</span>
               </template>
 
               <!-- The button is only shown for a proxiable record; `proxied` picks the on or off state. -->
@@ -325,9 +319,9 @@
   // records. An answer of an older reload is dropped, `finally` included. A zone change takes a new records ticket only, so the
   // record types of the account still land (legacy reloads no types on a zone change).
   import { useTranslation } from 'i18next-vue'
-  import { computed, onScopeDispose, reactive, ref, toRaw, useTemplateRef, watch } from 'vue'
+  import { computed, reactive, ref, toRaw, useTemplateRef, watch } from 'vue'
   import { useDisplay } from 'vuetify'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
@@ -336,6 +330,7 @@
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
+  import { useRowHighlight } from '@/shared/ui/data-table/use-row-highlight'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
@@ -491,18 +486,8 @@
   const modalRecord = ref<DnsRow | null>(null)
   useBodyScrollLock(modalOpen)
 
-  // The record saved last; its row is highlighted for 1 s.
-  const highlightItem = ref<{ type: string, name: string } | null>(null)
-  let highlightTimer: ReturnType<typeof setTimeout> | undefined
-  onScopeDispose(() => clearTimeout(highlightTimer))
-
-  function highlightRecord (next: { type: string, name: string }): void {
-    highlightItem.value = next
-    clearTimeout(highlightTimer)
-    highlightTimer = setTimeout(() => {
-      highlightItem.value = null
-    }, 1000)
-  }
+  // The record saved last.
+  const { highlighted: highlightItem, highlight: highlightRecord } = useRowHighlight<{ type: string, name: string } | null>(null)
 
   /** A row is highlighted when its name and type match the saved record. */
   function itemClass (item: Record<string, unknown>): string {

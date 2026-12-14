@@ -38,3 +38,13 @@ export async function getSearchEngineIndexing (instanceId: number | string): Pro
 export async function updateSearchEngineIndexing (instanceId: number | string, status: boolean): Promise<void> {
   await api.put(`/instances/${instanceId}/wordpress/search-engine-indexing`, { status })
 }
+
+/** `PUT /instances/{id}/password` with `{ password }`: turns the basic-auth protection of all domains on (or changes the password). There is no user name. */
+export async function setSitePassword (instanceId: number | string, password: string): Promise<void> {
+  await api.put(`/instances/${instanceId}/password`, { password })
+}
+
+/** `DELETE /instances/{id}/password`: turns the protection off. */
+export async function unsetSitePassword (instanceId: number | string): Promise<void> {
+  await api.delete(`/instances/${instanceId}/password`)
+}

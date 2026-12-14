@@ -1,9 +1,10 @@
 <template>
   <!-- The empty Containers table, as the other hosting tables (Cron, Databases, FTP): illustration, title and description. Containers come from
-       the deploy of the project, so there is no Add button. -->
+       the deploy of the project, so there is no Add button. The text does not suggest a missing deploy: PHP hosting projects have no
+       containers. -->
   <EmptyState
     data-testid="containers-empty"
-    :desc="t('message.emptyTable.containers.description', { defaultValue: 'No containers available. They will appear here once a project is deployed.' })"
+    :desc="t('message.emptyTable.containers.description', { defaultValue: 'Only projects that run in containers are listed here. PHP hosting projects have none: you manage them from My Projects.' })"
     :title="t('message.emptyTable.containers.title', { defaultValue: 'No Containers Found' })"
   >
     <template #image>

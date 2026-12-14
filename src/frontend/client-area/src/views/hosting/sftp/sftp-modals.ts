@@ -1,6 +1,7 @@
-import type { Translate } from '@/views/hosting/ftp/ftp-accounts'
 import type { HostingServerAccount } from '@/views/hosting/hosting.types'
+import type { LoginDetails } from '@/views/hosting/ui/login-details'
 import type { SftpServerInfo } from './sftp.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type {
   ModalCheckboxField,
@@ -11,9 +12,10 @@ import type {
 import { modalFieldName } from '@/views/hosting/ftp/ftp-modals'
 // Pure builders: the view owns the modal state, the values and the requests.
 import { escapeHtml } from '@/shared/format/escape-html'
+import { PASSWORD_MIN_LENGTH } from '@/shared/ui/form/use-form-rules'
 import { cancelButton } from '@/shared/ui/modal/action-modal'
 
-export type SftpModalKind = 'add' | 'edit' | 'info' | 'delete' | 'disconnect' | 'access'
+export type SftpModalKind = 'add' | 'edit' | 'info' | 'delete' | 'disconnect' | 'access' | 'killSessions'
 
 /** The access method of the page: set from the list response, `null` until it arrives. */
 export type SftpAccessType = 'ssh' | 'sftp' | null
@@ -38,6 +40,8 @@ export interface SftpModal {
   fields: SftpModalField[]
   /** What the form starts with (the seed). */
   initialValues: SftpFormValues
+  /** The login details the Info modal shows in its body. */
+  details?: LoginDetails
 }
 
 /** The account fields the Add prefix reads. `username` and `details.remote_id` come from the API and are not typed on the account. */
@@ -53,6 +57,14 @@ function authMethodOptions (t: Translate) {
     { label: t('form.option.password'), value: 'password' },
     { label: t('form.option.sshKey'), value: 'public_key' },
   ]
+}
+
+/** The server checks an SFTP password with `Password::defaults()`, as a panel-user password. */
+function sftpPasswordHint (t: Translate): string {
+  return t('form.hint.passwordPolicy', {
+    length: PASSWORD_MIN_LENGTH,
+    defaultValue: 'Use at least {{length}} characters, with an uppercase letter, a lowercase letter, a number and a symbol.',
+  })
 }
 
 /** The username prefix: the PanelAlpha account name, or the WP Cloud remote id (`remote_id-`). */
@@ -97,6 +109,7 @@ export function addSftpModal (t: Translate, options: { pageType: SftpPageType, s
         label: t('form.label.password'),
         name: 'password',
         tooltip: `tooltip.add_${pageType}_account.password`,
+        hint: sftpPasswordHint(t),
       },
       {
         type: 'text',
@@ -110,10 +123,14 @@ export function addSftpModal (t: Translate, options: { pageType: SftpPageType, s
   }
 }
 
-/** No username field; the message names the account being changed (escaped). */
-export function editSftpModal (t: Translate, options: { pageType: SftpPageType, item: { user: string } }): SftpModal {
+/**
+ * No username field; the message names the account being changed (escaped). The method starts at the account's own `auth_method`
+ * (a key account opened on Password would turn into a password account after one filled Update).
+ */
+export function editSftpModal (t: Translate, options: { pageType: SftpPageType, item: { user: string, auth_method?: string } }): SftpModal {
   const { pageType, item } = options
-  return {
+  const type = item.auth_method === 'public_key' ? 'public_key' : 'password'
+  const modal: SftpModal = {
     kind: 'edit',
     title: t(`heading.hosting.${pageType}.modal.update.title`),
     icon: '$edit',
@@ -133,6 +150,7 @@ export function editSftpModal (t: Translate, options: { pageType: SftpPageType, 
         label: t('form.label.password'),
         name: 'password',
         tooltip: `tooltip.edit_${pageType}_account.password`,
+        hint: sftpPasswordHint(t),
       },
       {
         type: 'text',
@@ -142,26 +160,24 @@ export function editSftpModal (t: Translate, options: { pageType: SftpPageType, 
         hidden: true,
       },
     ],
-    initialValues: { type: 'password', password: null, public_key: null },
+    initialValues: { type, password: null, public_key: null },
   }
+  toggleAuthFields(modal.fields, type)
+  return modal
 }
 
-/** The server's host and port, the account name escaped. Only Cancel, as legacy. */
+/** The server's host and port for the account, shown by the login-details view. One primary Close. */
 export function infoSftpModal (t: Translate, options: { pageType: SftpPageType, item: { user: string }, info: SftpServerInfo }): SftpModal {
   const { pageType, item, info } = options
-  const rows = { username: item.user, host: info.host, port: info.port }
-  const list = Object.entries(rows)
-    .map(([key, value]) => `<li><strong class="d-inline-block">${t(`heading.hosting.${pageType}.modal.show.info.${key}`)}:</strong> <span class="d-inline-block">${escapeHtml(String(value))}</span></li>`)
-    .join('')
-
   return {
     kind: 'info',
-    title: t(`heading.hosting.${pageType}.modal.show.title`, { user: `<span class="text-break-long">${escapeHtml(item.user)}</span>` }),
-    icon: '$help',
-    message: `<ul>${list}</ul>`,
-    buttons: [cancelButton(t)],
+    title: t(`heading.hosting.${pageType}.modal.loginDetails.title`),
+    icon: '$keyIcon',
+    message: '',
+    buttons: [{ ...cancelButton(t), label: t('button.close'), color: 'primary', customClass: undefined }],
     fields: [],
     initialValues: {},
+    details: { kind: pageType, username: item.user, host: info.host, port: info.port },
   }
 }
 
@@ -197,6 +213,20 @@ export function disconnectSftpModal (t: Translate, options: { pageType: SftpPage
     color: 'primary',
     message: t(`heading.hosting.${pageType}.modal.disconnect.message`),
     buttons: [{ id: 'disconnect', label: t('button.disconnect.all'), color: 'primary' }, cancelButton(t)],
+    fields: [],
+    initialValues: {},
+  }
+}
+
+/** Confirms the end of the open sessions of one account; the account name is escaped. */
+export function killSessionsSftpModal (t: Translate, options: { item: { user: string } }): SftpModal {
+  return {
+    kind: 'killSessions',
+    title: t('heading.hosting.sftp.modal.killSessions.title'),
+    icon: '$logout',
+    color: 'primary',
+    message: t('heading.hosting.sftp.modal.killSessions.message', { user: `<b>${escapeHtml(options.item.user)}</b>` }),
+    buttons: [{ id: 'killSessions', label: t('button.sftp.killSessions'), color: 'primary' }, cancelButton(t)],
     fields: [],
     initialValues: {},
   }

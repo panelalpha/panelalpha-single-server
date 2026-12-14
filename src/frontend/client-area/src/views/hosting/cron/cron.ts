@@ -54,10 +54,28 @@ export function cronExpression (job: CronExpressionFields): string {
 export function cronForHumans (expression: string, invalidLabel: string): string {
   try {
     CronExpressionParser.parse(expression)
-    return cronstrue.toString(expression)
+    return eitherDay(expression, cronstrue.toString(expression))
   } catch {
     return invalidLabel
   }
+}
+
+/**
+ * Cron runs a job whose day of the month and day of the week are both restricted (neither starts with `*`) on either day, while
+ * `cronstrue` joins the two with "and": `0 0 31 * 1` runs every Monday and on the 31st, not on a Monday the 31st.
+ */
+function eitherDay (expression: string, description: string): string {
+  const [minute = '*', hour = '*', dayOfMonth = '*', , dayOfWeek = '*'] = expression.trim().split(/\s+/)
+  if (dayOfMonth.startsWith('*') || dayOfWeek.startsWith('*') || dayOfMonth === '?' || dayOfWeek === '?') {
+    return description
+  }
+  const days = cronstrue.toString(`${minute} ${hour} ${dayOfMonth} * *`)
+  const both = cronstrue.toString(`${minute} ${hour} ${dayOfMonth} * ${dayOfWeek}`)
+  if (!both.startsWith(days)) {
+    return description
+  }
+  const weekdays = both.slice(days.length)
+  return weekdays === '' ? description : description.replace(weekdays, `, or ${weekdays.replace(/^, (and )?/, '')}`)
 }
 
 /** A job as a table row: `cron_expression` and `description` are computed once per fetch. */

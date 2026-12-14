@@ -132,10 +132,11 @@ describe('safeHttpUrl', () => {
 })
 
 describe('usesProxyPointsTo', () => {
-  it('is true for panelalpha or single-server, false otherwise', () => {
-    expect(usesProxyPointsTo({ hosting_server_type: 'panelalpha' }, false)).toBe(true)
-    expect(usesProxyPointsTo({ hosting_server_type: 'cpanel' }, true)).toBe(true)
-    expect(usesProxyPointsTo({ hosting_server_type: 'cpanel' }, false)).toBe(false)
+  it('follows the service alone: true on a PanelAlpha Engine, false on another server type or without one', () => {
+    expect(usesProxyPointsTo({ hosting_server_type: 'panelalpha' })).toBe(true)
+    expect(usesProxyPointsTo({ hosting_server_type: 'cpanel' })).toBe(false)
+    expect(usesProxyPointsTo({ hosting_server_type: 'wp-cloud' })).toBe(false)
+    expect(usesProxyPointsTo({})).toBe(false)
   })
 })
 

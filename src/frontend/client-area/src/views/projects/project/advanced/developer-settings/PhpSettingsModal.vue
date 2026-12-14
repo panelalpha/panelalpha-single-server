@@ -17,13 +17,15 @@
           <strong>{{ instance.domain }}</strong>
         </p>
 
-        <p class="mb-4 px-3 text--gray-darken1">
+        <p class="mb-4 text--gray-darken1">
           {{ t('heading.instance.advanced.modal.phpSettings.emptyValue') }}
         </p>
 
+        <!-- Without `prevent`, V4 VForm falls back to a native submit: Enter in a lone field reloaded the page and lost the edit. -->
         <v-form
           ref="formRef"
           class="d-flex flex-column"
+          @submit.prevent
         >
           <v-data-table
             class="php-settings-table"
@@ -121,7 +123,14 @@
                   :placeholder="t('table.header.value')"
                   type="text"
                   variant="outlined"
+                  @keydown.enter.prevent="saveRow"
                 />
+
+                <span
+                  v-else-if="item.value === '' || item.value === null || item.value === undefined"
+                  class="ms-1 text--gray-darken1"
+                  data-testid="php-setting-not-set"
+                >{{ t('general.notSet') }}</span>
 
                 <span
                   v-else
@@ -165,10 +174,35 @@
                 <template #activator="{ props: activatorProps }">
                   <AppButton
                     v-bind="activatorProps"
+                    :aria-label="t('button.save')"
+                    kind="icon"
+                    size="small"
+                    @click="saveRow"
+                  >
+                    <v-icon
+                      class="text-gray-darken-1"
+                      icon="$check"
+                      size="16"
+                    />
+                  </AppButton>
+                </template>
+
+                <span>{{ t('button.save') }}</span>
+              </v-tooltip>
+
+              <v-tooltip
+                v-if="item.editing"
+                location="bottom"
+                open-delay="150"
+                transition="custom-tooltip"
+              >
+                <template #activator="{ props: activatorProps }">
+                  <AppButton
+                    v-bind="activatorProps"
                     :aria-label="t('button.cancel')"
                     kind="icon"
                     size="small"
-                    @click="item.editing = false"
+                    @click="cancelRow(item)"
                   >
                     <v-icon
                       class="text-gray-darken-1"
@@ -234,7 +268,7 @@
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
-  import { computed, ref, watch } from 'vue'
+  import { computed, ref, toRaw, watch } from 'vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
@@ -287,7 +321,7 @@
   const headers = computed(() => [
     { title: t('table.header.directive'), key: 'directive', sortable: false, width: 250 },
     { title: t('table.header.value'), key: 'value', sortable: false, width: 300 },
-    { title: '', key: 'actions', sortable: false, width: 80 },
+    { title: '', key: 'actions', sortable: false, width: 108 },
   ])
 
   /** A value may be cleared (the server's PHP configuration then applies); a directive without a name has nothing to save. */
@@ -327,12 +361,40 @@
     onDirectiveChange(row, props.suggestedDirectives)
   }
 
+  /**
+   * The rows Add Directive made since the modal opened. Cancel on such a row drops it: kept, the empty row would go into the next
+   * Save, which the server refuses with a 422. Raw objects, so the table's proxies are found too.
+   */
+  const addedRows = new WeakSet<PhpSettingRow>()
+
   function addDirective (): void {
-    rows.value.push(newDirectiveRow())
+    const row = newDirectiveRow()
+    addedRows.add(row)
+    rows.value.push(row)
+  }
+
+  /** Cancel of a row: a row added in this opening goes away, any other row only leaves the edit mode. */
+  function cancelRow (row: PhpSettingRow): void {
+    if (addedRows.has(toRaw(row))) {
+      const index = rows.value.findIndex(item => toRaw(item) === toRaw(row))
+      if (index !== -1) {
+        rows.value.splice(index, 1)
+      }
+      return
+    }
+    row.editing = false
   }
 
   function removeRecord (index: number): void {
     rows.value.splice(index, 1)
+  }
+
+  /**
+   * Save of a row in edit mode (its own button, or Enter in its value). The API takes the whole table in one PUT, so this is the
+   * same save as the footer button: an edited row sits next to the Cancel and Delete of the row, and users looked for its Save there.
+   */
+  function saveRow (): void {
+    void submit()
   }
 
   async function submit (): Promise<void> {
@@ -383,8 +445,9 @@
   width: 300px;
 }
 
+// A row in edit mode carries Save, Cancel and Delete: three 32px icons (96px) plus the 12px right padding of the cell. The `nowrap` rule below keeps them on one line; this width only shows that size.
 .php-col-actions {
-  width: 80px;
+  width: 108px;
 }
 
 .php-field {
@@ -434,6 +497,11 @@
     border-bottom: 0;
     font-size: 0.875rem;
     line-height: 1.5;
+  }
+
+  // The actions cell never wraps its icon buttons. This is the fix: the table has auto layout, so the column grows to fit them even at 104px.
+  :deep(.v-table__wrapper > table > tbody > tr > td:last-child) {
+    white-space: nowrap;
   }
 }
 </style>

@@ -1,6 +1,6 @@
 import type { MysqlDatabase, MysqlServerInfoResponse } from '@/views/hosting/hosting.types'
-import type { Translate } from './database-modals'
 import type { UserRow } from './databases-table'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'

@@ -42,6 +42,19 @@ describe('tabela (kit-data-table)', () => {
     wrapper.unmount()
   })
 
+  // Aliases the Engine keeps on a domain are listed under it, read only.
+  it('lists a domain\'s aliases under it, on desktop and on mobile', async () => {
+    const withAliases = [domainRow('bravo.test', { aliases: ['www.bravo.test', 'shop.bravo.test', 7, ''] }), domainRow('alpha.test')]
+    for (const width of [1600, 375]) {
+      window.innerWidth = width
+      const wrapper = await mountKit(HostingDomainsTable, { props: { ...base, items: withAliases }, slots })
+      const aliases = wrapper.findAll('[data-testid="domains-row-aliases"]')
+      expect(aliases).toHaveLength(1)
+      expect(aliases[0]!.text()).toBe('heading.hosting.domains.aliases')
+      wrapper.unmount()
+    }
+  })
+
   it('emits the clicked header, and the flipped direction for the sorted one', async () => {
     window.innerWidth = 1600
     const wrapper = await mountKit(HostingDomainsTable, { props: base, slots })

@@ -1,5 +1,5 @@
 import type { DnsRecordTypeOption, DnsRow } from './dns'
-import type { Translate } from './dns-record-fields'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
 import { escapeHtml } from '@/shared/format/escape-html'

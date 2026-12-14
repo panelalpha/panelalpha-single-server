@@ -84,7 +84,7 @@ const PAGE_KEYS = [
   'heading.instance.advanced.logs.phpLogs.tooltip',
   'heading.instance.advanced.logs.webserverLogs.title',
   'heading.instance.advanced.logs.loader',
-  'notification.instance.advanced.logs.maxEntries',
+  'notification.instance.advanced.logs.shownLines',
   'message.emptyTable.wpErrorLogs.title',
   'message.emptyTable.wpErrorLogs.description',
   'message.emptyTable.phpLogs.title',

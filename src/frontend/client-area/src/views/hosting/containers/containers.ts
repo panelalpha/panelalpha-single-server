@@ -1,33 +1,26 @@
-import type { Container, ProxyRule } from './containers.api'
+import type { Container, ProxyRule, ProxyRulePayload, ProxyRuleUpdatePayload } from './containers.api'
 import type { StatusLabelStatus } from '@/shared/ui/status-label/status-label'
+import type { ContainerMetric } from '@/entities/project/project-metrics.api'
 import { escapeHtml } from '@/shared/format/escape-html'
+import { formatBytes } from '@/shared/format/format-bytes'
 
-// Pure logic of the Containers screen, ported from the legacy view: `stateColor`/`canStart`/`canStop`,
-// the Ports parsers, `getPortEntries`, the URL builders and the table headers.
-// The hard-coded English copy of the legacy view lives in `CONTAINERS_COPY` (no new i18n keys).
+// Pure logic of the Containers screen, ported from the legacy view: `stateColor`/`canStart`/`canStop`, the uptime, the table headers and
+// the project's Public URLs (its proxy rules). A container is read in the shape the Engine documents (`containers.api.ts`); until the
+// Engine's container list reports ports there is no Ports column, and a public URL names the container port by hand.
+// The hard-coded English copy of the view lives in `CONTAINERS_COPY` (no new i18n keys).
 
-/** Host shown in a URL when neither the rule nor the service has a name or an address (legacy `[server-ip]`). */
+/** Host shown in an address when neither the rule nor the service has a name or an address (legacy `[server-ip]`). */
 const SERVER_IP_FALLBACK = '[server-ip]'
 
-/** Dash of the legacy copy: the empty Ports cell and the URL preview of a port of 0. */
+/** Dash of the legacy copy: the uptime of a container that does not run, and the preview of an address that is not complete. */
 const DASH = '—'
 
-/** Well-known non-HTTP service ports: public-bound, but an HTTP proxy will not work. */
-export const NON_WEB_PORTS: ReadonlySet<number> = new Set([
-  3306, 3307, // MySQL / MariaDB
-  5432, 6432, // PostgreSQL, PgBouncer
-  6379, 6380, 26_379, // Redis, Redis TLS, Redis Sentinel
-  27_017, 27_018, 27_019, // MongoDB
-  1433, 1434, // MSSQL
-  9042, // Cassandra
-  11_211, // Memcached
-  5672, // AMQP (RabbitMQ)
-  1883, 8883, // MQTT
-  25, 465, 587, // SMTP
-  110, 995, // POP3
-  143, 993, // IMAP
-  22, // SSH
-])
+/** Shown for a CPU or memory value that is not known (no sample yet, or the metrics call failed). A plain hyphen, not the dash above. */
+export const METRIC_FALLBACK = '-'
+
+/** Lowest and highest port of a proxy rule (the backend's `min:1|max:65535`). */
+export const PORT_MIN = 1
+export const PORT_MAX = 65_535
 
 /** Chip colour of a container state. */
 export function stateColor (state: string): StatusLabelStatus {
@@ -65,123 +58,94 @@ export function canStop (state: string): boolean {
   return value === 'running' || value === 'restarting'
 }
 
-/** Host ports of the `->` mappings, one per port (used by the URLs dialog). Ranges are not read. */
-export function parseHostPorts (ports: string): number[] {
-  if (!ports) {
-    return []
-  }
-  const result: number[] = []
-  for (const match of ports.matchAll(/(?::::|\*|[\d.]+):(\d+)->/g)) {
-    const port = Number.parseInt(match[1])
-    if (port && !result.includes(port)) {
-      result.push(port)
-    }
-  }
-  return result
+/** Key of a service in the per-service loading map. */
+export function serviceKey (accountId: number, service: string): string {
+  return `${accountId}:${service}`
 }
 
-/** A row of the Ports column before the proxy rules are applied. */
-export type PortEntry
-  = | { type: 'range', display: string }
-    | { type: 'internal', port: number }
-    | { type: 'sensitive', port: number }
-    | { type: 'external', port: number }
-
-/**
- * Typed entries of the Docker Ports string. Unlike `parseHostPorts` it reads ranges and the
- * internal `PORT/proto` form too. A port seen twice (IPv4 and IPv6 mapping) is listed once.
- */
-export function parsePortsForDisplay (ports: string): PortEntry[] {
-  if (!ports) {
-    return []
-  }
-  const seen = new Set<string>()
-  const results: PortEntry[] = []
-
-  for (const part of ports.split(/,\s*/)) {
-    const trimmed = part.trim()
-    if (trimmed.includes('->')) {
-      const match = trimmed.match(/^([\d.:*]+):(\d+(?:-\d+)?)->/)
-      if (!match) {
-        continue
-      }
-      const bindAddress = match[1]
-      const portOrRange = match[2]
-      if (seen.has(portOrRange)) {
-        continue
-      }
-      seen.add(portOrRange)
-      const isPublicBind = ['0.0.0.0', '::', ':::', '*'].includes(bindAddress)
-      if (portOrRange.includes('-')) {
-        results.push({ type: 'range', display: portOrRange })
-      } else if (!isPublicBind) {
-        // Loopback or a specific address: nothing outside the server reaches it.
-        results.push({ type: 'internal', port: Number.parseInt(portOrRange) })
-      } else if (NON_WEB_PORTS.has(Number.parseInt(portOrRange))) {
-        results.push({ type: 'sensitive', port: Number.parseInt(portOrRange) })
-      } else {
-        results.push({ type: 'external', port: Number.parseInt(portOrRange) })
-      }
-      continue
-    }
-
-    // `PORT/proto` without a host mapping: an internal port.
-    const match = trimmed.match(/^(\d+(?:-\d+)?)\/(?:tcp|udp)$/)
-    if (!match) {
-      continue
-    }
-    const portOrRange = match[1]
-    const key = `i:${portOrRange}`
-    if (seen.has(key)) {
-      continue
-    }
-    seen.add(key)
-    results.push(portOrRange.includes('-') ? { type: 'range', display: portOrRange } : { type: 'internal', port: Number.parseInt(portOrRange) })
-  }
-  return results
+/** Hard-coded English copy of the view (kept as it is, no i18n keys). */
+export const CONTAINERS_COPY = {
+  /** Title of the column that shows how long a container runs (the `status_text` read by `containerUptime`). */
+  uptimeColumn: 'Uptime',
+  /** Titles of the columns that show the latest CPU and memory of a container (a project page only). */
+  cpuColumn: 'CPU',
+  memoryColumn: 'Memory',
+  /** The project action that opens the Public URLs dialog (its proxy rules), and the title of the dialog. */
+  publicUrls: 'Public URLs',
+  noPublicUrls: 'No public URLs configured for this project',
+  /** The Public URLs column of the container table and the per-container dialog. */
+  publicUrlsColumn: 'Public URLs',
+  noPublishedPorts: 'This container publishes no ports',
+  portsWithoutUrl: (ports: readonly number[]): string => `${ports.length === 1 ? 'Port' : 'Ports'} ${ports.join(', ')}, no public URL`,
+  urlCount: (count: number): string => count === 1 ? '1 URL' : `${count} URLs`,
+  containerDialogTitle: (service: string): string => `Public URLs: ${service}`,
+  noContainerPublicUrls: 'This container has no public URLs yet',
+  portsUnknown: 'Ports unknown',
+  portsUnknownHint: 'This Engine does not report the container ports. Use Public URLs above the table.',
+  addPublicUrl: 'Add a public URL',
+  cancelEdit: 'Cancel edit',
+  copyAddress: 'Copy address',
+  containerIntro: 'Send traffic from an address on the internet to a port of this container.',
+  projectIntro: 'Send traffic from an address on the internet to a port of a container in this project.',
+  addUrl: 'Add URL',
+  saveUrl: 'Save',
+  editPublicUrl: 'Edit public URL',
+  editUrlAria: 'Edit',
+  publicUrlUpdated: 'Public URL updated',
+  enabledLabel: 'Enabled',
+  upstreamProtocolLabel: 'Container protocol',
+  /** Shown in edit mode: the domain, the path and the listen port of a rule cannot change. */
+  editReadOnlyHint: 'The domain and the listen port cannot be changed. Remove the URL and add it again to change them.',
+  containerPortLabel: 'Container port',
+  /** The container ports the dialog offers as quick picks (those the container list reports). */
+  publishedPortsLabel: 'Published ports',
+  transportLabel: 'Protocol',
+  domainLabel: 'Domain',
+  listenPortLabel: 'Listen port',
+  portRange: `Enter a port from ${PORT_MIN} to ${PORT_MAX}`,
+  noDomain: 'Add a domain to this project before creating an HTTP public URL.',
+  selectDomain: 'Select a domain for the public URL',
+  publicUrlAdded: 'Public URL added',
+  publicUrlRemoved: 'Public URL removed',
+  arrow: '→',
+  /** Subtitle of a rule in the dialog: `HTTPS · container port 3000 → port 443`. The first word follows the link (`isHttpsRule`). */
+  ruleSubtitle: (rule: Pick<ProxyRule, 'transport' | 'upstream_port' | 'listen_port' | 'upstream_protocol'>): string => {
+    const word = rule.transport === 'http' ? (isHttpsRule(rule) ? 'HTTPS' : 'HTTP') : transportTitle(rule.transport)
+    return `${word} · container port ${rule.upstream_port} → port ${rule.listen_port}`
+  },
 }
 
-/** A row of the Ports column: a plain entry, or an entry with the proxy rule that serves it. */
-export type PortRow
-  = | PortEntry
-    | { type: 'sensitive-proxied', port: number, rule: ProxyRule }
-    | { type: 'proxied', port: number, rule: ProxyRule }
-    | { type: 'stream-proxied', port: number, rule: ProxyRule, address: string }
+/** The transports a public URL can use: HTTP with a domain, or a TCP or UDP stream on a listen port of the server. */
+export const PUBLIC_URL_TRANSPORTS = [
+  { value: 'http', title: 'HTTP' },
+  { value: 'tcp', title: 'TCP' },
+  { value: 'udp', title: 'UDP' },
+] as const
 
-/**
- * Rows of the Ports column. A public port with HTTP rules becomes one row per rule
- * (`proxied`, or `sensitive-proxied` for a non-web port); with only stream rules it becomes `stream-proxied`. Rules are
- * applied only to `external` and `sensitive` ports.
- */
-export function getPortEntries (container: Pick<Container, 'Ports'>, rules: readonly ProxyRule[], serverIp: string | null): PortRow[] {
-  const entries: PortRow[] = []
-  for (const entry of parsePortsForDisplay(container.Ports)) {
-    if (entry.type !== 'external' && entry.type !== 'sensitive') {
-      entries.push(entry)
-      continue
-    }
-    const httpRules = rules.filter(rule => rule.transport === 'http' && rule.upstream_port === entry.port)
-    const streamRules = rules.filter(rule => rule.transport !== 'http' && rule.upstream_port === entry.port)
-    if (httpRules.length > 0) {
-      for (const rule of httpRules) {
-        entries.push(entry.type === 'sensitive'
-          ? { type: 'sensitive-proxied', port: entry.port, rule }
-          : { type: 'proxied', port: entry.port, rule })
-      }
-    } else if (streamRules.length > 0) {
-      for (const rule of streamRules) {
-        entries.push({ type: 'stream-proxied', port: entry.port, rule, address: `${serverIp || SERVER_IP_FALLBACK}:${rule.listen_port}` })
-      }
-    } else {
-      entries.push(entry)
-    }
-  }
-  return entries
+export type PublicUrlTransport = typeof PUBLIC_URL_TRANSPORTS[number]['value']
+
+function transportTitle (transport: string): string {
+  return PUBLIC_URL_TRANSPORTS.find(item => item.value === transport)?.title ?? transport.toUpperCase()
 }
 
-/** Public URL of a proxy rule: https on port 443 or for an https upstream, the port left out on 80 and 443. */
+/** A port typed in the dialog: a whole number from 1 to 65535, or `null`. */
+export function parsePort (value: string | number | null | undefined): number | null {
+  const text = String(value ?? '').trim()
+  if (!/^\d+$/.test(text)) {
+    return null
+  }
+  const port = Number(text)
+  return port >= PORT_MIN && port <= PORT_MAX ? port : null
+}
+
+/** An HTTP rule is served over https on listen port 443 or when the container speaks https. */
+export function isHttpsRule (rule: Pick<ProxyRule, 'listen_port' | 'upstream_protocol'>): boolean {
+  return rule.listen_port === 443 || rule.upstream_protocol === 'https'
+}
+
+/** Public URL of an HTTP rule: https on port 443 or for an https upstream, the port left out on 80 and 443. */
 export function buildUrlFromRule (rule: Pick<ProxyRule, 'listen_port' | 'upstream_protocol' | 'server_name'>, serverIp: string | null): string {
-  const isHttps = rule.listen_port === 443 || rule.upstream_protocol === 'https'
+  const isHttps = isHttpsRule(rule)
   const scheme = isHttps ? 'https' : 'http'
   const host = rule.server_name || serverIp || SERVER_IP_FALLBACK
   const defaultPort = isHttps ? 443 : 80
@@ -189,146 +153,205 @@ export function buildUrlFromRule (rule: Pick<ProxyRule, 'listen_port' | 'upstrea
   return `${scheme}://${host}${portSuffix}/`
 }
 
+/** Where a rule answers: the URL of an HTTP rule, `server-ip:listen-port` of a TCP or UDP one. */
+export function ruleAddress (rule: Pick<ProxyRule, 'transport' | 'listen_port' | 'upstream_protocol' | 'server_name'>, serverIp: string | null): string {
+  return rule.transport === 'http' ? buildUrlFromRule(rule, serverIp) : `${serverIp || SERVER_IP_FALLBACK}:${rule.listen_port}`
+}
+
 /**
- * Preview of the URL the dialog is about to add. Unlike `buildUrlFromRule`, https only on 443.
- * A port of 0 (or not a number) or no domain shows the dash: a public URL needs a domain.
+ * Preview of the address the dialog is about to add. An HTTP URL is https only on 443 (unlike `buildUrlFromRule`) and needs a domain;
+ * a stream address needs only the listen port. An incomplete form shows the dash.
  */
-export function previewPublicUrl (domain: string | null, listenPort: number): string {
-  if (!listenPort || !domain) {
+export function previewPublicUrl (transport: string, domain: string | null, listenPort: number | null, serverIp: string | null = null): string {
+  if (!listenPort) {
+    return DASH
+  }
+  if (transport !== 'http') {
+    return `${serverIp || SERVER_IP_FALLBACK}:${listenPort}`
+  }
+  if (!domain) {
     return DASH
   }
   const isHttps = listenPort === 443
-  const scheme = isHttps ? 'https' : 'http'
-  const host = domain
   const defaultPort = isHttps ? 443 : 80
   const portSuffix = listenPort === defaultPort ? '' : `:${listenPort}`
-  return `${scheme}://${host}${portSuffix}/`
+  return `${isHttps ? 'https' : 'http'}://${domain}${portSuffix}/`
 }
 
-/** Key of a service in the per-service loading map. */
-export function serviceKey (accountId: number, service: string): string {
-  return `${accountId}:${service}`
-}
-
-/** Hard-coded English copy of the legacy view (kept as it is, no i18n keys). */
-export const CONTAINERS_COPY = {
-  portsColumn: 'Ports',
-  /** Title of the column that shows how long a container runs (the Docker `Status` read by `containerUptime`). */
-  uptimeColumn: 'Uptime',
-  /** Row action that opens the URLs dialog of the container (add and remove the proxy rules of its ports). */
-  publicUrls: 'Public URLs',
-  /** Column placeholder for a container without ports. */
-  noPorts: DASH,
-  arrow: '→',
-  portSeparator: ':',
-  noPublicUrls: 'No public URLs configured for this port',
-  addPublicUrl: 'Add public URL',
-  addUrl: 'Add URL',
-  domainLabel: 'Domain',
-  /** Accessible name of the listen port field of the URLs dialog (legacy has no label; no pixels change). */
-  portLabel: 'Port',
-  noDomain: 'Add a domain to this project before creating a public URL.',
-  selectDomain: 'Select a domain for the public URL',
-  publicUrlAdded: 'Public URL added',
-  publicUrlRemoved: 'Public URL removed',
-  /** Subtitle of a rule in the URLs dialog: `Listen port 8080`. */
-  listenPortLabel: (port: number): string => `Listen port ${port}`,
-  /** Suffix of a rule's subtitle when it has a server name: `· example.com`. */
-  serverNameLabel: (name: string): string => `· ${name}`,
-  /** Title of the URLs dialog: `Port 8080 (web)`. */
-  portDialogTitle: (port: number | null, service: string | null): string => service ? `Port ${port} (${service})` : `Port ${port}`,
-  /** Tooltips of the port chips, one per row type. */
-  tooltip: {
-    range: (display: string): string => `Port range ${display}. Port ranges cannot be individually proxied.`,
-    internal: (): string => 'Bound to 127.0.0.1, only accessible inside the server. Cannot be exposed publicly.',
-    sensitive: (port: number): string => `Port ${port} looks like a non-HTTP service (e.g. database). HTTP proxying is unlikely to work. Manage this via Admin Area if needed.`,
-    sensitiveProxied: (port: number): string => `Port ${port} looks like a non-HTTP service. This rule was configured manually.`,
-    streamProxied: (port: number): string => `Port ${port} is proxied as a TCP/UDP stream. Configured via the Admin Area.`,
-    proxied: (port: number): string => `Port ${port} is publicly accessible. Click to manage this URL.`,
-    external: (port: number): string => `Port ${port} is not yet publicly accessible. Click to add a public URL.`,
-  },
-}
-
-/** Tooltip text of a Ports row. */
-export function portTooltip (row: PortRow): string {
-  switch (row.type) {
-    case 'range': { return CONTAINERS_COPY.tooltip.range(row.display)
-    }
-    case 'internal': { return CONTAINERS_COPY.tooltip.internal()
-    }
-    case 'sensitive': { return CONTAINERS_COPY.tooltip.sensitive(row.port)
-    }
-    case 'sensitive-proxied': { return CONTAINERS_COPY.tooltip.sensitiveProxied(row.port)
-    }
-    case 'stream-proxied': { return CONTAINERS_COPY.tooltip.streamProxied(row.port)
-    }
-    case 'proxied': { return CONTAINERS_COPY.tooltip.proxied(row.port)
-    }
-    case 'external': { return CONTAINERS_COPY.tooltip.external(row.port)
-    }
-  }
-}
-
-/** One chip of the Ports column: a port (or a range) with every public URL and stream address that points to it. */
-export interface PortGroup {
-  key: string
-  /** The port number, or the range as Docker prints it. */
-  label: string
-  /** The port of the URLs dialog; `null` for a range. */
-  port: number | null
-  /** Green with a public URL, amber for a non-web port, gray otherwise. */
-  status: StatusLabelStatus
-  /** Public URLs of the HTTP rules of the port. */
-  links: string[]
-  /** `host:port` addresses of the stream rules of the port. */
-  streams: string[]
-  /** What the port is (the tooltip text of its first row). */
-  hint: string
-  /** A public HTTP port: with the privilege, a click opens its URLs dialog. */
-  manageable: boolean
+/** The rules of one project: a rule names its project in `username`, else by its upstream (the project's own app). */
+export function projectRules (rules: readonly ProxyRule[], username: string | undefined): ProxyRule[] {
+  return username === undefined ? [] : rules.filter(rule => (rule.username ?? rule.upstream_host) === username)
 }
 
 /**
- * Chips of the Ports column: the rows of `getPortEntries` grouped by port, in their order, so a port with several URLs is one chip and its
- * URLs are listed in the menu of the chip (not one row per URL).
+ * The container ports of a project the dialog offers as quick picks: the published port of every container that reports its ports, once
+ * each, in order. Empty until the Engine's container list reports ports.
  */
-export function groupPortRows (rows: readonly PortRow[], serverIp: string | null): PortGroup[] {
-  const groups = new Map<string, PortGroup>()
-  for (const row of rows) {
-    const label = row.type === 'range' ? row.display : String(row.port)
-    let group = groups.get(label)
-    if (!group) {
-      group = {
-        key: label,
-        label,
-        port: row.type === 'range' ? null : row.port,
-        status: 'gray',
-        links: [],
-        streams: [],
-        hint: portTooltip(row),
-        manageable: row.type === 'proxied' || row.type === 'external',
+export function publishedPorts (containers: readonly Pick<Container, 'ports'>[]): number[] {
+  const ports: number[] = []
+  for (const container of containers) {
+    for (const port of containerPublishedPorts(container) ?? []) {
+      if (!ports.includes(port)) {
+        ports.push(port)
       }
-      groups.set(label, group)
-    }
-    if (row.type === 'sensitive' || row.type === 'sensitive-proxied') {
-      group.status = 'warning'
-    }
-    if (row.type === 'proxied' || row.type === 'sensitive-proxied') {
-      group.links.push(buildUrlFromRule(row.rule, serverIp))
-      if (row.type === 'proxied') {
-        group.status = 'success'
-      }
-    }
-    if (row.type === 'stream-proxied') {
-      group.streams.push(row.address)
     }
   }
-  return [...groups.values()]
+  return ports
 }
 
 /**
- * How long a container runs, from the Docker `Status` (`Up 59 seconds`, `Up 2 hours (healthy)`, `Up About an hour`): the text after `Up`
- * without the health note. A container that does not run (`Exited (0) 2 hours ago`, `Created`, `Restarting (1) …`) has no uptime: the dash.
+ * The published ports of one container (>= 1, once each, in order). `null` when the container carries no `ports` (the Engine does not
+ * report them), which is not the same as an empty list (it publishes none).
+ */
+export function containerPublishedPorts (container: Pick<Container, 'ports'>): number[] | null {
+  if (!container.ports) {
+    return null
+  }
+  const ports: number[] = []
+  for (const port of container.ports) {
+    if (parsePort(port.published_port) !== null && !ports.includes(port.published_port)) {
+      ports.push(port.published_port)
+    }
+  }
+  return ports
+}
+
+/** The rules of the project that forward to a published port of this container. */
+export function containerRules (rules: readonly ProxyRule[], username: string | undefined, container: Pick<Container, 'ports'>): ProxyRule[] {
+  const ports = containerPublishedPorts(container) ?? []
+  return projectRules(rules, username).filter(rule => ports.includes(rule.upstream_port))
+}
+
+/**
+ * The rules of the project that match no container: their `upstream_port` is no container's published port. Empty when any container's
+ * ports are unknown (a rule may belong to it); the shared Public URLs button is shown then anyway.
+ */
+export function unmatchedRules (rules: readonly ProxyRule[], username: string | undefined, containers: readonly Pick<Container, 'ports'>[]): ProxyRule[] {
+  const known: number[] = []
+  for (const container of containers) {
+    const ports = containerPublishedPorts(container)
+    if (ports === null) {
+      return []
+    }
+    known.push(...ports)
+  }
+  return projectRules(rules, username).filter(rule => !known.includes(rule.upstream_port))
+}
+
+/**
+ * What the Public URLs column shows for one container. `unknown`: its ports are absent. `none`: ports are reported but it publishes no
+ * port >= 1. `ports`: it publishes ports and no rule forwards to them. `urls`: it has rules; `urls` are their distinct addresses (http
+ * and https of one domain are two), the enabled rules first, then listen port 443, then the list order.
+ */
+export type PublicUrlsCell
+  = | { kind: 'unknown' }
+    | { kind: 'none' }
+    | { kind: 'ports', ports: number[] }
+    | { kind: 'urls', urls: string[] }
+
+export function publicUrlsCell (rules: readonly ProxyRule[], username: string | undefined, container: Pick<Container, 'ports'>, serverIp: string | null): PublicUrlsCell {
+  const ports = containerPublishedPorts(container)
+  if (ports === null) {
+    return { kind: 'unknown' }
+  }
+  if (ports.length === 0) {
+    return { kind: 'none' }
+  }
+  const own = containerRules(rules, username, container)
+  if (own.length === 0) {
+    return { kind: 'ports', ports }
+  }
+  const rank = (rule: ProxyRule): number => (rule.enabled === false ? 2 : 0) + (rule.listen_port === 443 ? 0 : 1)
+  // Host names are not case sensitive: `A.com` and `a.com` are one address.
+  const urls = new Map<string, string>()
+  for (const rule of [0, 1, 2, 3].flatMap(place => own.filter(item => rank(item) === place))) {
+    const address = ruleAddress(rule, serverIp)
+    const key = `${rule.transport}:${address.toLowerCase()}`
+    if (!urls.has(key)) {
+      urls.set(key, address)
+    }
+  }
+  return { kind: 'urls', urls: [...urls.values()] }
+}
+
+/** The Add form of the Public URLs dialog. */
+export interface PublicUrlForm {
+  containerPort: string
+  transport: PublicUrlTransport
+  listenPort: string
+  domain: string | null
+  /** The on/off state of the rule; a new rule starts on. */
+  enabled: boolean
+  /** The protocol the project's app speaks (HTTP rules only); `http` when not set. */
+  upstreamProtocol?: 'http' | 'https'
+}
+
+/** What is wrong with the form, per field (`null` when it can be sent). */
+export function publicUrlErrors (form: PublicUrlForm): { containerPort: string | null, listenPort: string | null, domain: string | null } {
+  return {
+    containerPort: parsePort(form.containerPort) === null ? CONTAINERS_COPY.portRange : null,
+    listenPort: parsePort(form.listenPort) === null ? CONTAINERS_COPY.portRange : null,
+    domain: form.transport === 'http' && !form.domain ? CONTAINERS_COPY.selectDomain : null,
+  }
+}
+
+/**
+ * The rule the form creates for the project `username`: it forwards the listen port (and, for HTTP, the domain) to the typed container
+ * port of the project's own app. `null` while the form has an error.
+ */
+export function publicUrlPayload (form: PublicUrlForm, username: string): ProxyRulePayload | null {
+  const upstreamPort = parsePort(form.containerPort)
+  const listenPort = parsePort(form.listenPort)
+  const errors = publicUrlErrors(form)
+  if (upstreamPort === null || listenPort === null || errors.domain !== null) {
+    return null
+  }
+  const http = form.transport === 'http'
+  return {
+    transport: form.transport,
+    listen_ip: null,
+    listen_port: listenPort,
+    server_name: http ? form.domain : null,
+    upstream_host: username,
+    upstream_port: upstreamPort,
+    upstream_protocol: http ? (form.upstreamProtocol ?? 'http') : null,
+    enabled: form.enabled,
+  }
+}
+
+/** The Add form filled with the values of an existing rule, for the edit mode of the dialog. */
+export function publicUrlFormFromRule (rule: ProxyRule): PublicUrlForm {
+  return {
+    containerPort: String(rule.upstream_port),
+    transport: rule.transport === 'tcp' || rule.transport === 'udp' ? rule.transport : 'http',
+    listenPort: String(rule.listen_port),
+    domain: rule.server_name,
+    enabled: rule.enabled !== false,
+    upstreamProtocol: rule.upstream_protocol === 'https' ? 'https' : 'http',
+  }
+}
+
+/**
+ * The update of a rule: the container port, the protocol of an HTTP rule and the on/off state. The domain and the listen port are not
+ * part of it. `upstream_host` is always the project's own username. `null` while the container port has an error.
+ */
+export function publicUrlUpdatePayload (form: PublicUrlForm, username: string): ProxyRuleUpdatePayload | null {
+  const upstreamPort = parsePort(form.containerPort)
+  if (upstreamPort === null) {
+    return null
+  }
+  return {
+    upstream_host: username,
+    upstream_port: upstreamPort,
+    upstream_protocol: form.transport === 'http' ? (form.upstreamProtocol ?? 'http') : null,
+    enabled: form.enabled,
+  }
+}
+
+/**
+ * How long a container runs, from its `status_text` as `docker ps` words it (`Up 59 seconds`, `Up 2 hours (healthy)`,
+ * `Up About an hour`): the text after `Up` without the health note. A container that does not run (`Exited (0) 2 hours ago`,
+ * `Created`, `Restarting (1) …`) has no uptime: the dash.
  */
 export function containerUptime (status: string): string {
   const text = (status ?? '').trim()
@@ -339,26 +362,6 @@ export function containerUptime (status: string): string {
   return uptime || DASH
 }
 
-/** Stable key of a Ports row inside its `v-for`. */
-export function portRowKey (row: PortRow): string {
-  switch (row.type) {
-    case 'range': { return `r-${row.display}`
-    }
-    case 'internal': { return `i-${row.port}`
-    }
-    case 'sensitive': { return `s-${row.port}`
-    }
-    case 'external': { return `p-${row.port}`
-    }
-    case 'sensitive-proxied': { return `sp-${row.rule.id}`
-    }
-    case 'stream-proxied': { return `st-${row.rule.id}`
-    }
-    case 'proxied': { return `rule-${row.rule.id}`
-    }
-  }
-}
-
 export interface ContainerHeader {
   title: string
   key: string
@@ -366,16 +369,46 @@ export interface ContainerHeader {
   align?: 'end'
 }
 
-/** Headers of the container table: Service and Image sort, the rest do not. */
-export function containerHeaders (t: (key: string) => string): ContainerHeader[] {
+/**
+ * Headers of the container table, keyed by the container fields: Service and Image sort, the rest do not. `withMetrics` adds the CPU and
+ * Memory columns before Actions (a project page, where the metrics of the project are asked); `withPublicUrls` adds Public URLs after Uptime.
+ */
+export function containerHeaders (t: (key: string) => string, withMetrics = false, withPublicUrls = false): ContainerHeader[] {
   return [
-    { title: t('heading.hosting.containers.col.service'), key: 'Service', sortable: true },
-    { title: t('heading.hosting.containers.col.image'), key: 'Image', sortable: true },
-    { title: t('heading.hosting.containers.col.state'), key: 'State', sortable: false },
-    { title: CONTAINERS_COPY.uptimeColumn, key: 'Status', sortable: false },
-    { title: CONTAINERS_COPY.portsColumn, key: 'ports', sortable: false },
+    { title: t('heading.hosting.containers.col.service'), key: 'service', sortable: true },
+    { title: t('heading.hosting.containers.col.image'), key: 'image', sortable: true },
+    { title: t('heading.hosting.containers.col.state'), key: 'status', sortable: false },
+    { title: CONTAINERS_COPY.uptimeColumn, key: 'status_text', sortable: false },
+    ...(withPublicUrls ? [{ title: CONTAINERS_COPY.publicUrlsColumn, key: 'public_urls', sortable: false }] : []),
+    ...(withMetrics
+      ? [
+          { title: CONTAINERS_COPY.cpuColumn, key: 'cpu', sortable: false },
+          { title: CONTAINERS_COPY.memoryColumn, key: 'memory', sortable: false },
+        ]
+      : []),
     { title: t('heading.hosting.containers.col.actions'), key: 'actions', sortable: false, align: 'end' },
   ]
+}
+
+/** The latest sample of a container: the metrics list is matched by container name. `undefined` when the list has no such container. */
+export function metricOf (metrics: readonly ContainerMetric[], container: Pick<Container, 'name'>): ContainerMetric | undefined {
+  return metrics.find(metric => metric.name === container.name)
+}
+
+/** CPU of a container as a percent of one core (`12.5%`); the hyphen without a sample. */
+export function formatCpu (metric: Pick<ContainerMetric, 'cpu_percent'> | undefined): string {
+  const value = metric?.cpu_percent
+  return typeof value === 'number' && Number.isFinite(value) ? `${Number.parseFloat(value.toFixed(1))}%` : METRIC_FALLBACK
+}
+
+/** Memory of a container: used of the limit (`120 MB of 1 GB`), only the used part when there is no limit; the hyphen without a sample. */
+export function formatMemory (metric: Pick<ContainerMetric, 'memory_bytes' | 'memory_limit_bytes'> | undefined): string {
+  const used = metric?.memory_bytes
+  if (typeof used !== 'number' || !Number.isFinite(used)) {
+    return METRIC_FALLBACK
+  }
+  const limit = metric?.memory_limit_bytes
+  return typeof limit === 'number' && limit > 0 ? `${formatBytes(used, 1)} of ${formatBytes(limit, 1)}` : formatBytes(used, 1)
 }
 
 /** One item of the project Actions menu; `color` is the hover colour of the item. */
@@ -399,7 +432,7 @@ export function projectActions (t: (key: string) => string): ProjectAction[] {
 
 /**
  * An action that stops or recreates containers, or removes a public URL: it runs only after the danger dialog.
- * `url` is the address the rule serves, `service` the container its port belongs to.
+ * `url` is the address the rule serves, `service` the project's app it forwards to.
  */
 export type ConfirmedAction
   = | { scope: 'project', action: 'restart' | 'stop' | 'pull' }

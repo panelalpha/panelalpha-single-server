@@ -2,11 +2,17 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as hostingApi from '@/views/hosting/hosting.api'
+import { makeService } from '@/views/hosting/hosting.fixtures'
 import { hostingRoutes } from '@/views/hosting/hosting.routes'
+import * as planUsageApi from '@/entities/hosting-account/plan-usage.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import UsageView from './UsageView.vue'
+
+vi.mock('@/entities/hosting-account/plan-usage.api', () => ({
+  getServerAccountUsage: vi.fn(),
+}))
 
 vi.mock('@/views/hosting/hosting.api', () => ({
   getServerMetricsCurrent: vi.fn(),
@@ -27,11 +33,11 @@ const current = {
   disk_usage_percent: 61.5,
 }
 
-async function mountUsage (home: Record<string, unknown>) {
+async function mountUsage (home: Record<string, unknown>, props: Record<string, unknown> = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useSessionStore().hydrateHome(home as never)
-  const wrapper = await mountKit(UsageView, { global: { plugins: [pinia] } })
+  const wrapper = await mountKit(UsageView, { props, global: { plugins: [pinia], stubs: { RouterLink: true } } })
   await flushPromises()
   return { wrapper, alerts: useAlertsStore() }
 }
@@ -43,6 +49,16 @@ describe('UsageView', () => {
     vi.resetAllMocks()
     vi.mocked(hostingApi.getServerMetricsCurrent).mockResolvedValue(current)
     vi.mocked(hostingApi.getServerMetricsByPeriod).mockResolvedValue([])
+  })
+
+  it('shows no plan usage, also with a service: only the server rings and graphs (owner, panel/base#404)', async () => {
+    const { wrapper } = await mountUsage({ app: { single_server: singleServer }, user: {} }, { service: makeService() })
+
+    expect(wrapper.find('[data-testid="plan-usage"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('heading.hosting.summary.planCard.title')
+    expect(planUsageApi.getServerAccountUsage).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="usage-card"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="graphs-card"]').exists()).toBe(true)
   })
 
   it('renders no title and no admin button of its own (they live in the hosting frame head)', async () => {
@@ -65,7 +81,7 @@ describe('UsageView', () => {
     expect(wrapper.get('[data-testid="usage-ring-disk"]').text()).toBe('62%')
     expect(wrapper.get('[data-testid="usage-stat-used-ram"]').text()).toBe('3.60 general.size.gb')
     expect(wrapper.get('[data-testid="usage-stat-available-disk"]').text()).toBe('38.50 general.size.gb')
-    expect(wrapper.get('[data-testid="usage-stat-card-cpu-note"]').text()).toBe('Current load')
+    expect(wrapper.get('[data-testid="usage-stat-card-cpu-note"]').text()).toBe('Current Load')
     expect(wrapper.find('[data-testid="usage-stat-used-cpu"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="usage-stat-available-cpu"]').exists()).toBe(false)
   })
@@ -112,9 +128,9 @@ describe('UsageView', () => {
 })
 
 describe('hosting routes', () => {
-  it('has /hosting/usage as a child of the frame with the usage title', () => {
+  it('has /my-server as a child of the frame with the usage title', () => {
     const frame = hostingRoutes.find(route => route.name === 'hosting')!
-    const usage = frame.children!.find(route => route.path === '/hosting/usage')!
+    const usage = frame.children!.find(route => route.path === '/my-server')!
 
     expect(usage.name).toBe('hosting-usage')
     expect(usage.meta).toEqual({ title: 'usage' })

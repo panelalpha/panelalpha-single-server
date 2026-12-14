@@ -3,13 +3,14 @@
     <!-- `project` uses the global `.page-title--advanced` frame. -->
     <PageTitle
       v-if="isProject"
-      :filters-visible="current.items.length > 0"
+      :filters-visible="current.items.length > 0 || showImportButton || showSsoOnlyButton"
       :title="t('heading.hosting.databases.title')"
       title-testid="databases-title"
       variant="advanced"
     >
       <template #filters>
         <DataIteratorFilterControls
+          v-show="current.items.length > 0"
           class="my-hostings-search"
           data-testid="databases-filter-controls"
           :full-width-lg="false"
@@ -22,10 +23,28 @@
         />
 
         <PageAddButton
+          v-show="current.items.length > 0"
           data-testid="databases-add"
           :label="addText"
           :loading="current.loading"
           @click="onAddClick"
+        />
+
+        <PageAddButton
+          v-if="showImportButton"
+          data-testid="import-sql-open"
+          icon="$uploadLine"
+          :label="t('button.databaseImport')"
+          @click="importSqlOpen = true"
+        />
+
+        <PageAddButton
+          v-if="showSsoOnlyButton"
+          data-testid="databases-phpmyadmin-login"
+          icon="$database"
+          :label="t('button.login.phpmyadmin')"
+          :loading="phpmyadminSso.state.loading"
+          @click="onPhpmyadminLogin()"
         />
       </template>
 
@@ -33,10 +52,9 @@
         <v-row>
           <v-col class="page-title__tabs d-flex align-center">
             <DatabasesTabs
-              v-if="showTabs"
+              v-if="showTabs && canManageMysql"
               v-model="tab"
               :can-manage-mysql="canManageMysql"
-              :can-phpmyadmin-sso="canPhpmyadminSso"
             />
           </v-col>
         </v-row>
@@ -51,15 +69,15 @@
       <v-row :class="['page-tab-filters-controls', mdAndDown ? 'flex-column' : '']">
         <v-col class="page-title__tabs d-flex align-center">
           <DatabasesTabs
-            v-if="showTabs"
+            v-if="showTabs && canManageMysql"
             v-model="tab"
             :can-manage-mysql="canManageMysql"
-            :can-phpmyadmin-sso="canPhpmyadminSso"
           />
         </v-col>
 
+        <!-- Visible without items too when there is an account to switch to: an empty tab must not lock the user in. -->
         <v-col
-          v-show="current.items.length > 0"
+          v-show="current.items.length > 0 || service.server_accounts.length > 1"
           class="page-title__filter-controls justify-end align-end"
           :class="mobile ? 'pb-3' : ''"
         >
@@ -71,6 +89,7 @@
           />
 
           <DataIteratorFilterControls
+            v-show="current.items.length > 0"
             class="my-hostings-search"
             data-testid="databases-filter-controls"
             :full-width-lg="false"
@@ -83,6 +102,7 @@
           />
 
           <PageAddButton
+            v-show="current.items.length > 0"
             data-testid="databases-add"
             :label="addText"
             :loading="current.loading"
@@ -154,9 +174,9 @@
                   </template>
 
                   <template #actions="row">
-                    <!-- Mobile: no Edit on the row (legacy mobile shows only the delete icon here). -->
+                    <!-- Edit on every width: legacy mobile showed only Delete, so a database could not be renamed from a phone although the API allows it. -->
                     <AppButton
-                      v-if="row.can_rename && !mobile"
+                      v-if="row.can_rename"
                       :aria-label="t('button.database.edit')"
                       data-testid="databases-row-edit"
                       kind="row-action"
@@ -316,6 +336,19 @@
 
                   <template #actions="row">
                     <AppButton
+                      v-if="canPhpmyadminSso"
+                      :aria-label="t('button.login.phpmyadmin')"
+                      data-testid="users-row-phpmyadmin"
+                      kind="row-action"
+                      :loading="phpmyadminSso.state.loading && phpmyadminLoginUser === slotUserRow(row).user"
+                      :tooltip="t('button.login.phpmyadmin')"
+                      :tooltip-offset="4"
+                      @click="onPhpmyadminLogin(slotUserRow(row).user)"
+                    >
+                      <v-icon icon="$database" />
+                    </AppButton>
+
+                    <AppButton
                       v-if="usersMeta.privilegesSupported"
                       :aria-label="t('button.database.managePrivileges')"
                       data-testid="users-row-privileges"
@@ -324,7 +357,7 @@
                       :tooltip-offset="4"
                       @click="loadUserPrivilegesModal(slotUserRow(row))"
                     >
-                      <v-icon icon="$database" />
+                      <v-icon icon="$keyIcon" />
                     </AppButton>
 
                     <AppButton
@@ -383,49 +416,14 @@
           </v-row>
         </v-container>
       </v-window-item>
-
-      <v-window-item
-        v-if="canPhpmyadminSso"
-        :transition="false"
-        :value="PHPMYADMIN"
-      >
-        <v-container :class="isProject ? 'mt-3 px-0 pt-7' : 'mt-3 px-0 py-3'">
-          <v-row>
-            <v-col
-              class="pb-2"
-              cols="12"
-            >
-              <SettingCard
-                data-testid="phpmyadmin-card"
-                :description="t('heading.hosting.databases.phpmyadmin.subtitle')"
-                :title="t('heading.hosting.databases.phpmyadmin.title')"
-              >
-                <template #alert>
-                  <AlertSm
-                    class="alert-sm--primary"
-                    :text="t('heading.hosting.databases.phpmyadmin.alert')"
-                  />
-                </template>
-
-                <template #action>
-                  <AppButton
-                    block
-                    data-testid="phpmyadmin-login"
-                    :href="'#'"
-                    kind="setting-action"
-                    :loading="phpmyadminSso.state.loading"
-                    :target="'_blank'"
-                    @click.prevent="onPhpmyadminLogin"
-                  >
-                    {{ t('button.login.phpmyadmin') }}
-                  </AppButton>
-                </template>
-              </SettingCard>
-            </v-col>
-          </v-row>
-        </v-container>
-      </v-window-item>
     </v-window>
+
+    <ImportSqlModal
+      v-if="canImportSql && instanceId !== undefined && importSqlFolder"
+      v-model="importSqlOpen"
+      :folder="importSqlFolder"
+      :instance-id="instanceId"
+    />
 
     <PhpMyAdminSsoDialogs :sso="phpmyadminSso" />
 
@@ -446,6 +444,7 @@
         :confirm-required="modal.confirmRequired"
         :confirmed="Boolean(modalValues.confirm)"
         data-testid="databases-modal"
+        :error="modalError"
         :icon="modal.icon"
         :message="modalMessage"
         :submitting="modalBusy"
@@ -465,6 +464,7 @@
             :last="index === modal.fields.length - 1"
             @button-click="onFieldButtonClick"
             @change="onModalFieldChange(field, $event)"
+            @update:model-value="clearFieldRefusal(field)"
           />
         </template>
       </BasicModal>
@@ -482,13 +482,13 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
   import { useDisplay } from 'vuetify'
-  import { hasPrivilege, HOSTING_PRIVILEGES } from '@/views/hosting/hosting-privileges'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+  import { hasPrivilege, HOSTING_PRIVILEGES } from '@/entities/hosting-account/hosting-privileges'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import PhpMyAdminSsoDialogs from '@/entities/sso/ui/PhpMyAdminSsoDialogs.vue'
   import { usePhpMyAdminSso } from '@/entities/sso/use-phpmyadmin-sso'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
-  import AlertSm from '@/shared/ui/alerts/AlertSm.vue'
+  import { placeFieldRefusals, withoutFieldRefusal } from '@/shared/api/field-refusals'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
@@ -505,11 +505,10 @@
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'
   import { initialFormValues } from '@/shared/ui/modal/initial-form-values'
   import { fieldName } from '@/shared/ui/modal/use-action-modal'
-  import SettingCard from '@/shared/ui/setting-card/SettingCard.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
   import { buildAddDatabaseModal, buildDeleteDatabaseModal, buildRenameDatabaseModal } from './database-modals'
   import { DATABASE_HEADERS, databaseRowClass, toDatabaseRows, toUserRows, USER_HEADERS, userRowClass } from './databases-table'
-  import { DATABASES, PHPMYADMIN, USERS } from './databases-tabs'
+  import { DATABASES, USERS } from './databases-tabs'
   import {
     createDatabase,
     createUser,
@@ -525,6 +524,7 @@
     updateUser,
   } from './databases.api'
   import DatabasesTabs from './DatabasesTabs.vue'
+  import ImportSqlModal from './ImportSqlModal.vue'
   import {
     ALL_PRIVILEGES,
     allCheckboxValues,
@@ -549,11 +549,23 @@
   const props = withDefaults(defineProps<{
     service: HostingService
     variant?: 'hosting' | 'project'
+    /** `project` only: the project's id. */
+    instanceId?: number
+    /**
+     * `project` only: the home-relative folder of the SQL import's temporary file, given when the project is a WordPress site on PHP hosting
+     * whose user may import a SQL file (the frame decides, it has the instance). Null or missing hides the import.
+     */
+    importSqlFolder?: string | null
   }>(), {
     variant: 'hosting',
+    instanceId: undefined,
+    importSqlFolder: null,
   })
 
+  const importSqlOpen = ref(false)
+
   const isProject = computed(() => props.variant === 'project')
+  const canImportSql = computed(() => props.instanceId !== undefined && !!props.importSqlFolder)
 
   interface TableState<T> {
     loading: boolean
@@ -577,25 +589,26 @@
   const selectedAccount = ref<HostingServerAccount | null>(props.service.server_accounts[0] ?? null)
   const showTabs = computed(() => selectedAccount.value !== null && !selectedAccount.value.diagnostic_mode)
 
-  // The phpMyAdmin tab's login, with the server account's type and SSO host.
-  const phpmyadminSso = usePhpMyAdminSso()
+  // A user with the SSO privilege and without the MySQL privilege has no tabs and no lists: one button in the page title.
+  const ssoOnly = computed(() => canPhpmyadminSso.value && !canManageMysql.value)
+  const showImportButton = computed(() => canImportSql.value && showTabs.value)
+  const showSsoOnlyButton = computed(() => ssoOnly.value && showTabs.value)
 
-  function onPhpmyadminLogin (): void {
+  // The phpMyAdmin login of a Users row or of the page title, with the server account's type and SSO host.
+  // The login is one per project, so the row only decides which spinner to show.
+  const phpmyadminSso = usePhpMyAdminSso()
+  const phpmyadminLoginUser = ref<string | null>(null)
+
+  function onPhpmyadminLogin (user: string | null = null): void {
     const account = selectedAccount.value
     if (!account) {
       return
     }
+    phpmyadminLoginUser.value = user
     void phpmyadminSso.login(account.id, account.server_type, account.details?.mysql_php_my_admin_sso_host)
   }
 
-  // The first tab the user may see (legacy shows the first tab item, whatever its index).
-  function initialTab (): number {
-    if (canManageMysql.value) {
-      return DATABASES
-    }
-    return canPhpmyadminSso.value ? PHPMYADMIN : DATABASES
-  }
-  const tab = ref<number>(initialTab())
+  const tab = ref<number>(DATABASES)
 
   const databasesTable = reactive<TableState<DatabaseRow>>({
     loading: true,
@@ -613,21 +626,7 @@
     sortBy: false,
     headers: USER_HEADERS,
   })
-  // The phpMyAdmin tab has no list, so its state never gets rows.
-  const phpmyadminTable = reactive<TableState<unknown>>({
-    loading: false,
-    items: [],
-    search: '',
-    error: null,
-    sortBy: false,
-    headers: [],
-  })
-  const current = computed(() => {
-    if (tab.value === USERS) {
-      return usersTable
-    }
-    return tab.value === DATABASES ? databasesTable : phpmyadminTable
-  })
+  const current = computed(() => tab.value === USERS ? usersTable : databasesTable)
 
   // `privilegesSupported`, `requireDatabaseToCreateUser` and `renameSupported`: set from the last users answer, with legacy's defaults.
   const usersMeta = reactive({
@@ -705,6 +704,8 @@
   const modalLoading = ref(false)
   const modalRender = ref(0)
   const modalValues = reactive<Record<string, unknown>>({})
+  // Why the last submit of a Delete dialog was refused: it has no field to hold the reason.
+  const modalError = ref<string | undefined>(undefined)
   const modalMessage = computed(() => (modal.value && 'message' in modal.value ? modal.value.message : undefined))
   // The body scroll is locked while a modal is open.
   useBodyScrollLock(modalOpen)
@@ -732,6 +733,7 @@
     }
     Object.assign(modalValues, initialFormValues(next.fields), next.values)
     modal.value = next
+    modalError.value = undefined
     modalAccount.value = selectedAccount.value
     modalOpen.value = true
   }
@@ -854,6 +856,11 @@
       return
     }
     modalValidating = true
+    // A field hides its rule's message while it has the focus (legacy validate-on-blur), so a submit that left the focus in the name
+    // field (a click that does not move it) was refused with nothing shown: the field gives up the focus first, as on a blur.
+    if (document.activeElement instanceof HTMLInputElement) {
+      document.activeElement.blur()
+    }
     let result: { valid: boolean } | undefined
     try {
       result = await basicModal.value?.validate()
@@ -898,15 +905,75 @@
    */
   async function runModalRequest (request: () => Promise<void>, successKey: string, afterSuccess: () => void): Promise<void> {
     modalBusy.value = true
+    modalError.value = undefined
     try {
       await request()
       alerts.addAlert({ success: true, successMessage: t(successKey) })
       afterSuccess()
       modalClose()
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      if (isGoneDatabase(error)) {
+        closeOnGoneDatabase()
+      } else {
+        showModalRefusal(error)
+      }
     } finally {
       modalBusy.value = false
+    }
+  }
+
+  function isNotFound (error: unknown): boolean {
+    return (error as { response?: { status?: number } } | null)?.response?.status === 404
+  }
+
+  // Deleted in another tab meanwhile: there is nothing left to delete, so the dialog closes on the lists as they are now.
+  function isGoneDatabase (error: unknown): boolean {
+    return modal.value?.kind === 'delete' && isNotFound(error)
+  }
+
+  function closeOnGoneDatabase (): void {
+    const account = modalAccount.value
+    alerts.addAlert({ success: false, errorMessage: t('notification.hosting.databases.database.delete.alreadyGone') })
+    if (account) {
+      void reloadDatabases(account)
+      void reloadUsers(account)
+    }
+    modalClose()
+  }
+
+  /**
+   * A 422 is held under the fields it names and the dialog stays open, as in Add FTP/SFTP Account: the toast alone
+   * leaves the Add Database dialog looking untouched for a taken or invalid name. What no visible field can show, and any
+   * other failure, goes to the toast.
+   * A Delete dialog says it inside instead, where its checkbox is still ticked.
+   */
+  function showModalRefusal (error: unknown): void {
+    const active = modal.value
+    if (active?.kind === 'delete' || active?.kind === 'delete-user') {
+      const placed = placeFieldRefusals(active.fields, error)
+      modalError.value = placed === null || placed.rest.length === 0 ? getErrorMessage(error) : placed.rest.join(' ')
+      return
+    }
+    const placed = active ? placeFieldRefusals(active.fields, error) : null
+    if (placed === null || !active) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return
+    }
+    modal.value = { ...active, fields: placed.fields }
+    if (placed.rest.length > 0) {
+      alerts.addAlert({ success: false, errorMessage: placed.rest.join(' ') })
+    }
+  }
+
+  /** A held refusal goes once the user changes its field. */
+  function clearFieldRefusal (field: ModalField): void {
+    const active = modal.value
+    if (!active) {
+      return
+    }
+    const fields = withoutFieldRefusal(active.fields, fieldName(field))
+    if (fields !== active.fields) {
+      modal.value = { ...active, fields }
     }
   }
 
@@ -935,6 +1002,10 @@
         highlightedDatabase.value = prefix + name
       }
       void reloadDatabases(account)
+      // The Users tab lists each user's databases by name: a rename or a delete leaves it stale until it is read again.
+      if (active.kind !== 'add') {
+        void reloadUsers(account)
+      }
     })
   }
 
@@ -993,9 +1064,21 @@
     if (!open || !account || database.privileges !== null) {
       return
     }
-    fetchDatabasePrivileges(account.id, user, database).catch((error: unknown) => {
+    fetchAssignedPrivileges(account, user, database).catch((error: unknown) => {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     })
+  }
+
+  /** A 404 means the user's list names a database that was renamed or deleted elsewhere: the users are read again. */
+  async function fetchAssignedPrivileges (account: HostingServerAccount, user: UserRow, database: UserDatabase): Promise<void> {
+    try {
+      await fetchDatabasePrivileges(account.id, user, database)
+    } catch (error) {
+      if (isNotFound(error)) {
+        void reloadUsers(account)
+      }
+      throw error
+    }
   }
 
   /**
@@ -1037,7 +1120,7 @@
     }
     await loadModal(account, async () => {
       if (database.privileges === null) {
-        await fetchDatabasePrivileges(account.id, row, database)
+        await fetchAssignedPrivileges(account, row, database)
       }
       return () => showDbPrivilegesModal(row, database)
     })
@@ -1122,10 +1205,7 @@
   }
 
   const addText = computed(() => {
-    if (tab.value === DATABASES) {
-      return t('button.database.add')
-    }
-    return tab.value === USERS ? t('button.user.add') : ''
+    return tab.value === USERS ? t('button.user.add') : t('button.database.add')
   })
 
   // Request tokens (not in legacy): an answer that is no longer the latest request, or belongs to an account that is no longer
@@ -1193,7 +1273,6 @@
       alerts.addAlert({ success: false, errorMessage: t('message.hostingAccountInDiagnosticMode') })
       databasesTable.loading = false
       usersTable.loading = false
-      phpmyadminTable.loading = false
       return
     }
     if (canManageMysql.value) {

@@ -27,9 +27,9 @@ const lite = flatten(JSON.parse(readFileSync(join(fixtureRoot, 'lite/translation
 const hasKey = (flat: Flat, key: string) => key in flat || `${key}_one` in flat || `${key}_other` in flat
 
 /**
- * Keys of the variables table page: new `heading.instance.advanced.envFile.*`, existing ones used by the page, global
- * `button.*`, `message.confirmAction`, `table.header.*`. The editor keys (`hint`, `subtitle`, `pathLabel`, `mode.*`, `confirm.*`, `leave.*`,
- * `missing`) were removed with the editor.
+ * Keys of the variables page: new `heading.instance.advanced.envFile.*`, existing ones used by the page, global
+ * `button.*`, `message.confirmAction`, `table.header.*`, and the old editor's path field, mode toggle, missing-file notice and confirm
+ * dialog (`pathLabel`, `mode.*`, `missing`, `confirm.*`), back with the raw editor. `hint`, `subtitle` and `leave.*` stay unused.
  */
 const PAGE_KEYS = [
   // new
@@ -61,7 +61,25 @@ const PAGE_KEYS = [
   'heading.instance.advanced.envFile.loadError',
   'heading.instance.advanced.envFile.saveError',
   'heading.instance.advanced.envFile.duplicateKey',
+  // the old editor's, back with the raw editor
+  'heading.instance.advanced.envFile.pathLabel',
+  'heading.instance.advanced.envFile.mode.kv',
+  'heading.instance.advanced.envFile.mode.raw',
+  'heading.instance.advanced.envFile.missing',
+  'heading.instance.advanced.envFile.confirm.title',
+  'heading.instance.advanced.envFile.confirm.diff.added',
+  'heading.instance.advanced.envFile.confirm.diff.removed',
+  'heading.instance.advanced.envFile.confirm.diff.changed',
+  'heading.instance.advanced.envFile.confirm.save',
+  'heading.instance.advanced.envFile.confirm.cancel',
+  // new with the raw editor, not on the deploy yet (the view passes their copy as `defaultValue`)
+  'heading.instance.advanced.envFile.pathFixed',
+  'heading.instance.advanced.envFile.rawContainerNotice',
+  'heading.instance.advanced.envFile.confirm.noChanges',
+  // the confirmation dialog's new texts (the view passes their copy as `defaultValue`)
+  'heading.instance.advanced.envFile.confirmIdentity.tooManyAttempts',
   // global
+  'button.password.set',
   'button.save',
   'button.delete',
   'button.cancel',
@@ -76,7 +94,14 @@ const PAGE_KEYS = [
  * Page keys that the lite deploy does not have (fixture from 2026-10-29). Empty list: after the fixtures refresh all page keys exist on
  * the deploy. If the deploy loses a key, add an entry here with a comment and the copy in the view through `defaultValue` (do not hide the gap by removing it from the list).
  */
-const MISSING_ON_DEPLOY = new Set<string>()
+const MISSING_ON_DEPLOY = new Set<string>([
+  // Added with the raw editor (the path of a container project, its raw text, a save that changes no variable).
+  'heading.instance.advanced.envFile.pathFixed',
+  'heading.instance.advanced.envFile.rawContainerNotice',
+  'heading.instance.advanced.envFile.confirm.noChanges',
+  // Added with the 2FA code cells; base serves them, the fixture is older.
+  'heading.instance.advanced.envFile.confirmIdentity.tooManyAttempts',
+])
 
 describe('env-file page i18n keys', () => {
   it('lists each key used by the page without duplicates', () => {

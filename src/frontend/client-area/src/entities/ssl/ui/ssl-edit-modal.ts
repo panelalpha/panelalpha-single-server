@@ -2,7 +2,7 @@
 
 import type { SslCertificate, SslInfo, SslOrderStatus } from './ssl-status'
 import type { ModalSelectOption } from '@/shared/ui/modal/basic-modal.types'
-import type { SslOffer } from '@/entities/ssl/ssl-certificates.api'
+import type { CertificateEligibility, SslOffer } from '@/entities/ssl/ssl-certificates.api'
 import { isSslOrderBlocking } from '@/entities/ssl/ssl-order-status'
 
 /** The provider value of the "custom certificate" option (the offers use their `id`). */
@@ -61,6 +61,15 @@ export function installedIndicatorSsl (certificate: SslCertificate | null): SslI
   return indicatorSsl(withoutDns)
 }
 
+/**
+ * Whether an order's 422 is the notice that the domain cannot get a certificate (Generate stays off until the dialog is
+ * reopened). Not when the Engine said before the order that it can: then the CA failed this attempt (DNS not there yet,
+ * a rate limit) and the customer may try again, so it is the error line.
+ */
+export function isOrderRefusal (status: number | undefined, eligibility: CertificateEligibility | null): boolean {
+  return status === 422 && eligibility?.issuable !== true
+}
+
 /** What a screen passes to `SslEditModal.open()`; a certificate that is not passed is fetched. */
 export interface SslEditPayload<T = unknown> {
   domain: string
@@ -71,4 +80,27 @@ export interface SslEditPayload<T = unknown> {
   sslDetectedCert?: SslCertificate | null
   /** Handed back by `ssl-certificate-installed` / `ssl-certificate-ordered`. */
   sourceItem: T
+}
+
+/**
+ * Why an order would be refused, shown in the dialog instead of a Generate that fails: the refusal of the last order
+ * (its 422 text), else the Engine's answer before the order (`issuable: false`, with its reason when it gave one). Nothing for a
+ * custom certificate or wp-cloud, which do not order.
+ */
+export function orderRefusalNotice (state: {
+  isCustom: boolean
+  isWpCloud: boolean
+  eligibility: CertificateEligibility | null
+  orderRefusal: string
+}): { reason: string } | null {
+  if (state.isCustom || state.isWpCloud) {
+    return null
+  }
+  if (state.orderRefusal !== '') {
+    return { reason: state.orderRefusal }
+  }
+  if (state.eligibility?.issuable === false) {
+    return { reason: state.eligibility.reason ?? '' }
+  }
+  return null
 }

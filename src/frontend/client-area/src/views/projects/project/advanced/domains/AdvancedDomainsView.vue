@@ -1,6 +1,7 @@
 <template>
   <DomainsView
     :instance-id="instance.id"
+    :is-container="isContainerProject(instance)"
     :service="service"
     variant="project"
     @primary-domain-set="refreshInstance"
@@ -15,6 +16,7 @@
   import DomainsView from '@/views/hosting/domains/DomainsView.vue'
   import { buildInstanceHostingService } from '@/views/projects/project/advanced/hosting-context/instance-hosting-context'
   import { useInstanceStore } from '@/views/projects/project/instance.store'
+  import { isContainerProject } from '@/entities/project/container-project'
 
   const props = defineProps<{
     instance: InstanceResource

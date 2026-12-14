@@ -46,8 +46,11 @@
   import type { DeployLogEntry } from '@/entities/project/instance-deploy-logs.api'
   import { computed, onBeforeUnmount, watch } from 'vue'
   import { useDeployLogs } from '@/entities/project/use-deploy-logs'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import { deployRows } from './log-lines'
   import LogLinesTable from './LogLinesTable.vue'
+
+  const formatDate = useDateFormat()
 
   const props = withDefaults(defineProps<{
     instanceId: number | string
@@ -76,7 +79,7 @@
   })
 
   // Newest first; a running deploy refreshes `lines`, so the rows follow.
-  const rows = computed(() => deployRows(logs.lines.value))
+  const rows = computed(() => deployRows(logs.lines.value, formatDate))
 
   // The Download button sits in the page title (with the search and the run select), so the viewer only reports what it would save.
   watch(

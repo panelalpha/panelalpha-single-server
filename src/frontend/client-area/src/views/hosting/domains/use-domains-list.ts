@@ -1,7 +1,7 @@
 import type { HostingServerAccount, HostingService } from '@/views/hosting/hosting.types'
 import type { HostingDomain } from './domains.types'
 import { useTranslation } from 'i18next-vue'
-import { type MaybeRefOrGetter, onScopeDispose, ref, type Ref, toValue, watch } from 'vue'
+import { type MaybeRefOrGetter, ref, type Ref, toValue, watch } from 'vue'
 import { listProxyRules, type ProxyRule } from '@/views/hosting/containers/containers.api'
 import { listDomains } from '@/views/hosting/hosting.api'
 import { verifyDomainResolving } from '@/entities/domain/verify-domain-resolving'
@@ -9,10 +9,8 @@ import { getDetectedCertificate, getInstalledCertificate, resetCertificateCache 
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
 import { useAppEvent } from '@/shared/events/app-events'
+import { useRowHighlight } from '@/shared/ui/data-table/use-row-highlight'
 import { needsNsVerification, toDomainRow, usesProxyPointsTo, verificationIpv4, zoneConfigurationRecords } from './domains-list'
-
-/** How long a row keeps the `highlight` class. */
-export const HIGHLIGHT_MS = 1000
 
 /**
  * The data of the Domains page: the list load with the certificate loaders, the row highlight and the SSL events of app-lite. The rows
@@ -28,7 +26,6 @@ export function useDomainsList (
   service: MaybeRefOrGetter<HostingService>,
   account: Ref<HostingServerAccount | null>,
   options: {
-    singleServer?: MaybeRefOrGetter<boolean>
     /** `project`: reload only for a new, truthy account id. */
     reloadOnIdOnly?: boolean
     /** `project`: the `ssl-certificate-installed` event of another application is ignored. */
@@ -43,20 +40,10 @@ export function useDomainsList (
   // Message of the last failed list request; null when the last load worked. A failed load is not an empty list.
   const loadError = ref<string | null>(null)
   const supportedDomainTypes = ref<string[]>([])
-  const highlightedDomain = ref('')
-
-  let highlightTimer: ReturnType<typeof setTimeout> | undefined
+  // The row of the domain saved last.
+  const { highlighted: highlightedDomain, highlight } = useRowHighlight('')
   // Every reload takes a ticket; an answer of an older one (another account, a quicker second reload) is dropped.
   let reloadTicket = 0
-
-  /** The row of this domain carries the `highlight` class for a second. */
-  function highlight (domain: string): void {
-    highlightedDomain.value = domain
-    clearTimeout(highlightTimer)
-    highlightTimer = setTimeout(() => {
-      highlightedDomain.value = ''
-    }, HIGHLIGHT_MS)
-  }
 
   function itemClass (row: Pick<HostingDomain, 'domain'>): string | undefined {
     return highlightedDomain.value && row.domain === highlightedDomain.value ? 'highlight' : undefined
@@ -117,7 +104,7 @@ export function useDomainsList (
     loading.value = true
     try {
       const hosting = toValue(service)
-      const askRules = usesProxyPointsTo(hosting, toValue(options.singleServer) ?? false)
+      const askRules = usesProxyPointsTo(hosting)
       const [response, proxyRules] = await Promise.all([
         listDomains(current.id, sortByNewest),
         askRules ? listProxyRules(hosting.id).catch((): ProxyRule[] => []) : Promise.resolve(undefined),
@@ -202,10 +189,6 @@ export function useDomainsList (
       return
     }
     void reload()
-  })
-
-  onScopeDispose(() => {
-    clearTimeout(highlightTimer)
   })
 
   return {

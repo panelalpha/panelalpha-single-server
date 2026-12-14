@@ -14,8 +14,19 @@ describe('visibleActions', () => {
       star: { visible: false, disabled: false, icon: '$starEmptyIcon' },
       ssl: { visible: false, disabled: false },
       edit: { visible: false },
+      publicAddress: { visible: false },
       delete: { visible: true },
     })
+  })
+
+  it('shows the public address button only on a project page and with the preview privilege', () => {
+    const preview = { privileges: ['general.preview_instance'] }
+
+    expect(visibleActions(row(), preview, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(true)
+    expect(visibleActions(row(), preview, { mobile: true, publicAddress: true }).publicAddress.visible).toBe(true)
+    expect(visibleActions(row(), preview, { mobile: false }).publicAddress.visible).toBe(false)
+    expect(visibleActions(row(), manage, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(false)
+    expect(visibleActions(row(), noPrivileges, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(false)
   })
 
   it('shows the star of a main domain full and disabled, and no delete', () => {
@@ -47,6 +58,14 @@ describe('visibleActions', () => {
     expect(visibleActions(row({ capabilities: { can_redirect: true } }), manage, { mobile: false }).edit.visible).toBe(true)
     expect(visibleActions(row({ capabilities: { can_update_document_root: true } }), manage, { mobile: false }).edit.visible).toBe(true)
     expect(visibleActions(row({ capabilities: { can_redirect: false, can_update_document_root: false } }), manage, { mobile: false }).edit.visible).toBe(false)
+  })
+
+  it('hides edit on a container project, desktop and mobile, whatever the capabilities', () => {
+    const capable = row({ capabilities: { can_redirect: true, can_update_document_root: true } })
+
+    expect(visibleActions(capable, manage, { mobile: false, container: true }).edit.visible).toBe(false)
+    expect(visibleActions(capable, manage, { mobile: true, container: true }).edit.visible).toBe(false)
+    expect(visibleActions(capable, manage, { mobile: false, container: false }).edit.visible).toBe(true)
   })
 
   it('lets a wp-cloud row (aliases) show the star by capability on any type', () => {
@@ -90,6 +109,13 @@ describe('sslCell', () => {
       text: { kind: 'key', key: 'general.sslProvider.none' },
       textClass: 'text-error',
     })
+  })
+
+  it('says no SSL for a domain added without SSL, whatever answers on its port 443 (PA-829 #7)', () => {
+    const noSsl = { kind: 'indicator', ssl: { certificate_installed: false, certificate: {} }, text: { kind: 'key', key: 'general.sslProvider.none' }, textClass: 'text-error' }
+
+    expect(sslCell(row({ ssl_disabled: true, sslStatusLoading: false, sslDetectedCert: { self_signed: true, name_match: false } }))).toEqual(noSsl)
+    expect(sslCell(row({ ssl_disabled: true, sslStatusLoading: true, ssl_order_status: 'pending', sslDetectedCert: null }))).toEqual(noSsl)
   })
 
   it('is red for an expired certificate and keeps the issuer text', () => {

@@ -194,7 +194,7 @@
   import type { EmailForwarderRow } from './email-forwarders'
   import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onMounted, onScopeDispose, reactive, ref, useTemplateRef, watch } from 'vue'
+  import { computed, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
   import { modalFieldName } from '@/views/hosting/email-addresses/email-account-modals'
   import { getEmailDomains } from '@/views/hosting/hosting.api'
   import EmailDomainSelector from '@/views/hosting/ui/EmailDomainSelector.vue'
@@ -209,6 +209,7 @@
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
+  import { useRowHighlight } from '@/shared/ui/data-table/use-row-highlight'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import HostingEmailForwardersIllustration from '@/shared/ui/illustrations/HostingEmailForwardersIllustration.vue'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
@@ -247,9 +248,8 @@
     loading: false,
   })
   const isError = ref(false)
-  // The forwarder added last (cleared 1 s after the save).
-  const highlight = ref<{ email: string, forward_to: string }>()
-  let highlightTimer: ReturnType<typeof setTimeout> | undefined
+  // The forwarder added last.
+  const { highlighted: highlight, highlight: highlightForwarder } = useRowHighlight<{ email: string, forward_to: string } | undefined>(undefined)
 
   // One `BasicModal` for Add and Delete, rebuilt on every open.
   const modal = ref<EmailForwarderModal | null>(null)
@@ -390,15 +390,6 @@
     openModal(buildAddForwarderModal(domain, t))
   }
 
-  /** The highlight of the added forwarder, cleared after 1 s. */
-  function highlightForwarder (next: { email: string, forward_to: string }): void {
-    highlight.value = next
-    clearTimeout(highlightTimer)
-    highlightTimer = setTimeout(() => {
-      highlight.value = undefined
-    }, 1000)
-  }
-
   /**
    * `persistent` and `submitting` on for the request, then the success alert with a reload and the
    * closed dialog, or the error alert with the dialog left open.
@@ -501,10 +492,6 @@
 
   onMounted(() => {
     void reloadEmailDomains()
-  })
-
-  onScopeDispose(() => {
-    clearTimeout(highlightTimer)
   })
 </script>
 

@@ -6,7 +6,6 @@ import { listDomains, setPrimaryDomain } from '@/views/hosting/hosting.api'
 import { makeService } from '@/views/hosting/hosting.fixtures'
 import { getDetectedCertificate, getInstalledCertificate, resetCertificateCache } from '@/entities/ssl/ssl-certificates.api'
 import { emit } from '@/shared/events/app-events'
-import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import { normalizeHtml } from '@/test/normalize-html'
 import DomainsView from './DomainsView.vue'
@@ -32,12 +31,9 @@ function domain (name: string) {
   return { domain: name, type: 'addon', capabilities: {}, updated_at: null }
 }
 
-async function mountDomains (hostingService = service(), singleServer = false, extraProps: Record<string, unknown> = {}) {
+async function mountDomains (hostingService = service(), extraProps: Record<string, unknown> = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  if (singleServer) {
-    useSessionStore().hydrateHome({ app: { single_server: { active: true } }, user: {} } as never)
-  }
   const wrapper = await mountKit(DomainsView, { props: { service: hostingService, ...extraProps }, global: { plugins: [pinia] }, attachTo: document.body })
   await flushPromises()
   return wrapper
@@ -60,7 +56,7 @@ describe('DomainsView', () => {
     vi.mocked(getInstalledCertificate).mockResolvedValue(null)
   })
 
-  it('shows Points to for single-server: host:port with a rule, document_root without', async () => {
+  it('shows Points to for a service on a PanelAlpha Engine: host:port with a rule, document_root without', async () => {
     vi.mocked(listProxyRules).mockResolvedValue([
       { id: 1, transport: 'http', upstream_host: 'app', upstream_port: 8080, upstream_protocol: 'http', listen_port: 80, server_name: 'a.test' },
     ])
@@ -68,7 +64,7 @@ describe('DomainsView', () => {
       data: [{ ...domain('a.test'), document_root: '/var/a' }, { ...domain('b.test'), document_root: '/var/b' }],
       meta: { domain_types: ['addon'] },
     })
-    const wrapper = await mountDomains(service(), true)
+    const wrapper = await mountDomains(service({ hosting_server_type: 'panelalpha' }))
 
     expect(listProxyRules).toHaveBeenCalledWith(1)
     const text = wrapper.find('[data-testid="domains-table"]').text()
@@ -91,7 +87,7 @@ describe('DomainsView', () => {
         data: [{ ...domain('a.test'), document_root: '/var/a' }, { ...domain('b.test'), document_root: '/var/b' }],
         meta: { domain_types: ['addon'] },
       })
-      const wrapper = await mountDomains(service(), true)
+      const wrapper = await mountDomains(service({ hosting_server_type: 'panelalpha' }))
 
       const items = wrapper.findAll('.mobile-table-item')
       expect(items.length).toBeGreaterThan(0)
@@ -163,6 +159,27 @@ describe('DomainsView', () => {
     wrapper.unmount()
   })
 
+  it('keeps the account selector of several accounts when the current one has no domains, without the search and Add', async () => {
+    vi.mocked(listDomains).mockResolvedValue({ data: [], meta: { domain_types: ['addon', 'sub'] } })
+    const wrapper = await mountDomains(service({ server_accounts: [{ id: 11, domain: 'a.com' }, { id: 12, domain: 'b.com' }] }))
+
+    expect(wrapper.get('[data-testid="domains-controls"]').isVisible()).toBe(true)
+    expect(wrapper.get('[data-testid="domains-account-selector"]').isVisible()).toBe(true)
+    expect(wrapper.get('.my-hostings-search').isVisible()).toBe(false)
+    expect(wrapper.get('[data-testid="domains-add"]').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the account selector of several accounts for an account in diagnostic mode, without the search and Add', async () => {
+    const wrapper = await mountDomains(service({ server_accounts: [{ id: 11, domain: 'a.com', diagnostic_mode: true }, { id: 12, domain: 'b.com' }] }))
+
+    expect(listDomains).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="domains-account-selector"]').isVisible()).toBe(true)
+    expect(wrapper.find('.my-hostings-search').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="domains-add"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the empty message with an Add button for an account without domains', async () => {
     vi.mocked(listDomains).mockResolvedValue({ data: [], meta: { domain_types: ['addon', 'sub'] } })
     const wrapper = await mountDomains()
@@ -203,7 +220,7 @@ describe('DomainsView', () => {
     const twoAccounts = () => service({ server_accounts: [{ id: 11, domain: 'a.com' }, { id: 12, domain: 'b.com' }] })
 
     it('has the frame of the project Advanced tab', async () => {
-      const wrapper = await mountDomains(service(), false, { variant: 'project', instanceId: 3 })
+      const wrapper = await mountDomains(service(), { variant: 'project', instanceId: 3 })
 
       expect(wrapper.classes()).toContain('advanced-hosting-page')
       const title = wrapper.find('[data-testid="domains-title"]')
@@ -228,21 +245,21 @@ describe('DomainsView', () => {
     })
 
     it('has no account selector with two accounts', async () => {
-      const wrapper = await mountDomains(twoAccounts(), false, { variant: 'project', instanceId: 3 })
+      const wrapper = await mountDomains(twoAccounts(), { variant: 'project', instanceId: 3 })
 
       expect(wrapper.find('[data-testid="domains-account-selector"]').exists()).toBe(false)
       wrapper.unmount()
     })
 
     it('does not fetch without an account id', async () => {
-      const wrapper = await mountDomains(service({ server_accounts: [{ domain: 'a.com' }] }), false, { variant: 'project', instanceId: 3 })
+      const wrapper = await mountDomains(service({ server_accounts: [{ domain: 'a.com' }] }), { variant: 'project', instanceId: 3 })
 
       expect(listDomains).not.toHaveBeenCalled()
       wrapper.unmount()
     })
 
     it('follows a new service reference without a second request for the same id', async () => {
-      const wrapper = await mountDomains(service(), false, { variant: 'project', instanceId: 3 })
+      const wrapper = await mountDomains(service(), { variant: 'project', instanceId: 3 })
       expect(listDomains).toHaveBeenCalledTimes(1)
 
       await wrapper.setProps({ service: service() })
@@ -253,7 +270,7 @@ describe('DomainsView', () => {
     })
 
     it('shows an account in diagnostic mode without the controls and the table', async () => {
-      const wrapper = await mountDomains(service({ server_accounts: [{ id: 11, domain: 'a.com', diagnostic_mode: true }] }), false, { variant: 'project', instanceId: 3 })
+      const wrapper = await mountDomains(service({ server_accounts: [{ id: 11, domain: 'a.com', diagnostic_mode: true }] }), { variant: 'project', instanceId: 3 })
 
       expect(wrapper.find('[data-testid="domains-controls"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="domains-table"]').exists()).toBe(false)
@@ -261,7 +278,7 @@ describe('DomainsView', () => {
     })
 
     it('reacts to the SSL event only of its own instance', async () => {
-      const wrapper = await mountDomains(service(), false, { variant: 'project', instanceId: 9 })
+      const wrapper = await mountDomains(service(), { variant: 'project', instanceId: 9 })
       expect(getInstalledCertificate).toHaveBeenCalledTimes(1)
       vi.mocked(getInstalledCertificate).mockClear()
       vi.mocked(resetCertificateCache).mockClear()
@@ -287,7 +304,7 @@ describe('DomainsView', () => {
         meta: { domain_types: ['addon'] },
       })
       vi.mocked(setPrimaryDomain).mockResolvedValue(undefined)
-      const wrapper = await mountDomains(service(), false, { variant: 'project', instanceId: 3 })
+      const wrapper = await mountDomains(service(), { variant: 'project', instanceId: 3 })
 
       await wrapper.get('[data-testid="domains-row-action-set-primary"]').trigger('click')
       await flushPromises()
@@ -301,7 +318,7 @@ describe('DomainsView', () => {
 
     it('an installed certificate replaces the one an open row shows', async () => {
       vi.mocked(getDetectedCertificate).mockResolvedValue({ self_signed: true, issuer_name: 'PanelAlpha', name_match: true } as never)
-      const wrapper = await mountDomains(service(), false, { variant: 'project', instanceId: 9 })
+      const wrapper = await mountDomains(service(), { variant: 'project', instanceId: 9 })
       await flushPromises()
       const cell = () => wrapper.find('[data-testid="domains-row-ssl"]').text()
       expect(cell()).toContain('general.sslProvider.selfSigned')

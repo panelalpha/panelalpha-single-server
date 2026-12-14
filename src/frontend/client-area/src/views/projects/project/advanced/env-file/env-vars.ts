@@ -355,3 +355,58 @@ export function importVariables (text: string, pasted: string, { overwrite = fal
   }
   return { text: result, added, updated, skipped }
 }
+
+/** What a save changes in one variable: the raw editor's confirm dialog lists them. */
+export interface EnvChange {
+  kind: 'added' | 'changed' | 'removed'
+  key: string
+}
+
+/** The variables of a text by key; a key defined twice keeps its last value, as an env reader does. */
+function variableMap (text: string | null | undefined): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const row of parseEnvText(text)) {
+    if (row.type === 'variable') {
+      map.set(row.key, row.value)
+    }
+  }
+  return map
+}
+
+/**
+ * The variables `after` adds, changes and removes against `before`: the added and changed ones in the order of `after`, then the
+ * removed ones in the order of `before`. Comments and blank lines are no change.
+ */
+export function diffVariables (before: string | null | undefined, after: string | null | undefined): EnvChange[] {
+  const old = variableMap(before)
+  const next = variableMap(after)
+  const changes: EnvChange[] = []
+  for (const [key, value] of next) {
+    if (!old.has(key)) {
+      changes.push({ kind: 'added', key })
+    } else if (old.get(key) !== value) {
+      changes.push({ kind: 'changed', key })
+    }
+  }
+  for (const key of old.keys()) {
+    if (!next.has(key)) {
+      changes.push({ kind: 'removed', key })
+    }
+  }
+  return changes
+}
+
+/** The first key the text defines twice, or null: the raw editor saves no file with one. */
+export function firstDuplicateKey (text: string | null | undefined): string | null {
+  const seen = new Set<string>()
+  for (const row of parseEnvText(text)) {
+    if (row.type !== 'variable') {
+      continue
+    }
+    if (seen.has(row.key)) {
+      return row.key
+    }
+    seen.add(row.key)
+  }
+  return null
+}

@@ -63,7 +63,7 @@
       title: COPY_CPU,
       percent: values.value.cpuPercent,
       rows: undefined,
-      note: t('heading.hosting.usage.currentLoad', { defaultValue: 'Current load' }),
+      note: t('heading.hosting.usage.currentLoad', { defaultValue: 'Current Load' }),
     },
     {
       key: 'disk',

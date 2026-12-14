@@ -231,9 +231,11 @@ describe('GraphsCard', () => {
 
       await vi.advanceTimersByTimeAsync(5000)
       expect(hostingApi.getServerMetricsByPeriod).toHaveBeenCalledTimes(3)
+      // AlertManager closes the first alert after ALERT_AUTO_CLOSE_MS; the store keeps one alert per message on screen.
+      alerts.removeAlert(alerts.activeAlerts[0]!.id)
       await vi.advanceTimersByTimeAsync(5000)
       expect(hostingApi.getServerMetricsByPeriod).toHaveBeenCalledTimes(4)
-      expect(alerts.activeAlerts).toHaveLength(2)
+      expect(alerts.activeAlerts).toHaveLength(1)
     } finally {
       vi.useRealTimers()
     }

@@ -57,6 +57,17 @@
   </AppButton>
 
   <AppButton
+    v-if="view.publicAddress.visible"
+    :aria-label="t('button.domain.publicAddress')"
+    data-testid="domains-row-action-public-address"
+    kind="row-action"
+    :tooltip="t('button.domain.publicAddress')"
+    @click="emit('public-address', item)"
+  >
+    <v-icon icon="$globe" />
+  </AppButton>
+
+  <AppButton
     v-if="view.delete.visible"
     :aria-label="t('button.domain.delete')"
     data-testid="domains-row-action-delete"
@@ -80,18 +91,23 @@
     item: HostingDomain
     service: HostingService
     mobile: boolean
+    /** A project page: the public address button may show (the privilege is checked in `visibleActions`). */
+    publicAddress?: boolean
+    /** A container project: its rows have no Edit. */
+    container?: boolean
   }>()
 
   const emit = defineEmits<{
     'set-primary': [item: HostingDomain]
     'ssl-edit': [item: HostingDomain]
     'edit': [item: HostingDomain]
+    'public-address': [item: HostingDomain]
     'delete': [item: HostingDomain]
   }>()
 
   const { t } = useTranslation()
 
-  const view = computed(() => visibleActions(props.item, props.service, { mobile: props.mobile }))
+  const view = computed(() => visibleActions(props.item, props.service, { mobile: props.mobile, publicAddress: props.publicAddress, container: props.container }))
 
   /** A blocked order or a row without `can_manage_ssl` (the mobile list shows the button anyway) opens nothing. */
   function onSslEdit (): void {

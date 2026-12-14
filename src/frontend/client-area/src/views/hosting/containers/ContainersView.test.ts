@@ -1,16 +1,16 @@
-import type { ContainerGroup } from './containers.api'
+import type { Container, ContainerGroup, ProxyRule } from './containers.api'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clickOverlay, expectLegacyTransition, expectOverlayBeforeCard, openDialogs } from '@/views/hosting/dialog-shell.fixtures'
 import { makeService } from '@/views/hosting/hosting.fixtures'
+import { listContainerMetrics } from '@/entities/project/project-metrics.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import LogsTableItemSkeletonMobile from '@/shared/ui/skeletons/LogsTableItemSkeletonMobile.vue'
 import LogsTableSkeletonItem from '@/shared/ui/skeletons/LogsTableSkeletonItem.vue'
 import { iconButtonsSnapshot } from '@/test/icon-buttons'
 import { mountKit } from '@/test/mount-kit'
-import { openTooltip } from '@/test/tooltip'
-import { containerLogs, createProxyRule, deleteProxyRule, listContainerGroups, listDomains, listProxyRules, projectAction, serviceAction } from './containers.api'
+import { containerLogs, createProxyRule, deleteProxyRule, listContainerGroups, listDomains, listProxyRules, projectAction, serviceAction, updateProxyRule } from './containers.api'
 import ContainersView from './ContainersView.vue'
 
 vi.mock('./containers.api', () => ({
@@ -21,23 +21,34 @@ vi.mock('./containers.api', () => ({
   containerLogs: vi.fn(),
   createProxyRule: vi.fn(),
   deleteProxyRule: vi.fn(),
+  updateProxyRule: vi.fn(),
   listDomains: vi.fn(),
 }))
 
-const web = { Service: 'web', Image: 'nginx:1.27', State: 'running', Status: 'Up 2 hours', Ports: '0.0.0.0:8080->80/tcp, :::8080->80/tcp' }
-const db = { Service: 'db', Image: 'postgres:16', State: 'exited', Status: 'Exited (0) 5 minutes ago', Ports: '127.0.0.1:5432->5432/tcp' }
-const worker = { Service: 'worker', Image: 'worker:latest', State: 'restarting', Status: 'Restarting (1) 3 seconds ago', Ports: '0.0.0.0:3306->3306/tcp, 9000-9002/tcp' }
+vi.mock('@/entities/project/project-metrics.api', () => ({
+  listContainerMetrics: vi.fn(),
+}))
+
+/** A container as the Engine documents it (the panel passes it through). */
+function container (overrides: Partial<Container> = {}): Container {
+  return {
+    name: 'example-web-1',
+    service: 'web',
+    status: 'running',
+    status_text: 'Up 2 hours (healthy)',
+    health: 'healthy',
+    image: 'nginx:1.27',
+    created_at: '2026-11-24T07:31:56Z',
+    exit_code: 0,
+    ...overrides,
+  }
+}
+
+const web = container()
+const db = container({ name: 'example-db-1', service: 'db', status: 'exited', status_text: 'Exited (0) 5 minutes ago', health: null, image: 'postgres:16' })
+const worker = container({ name: 'example-worker-1', service: 'worker', status: 'restarting', status_text: 'Restarting (1) 3 seconds ago', health: null, image: 'worker:latest', exit_code: 1 })
 
 const exampleGroup: ContainerGroup = { account: { id: 11, username: 'example', domain: 'example.com' }, containers: [web, db, worker] }
-
-/** Text of the tooltip of the port chip `index` (the public URLs and stream addresses of the port, or what the port is). */
-async function portTooltipText (wrapper: VueWrapper, index = 0): Promise<string> {
-  const chip = wrapper.findAll('[data-testid="containers-port-chip"]')[index]
-  if (!chip) {
-    throw new Error(`No port chip ${index}`)
-  }
-  return (await openTooltip(chip)).textContent ?? ''
-}
 
 function deferred<T> () {
   let resolve!: (value: T) => void
@@ -49,11 +60,27 @@ function deferred<T> () {
   return { promise, resolve, reject }
 }
 
-function service (accounts = [{ id: 11, domain: 'example.com' }], privileges = ['hosting.manage_containers']) {
+function service (accounts: { id: number, domain: string, ipv4_addresses?: string[] }[] = [{ id: 11, domain: 'example.com' }], privileges = ['hosting.manage_containers']) {
   return makeService({ privileges, server_accounts: accounts })
 }
 
-const proxyService = () => service(undefined, ['hosting.manage_containers', 'hosting.manage_proxy_routing'])
+function proxyService (accounts?: { id: number, domain: string, ipv4_addresses?: string[] }[]) {
+  return service(accounts, ['hosting.manage_containers', 'hosting.manage_proxy_routing'])
+}
+
+function rule (overrides: Partial<ProxyRule> = {}): ProxyRule {
+  return {
+    id: 1,
+    transport: 'http',
+    upstream_port: 8080,
+    upstream_protocol: 'http',
+    listen_port: 80,
+    server_name: 'example.com',
+    upstream_host: 'example',
+    username: 'example',
+    ...overrides,
+  }
+}
 
 // Every mounted view is unmounted in `afterEach`, so a failed assertion leaves no component, interval or overlay behind.
 const mounted: VueWrapper[] = []
@@ -121,74 +148,104 @@ describe('ContainersView', () => {
       expect(wrapper.find('.page-title__filter-controls').classes()).toContain('justify-end')
     })
 
-    it('takes the server IP of the project variant from the prop', async () => {
-      vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers: [web] }])
-      vi.mocked(listProxyRules).mockResolvedValue([
-        { id: 2, transport: 'tcp', upstream_port: 8080, upstream_protocol: 'tcp', listen_port: 9091, server_name: null, username: 'example' },
-      ])
-      const hostingService = service([{ id: 11, domain: 'example.com', ipv4_addresses: ['192.0.2.10'] }], ['hosting.manage_containers', 'hosting.manage_proxy_routing'])
-
-      const wrapper = await mountVariant({ variant: 'project', serverIp: '203.0.113.7' }, hostingService)
-      const tooltip = await portTooltipText(wrapper)
-
-      expect(tooltip).toContain('203.0.113.7:9091')
-      expect(tooltip).not.toContain('192.0.2.10')
-    })
-
-    it('loads the groups with the service id in the project variant', async () => {
+    it('loads the groups with the service and project id in the project variant', async () => {
       await mountVariant({ variant: 'project' }, makeService({ id: 5, privileges: ['hosting.manage_containers'], server_accounts: [{ id: 77 }] }))
 
-      expect(listContainerGroups).toHaveBeenCalledWith(5)
+      expect(listContainerGroups).toHaveBeenCalledWith(5, 77)
+    })
+
+    describe('CPU and memory', () => {
+      const projectService = () => makeService({ id: 5, privileges: ['hosting.manage_containers'], server_accounts: [{ id: 11 }] })
+      const metric = (name: string, cpu: number | null, memory: number | null, limit: number | null) =>
+        ({ name, service: null, cpu_percent: cpu, memory_bytes: memory, memory_limit_bytes: limit })
+
+      it('shows the columns and the latest values, matched by container name', async () => {
+        vi.mocked(listContainerMetrics).mockResolvedValue([
+          metric('example-db-1', 3.25, 512 * 1024 * 1024, null),
+          metric('example-web-1', 12.5, 256 * 1024 * 1024, 1024 * 1024 * 1024),
+        ])
+
+        const wrapper = await mountVariant({ variant: 'project', instanceId: 9 }, projectService())
+
+        expect(listContainerMetrics).toHaveBeenCalledWith(9)
+        const headers = wrapper.findAll('[data-testid="containers-table"] tr.custom-sort .custom-sort__item').map(cell => cell.text())
+        expect(headers).toEqual(expect.arrayContaining(['CPU', 'Memory']))
+        const rows = wrapper.findAll('[data-testid="containers-table"] tbody tr')
+        // The rows keep the order of the list: web, db, worker.
+        expect(rows[0]!.get('[data-testid="containers-cpu"]').text()).toBe('12.5%')
+        expect(rows[0]!.get('[data-testid="containers-memory"]').text()).toBe('256 MB of 1 GB')
+        expect(rows[1]!.get('[data-testid="containers-cpu"]').text()).toBe('3.3%')
+        expect(rows[1]!.get('[data-testid="containers-memory"]').text()).toBe('512 MB')
+        // A container the metrics list does not have shows the hyphen.
+        expect(rows[2]!.get('[data-testid="containers-cpu"]').text()).toBe('-')
+        expect(rows[2]!.get('[data-testid="containers-memory"]').text()).toBe('-')
+      })
+
+      it('shows the hyphen and no alert when the metrics call fails', async () => {
+        vi.mocked(listContainerMetrics).mockRejectedValue(new Error('boom'))
+        const pinia = createPinia()
+        setActivePinia(pinia)
+        const alerts = useAlertsStore()
+        const addAlert = vi.spyOn(alerts, 'addAlert')
+        const wrapper: VueWrapper = await mountKit(ContainersView, { props: { service: projectService(), variant: 'project', instanceId: 9 }, global: { plugins: [pinia] } })
+        mounted.push(wrapper)
+        await flushPromises()
+
+        const rows = wrapper.findAll('[data-testid="containers-table"] tbody tr')
+        expect(rows).toHaveLength(3)
+        for (const row of rows) {
+          expect(row.get('[data-testid="containers-cpu"]').text()).toBe('-')
+          expect(row.get('[data-testid="containers-memory"]').text()).toBe('-')
+        }
+        expect(addAlert).not.toHaveBeenCalled()
+        // The list itself still loaded.
+        expect(wrapper.text()).toContain('web')
+      })
+
+      it('shows the rows while the metrics call still waits, then fills the cells', async () => {
+        let answer!: (value: ReturnType<typeof metric>[]) => void
+        vi.mocked(listContainerMetrics).mockReturnValue(new Promise(done => {
+          answer = done
+        }))
+
+        const wrapper = await mountVariant({ variant: 'project', instanceId: 9 }, projectService())
+
+        const rows = wrapper.findAll('[data-testid="containers-table"] tbody tr')
+        expect(rows).toHaveLength(3)
+        expect(rows[0]!.get('[data-testid="containers-cpu"]').text()).toBe('-')
+
+        answer([metric('example-web-1', 12.5, null, null)])
+        await flushPromises()
+        expect(wrapper.findAll('[data-testid="containers-table"] tbody tr')[0]!.get('[data-testid="containers-cpu"]').text()).toBe('12.5%')
+      })
+
+      it('asks no metrics in the hosting variant or without a project id', async () => {
+        const hosting = await mountVariant({})
+        expect(hosting.find('[data-testid="containers-cpu"]').exists()).toBe(false)
+
+        const noId = await mountVariant({ variant: 'project' }, projectService())
+        expect(noId.find('[data-testid="containers-cpu"]').exists()).toBe(false)
+
+        expect(listContainerMetrics).not.toHaveBeenCalled()
+      })
     })
 
     describe('scope to the project', () => {
       const own: ContainerGroup = { account: { id: 77, username: 'mine', domain: 'mine.example.com' }, containers: [web] }
       const other: ContainerGroup = { account: { id: 78, username: 'other', domain: 'other.example.com' }, containers: [web] }
-      const proxyPrivileges = ['hosting.manage_containers', 'hosting.manage_proxy_routing']
-      const projectService = () => makeService({ id: 5, privileges: proxyPrivileges, server_accounts: [{ id: 77 }] })
+      const projectService = () => makeService({ id: 5, privileges: ['hosting.manage_containers'], server_accounts: [{ id: 77 }] })
 
       it('renders only the group of the project', async () => {
         vi.mocked(listContainerGroups).mockResolvedValue([other, own])
 
         const wrapper = await mountVariant({ variant: 'project' }, projectService())
 
+        expect(listContainerGroups).toHaveBeenCalledWith(5, 77)
         // `project`: no group header (the lite table has none), one table with the containers of the group of the project.
         expect(wrapper.findAll('[data-testid="containers-group"]')).toHaveLength(0)
         expect(wrapper.findAll('[data-testid="containers-table"]')).toHaveLength(1)
         expect(wrapper.findAll('[data-testid="containers-table"] tbody tr')).toHaveLength(1)
         expect(wrapper.text()).not.toContain('other.example.com')
-      })
-
-      it('drops the rules of another account that share the upstream port', async () => {
-        vi.mocked(listContainerGroups).mockResolvedValue([other, own])
-        vi.mocked(listProxyRules).mockResolvedValue([
-          { id: 1, transport: 'tcp', upstream_port: 8080, upstream_protocol: 'tcp', listen_port: 9091, server_name: null, username: 'other' },
-          { id: 2, transport: 'tcp', upstream_port: 8080, upstream_protocol: 'tcp', listen_port: 9092, server_name: null, username: 'mine' },
-        ])
-
-        const wrapper = await mountVariant({ variant: 'project', serverIp: '203.0.113.7' }, projectService())
-        const tooltip = await portTooltipText(wrapper)
-
-        expect(tooltip).toContain('203.0.113.7:9092')
-        expect(tooltip).not.toContain('203.0.113.7:9091')
-      })
-
-      it('keeps the rules of another account out of the Manage URLs dialog', async () => {
-        vi.mocked(listContainerGroups).mockResolvedValue([other, own])
-        vi.mocked(listDomains).mockResolvedValue([{ domain: 'mine.example.com' }])
-        vi.mocked(listProxyRules).mockResolvedValue([
-          { id: 1, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 9091, server_name: 'other.example.com', username: 'other' },
-          { id: 2, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 9092, server_name: 'mine.example.com', username: 'mine' },
-        ])
-        const wrapper = await mountVariant({ variant: 'project', serverIp: '203.0.113.7' }, projectService())
-
-        await wrapper.find('[data-testid="containers-public-urls"]').trigger('click')
-        await flushPromises()
-
-        const dialogText = document.querySelector('.v-dialog')?.textContent ?? ''
-        expect(dialogText).toContain('9092')
-        expect(dialogText).not.toContain('9091')
-        expect(dialogText).not.toContain('other.example.com')
       })
 
       it('shows the empty table when no group matches', async () => {
@@ -290,19 +347,16 @@ describe('ContainersView', () => {
     })
   })
 
-  it('loads the groups once and lists the containers of each account, without the proxy rules', async () => {
+  it('loads the groups once and lists the containers of each account', async () => {
     const { wrapper } = await mountContainers()
 
     expect(listContainerGroups).toHaveBeenCalledTimes(1)
     expect(listContainerGroups).toHaveBeenCalledWith(1)
-    expect(listProxyRules).not.toHaveBeenCalled()
     expect(wrapper.findAll('[data-testid="containers-group"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('example.com')
     expect(wrapper.findAll('[data-testid="containers-table"] tbody tr')).toHaveLength(3)
     expect(wrapper.text()).toContain('running')
-    expect(wrapper.text()).toContain('8080')
-    expect(wrapper.text()).toContain('5432')
-    expect(wrapper.text()).toContain('9000-9002')
+    expect(wrapper.text()).toContain('nginx:1.27')
   })
 
   it('lays the group table out as cards on a narrow screen and as a table on a wide one', async () => {
@@ -422,61 +476,22 @@ describe('ContainersView', () => {
     expect(wrapper.find('.v-progress-circular').exists()).toBe(false)
   })
 
-  it('asks for the proxy rules only with the proxy routing privilege', async () => {
-    await mountContainers(proxyService())
-
-    expect(listProxyRules).toHaveBeenCalledTimes(1)
-    expect(listProxyRules).toHaveBeenCalledWith(1)
-  })
-
-  it('keeps the list when the proxy rules fail, without an alert', async () => {
-    vi.mocked(listProxyRules).mockRejectedValueOnce({ response: { data: { message: 'Server Error' } } })
-
-    const { wrapper, alerts } = await mountContainers(proxyService())
-
-    expect(wrapper.findAll('[data-testid="containers-table"] tbody tr')).toHaveLength(3)
-    expect(alerts.activeAlerts).toEqual([])
-  })
-
-  it('lists the URL of an http rule and a stream rule as the server address and the listen port in the tooltips of the ports', async () => {
-    const api = { Service: 'api', Image: 'api:1', State: 'running', Status: 'Up 1 hour', Ports: '0.0.0.0:9090->9090/tcp' }
-    vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers: [web, api] }])
-    vi.mocked(listProxyRules).mockResolvedValue([
-      { id: 1, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 80, server_name: 'example.com' },
-      { id: 2, transport: 'tcp', upstream_port: 9090, upstream_protocol: 'tcp', listen_port: 9091, server_name: null },
-    ])
-
-    const { wrapper } = await mountContainers(service([{ id: 11, domain: 'example.com', ipv4_addresses: ['192.0.2.10'] }], ['hosting.manage_containers', 'hosting.manage_proxy_routing']))
-
-    // The table shows the ports only; the URLs are in the tooltip of each port.
-    expect(wrapper.findAll('[data-testid="containers-port-chip"]').map(chip => chip.text())).toEqual(['8080', '9090'])
-    expect(wrapper.find('[data-testid="containers-table"] a').exists()).toBe(false)
-    // eslint-disable-next-line unicorn/prefer-https -- plain http: a port 80 rule without an https upstream
-    expect(await portTooltipText(wrapper, 0)).toContain('http://example.com/')
-    expect(await portTooltipText(wrapper, 1)).toContain('192.0.2.10:9091')
-  })
-
-  it('shows the Public URLs row action only with the proxy routing privilege, disabled for a container without a published port', async () => {
-    const withoutPrivilege = await mountContainers()
-    expect(withoutPrivilege.wrapper.findAll('[data-testid="containers-public-urls"]')).toHaveLength(0)
-    unmountNow(withoutPrivilege.wrapper)
-
-    const local = { Service: 'cron', Image: 'cron:1', State: 'running', Status: 'Up 1 hour', Ports: '' }
-    vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers: [web, local] }])
-    const withPrivilege = await mountContainers(proxyService())
-    const buttons = withPrivilege.wrapper.findAll('[data-testid="containers-public-urls"]')
-    expect(buttons).toHaveLength(2)
-    expect(buttons[0]!.attributes('disabled')).toBeUndefined()
-    expect(buttons[1]!.attributes('disabled')).toBeDefined()
-    unmountNow(withPrivilege.wrapper)
-  })
-
-  it('shows the uptime of a running container and the dash for one that does not run, with the Docker status as the title', async () => {
+  it('shows the uptime of a running container and the dash for one that does not run, with the status text as the title', async () => {
     const { wrapper } = await mountContainers()
     const uptime = wrapper.findAll('.containers-uptime')
 
     expect(uptime.map(cell => cell.text())).toEqual(['2 hours', '—', '—'])
+    expect(uptime[0]!.attributes('title')).toBe('Up 2 hours (healthy)')
     expect(uptime[1]!.attributes('title')).toBe('Exited (0) 5 minutes ago')
+  })
+
+  it('has no Public URLs column and no row globe in the hosting variant, even with the privilege', async () => {
+    const { wrapper } = await mountContainers(proxyService())
+
+    expect(wrapper.get('[data-testid="containers-table"]').text()).not.toContain('Public URLs')
+    expect(wrapper.find('[data-testid="containers-urls-cell"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="containers-row-public-urls"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="containers-table"] [data-testid="containers-public-urls"]').exists()).toBe(false)
   })
 
   // Characterization of the row actions: the markup, the tooltip text and its class stay as written by hand.
@@ -1063,7 +1078,7 @@ describe('ContainersView', () => {
     })
   })
 
-  describe('Manage Public URLs dialog', () => {
+  describe('Public URLs dialog', () => {
     const ADD_URL = 'Add URL'
 
     let host: HTMLElement
@@ -1078,14 +1093,13 @@ describe('ContainersView', () => {
       host.remove()
     })
 
-    // The web row publishes 8080 to the container port 80, with no rule yet; its Public URLs row action opens the dialog on that port.
-    async function openFromRow (wrapper: VueWrapper) {
-      await wrapper.find('[data-testid="containers-public-urls"]').trigger('click')
+    async function openDialog (wrapper: VueWrapper, index = 0) {
+      await wrapper.findAll('[data-testid="containers-public-urls"]')[index]!.trigger('click')
       await flushPromises()
     }
 
     function dialogText (): string {
-      return document.querySelector('.v-dialog')?.textContent ?? ''
+      return document.querySelector('[data-testid="containers-urls-dialog"]')?.textContent ?? ''
     }
 
     function dialogButton (label: string): HTMLElement {
@@ -1097,12 +1111,12 @@ describe('ContainersView', () => {
     }
 
     function urlsDialogOpen (wrapper: VueWrapper): boolean {
-      // The dialogs are declared as the danger dialog, Logs, then Manage Public URLs.
-      return wrapper.findAllComponents({ name: 'VDialog' })[2].props('modelValue')
+      // The dialogs are declared as the danger dialog, Logs, then Public URLs.
+      return wrapper.findAllComponents({ name: 'VDialog' })[2]!.props('modelValue')
     }
 
     function confirmOpen (wrapper: VueWrapper): boolean {
-      return wrapper.findAllComponents({ name: 'VDialog' })[0].props('modelValue')
+      return wrapper.findAllComponents({ name: 'VDialog' })[0]!.props('modelValue')
     }
 
     // The Remove button of the danger dialog over the URLs dialog.
@@ -1115,84 +1129,122 @@ describe('ContainersView', () => {
       return button as HTMLElement
     }
 
-    function setListenPort (value: string) {
-      const input = document.querySelector('.v-dialog input[type="number"]') as HTMLInputElement
+    async function typeInto (testid: string, value: string) {
+      const input = document.querySelector(`[data-testid="${CSS.escape(testid)}"] input`) as HTMLInputElement
       input.value = value
       input.dispatchEvent(new Event('input'))
+      await flushPromises()
     }
 
-    it('opens on the first published port of the row with the account domains, the primary domain selected and its preview', async () => {
+    async function chooseTransport (wrapper: VueWrapper, transport: string) {
+      const select = wrapper.findAllComponents({ name: 'VSelect' }).find(item => item.attributes('data-testid') === 'containers-urls-transport')
+      if (!select) {
+        throw new Error('No transport select')
+      }
+      select.vm.$emit('update:modelValue', transport)
+      await flushPromises()
+    }
+
+    const preview = () => document.querySelector('[data-testid="containers-urls-preview"]')?.textContent?.trim() ?? ''
+
+    it('is offered per project only with the proxy routing privilege, and the rules are asked only then', async () => {
+      const without = await mountContainers(service(), host)
+      expect(without.wrapper.find('[data-testid="containers-public-urls"]').exists()).toBe(false)
+      expect(listProxyRules).not.toHaveBeenCalled()
+      unmountNow(without.wrapper)
+
+      vi.mocked(listContainerGroups).mockResolvedValue([exampleGroup, { account: { id: 12, username: 'other', domain: 'other.test' }, containers: [web] }])
+      const withPrivilege = await mountContainers(proxyService(), host)
+      expect(listProxyRules).toHaveBeenCalledWith(1)
+      // The hosting variant is unchanged: one action per project group, in its header, none in the rows.
+      expect(withPrivilege.wrapper.findAll('[data-testid="containers-group"] [data-testid="containers-public-urls"]')).toHaveLength(2)
+      expect(withPrivilege.wrapper.find('[data-testid="containers-table"] [data-testid="containers-public-urls"]').exists()).toBe(false)
+      expect(withPrivilege.wrapper.find('[data-testid="containers-row-public-urls"]').exists()).toBe(false)
+    })
+
+    it('keeps the list when the proxy rules fail, without an alert', async () => {
+      vi.mocked(listProxyRules).mockRejectedValueOnce({ response: { data: { message: 'Server Error' } } })
+
+      const { wrapper, alerts } = await mountContainers(proxyService(), host)
+
+      expect(wrapper.findAll('[data-testid="containers-table"] tbody tr')).toHaveLength(3)
+      expect(alerts.activeAlerts).toEqual([])
+    })
+
+    it('lists the rules of its project only: an HTTP URL and a stream address on the server IP, with the container port', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([
+        rule({ id: 1, upstream_port: 8080, listen_port: 80, server_name: 'example.com' }),
+        rule({ id: 2, transport: 'tcp', upstream_port: 5432, upstream_protocol: null, listen_port: 15_432, server_name: null }),
+        rule({ id: 3, username: 'other', upstream_host: 'other', server_name: 'other.test' }),
+      ])
+      const { wrapper } = await mountContainers(proxyService([{ id: 11, domain: 'example.com', ipv4_addresses: ['192.0.2.10'] }]), host)
+
+      await openDialog(wrapper)
+
+      const rows = [...document.querySelectorAll('[data-testid="containers-urls-rule"]')].map(row => row.textContent ?? '')
+      expect(rows).toHaveLength(2)
+      // eslint-disable-next-line unicorn/prefer-https -- plain http: a port 80 rule without an https upstream
+      expect(rows[0]).toContain('http://example.com/')
+      expect(rows[0]).toContain('HTTP · container port 8080 → port 80')
+      expect(rows[1]).toContain('192.0.2.10:15432')
+      expect(rows[1]).toContain('TCP · container port 5432 → port 15432')
+      expect(dialogText()).not.toContain('other.test')
+      expect(dialogText()).toContain('Public URLs (example.com)')
+    })
+
+    it('shows the project intro without a container', async () => {
       const { wrapper } = await mountContainers(proxyService(), host)
 
-      await openFromRow(wrapper)
+      await openDialog(wrapper)
+
+      expect(dialogText()).toContain('Send traffic from an address on the internet to a port of a container in this project.')
+    })
+
+    it('takes the server IP of the project variant from the prop', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([rule({ id: 2, transport: 'tcp', upstream_protocol: null, listen_port: 9091, server_name: null })])
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const projectService = makeService({ id: 1, privileges: ['hosting.manage_containers', 'hosting.manage_proxy_routing'], server_accounts: [{ id: 11, ipv4_addresses: ['192.0.2.10'] }] })
+      const wrapper: VueWrapper = await mountKit(ContainersView, { props: { service: projectService, variant: 'project', serverIp: '203.0.113.7' }, global: { plugins: [pinia] }, attachTo: host })
+      mounted.push(wrapper)
+      await flushPromises()
+
+      // `project`: Public URLs sits in the title next to Actions.
+      expect(wrapper.find('.page-title__filter-controls [data-testid="containers-public-urls"]').exists()).toBe(true)
+      await openDialog(wrapper)
+
+      expect(dialogText()).toContain('203.0.113.7:9091')
+      expect(dialogText()).not.toContain('192.0.2.10')
+    })
+
+    it('shows the empty text without rules, and the primary domain and the preview once a port is typed', async () => {
+      const { wrapper } = await mountContainers(proxyService(), host)
+
+      await openDialog(wrapper)
 
       expect(listDomains).toHaveBeenCalledWith(11)
-      expect(dialogText()).toContain('Port 8080 (web)')
-      expect(dialogText()).toMatch(/→ http:\/\/example\.com:8080\//)
+      expect(document.querySelector('[data-testid="containers-urls-empty"]')?.textContent).toContain('No public URLs configured for this project')
+      expect(preview()).toBe('→ —')
+      // No error before anything is typed.
+      expect(dialogText()).not.toContain('Enter a port from 1 to 65535')
+
+      await typeInto('containers-urls-container-port', '8080')
+
+      // The listen port follows the container port until it is typed.
+      expect((document.querySelector('[data-testid="containers-urls-listen-port"] input') as HTMLInputElement).value).toBe('8080')
+      // eslint-disable-next-line unicorn/prefer-https -- plain http: a non-443 preview is never https
+      expect(preview()).toBe('→ http://example.com:8080/')
     })
 
-    it('names the listen port field for assistive technology', async () => {
-      const { wrapper } = await mountContainers(proxyService(), host)
-
-      await openFromRow(wrapper)
-
-      expect((document.querySelector('.v-dialog input[type="number"]') as HTMLInputElement).getAttribute('aria-label')).toBe('Port')
-    })
-
-    it('shows the dash and no Add button while the domains are loading, then the primary domain', async () => {
-      const request = deferred<{ domain: string | null }[]>()
-      vi.mocked(listDomains).mockReturnValueOnce(request.promise)
-      const { wrapper } = await mountContainers(proxyService(), host)
-
-      await openFromRow(wrapper)
-
-      expect(dialogText()).toContain('→ —')
-      expect(dialogText()).not.toContain('Add a domain to this project')
-      expect(dialogButton(ADD_URL).hasAttribute('disabled')).toBe(true)
-
-      request.resolve([{ domain: 'shop.example.com' }, { domain: 'example.com' }])
-      await flushPromises()
-
-      expect(dialogText()).toMatch(/→ http:\/\/example\.com:8080\//)
-      expect(dialogButton(ADD_URL).hasAttribute('disabled')).toBe(false)
-    })
-
-    it('keeps the answer of an earlier open out of the dialog that replaced it', async () => {
-      const slow = deferred<{ domain: string | null }[]>()
-      vi.mocked(listDomains).mockReturnValueOnce(slow.promise).mockResolvedValueOnce([{ domain: 'other.test' }])
-      vi.mocked(listContainerGroups).mockResolvedValue([
-        { ...exampleGroup, containers: [web] },
-        { account: { id: 12, username: 'other', domain: 'other.test' }, containers: [web] },
-      ])
-      const { wrapper } = await mountContainers(proxyService(), host)
-      const actions = wrapper.findAll('[data-testid="containers-public-urls"]')
-
-      await actions[0].trigger('click')
-      await actions[1].trigger('click')
-      await flushPromises()
-      slow.resolve([{ domain: 'example.com' }])
-      await flushPromises()
-
-      expect(listDomains).toHaveBeenNthCalledWith(1, 11)
-      expect(listDomains).toHaveBeenNthCalledWith(2, 12)
-      expect(dialogText()).toMatch(/→ http:\/\/other\.test:8080\//)
-      expect(dialogText()).not.toContain('example.com')
-    })
-
-    it('shows no Public URLs action and asks no domains without the proxy routing privilege', async () => {
-      const { wrapper } = await mountContainers(service(), host)
-
-      expect(wrapper.find('[data-testid="containers-public-urls"]').exists()).toBe(false)
-      expect(listDomains).not.toHaveBeenCalled()
-    })
-
-    it('posts the new rule with the account username, the chosen domain and the port typed in the form', async () => {
+    it('posts an HTTP rule with the project username, the chosen domain, the typed container port and listen port, and keeps the dialog open', async () => {
       const { wrapper, alerts } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
-      // What the reload sees: the alert is raised first and the dialog is still open.
-      const atReload: { alerts: number, open: boolean }[] = []
+      await openDialog(wrapper)
+      await typeInto('containers-urls-container-port', '3000')
+      await typeInto('containers-urls-listen-port', '80')
+      // What the reload sees: the alert is raised first.
+      const atReload: number[] = []
       vi.mocked(listContainerGroups).mockImplementationOnce(async () => {
-        atReload.push({ alerts: alerts.activeAlerts.length, open: urlsDialogOpen(wrapper) })
+        atReload.push(alerts.activeAlerts.length)
         return [exampleGroup]
       })
 
@@ -1202,184 +1254,619 @@ describe('ContainersView', () => {
       expect(createProxyRule).toHaveBeenCalledWith(1, {
         transport: 'http',
         listen_ip: null,
-        listen_port: 8080,
+        listen_port: 80,
         server_name: 'example.com',
         upstream_host: 'example',
-        upstream_port: 8080,
+        upstream_port: 3000,
         upstream_protocol: 'http',
         enabled: true,
       })
-      expect(alerts.activeAlerts).toHaveLength(1)
-      expect(listContainerGroups).toHaveBeenCalledTimes(2)
-      expect(atReload).toEqual([{ alerts: 1, open: true }])
-      expect(urlsDialogOpen(wrapper)).toBe(false)
+      expect(atReload).toEqual([1])
+      expect(alerts.activeAlerts.map(alert => alert.successMessage)).toEqual(['Public URL added'])
+      expect(urlsDialogOpen(wrapper)).toBe(true)
+      // The ports are emptied for the next URL.
+      expect((document.querySelector('[data-testid="containers-urls-container-port"] input') as HTMLInputElement).value).toBe('')
     })
 
-    it('posts the rule once when the Add button is activated again while the request runs', async () => {
-      const request = deferred<void>()
-      vi.mocked(createProxyRule).mockReturnValueOnce(request.promise)
-      const { wrapper } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
+    it('posts a TCP rule on a listen port of the server, without a domain', async () => {
+      vi.mocked(listDomains).mockResolvedValue([])
+      const { wrapper } = await mountContainers(proxyService([{ id: 11, domain: 'example.com', ipv4_addresses: ['192.0.2.10'] }]), host)
+      await openDialog(wrapper)
+
+      await chooseTransport(wrapper, 'tcp')
+      // A stream needs no domain: the select and its warning are gone.
+      expect(document.querySelector('[data-testid="containers-urls-domain"]')).toBeNull()
+      expect(dialogText()).not.toContain('Add a domain to this project')
+      await typeInto('containers-urls-container-port', '5432')
+      await typeInto('containers-urls-listen-port', '15432')
+      expect(preview()).toBe('→ 192.0.2.10:15432')
 
       dialogButton(ADD_URL).click()
       await flushPromises()
-      dialogButton(ADD_URL).click()
-      await flushPromises()
 
-      expect(createProxyRule).toHaveBeenCalledTimes(1)
-      expect(wrapper.findAllComponents({ name: 'VDialog' })[2].props('persistent')).toBe(true)
-
-      request.resolve()
-      await flushPromises()
-
-      expect(urlsDialogOpen(wrapper)).toBe(false)
+      expect(createProxyRule).toHaveBeenCalledWith(1, {
+        transport: 'tcp',
+        listen_ip: null,
+        listen_port: 15_432,
+        server_name: null,
+        upstream_host: 'example',
+        upstream_port: 5432,
+        upstream_protocol: null,
+        enabled: true,
+      })
     })
 
-    it.each(['0', '-1', '70000'])('sends nothing for the listen port %s, outside 1 to 65535', async port => {
-      const { wrapper } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
+    it('refuses a port outside 1 to 65535 and an HTTP URL without a domain, and sends nothing', async () => {
+      vi.mocked(listDomains).mockResolvedValue([])
+      const { wrapper, alerts } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
 
-      setListenPort(port)
+      dialogButton(ADD_URL).click()
       await flushPromises()
+      expect(dialogText()).toContain('Enter a port from 1 to 65535')
+
+      await typeInto('containers-urls-container-port', '70000')
+      dialogButton(ADD_URL).click()
+      await flushPromises()
+      expect(dialogText()).toContain('Enter a port from 1 to 65535')
+
+      await typeInto('containers-urls-container-port', '8080')
+      expect(dialogText()).not.toContain('Enter a port from 1 to 65535')
+      expect(dialogText()).toContain('Add a domain to this project before creating an HTTP public URL.')
       dialogButton(ADD_URL).click()
       await flushPromises()
 
       expect(createProxyRule).not.toHaveBeenCalled()
+      expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Select a domain for the public URL'])
     })
 
-    it('keeps the dialog open with an alert when the rule cannot be saved', async () => {
-      vi.mocked(createProxyRule).mockRejectedValueOnce({ response: { data: { message: 'Engine error' } } })
+    it('keeps the form and raises the error when the rule cannot be saved', async () => {
+      vi.mocked(createProxyRule).mockRejectedValueOnce({ response: { data: { message: 'Port 80 is already in use by another rule.' } } })
       const { wrapper, alerts } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
+      await openDialog(wrapper)
+      await typeInto('containers-urls-container-port', '8080')
 
       dialogButton(ADD_URL).click()
       await flushPromises()
 
-      expect(alerts.activeAlerts).toHaveLength(1)
-      expect(dialogText()).toContain('Port 8080 (web)')
-      expect(listContainerGroups).toHaveBeenCalledTimes(1)
-    })
-
-    it('asks for a domain and keeps the alert off when the domains cannot be loaded', async () => {
-      vi.mocked(listDomains).mockRejectedValueOnce({ response: { data: { message: 'Server Error' } } })
-      const { wrapper, alerts } = await mountContainers(proxyService(), host)
-
-      await openFromRow(wrapper)
-
-      expect(dialogText()).toContain('Add a domain to this project before creating a public URL.')
-      expect(dialogButton(ADD_URL).hasAttribute('disabled')).toBe(true)
-      expect(alerts.activeAlerts).toEqual([])
-    })
-
-    it('lists the existing HTTP rules of the port and deletes one', async () => {
-      vi.mocked(listProxyRules).mockResolvedValue([
-        { id: 5, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 8080, server_name: 'example.com' },
-      ])
-      const { wrapper, alerts } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
-
-      expect(dialogText()).toContain('Listen port 8080')
-      expect(dialogText()).toContain('· example.com')
-
-      const atReload: { alerts: number, open: boolean }[] = []
-      vi.mocked(listContainerGroups).mockImplementationOnce(async () => {
-        atReload.push({ alerts: alerts.activeAlerts.length, open: urlsDialogOpen(wrapper) })
-        return [exampleGroup]
-      })
-      const deleteButton = document.querySelector('.v-dialog .v-list button') as HTMLElement
-      deleteButton.click()
-      await flushPromises()
-      expect(deleteProxyRule).not.toHaveBeenCalled()
-      confirmRemove().click()
-      await flushPromises()
-
-      expect(deleteProxyRule).toHaveBeenCalledWith(1, 5)
-      expect(listContainerGroups).toHaveBeenCalledTimes(2)
-      expect(atReload).toEqual([{ alerts: 1, open: true }])
-      // Only the confirmation closes: the URLs dialog stays open, without the removed URL.
-      expect(confirmOpen(wrapper)).toBe(false)
+      expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Port 80 is already in use by another rule.'])
       expect(urlsDialogOpen(wrapper)).toBe(true)
-      expect(dialogText()).not.toContain('· example.com')
-      expect(dialogText()).toContain('No public URLs configured for this port')
+      expect((document.querySelector('[data-testid="containers-urls-container-port"] input') as HTMLInputElement).value).toBe('8080')
     })
 
-    it('keeps the other URLs of the port listed after a removal', async () => {
-      const rules = [
-        { id: 5, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 8080, server_name: 'example.com' },
-        { id: 6, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 8081, server_name: 'shop.example.com' },
-      ]
-      vi.mocked(listProxyRules).mockResolvedValue(rules)
-      const { wrapper } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
-      vi.mocked(listProxyRules).mockResolvedValue([rules[1]!])
+    // The texts of the danger dialog (the URL, the container port and the project) are checked in `containers.test.ts` (`confirmCopy`).
+    it('asks before removing a rule, then deletes it and keeps the dialog open', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([rule({ id: 5, upstream_port: 8080, listen_port: 443, server_name: 'shop.example.com' })])
+      const { wrapper, alerts } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+      vi.mocked(listProxyRules).mockResolvedValue([])
 
-      ;(document.querySelector('.v-dialog .v-list button') as HTMLElement).click()
-      await flushPromises()
-      confirmRemove().click()
-      await flushPromises()
-
-      expect(urlsDialogOpen(wrapper)).toBe(true)
-      expect(dialogText()).not.toContain('Listen port 8080')
-      expect(dialogText()).toContain('Listen port 8081')
-      expect(document.querySelectorAll('.v-dialog .v-list .urls-rule')).toHaveLength(1)
-    })
-
-    it('asks before removing a public URL, naming the URL, the port and the container; Cancel keeps the rule (ID-46)', async () => {
-      vi.mocked(listProxyRules).mockResolvedValue([
-        { id: 5, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 8080, server_name: 'example.com' },
-      ])
-      const { wrapper } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
-
-      ;(document.querySelector('.v-dialog .v-list button') as HTMLElement).click()
+      ;(document.querySelector('[data-testid="containers-urls-remove"]') as HTMLElement).click()
       await flushPromises()
 
       expect(confirmOpen(wrapper)).toBe(true)
-      expect(urlsDialogOpen(wrapper)).toBe(true)
-      const text = document.querySelector('[data-testid="containers-confirm"]')?.textContent ?? ''
-      expect(text).toContain('heading.hosting.containers.confirm.removeUrl.title')
-      expect(text).toContain('heading.hosting.containers.confirm.removeUrl.message')
-
-      const cancel = [...document.querySelectorAll('[data-testid="containers-confirm"] .v-card-actions button')]
-        .find(item => item.textContent?.trim() === 'button.cancel') as HTMLElement
-      cancel.click()
-      await flushPromises()
-
-      expect(confirmOpen(wrapper)).toBe(false)
+      const confirmText = document.querySelector('[data-testid="containers-confirm"]')?.textContent ?? ''
+      expect(confirmText).toContain('heading.hosting.containers.confirm.removeUrl.title')
+      expect(confirmText).toContain('heading.hosting.containers.confirm.removeUrl.message')
       expect(urlsDialogOpen(wrapper)).toBe(true)
       expect(deleteProxyRule).not.toHaveBeenCalled()
-    })
 
-    it('deletes one rule at a time, whichever delete button is activated while a request runs', async () => {
-      const request = deferred<void>()
-      vi.mocked(deleteProxyRule).mockReturnValueOnce(request.promise)
-      vi.mocked(listProxyRules).mockResolvedValue([
-        { id: 5, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 8080, server_name: 'example.com' },
-        { id: 6, transport: 'http', upstream_port: 8080, upstream_protocol: 'http', listen_port: 8081, server_name: 'shop.example.com' },
-      ])
-      const { wrapper } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
-      const [first, second] = document.querySelectorAll<HTMLElement>('.v-dialog .v-list button')
-
-      first.click()
-      await flushPromises()
       confirmRemove().click()
       await flushPromises()
-      // While the delete runs, a trash icon opens no second confirmation.
-      first.click()
-      second.click()
-      await flushPromises()
 
-      expect(confirmOpen(wrapper)).toBe(false)
-      expect(deleteProxyRule).toHaveBeenCalledTimes(1)
       expect(deleteProxyRule).toHaveBeenCalledWith(1, 5)
-
-      request.resolve()
-      await flushPromises()
+      expect(alerts.activeAlerts.map(alert => alert.successMessage)).toEqual(['Public URL removed'])
+      expect(urlsDialogOpen(wrapper)).toBe(true)
+      expect(document.querySelectorAll('[data-testid="containers-urls-rule"]')).toHaveLength(0)
     })
+
+    it('goes back to the default domain after Cancel edit of a TCP rule, which has no domain', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([rule({ id: 6, transport: 'tcp', upstream_port: 5432, upstream_protocol: null, listen_port: 15_432, server_name: null })])
+      const { wrapper } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+      const selected = () => document.querySelector('[data-testid="containers-urls-domain"] .v-select__selection')?.textContent?.trim()
+      expect(selected()).toBe('example.com')
+
+      ;(document.querySelector('[data-testid="containers-urls-edit"]') as HTMLElement).click()
+      await flushPromises()
+      // A stream rule has no protocol field: Enabled takes the whole row, so Listen port starts the next row.
+      expect(document.querySelector('[data-testid="containers-urls-enabled"]')!.closest('.urls-field')!.classList.contains('urls-field--wide')).toBe(true)
+      ;(document.querySelector('[data-testid="containers-urls-cancel-edit"]') as HTMLElement).click()
+      await flushPromises()
+
+      // The edited rule had no domain; the Add form starts with the default domain again, not an empty select.
+      expect(selected()).toBe('example.com')
+    })
+
+    it('edits a rule: the form is filled, the domain and the listen port are read only, and Save sends the update', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([rule({ id: 5, upstream_port: 8080, listen_port: 80, server_name: 'example.com', enabled: true })])
+      const { wrapper, alerts } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+
+      ;(document.querySelector('[data-testid="containers-urls-edit"]') as HTMLElement).click()
+      await flushPromises()
+
+      expect(document.querySelector('[data-testid="containers-urls-form-title"]')?.textContent).toContain('Edit public URL')
+      expect((document.querySelector('[data-testid="containers-urls-container-port"] input') as HTMLInputElement).value).toBe('8080')
+      expect((document.querySelector('[data-testid="containers-urls-listen-port"] input') as HTMLInputElement).disabled).toBe(true)
+      expect(document.querySelector('[data-testid="containers-urls-domain"]')?.classList.contains('v-input--disabled')).toBe(true)
+      expect(document.querySelector('[data-testid="containers-urls-enabled"]')).not.toBeNull()
+
+      await typeInto('containers-urls-container-port', '9090')
+      const enabled = wrapper.findAllComponents({ name: 'VSwitch' }).find(item => item.attributes('data-testid') === 'containers-urls-enabled')
+      enabled!.vm.$emit('update:modelValue', false)
+      await flushPromises()
+      dialogButton('Save').click()
+      await flushPromises()
+
+      expect(updateProxyRule).toHaveBeenCalledWith(1, 5, { upstream_host: 'example', upstream_port: 9090, upstream_protocol: 'http', enabled: false })
+      expect(createProxyRule).not.toHaveBeenCalled()
+      expect(alerts.activeAlerts.map(alert => alert.successMessage)).toEqual(['Public URL updated'])
+      expect(document.querySelector('[data-testid="containers-urls-form-title"]')?.textContent).toContain('Add a public URL')
+    })
+
+    it('keeps the edit form and shows the message when the update is refused', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([rule({ id: 5 })])
+      vi.mocked(updateProxyRule).mockRejectedValueOnce({ response: { data: { message: 'Port 9090 is not published.' } } })
+      const { wrapper, alerts } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+
+      ;(document.querySelector('[data-testid="containers-urls-edit"]') as HTMLElement).click()
+      await flushPromises()
+      await typeInto('containers-urls-container-port', '9090')
+      dialogButton('Save').click()
+      await flushPromises()
+
+      expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Port 9090 is not published.'])
+      expect(document.querySelector('[data-testid="containers-urls-form-title"]')?.textContent).toContain('Edit public URL')
+      expect((document.querySelector('[data-testid="containers-urls-container-port"] input') as HTMLInputElement).value).toBe('9090')
+    })
+
+    it('goes back to the Add form when the edit is cancelled', async () => {
+      vi.mocked(listProxyRules).mockResolvedValue([rule({ id: 5 })])
+      const { wrapper } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+
+      ;(document.querySelector('[data-testid="containers-urls-edit"]') as HTMLElement).click()
+      await flushPromises()
+      ;(document.querySelector('[data-testid="containers-urls-cancel-edit"]') as HTMLElement).click()
+      await flushPromises()
+
+      expect(document.querySelector('[data-testid="containers-urls-form-title"]')?.textContent).toContain('Add a public URL')
+      expect((document.querySelector('[data-testid="containers-urls-container-port"] input') as HTMLInputElement).value).toBe('')
+      expect(updateProxyRule).not.toHaveBeenCalled()
+    })
+
+    it('offers the published ports as quick picks when the container list reports them', async () => {
+      const reported = container({ ports: [
+        { target_port: 80, published_port: 8080, protocol: 'tcp', host_ip: null },
+        { target_port: 80, published_port: 8080, protocol: 'tcp', host_ip: '::' },
+        { target_port: 9000, published_port: 9090, protocol: 'tcp', host_ip: null },
+      ] })
+      vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers: [reported, db] }])
+      const { wrapper } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+
+      const picks = document.querySelector('[data-testid="containers-urls-quick-ports"]')
+      expect([...picks!.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['8080', '9090'])
+      // The port buttons are a group named by the "Published ports" label above them.
+      const group = picks!.querySelector('[role="group"]')!
+      expect(document.querySelector(`#${CSS.escape(group.getAttribute('aria-labelledby')!)}`)?.textContent?.trim()).toBe('Published ports')
+      ;(picks!.querySelectorAll('button')[1] as HTMLElement).click()
+      await flushPromises()
+
+      expect((document.querySelector('[data-testid="containers-urls-container-port"] input') as HTMLInputElement).value).toBe('9090')
+      // eslint-disable-next-line unicorn/prefer-https -- plain http: a non-443 preview is never https
+      expect(preview()).toBe('→ http://example.com:9090/')
+    })
+
+    it('has no quick picks while the container list reports no ports', async () => {
+      const { wrapper } = await mountContainers(proxyService(), host)
+      await openDialog(wrapper)
+
+      expect(document.querySelector('[data-testid="containers-urls-quick-ports"]')).toBeNull()
+    })
+
+    // The project variant: a Public URLs column and a globe per container row, the shared button only as a fallback.
+    describe('per container', () => {
+      const port = (published: number) => ({ target_port: 80, published_port: published, protocol: 'tcp', host_ip: null })
+      const metric = (name: string, cpu: number, memory: number) => ({ name, service: null, cpu_percent: cpu, memory_bytes: memory, memory_limit_bytes: null })
+      const proxyPrivileges = ['hosting.manage_containers', 'hosting.manage_proxy_routing']
+      const webC = container({ ports: [port(8080), port(9090)] })
+      const dbC = container({ name: 'example-db-1', service: 'db', image: 'postgres:16', ports: [port(5432)] })
+
+      async function mountProject (containers: Container[], rules: ProxyRule[] = [], extra: Record<string, unknown> = {}, privileges = proxyPrivileges) {
+        vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers }])
+        vi.mocked(listProxyRules).mockResolvedValue(rules)
+        const pinia = createPinia()
+        setActivePinia(pinia)
+        const projectService = makeService({ id: 1, privileges, server_accounts: [{ id: 11 }] })
+        const wrapper: VueWrapper = await mountKit(ContainersView, { props: { service: projectService, variant: 'project', serverIp: '192.0.2.10', ...extra }, global: { plugins: [pinia] }, attachTo: host })
+        mounted.push(wrapper)
+        await flushPromises()
+        return wrapper
+      }
+
+      const cells = (wrapper: VueWrapper) => wrapper.findAll('[data-testid="containers-urls-cell"]')
+      const globes = (wrapper: VueWrapper) => wrapper.findAll('[data-testid="containers-row-public-urls"]')
+      const sharedButton = (wrapper: VueWrapper) => wrapper.find('.page-title__filter-controls [data-testid="containers-public-urls"]')
+      const listenPort = () => (document.querySelector('[data-testid="containers-urls-listen-port"] input') as HTMLInputElement).value
+
+      function portSelect (wrapper: VueWrapper) {
+        const select = wrapper.findAllComponents({ name: 'VSelect' }).find(item => item.attributes('data-testid') === 'containers-urls-container-port')
+        if (!select) {
+          throw new Error('No container port select')
+        }
+        return select
+      }
+
+      async function chooseContainerPort (wrapper: VueWrapper, value: string) {
+        portSelect(wrapper).vm.$emit('update:modelValue', value)
+        await flushPromises()
+      }
+
+      it('shows one cell per container: unknown ports, no ports, ports without a URL, and the number of URLs', async () => {
+        const unknown = container({ name: 'example-a-1', service: 'a' })
+        const none = container({ name: 'example-b-1', service: 'b', ports: [] })
+        const noUrl = container({ name: 'example-c-1', service: 'c', ports: [port(3000), port(3001)] })
+        const withUrls = container({ name: 'example-d-1', service: 'd', ports: [port(8080), port(9090)] })
+        const wrapper = await mountProject([unknown, none, noUrl, withUrls], [
+          rule({ id: 1, upstream_port: 8080, listen_port: 80, server_name: 'plain.example.com' }),
+          rule({ id: 2, upstream_port: 8080, listen_port: 443, server_name: 'example.com' }),
+          rule({ id: 3, transport: 'tcp', upstream_port: 9090, upstream_protocol: null, listen_port: 15_432, server_name: null }),
+        ])
+
+        expect(wrapper.get('[data-testid="containers-table"]').text()).toContain('Public URLs')
+        const items = cells(wrapper)
+        expect(items.map(cell => cell.attributes('data-kind'))).toEqual(['unknown', 'none', 'ports', 'urls'])
+        expect(items[0]!.text()).toBe('Ports unknown')
+        expect(items[0]!.attributes('title')).toBe('This Engine does not report the container ports. Use Public URLs above the table.')
+        expect(items[1]!.text()).toBe('—')
+        expect(items[1]!.attributes('title')).toBe('This container publishes no ports')
+        expect(items[2]!.text()).toBe('Ports 3000, 3001, no public URL')
+        // A long address would widen the table: only the count is in the cell.
+        expect(items[3]!.text()).toBe('3 URLs')
+      })
+
+      it('lists the addresses in the tooltip of the count', async () => {
+        const wrapper = await mountProject([webC], [rule({ id: 2, transport: 'tcp', upstream_port: 9090, upstream_protocol: null, listen_port: 15_432, server_name: null })])
+
+        const cell = cells(wrapper)[0]!
+        expect(cell.attributes('data-kind')).toBe('urls')
+        expect(cell.text()).toBe('1 URL')
+        await cell.trigger('mouseenter')
+        await vi.waitFor(() => expect(document.querySelector('[data-testid="containers-urls-address"]')?.textContent?.trim()).toBe('192.0.2.10:15432'))
+      })
+
+      it('enables the globe only for a container with a published port', async () => {
+        const unknown = container({ name: 'example-a-1', service: 'a' })
+        const none = container({ name: 'example-b-1', service: 'b', ports: [] })
+        const zero = container({ name: 'example-c-1', service: 'c', ports: [port(0)] })
+        const wrapper = await mountProject([unknown, none, zero, webC])
+
+        const buttons = globes(wrapper)
+        expect(buttons).toHaveLength(4)
+        expect(buttons.map(button => button.attributes('disabled') !== undefined)).toEqual([true, true, true, false])
+        expect(buttons[3]!.attributes('aria-label')).toBe('Public URLs')
+      })
+
+      it('puts the globe between Restart and Logs', async () => {
+        const wrapper = await mountProject([webC])
+
+        const labels = wrapper.findAll('[data-testid="containers-table"] tbody tr')[0]!.findAll('button').map(button => button.attributes('aria-label'))
+        expect(labels).toEqual(['heading.hosting.containers.service.stop', 'heading.hosting.containers.service.restart', 'Public URLs', 'heading.hosting.containers.logs.title'])
+      })
+
+      it('opens the dialog of one container from its globe, with its rules only and a select of its published ports', async () => {
+        const wrapper = await mountProject([webC, dbC], [
+          rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' }),
+          rule({ id: 2, transport: 'tcp', upstream_port: 5432, upstream_protocol: null, listen_port: 15_432, server_name: null }),
+          rule({ id: 3, upstream_port: 7777, listen_port: 80, server_name: 'other.example.com' }),
+        ])
+
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        expect(dialogText()).toContain('Public URLs: web')
+        const rows = [...document.querySelectorAll('[data-testid="containers-urls-rule"]')].map(row => row.textContent ?? '')
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toContain('https://example.com/')
+        expect(document.querySelector('[data-testid="containers-urls-quick-ports"]')).toBeNull()
+        const select = portSelect(wrapper)
+        expect(select.props('items')).toEqual([{ title: '8080', value: '8080' }, { title: '9090', value: '9090' }])
+        expect(select.props('modelValue')).toBe('8080')
+        // Edit and Remove of a rule stay.
+        expect(document.querySelector('[data-testid="containers-urls-edit"]')).not.toBeNull()
+        expect(document.querySelector('[data-testid="containers-urls-remove"]')).not.toBeNull()
+      })
+
+      it('shows the empty text of a container without rules', async () => {
+        const wrapper = await mountProject([webC], [rule({ id: 3, upstream_port: 7777 })])
+
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        expect(document.querySelector('[data-testid="containers-urls-empty"]')?.textContent).toContain('This container has no public URLs yet')
+      })
+
+      it('shows the globe and the container intro in the header', async () => {
+        const wrapper = await mountProject([webC])
+
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        // The icon sits in the title (`h6`), so the close X does not count; the modal gets the globe.
+        expect(document.querySelector('[data-testid="containers-urls-dialog"] .v-card-title h6 .v-icon')).not.toBeNull()
+        expect(wrapper.findAllComponents({ name: 'BasicModal' }).some(modal => modal.props('icon') === '$globe')).toBe(true)
+        expect(dialogText()).toContain('Send traffic from an address on the internet to a port of this container.')
+      })
+
+      it('gives each rule a copy button: the link URL for HTTP, ip:port for TCP', async () => {
+        const wrapper = await mountProject([webC, dbC], [
+          rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' }),
+          rule({ id: 2, transport: 'tcp', upstream_port: 8080, upstream_protocol: null, listen_port: 15_432, server_name: null }),
+        ])
+
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        const buttons = wrapper.findAllComponents({ name: 'CopyTextButton' })
+        expect(buttons.map(button => button.props('text'))).toEqual(['https://example.com/', '192.0.2.10:15432'])
+        expect(document.querySelectorAll('[data-testid="containers-urls-copy"]')).toHaveLength(2)
+        expect(document.querySelector('[data-testid="containers-urls-rule"] a')?.getAttribute('href')).toBe('https://example.com/')
+        // A stream address is plain text, not a link.
+        expect(document.querySelectorAll('[data-testid="containers-urls-rule"]')[1]!.querySelector('a')).toBeNull()
+      })
+
+      it('closes the dialog with the footer Cancel', async () => {
+        const wrapper = await mountProject([webC])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        dialogButton('button.cancel').click()
+        await flushPromises()
+
+        expect(wrapper.findAllComponents({ name: 'VDialog' })[2]!.props('modelValue')).toBe(false)
+      })
+
+      it('leaves edit mode with Cancel edit and keeps the dialog open', async () => {
+        const wrapper = await mountProject([webC], [rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' })])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        ;(document.querySelector('[data-testid="containers-urls-edit"]') as HTMLElement).click()
+        await flushPromises()
+        const cancelEdit = document.querySelector('[data-testid="containers-urls-cancel-edit"]') as HTMLElement
+        expect(cancelEdit.textContent?.trim()).toBe('Cancel edit')
+        cancelEdit.click()
+        await flushPromises()
+
+        expect(document.querySelector('[data-testid="containers-urls-form-title"]')?.textContent).toContain('Add a public URL')
+        expect(document.querySelector('[data-testid="containers-urls-cancel-edit"]')).toBeNull()
+        expect(wrapper.findAllComponents({ name: 'VDialog' })[2]!.props('modelValue')).toBe(true)
+      })
+
+      it('shows the remove button without the error colour and ties each label to its field', async () => {
+        const wrapper = await mountProject([webC], [rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' })])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        const remove = document.querySelector('[data-testid="containers-urls-remove"]')!
+        expect(remove.querySelector('.text-error')).toBeNull()
+        expect(remove.className).not.toContain('error')
+        for (const [label, id] of [['Container port', 'containers-urls-container-port-input'], ['Protocol', 'containers-urls-transport-input'], ['Domain', 'containers-urls-domain-input'], ['Listen port', 'containers-urls-listen-port-input']] as const) {
+          const element = document.querySelector(`label[for="${CSS.escape(id)}"]`)
+          expect(element?.textContent?.trim()).toBe(label)
+          const field = document.querySelector(`#${CSS.escape(id)}`)
+          expect(field).not.toBeNull()
+          // The label comes before its field in the page, so it shows above it.
+          expect(element!.compareDocumentPosition(field!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        }
+      })
+
+      it('names the copy, edit and remove buttons of a rule with its address', async () => {
+        const wrapper = await mountProject([webC], [
+          rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' }),
+          rule({ id: 2, upstream_port: 8080, listen_port: 443, server_name: 'other.example.com' }),
+        ])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        const names = (testid: string): Array<string | null> =>
+          [...document.querySelectorAll(`[data-testid="${CSS.escape(testid)}"]`)].map(element => element.getAttribute('aria-label'))
+        expect(names('containers-urls-copy')).toEqual(['Copy address: https://example.com/', 'Copy address: https://other.example.com/'])
+        expect(names('containers-urls-edit')).toEqual(['Edit: https://example.com/', 'Edit: https://other.example.com/'])
+        expect(names('containers-urls-remove')).toEqual(['button.remove: https://example.com/', 'button.remove: https://other.example.com/'])
+      })
+
+      it('escapes the service name in the title', async () => {
+        const wrapper = await mountProject([container({ service: '<b>x</b>', ports: [port(8080)] })])
+
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        expect(dialogText()).toContain('Public URLs: <b>x</b>')
+        expect(document.querySelector('[data-testid="containers-urls-dialog"] b')).toBeNull()
+      })
+
+      it('adds an HTTP rule on listen port 443 to the selected published port', async () => {
+        const wrapper = await mountProject([webC])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+        expect(listenPort()).toBe('443')
+
+        await chooseContainerPort(wrapper, '9090')
+        // HTTP keeps 443 whatever the container port is.
+        expect(listenPort()).toBe('443')
+        dialogButton(ADD_URL).click()
+        await flushPromises()
+
+        expect(createProxyRule).toHaveBeenCalledWith(1, {
+          transport: 'http',
+          listen_ip: null,
+          listen_port: 443,
+          server_name: 'example.com',
+          upstream_host: 'example',
+          upstream_port: 9090,
+          upstream_protocol: 'http',
+          enabled: true,
+        })
+      })
+
+      it('lets the TCP listen port follow the transport and the container port until a listen port is typed', async () => {
+        const wrapper = await mountProject([webC])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+
+        await chooseTransport(wrapper, 'tcp')
+        expect(listenPort()).toBe('8080')
+        await chooseContainerPort(wrapper, '9090')
+        expect(listenPort()).toBe('9090')
+        await chooseTransport(wrapper, 'http')
+        expect(listenPort()).toBe('443')
+        await chooseTransport(wrapper, 'udp')
+        expect(listenPort()).toBe('9090')
+
+        await typeInto('containers-urls-listen-port', '15000')
+        await chooseContainerPort(wrapper, '8080')
+        await chooseTransport(wrapper, 'tcp')
+        expect(listenPort()).toBe('15000')
+
+        dialogButton(ADD_URL).click()
+        await flushPromises()
+        expect(createProxyRule).toHaveBeenCalledWith(1, expect.objectContaining({ transport: 'tcp', listen_port: 15_000, upstream_port: 8080, server_name: null }))
+      })
+
+      it('starts the next URL again from the first published port and the default listen port', async () => {
+        const wrapper = await mountProject([webC])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+        await chooseContainerPort(wrapper, '9090')
+
+        dialogButton(ADD_URL).click()
+        await flushPromises()
+
+        expect(portSelect(wrapper).props('modelValue')).toBe('8080')
+        expect(listenPort()).toBe('443')
+      })
+
+      it('opens the dialog of the container from the number of URLs', async () => {
+        const wrapper = await mountProject([webC, dbC], [
+          rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' }),
+          rule({ id: 2, upstream_port: 9090, listen_port: 80, server_name: 'two.example.com' }),
+        ])
+
+        await wrapper.get('[data-testid="containers-urls-count"]').trigger('click')
+        await flushPromises()
+
+        expect(dialogText()).toContain('Public URLs: web')
+        expect(document.querySelectorAll('[data-testid="containers-urls-rule"]')).toHaveLength(2)
+      })
+
+      it('shows the shared button while a container has unknown ports and opens the project dialog', async () => {
+        const wrapper = await mountProject([container(), dbC])
+
+        expect(sharedButton(wrapper).exists()).toBe(true)
+        await sharedButton(wrapper).trigger('click')
+        await flushPromises()
+
+        // The project dialog: the project title, the number field and the quick picks.
+        expect(dialogText()).toContain('Public URLs (example.com)')
+        expect(document.querySelector('[data-testid="containers-urls-container-port"] input')).not.toBeNull()
+        expect(document.querySelector('[data-testid="containers-urls-quick-ports"]')).not.toBeNull()
+      })
+
+      it('hides the shared button when every port is known and every rule matches a container', async () => {
+        const wrapper = await mountProject([webC, dbC], [rule({ id: 1, upstream_port: 8080 }), rule({ id: 2, upstream_port: 5432 })])
+
+        expect(sharedButton(wrapper).exists()).toBe(false)
+        expect(wrapper.find('.page-title__filter-controls [data-testid="containers-actions-button"]').exists()).toBe(true)
+      })
+
+      it('shows the shared button for a rule that matches no container', async () => {
+        const wrapper = await mountProject([webC, dbC], [rule({ id: 1, upstream_port: 8080 }), rule({ id: 4, upstream_port: 7777 })])
+
+        expect(sharedButton(wrapper).exists()).toBe(true)
+        await sharedButton(wrapper).trigger('click')
+        await flushPromises()
+        expect(document.querySelectorAll('[data-testid="containers-urls-rule"]')).toHaveLength(2)
+      })
+
+      it('shows the shared button when the project has no container, so a URL can still be added', async () => {
+        const wrapper = await mountProject([])
+
+        expect(sharedButton(wrapper).exists()).toBe(true)
+      })
+
+      it('shows Ports unknown, disabled globes and the shared button for a list without ports (Engine 2.5.0, G50)', async () => {
+        const wrapper = await mountProject([container(), container({ name: 'example-db-1', service: 'db' })])
+
+        expect(cells(wrapper).map(cell => cell.text())).toEqual(['Ports unknown', 'Ports unknown'])
+        expect(globes(wrapper).map(button => button.attributes('disabled') !== undefined)).toEqual([true, true])
+        expect(sharedButton(wrapper).exists()).toBe(true)
+      })
+
+      it('keeps the form of an open container dialog through a poll and moves a dropped port to the first one left', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        const wrapper = await mountProject([webC])
+        await globes(wrapper)[0]!.trigger('click')
+        await flushPromises()
+        await chooseTransport(wrapper, 'tcp')
+        await chooseContainerPort(wrapper, '9090')
+        await typeInto('containers-urls-listen-port', '15000')
+
+        // The poll answers the same ports: nothing moves.
+        vi.advanceTimersByTime(15_000)
+        await flushPromises()
+        expect(dialogText()).toContain('Public URLs: web')
+        expect(portSelect(wrapper).props('modelValue')).toBe('9090')
+        expect(listenPort()).toBe('15000')
+
+        // The next poll no longer reports 9090: Add must not send it.
+        vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers: [container({ ports: [port(8080)] })] }])
+        vi.advanceTimersByTime(15_000)
+        await flushPromises()
+        expect(portSelect(wrapper).props('items')).toEqual([{ title: '8080', value: '8080' }])
+        expect(portSelect(wrapper).props('modelValue')).toBe('8080')
+        expect(listenPort()).toBe('15000')
+      })
+
+      it('has no column, no globe and no shared button without the proxy routing privilege', async () => {
+        const wrapper = await mountProject([container(), webC], [], {}, ['hosting.manage_containers'])
+
+        expect(wrapper.get('[data-testid="containers-table"]').text()).not.toContain('Public URLs')
+        expect(cells(wrapper)).toHaveLength(0)
+        expect(globes(wrapper)).toHaveLength(0)
+        expect(sharedButton(wrapper).exists()).toBe(false)
+        expect(listProxyRules).not.toHaveBeenCalled()
+      })
+
+      it('shows Public URLs in the mobile card and keeps CPU and Memory on their own values', async () => {
+        const innerWidth = window.innerWidth
+        try {
+          Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 500 })
+          vi.mocked(listContainerMetrics).mockResolvedValue([metric('example-web-1', 12.5, 256 * 1024 * 1024)])
+          const wrapper = await mountProject([webC], [rule({ id: 1, upstream_port: 8080, listen_port: 443, server_name: 'example.com' })], { instanceId: 9 })
+
+          const row = wrapper.findAll('[data-testid="containers-table"] tbody tr')[0]!
+          const fields = Object.fromEntries(row.findAll('.mobile-table-item__row').map(field => [
+            field.find('.mobile-table-item__header').text(),
+            field.find('.mobile-table-item__value').text(),
+          ]))
+          // The mobile field shows the count, as the table cell does (the addresses are in its tooltip).
+          expect(fields['Public URLs']).toBe('1 URL')
+          expect(fields.CPU).toBe('12.5%')
+          expect(fields.Memory).toBe('256 MB')
+          expect(fields.Uptime).toBe('2 hours')
+        } finally {
+          Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: innerWidth })
+        }
+      })
+    })
+
     it('opens after the legacy overlay, with the legacy transition, and closes it on an overlay click (kit-dialog-hosting)', async () => {
       const { wrapper } = await mountContainers(proxyService(), host)
-      await openFromRow(wrapper)
+      await openDialog(wrapper)
 
       const overlay = expectOverlayBeforeCard('.v-overlay__content > .v-card')
       expectLegacyTransition(wrapper)
@@ -1390,7 +1877,6 @@ describe('ContainersView', () => {
   })
 })
 
-// Behaviour of the table frame: no asserts on classes or looks, only on what the user can do.
 describe('tabela (kit-data-table)', () => {
   const originalWidth = window.innerWidth
 
@@ -1398,7 +1884,6 @@ describe('tabela (kit-data-table)', () => {
     vi.resetAllMocks()
     window.innerWidth = 1600
     vi.mocked(listContainerGroups).mockResolvedValue([exampleGroup])
-    vi.mocked(listProxyRules).mockResolvedValue([])
   })
 
   afterEach(() => {
@@ -1408,7 +1893,7 @@ describe('tabela (kit-data-table)', () => {
     window.innerWidth = originalWidth
   })
 
-  const projectService = () => makeService({ id: 5, privileges: ['hosting.manage_containers', 'hosting.manage_proxy_routing'], server_accounts: [{ id: 11 }] })
+  const projectService = () => makeService({ id: 5, privileges: ['hosting.manage_containers'], server_accounts: [{ id: 11 }] })
 
   async function mountProject () {
     const pinia = createPinia()
@@ -1422,15 +1907,30 @@ describe('tabela (kit-data-table)', () => {
   const services = (wrapper: VueWrapper) => wrapper.findAll('[data-testid="containers-table"] tbody tr').map(row => row.findAll('td')[0]!.text())
   const header = (wrapper: VueWrapper, title: string) => wrapper.findAll('[data-testid="containers-table"] tr.custom-sort .custom-sort__item').find(cell => cell.text().includes(title))!
 
-  it('lists a row per container with the state chip, the status and the ports', async () => {
+  it('lists a row per container with the service, the image, the state chip and the uptime', async () => {
     const { wrapper } = await mountContainers()
 
     expect(services(wrapper)).toEqual(['web', 'db', 'worker'])
-    const first = wrapper.findAll('[data-testid="containers-table"] tbody tr')[0]!
-    expect(first.find('.v-chip').text()).toBe('running')
-    expect(first.text()).toContain('2 hours')
-    expect(first.text()).not.toContain('Up 2 hours')
-    expect(first.text()).toContain('8080')
+    const rows = wrapper.findAll('[data-testid="containers-table"] tbody tr')
+    const cells = rows[0]!.findAll('td').map(cell => cell.text())
+    expect(cells.slice(0, 4)).toEqual(['web', 'nginx:1.27', 'running', '2 hours'])
+    expect(rows[0]!.find('.v-chip').text()).toBe('running')
+    expect(rows[1]!.find('.v-chip').text()).toBe('exited')
+    expect(rows[2]!.find('.v-chip').text()).toBe('restarting')
+    // Service, Image, State, Uptime and the actions: no Ports column.
+    expect(rows[0]!.findAll('td')).toHaveLength(5)
+  })
+
+  it('sorts by the clicked Image header', async () => {
+    const { wrapper } = await mountContainers()
+
+    await header(wrapper, 'heading.hosting.containers.col.image').trigger('click')
+    await flushPromises()
+
+    expect(services(wrapper)).toEqual(['web', 'db', 'worker'])
+    await header(wrapper, 'heading.hosting.containers.col.image').trigger('click')
+    await flushPromises()
+    expect(services(wrapper)).toEqual(['worker', 'db', 'web'])
   })
 
   it('sorts by the clicked Service header and flips the direction on the second click, and does not sort by State', async () => {
@@ -1472,7 +1972,7 @@ describe('tabela (kit-data-table)', () => {
   })
 
   it('lists every container with no footer and no pagination', async () => {
-    const many = Array.from({ length: 12 }, (_, index) => ({ ...web, Service: `svc${index + 1}` }))
+    const many = Array.from({ length: 12 }, (_, index) => container({ name: `example-svc${index + 1}-1`, service: `svc${index + 1}` }))
     vi.mocked(listContainerGroups).mockResolvedValue([{ ...exampleGroup, containers: many }])
 
     const { wrapper } = await mountContainers()
@@ -1536,7 +2036,7 @@ describe('tabela (kit-data-table)', () => {
     expect(rows).toHaveLength(3)
     expect(rows[0]!.findAll('.mobile-table-item__header').length).toBeGreaterThan(0)
     expect(rows[0]!.text()).toContain('web')
-    // Start/Stop, Restart and Logs (Public URLs needs the proxy routing privilege).
+    // Start/Stop, Restart and Logs.
     expect(rows[0]!.findAll('button')).toHaveLength(3)
   })
 

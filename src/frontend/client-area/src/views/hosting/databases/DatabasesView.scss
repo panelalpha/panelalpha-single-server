@@ -1,5 +1,8 @@
 // Scoped to the screen. Selectors follow the DOM of Vuetify 4.
 
+@use 'sass:map';
+@use '@/app/styles/legacy/tokens/variables' as v;
+
 // Legacy `.row:not(.row--small, .no-gutters)` is not global in next (V4 spaces columns with `gap`).
 // The screen carries its numbers locally: row margin -16px, column padding 12px (V2 `.col`).
 .page-tab-filters-controls {
@@ -53,8 +56,26 @@
   }
 }
 
-// The window of the tabs keeps the column's width, so the page never scrolls sideways.
+// The project header's filter column holds the search, Add Database and Import SQL in one row that does not wrap. On a phone the
+// search shrank under the buttons, so it could not be focused or typed into. Below `sm` the search gets its own row and the buttons
+// share the next one. The column is PageTitle's own element, hence `:deep`; the search's root comes from this screen's slot.
+@media (max-width: #{map.get(v.$grid-breakpoints, sm) - 0.02}) {
+  .advanced-hosting-page :deep(.page-title__filter-controls) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 12px;
+  }
+
+  .advanced-hosting-page .data-iterator-filter-controls {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+// The window of the tabs keeps the column's width (side padding and margin stay 0, so the page never scrolls
+// sideways). Overflow is visible because Vuetify clips `.v-window` by default and the card shadow reaches past the column.
 .v-window {
+  overflow: visible;
   background-color: transparent;
   padding: 8px 0 16px 0;
   margin: -8px 0 -16px 0;

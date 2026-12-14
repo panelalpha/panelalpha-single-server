@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAllCachedGet } from '@/shared/api/cached-get'
 import { api } from '@/shared/api/client'
-import { createSftpAccount, deleteSftpAccount, disconnectAllSftp, getSftpServerInfo, setSftpAccessType, updateSftpAccount } from './sftp.api'
+import { createSftpAccount, deleteSftpAccount, disconnectAllSftp, getSftpServerInfo, killSftpAccountSessions, setSftpAccessType, updateSftpAccount } from './sftp.api'
 
 vi.mock('@/shared/api/client', () => ({
   api: {
@@ -73,5 +73,12 @@ describe('sftp.api', () => {
     vi.mocked(api.put).mockRejectedValue(new Error('boom'))
 
     await expect(updateSftpAccount(11, 'example_deploy', {})).rejects.toThrow('boom')
+  })
+
+  it('killSftpAccountSessions POSTs to the project tool route and returns the killed count', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { data: { killed: 2 } } })
+
+    await expect(killSftpAccountSessions(9, 'example_deploy')).resolves.toBe(2)
+    expect(api.post).toHaveBeenCalledWith('/instances/9/sftp-accounts/example_deploy/kill-sessions')
   })
 })

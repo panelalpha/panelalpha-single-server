@@ -1,10 +1,11 @@
-import type { EnvVariable, ImportResult } from './env-vars'
+import type { EnvChange, EnvVariable, ImportResult } from './env-vars'
 // Pure builders: the view owns the modal state, the snapshot, the values and the requests (`mutate`).
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type {
   ModalAffixLink,
   ModalCheckboxField,
+  ModalPasswordField,
   ModalTextareaField,
   ModalTextField,
 } from '@/shared/ui/modal/basic-modal.types'
@@ -13,10 +14,10 @@ import { findDuplicateKey, importVariables, isValidEnvKey } from './env-vars'
 
 export type Translate = (key: string, options?: Record<string, unknown>) => string
 
-export type EnvModalKind = 'add' | 'edit' | 'delete' | 'import'
+export type EnvModalKind = 'add' | 'edit' | 'delete' | 'import' | 'confirm'
 
-/** The field types the env-vars modals use: text, textarea, checkbox. */
-export type EnvModalField = ModalTextField | ModalTextareaField | ModalCheckboxField
+/** The field types the env-vars modals use: text, password (the value), textarea, checkbox. */
+export type EnvModalField = ModalTextField | ModalPasswordField | ModalTextareaField | ModalCheckboxField
 
 /** The field `name` values the view reads back from the form. */
 export type EnvFormValues = Record<string, unknown>
@@ -90,7 +91,8 @@ export function importRule (t: Translate, snapshot: string | null | undefined): 
 export function addModal (t: Translate, snapshot: string | null | undefined, options: EnvModalOptions): EnvModal {
   const fields: EnvModalField[] = [
     { type: 'text', label: t(`${T}.form.key`), name: 'key', required: true, rules: keyRules(t, snapshot, -1) },
-    { type: 'text', label: t(`${T}.form.value`), name: 'value' },
+    // Password-style with its own show button: the value is on screen only when the user asks.
+    { type: 'password', label: t(`${T}.form.value`), name: 'value' },
   ]
   const modal: EnvModal = {
     kind: 'add',
@@ -110,11 +112,11 @@ export function addModal (t: Translate, snapshot: string | null | undefined, opt
   return modal
 }
 
-/** The key is validated against the snapshot without its own line; the value is the current one. */
+/** The key is validated against the snapshot without its own line; the value is the current one (revealed by the caller). */
 export function editModal (t: Translate, item: Pick<EnvVariable, 'line' | 'key' | 'value'>, snapshot: string | null | undefined, options: Pick<EnvModalOptions, 'supportsRestart'>): EnvModal {
   const fields: EnvModalField[] = [
     { type: 'text', label: t(`${T}.form.key`), name: 'key', required: true, rules: keyRules(t, snapshot, item.line, item.key) },
-    { type: 'text', label: t(`${T}.form.value`), name: 'value' },
+    { type: 'password', label: t(`${T}.form.value`), name: 'value' },
   ]
   const modal: EnvModal = {
     kind: 'edit',
@@ -190,7 +192,47 @@ export function importModal (t: Translate, snapshot: string | null | undefined, 
   return modal
 }
 
-/** `---` for an empty value, otherwise the mask until the row is revealed with the eye. */
+/**
+ * The raw editor's confirm dialog: every variable the save adds, changes or removes (escaped, each with its kind), or that nothing
+ * changes, and the restart checkbox when the server can restart (off, as the old editor had it). A text that defines a key twice is
+ * not saved: the dialog names the key and its Save is disabled.
+ */
+export function confirmModal (
+  t: Translate,
+  changes: readonly EnvChange[],
+  duplicateKey: string | null,
+  options: Pick<EnvModalOptions, 'supportsRestart'>,
+): EnvModal {
+  const rows = changes.map(change => '<li class="env-diff__row env-diff__row--' + change.kind + '">'
+    + `<span class="env-diff__key">${escapeHtml(change.key)}</span>`
+    + `<span class="env-diff__kind">${escapeHtml(t(`${T}.confirm.diff.${change.kind}`))}</span></li>`)
+  const list = rows.length > 0
+    ? `<ul class="env-diff">${rows.join('')}</ul>`
+    : `<p class="env-diff__none">${escapeHtml(t(`${T}.confirm.noChanges`, { defaultValue: 'No changes detected.' }))}</p>`
+  const duplicate = duplicateKey === null
+    ? ''
+    : `<p class="env-diff__error">${escapeHtml(t(`${T}.duplicateKey`, { key: duplicateKey }))}</p>`
+  const modal: EnvModal = {
+    kind: 'confirm',
+    title: t(`${T}.confirm.title`),
+    icon: '$edit',
+    message: duplicate + list,
+    buttons: [
+      { id: 'save-raw', label: t(`${T}.confirm.save`), color: 'primary', disabled: duplicateKey !== null, testId: 'env-confirm-save' },
+      { ...cancelButton(t), label: t(`${T}.confirm.cancel`) },
+    ],
+    fields: [],
+    initialValues: {},
+  }
+
+  if (options.supportsRestart) {
+    modal.fields.push(restartField(t))
+    modal.initialValues.restart = false
+  }
+  return modal
+}
+
+/** `---` for an empty value, otherwise the mask; a value is shown only in its own dialog. */
 export function displayValue (item: Pick<EnvVariable, 'value'>, revealed: boolean): string {
   if (!item.value) {
     return '---'

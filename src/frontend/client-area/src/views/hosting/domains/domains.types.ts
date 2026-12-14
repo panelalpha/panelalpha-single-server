@@ -38,6 +38,8 @@ export interface RawDomain {
   created_at?: string | null
   updated_at?: string | null
   ssl_order_status?: string | null
+  /** Added with `no_ssl`: the Engine serves it over plain HTTP only and gives it no certificate. */
+  ssl_disabled?: boolean
   server_account_id?: number
   domain_zone?: { details?: { configuration_records?: DomainZoneRecord[] } } | null
   has_dns_zone?: boolean

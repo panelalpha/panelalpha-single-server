@@ -14,6 +14,7 @@ import {
   addDomainPayload,
   addedDomainTypeLabel,
   canOpenAddDomain,
+  dnsDomainOfTypedName,
   domainInputsHiddenAfterTypeChange,
   initialAddDomainValues,
   initialDomainInputsHidden,
@@ -100,7 +101,7 @@ export function useDomainActions (deps: DomainActionsDeps) {
   // The transfer dialog is separate from the action dialog.
   const transfer = reactive<{ open: boolean, domain: AddDomainValues, record: TransferDnsRecord | null }>({
     open: false,
-    domain: { type: '', domain: null, parent_domain: null, target_domain: null },
+    domain: { type: '', domain: null, parent_domain: null, target_domain: null, no_ssl: false },
     record: null,
   })
 
@@ -124,10 +125,13 @@ export function useDomainActions (deps: DomainActionsDeps) {
     return Boolean(current && deps.account() && showsAddDomainDnsOptions(current.mode, (values.type as string | undefined) ?? current.item?.type))
   })
 
-  /** The typed domain while adding, the added one in the dns-instructions step. */
+  /**
+   * The domain the records are shown for: the added one in the dns-instructions step; while adding, the typed name as the panel
+   * stores it (trimmed, lower case) or `''` when the panel would refuse it, so no record names a domain that cannot be added.
+   */
   const dnsOptionsDomain = computed(() => {
     const current = modal.value
-    return current?.mode === 'dns-instructions' ? (current.item?.domain ?? '') : ((values.domain as string | null) || '')
+    return current?.mode === 'dns-instructions' ? (current.item?.domain ?? '') : dnsDomainOfTypedName(values.domain)
   })
 
   function resetValues (next: Record<string, unknown>): void {
@@ -351,6 +355,7 @@ export function useDomainActions (deps: DomainActionsDeps) {
       domain: (values.domain as string | null) ?? null,
       parent_domain: (values.parent_domain as string | null) ?? null,
       target_domain: (values.target_domain as string | null) ?? null,
+      no_ssl: values.no_ssl === true,
     }
   }
 
@@ -419,7 +424,12 @@ export function useDomainActions (deps: DomainActionsDeps) {
       }
       void addDomain(formValues)
     } catch (error) {
-      deps.addErrorAlert(deps.getErrorMessage(error))
+      const message = deps.getErrorMessage(error)
+      deps.addErrorAlert(message)
+      // The check refuses the name before the add is sent: the reason belongs under the field, as the add's own refusal.
+      if (isRefusedDomainAdd(error) && modal.value?.mode === 'add-domain') {
+        domainFieldErrors.value = [message]
+      }
     } finally {
       persistent.value = false
       submitting.value = false

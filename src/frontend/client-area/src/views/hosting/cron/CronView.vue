@@ -2,14 +2,15 @@
   <div :class="isProject ? 'advanced-hosting-page' : undefined">
     <!-- `project`: the frame (global `.page-title--advanced`; V4 `.v-col`/`.v-row`/`.v-container` paddings and the row margin beat the global rules, so they are set by utilities as on FTP: V2 container 12 px, cols 0, row without bottom margin). -->
     <PageTitle
-      :filters-visible="items.length > 0"
+      :filters-visible="items.length > 0 || showAccountSelector"
       :title="t('heading.hosting.cron.title')"
       title-testid="cron-title"
       :variant="isProject ? 'advanced' : 'section'"
     >
       <template #filters>
+        <!-- Visible without jobs too: an account with no jobs must not stop the user from switching to another one. -->
         <ActiveServerAccountSelector
-          v-if="!isProject && service.server_accounts.length > 1"
+          v-if="showAccountSelector"
           v-model="selectedAccount"
           class="mr-4"
           data-testid="cron-account-selector"
@@ -17,6 +18,7 @@
         />
 
         <DataIteratorFilterControls
+          v-show="items.length > 0"
           class="my-hostings-search"
           :full-width-lg="false"
           :full-width-md="true"
@@ -28,6 +30,7 @@
         />
 
         <PageAddButton
+          v-show="items.length > 0"
           data-testid="cron-add"
           :disabled="noServices"
           :label="t('button.cron.add')"
@@ -233,16 +236,18 @@
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   import type { ModalCheckboxField, ModalMultiTextField, ModalSelectField, ModalTextField } from '@/shared/ui/modal/basic-modal.types'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+  import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { placeFieldRefusals } from '@/shared/api/field-refusals'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
+  import { useRowHighlight } from '@/shared/ui/data-table/use-row-highlight'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import ErrorCard from '@/shared/ui/error-card/ErrorCard.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
@@ -264,6 +269,7 @@
     variant: 'hosting',
   })
   const isProject = computed(() => props.variant === 'project')
+  const showAccountSelector = computed(() => !isProject.value && props.service.server_accounts.length > 1)
 
   const { t } = useTranslation()
   const alerts = useAlertsStore()
@@ -359,24 +365,8 @@
     { text: 'actions', value: 'actions' },
   ])
 
-  // The saved item: a save sets it, and the row keeps the `highlight` class for one second. The clear itself sets `{}`, which
-  // has no command, so it does not start another timer (legacy looped there, harmlessly).
-  const highlightItem = ref<Partial<CronJobFields>>({})
-  let highlightTimer: ReturnType<typeof setTimeout> | undefined
-
-  watch(highlightItem, value => {
-    clearTimeout(highlightTimer)
-    if (!value.command) {
-      return
-    }
-    highlightTimer = setTimeout(() => {
-      highlightItem.value = {}
-    }, 1000)
-  })
-
-  onBeforeUnmount(() => {
-    clearTimeout(highlightTimer)
-  })
+  // The job saved last.
+  const { highlighted: highlightItem, highlight } = useRowHighlight<Partial<CronJobFields>>({})
 
   function itemClass (item: Record<string, unknown>): string {
     return isSameCronJob(item as unknown as CronJobFields, highlightItem.value) ? 'highlight' : ''
@@ -449,13 +439,20 @@
     options: (isWpCloud.value ? WP_CLOUD_OPTIONS : STANDARD_OPTIONS).map((option: CronOption) => ({ label: t(option.labelKey), value: option.value })),
   }))
 
+  // A refused schedule (422 on `minute` … `day_of_week`) is held under the five inputs until the schedule changes.
+  const expressionRefusal = ref<{ inputs: string[], messages: string[] }>({ inputs: [], messages: [] })
+  watch(() => modalValues.expression, () => {
+    expressionRefusal.value = { inputs: [], messages: [] }
+  }, { deep: true })
+
   // The description is a computed value (legacy rewrote `field.description` in place).
   const expressionField = computed<ModalMultiTextField>(() => ({
     type: 'multiText',
     label: t('form.label.cronExpression'),
     tooltip: 'tooltip.add_cron_job.cron_expression',
-    inputs: [{ name: 'minute' }, { name: 'hour' }, { name: 'day_of_month' }, { name: 'month' }, { name: 'day_of_week' }],
+    inputs: ['minute', 'hour', 'day_of_month', 'month', 'day_of_week'].map(name => ({ name, error: expressionRefusal.value.inputs.includes(name) })),
     description: `${t('form.label.frequency')}: ${cronForHumans(cronExpression(modalValues.expression), t('notification.hosting.cron.invalidExpression'))}`,
+    errorMessages: expressionRefusal.value.messages,
   }))
 
   // The Service select of a container project: its services, with the edited job's own kept as an option.
@@ -468,12 +465,19 @@
     required: true,
   }))
 
+  // A refused command (422 `errors.command`, e.g. over the byte cap) is held under the field until the command changes.
+  const commandRefusal = ref<string[]>([])
+  watch(() => modalValues.command, () => {
+    commandRefusal.value = []
+  })
+
   const commandField = computed<ModalTextField>(() => ({
     type: 'text',
     name: 'command',
     label: t('form.label.command'),
     tooltip: 'tooltip.add_cron_job.command',
     rules: [value => !!value || t('form.validation.required', { field: t('form.label.command') })],
+    errorMessages: commandRefusal.value,
   }))
 
   // One required checkbox, the trusted bold line above it. It gates the Delete button.
@@ -501,6 +505,8 @@
     modalValues.command = values.command
     modalValues.service = values.service
     modalValues.confirm = false
+    commandRefusal.value = []
+    expressionRefusal.value = { inputs: [], messages: [] }
     modalOpen.value = true
   }
 
@@ -553,7 +559,7 @@
   }
 
   // The order of highlight, reload, alert and close is the legacy one. A failed request keeps the
-  // dialog open with the error alert.
+  // dialog open with the error alert, unless the job is gone (404) or the outcome is unknown (5xx).
   async function saveModal (accountId: number): Promise<void> {
     // The service belongs to a container project only: PHP hosting (no `meta.services`) must never get one, even a stale one from the dialog.
     const payload = toCronPayload(modalValues, services.value !== null)
@@ -562,21 +568,69 @@
     try {
       if (edited) {
         await updateCronJob(accountId, edited.line, payload)
-        highlightItem.value = highlightOf(payload)
+        highlight(highlightOf(payload))
         alerts.addAlert({ success: true, successMessage: t('notification.hosting.cron.update.success') })
         void reloadData()
       } else {
         await createCronJob(accountId, payload)
-        highlightItem.value = highlightOf(payload)
+        highlight(highlightOf(payload))
         void reloadData()
         alerts.addAlert({ success: true, successMessage: t('notification.hosting.cron.add.success') })
       }
       modalOpen.value = false
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      showSaveRefusal(error)
+      if ((edited && isGoneJob(error)) || isUnknownOutcome(error)) {
+        closeOnGoneJob()
+      }
     } finally {
       modalSubmitting.value = false
     }
+  }
+
+  /**
+   * A 422 on the command stays under the Command field and the dialog stays open, as in Add FTP/SFTP Account; the other
+   * fields' refusals go under the schedule when they name its inputs, and to the toast with any other failure.
+   */
+  function showSaveRefusal (error: unknown): void {
+    const placed = placeFieldRefusals([commandField.value, expressionField.value], error)
+    if (placed === null) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return
+    }
+    const [command, expression] = placed.fields
+    commandRefusal.value = command?.errorMessages ?? []
+    expressionRefusal.value = {
+      inputs: expression?.type === 'multiText' ? expression.inputs.filter(input => input.error === true).map(input => input.name) : [],
+      messages: expression?.errorMessages ?? [],
+    }
+    if (placed.rest.length > 0) {
+      alerts.addAlert({ success: false, errorMessage: placed.rest.join(' ') })
+    }
+  }
+
+  /**
+   * A job's `line` is made from its contents, so an edit in another tab renames it and a save or delete of the old one answers 404 for
+   * ever, so the dialog does not stay open on a job the list no longer has.
+   */
+  function isGoneJob (error: unknown): boolean {
+    return (error as { response?: { status?: number } } | null)?.response?.status === 404
+  }
+
+  /**
+   * A server error (5xx) does not say the change failed: the Engine may have written the crontab before it failed (a
+   * stopped container answers 503 for a job that then runs). A second submit from the open dialog would add the job twice, so the
+   * list is read again and the dialog closes, as for a gone job.
+   */
+  function isUnknownOutcome (error: unknown): boolean {
+    const status = (error as { response?: { status?: number } } | null)?.response?.status
+    return status !== undefined && status >= 500
+  }
+
+  // The list is read again, so the job shows as it is now, and the dialog of the old one closes.
+  function closeOnGoneJob (): void {
+    void reloadData()
+    modalOpen.value = false
   }
 
   // The reload starts, then the alert, then the dialog closes. A failed request keeps the dialog open with the
@@ -590,6 +644,9 @@
       modalOpen.value = false
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      if (isGoneJob(error) || isUnknownOutcome(error)) {
+        closeOnGoneJob()
+      }
     } finally {
       modalSubmitting.value = false
     }

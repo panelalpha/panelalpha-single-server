@@ -21,7 +21,7 @@ describe('buildUserPrivilegesModal', () => {
   it('titles the modal with the user, escaped, in a span that breaks only a name longer than the line (`text-break-long`)', () => {
     const modal = buildUserPrivilegesModal({ user: 'ex<b>', databases: [], accountDatabases: [] }, t)
     expect(modal.kind).toBe('privileges-user')
-    expect(modal.title).toBe('Database Privileges: <span class="text-break-long">ex&lt;b&gt;</span>')
+    expect(modal.title).toBe(`heading.hosting.databases.modal.user.privileges.title ${JSON.stringify({ user: '<span class="text-break-long">ex&lt;b&gt;</span>' })}`)
     expect(modal.icon).toBe('$database')
   })
 

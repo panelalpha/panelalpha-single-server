@@ -6,15 +6,18 @@ import { nextTick } from 'vue'
 import { VDialog } from 'vuetify/components'
 import { clickOverlay, expectLegacyTransition, expectOverlayBeforeCard, openDialogs } from '@/views/hosting/dialog-shell.fixtures'
 import { makeService } from '@/views/hosting/hosting.fixtures'
-import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
 import HostingFtpTable from '@/views/hosting/ui/HostingFtpTable.vue'
+import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { cachedGet } from '@/shared/api/cached-get'
 import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
 import BasicModal from '@/shared/ui/modal/BasicModal.vue'
 import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
 import { mountKit } from '@/test/mount-kit'
 import * as ftpApi from './ftp.api'
 import FtpView from './FtpView.vue'
+
+vi.mock('@/shared/api/cached-get', () => ({ cachedGet: vi.fn() }))
 
 vi.mock('./ftp.api', () => ({
   listFtpAccounts: vi.fn(),
@@ -67,6 +70,7 @@ describe('FtpView', () => {
   beforeEach(() => {
     window.innerWidth = 1600
     vi.resetAllMocks()
+    vi.mocked(cachedGet).mockRejectedValue(new Error('no usage'))
     vi.mocked(ftpApi.listFtpAccounts).mockResolvedValue({ data: [account], meta: { usage: true } })
     vi.mocked(ftpApi.listAccountDomains).mockResolvedValue([{ domain: 'example.com' }, { domain: 'shop.example.com' }])
     vi.mocked(ftpApi.getFtpServerInfo).mockResolvedValue({ host: 'ftp.example.com', port: 21 })
@@ -78,6 +82,14 @@ describe('FtpView', () => {
   afterEach(() => {
     window.innerWidth = width
     vi.useRealTimers()
+  })
+
+  it('shows no usage line in the header and asks for no usage', async () => {
+    const { wrapper } = await mountFtp(twoAccounts)
+
+    expect(cachedGet).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="ftp-usage"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('loads the list of the first server account on mount', async () => {
@@ -377,11 +389,95 @@ describe('FtpView', () => {
       wrapper.unmount()
     })
 
+    it('holds a refused field under it, keeps the dialog open, toasts what no field shows and clears the field when it changes (PA-998 #2)', async () => {
+      vi.mocked(ftpApi.listAccountDomains).mockResolvedValue([{ domain: 'example.com' }])
+      vi.mocked(ftpApi.createFtpAccount).mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            message: 'Username can only contain letters and numbers. (and 1 more error)',
+            errors: { user: ['Username can only contain letters and numbers.'], domain: ['The domain is not a domain of this project.'] },
+          },
+        },
+      })
+      const { wrapper, alerts } = await mountFtp()
+      const modal = await openAddModal(wrapper)
+
+      fieldAt(wrapper, 0).find('input').setValue('badname')
+      fieldAt(wrapper, 1).find('input').setValue('secret123')
+      await flushPromises()
+      modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+      await flushPromises()
+
+      expect(fieldAt(wrapper, 0).props('field').errorMessages).toEqual(['Username can only contain letters and numbers.'])
+      expect(fieldAt(wrapper, 0).get('.v-messages__message').text()).toBe('Username can only contain letters and numbers.')
+      expect(alerts.activeAlerts).toHaveLength(1)
+      expect(alerts.activeAlerts[0]).toMatchObject({ success: false, errorMessage: 'The domain is not a domain of this project.' })
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
+      expect(wrapper.findComponent(BasicModal).props('submitting')).toBe(false)
+
+      fieldAt(wrapper, 0).find('input').setValue('goodname')
+      await flushPromises()
+      expect(fieldAt(wrapper, 0).props('field').errorMessages).toEqual([])
+      expect(fieldAt(wrapper, 0).find('.v-messages__message').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
     it('does not send a username without a domain part', async () => {
       const { wrapper } = await mountFtp()
       const modal = await openAddModal(wrapper)
 
       fieldAt(wrapper, 0).find('input').setValue('')
+      fieldAt(wrapper, 1).find('input').setValue('secret123')
+      await flushPromises()
+      modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+      await flushPromises()
+
+      expect(ftpApi.createFtpAccount).not.toHaveBeenCalled()
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('shows a plain username field for a project with one domain, sends no domain and highlights user@domain', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.mocked(ftpApi.listAccountDomains).mockResolvedValue([{ domain: 'example.com' }])
+      const added = { ...account, user: 'blog@example.com', updated_at: null }
+      vi.mocked(ftpApi.listFtpAccounts)
+        .mockResolvedValueOnce({ data: [account], meta: { usage: true } })
+        .mockResolvedValue({ data: [added, account], meta: { usage: true } })
+      const { wrapper } = await mountFtp()
+      const modal = await openAddModal(wrapper)
+
+      expect(wrapper.findAllComponents(BasicModalField).map(field => field.props('field').type)).toEqual([
+        'text',
+        'generatePassword',
+        'text',
+        'checkbox',
+        'text',
+      ])
+
+      fieldAt(wrapper, 0).find('input').setValue('blog')
+      fieldAt(wrapper, 1).find('input').setValue('secret123')
+      await flushPromises()
+      modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
+      await flushPromises()
+
+      expect(ftpApi.createFtpAccount).toHaveBeenCalledWith(11, {
+        unlimited_quota: true,
+        user: 'blog',
+        password: 'secret123',
+        quota: 0,
+      })
+      expect(wrapper.find('tbody tr.highlight').text()).toContain('blog@example.com')
+      wrapper.unmount()
+    })
+
+    it('does not send a username with an @ when the project has one domain', async () => {
+      vi.mocked(ftpApi.listAccountDomains).mockResolvedValue([{ domain: 'example.com' }])
+      const { wrapper } = await mountFtp()
+      const modal = await openAddModal(wrapper)
+
+      fieldAt(wrapper, 0).find('input').setValue('blog@example.com')
       fieldAt(wrapper, 1).find('input').setValue('secret123')
       await flushPromises()
       modal.findAll('.v-card-actions .v-btn')[0]!.trigger('click')
@@ -405,7 +501,7 @@ describe('FtpView', () => {
   })
 
   describe('Info', () => {
-    it('spins the row button while the server info loads, then shows the escaped host and port', async () => {
+    it('spins the row button while the server info loads, then shows the login details', async () => {
       let resolveInfo: (info: { host: string, port: number }) => void = () => {}
       vi.mocked(ftpApi.getFtpServerInfo).mockReturnValue(new Promise(resolve => {
         resolveInfo = resolve
@@ -416,13 +512,17 @@ describe('FtpView', () => {
       await nextTick()
       expect(wrapper.findAll('.actions-row .v-btn')[0]!.classes()).toContain('v-btn--loading')
 
-      resolveInfo({ host: 'ftp<b>.example.com', port: 21 })
+      resolveInfo({ host: '203.0.113.24', port: 21 })
       await flushPromises()
 
       expect(ftpApi.getFtpServerInfo).toHaveBeenCalledWith(11)
       const modal = wrapper.findComponent(BasicModal)
-      expect(modal.props('message')).toContain('<span class="d-inline-block">ftp&lt;b&gt;.example.com</span>')
+      expect(modal.props('title')).toBe('heading.hosting.ftp.modal.loginDetails.title')
       expect(modal.props('buttons').map((button: { id: string }) => button.id)).toEqual(['cancel'])
+      const details = modal.get('[data-testid="login-details"]')
+      expect(details.get('[data-testid="login-details-host-value"] input').element).toHaveProperty('value', '203.0.113.24')
+      expect(details.get('[data-testid="login-details-port-value"] input').element).toHaveProperty('value', '21')
+      expect(details.find('[data-testid="login-details-command"]').exists()).toBe(false)
       expect(wrapper.findAll('.actions-row .v-btn')[0]!.classes()).not.toContain('v-btn--loading')
       wrapper.unmount()
     })
@@ -503,7 +603,8 @@ describe('FtpView', () => {
       fieldAt(wrapper, 0).find('input').setValue('new-secret2')
       await flushPromises()
       expect(fieldAt(wrapper, 0).props('field').errorMessages).toEqual([])
-      expect(fieldAt(wrapper, 0).find('.v-messages__message').exists()).toBe(false)
+      // The requirements hint comes back in place of the refusal.
+      expect(fieldAt(wrapper, 0).get('.v-messages__message').text()).toBe(fieldAt(wrapper, 0).props('field').hint)
       wrapper.unmount()
     })
 

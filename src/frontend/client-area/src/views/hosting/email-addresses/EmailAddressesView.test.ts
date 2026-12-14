@@ -343,6 +343,16 @@ describe('EmailAddressesView', () => {
     }
   })
 
+  it('shows no usage line in the header and asks for no usage', async () => {
+    answerWith({ [DOMAINS_URL]: domainsBody(), [ACCOUNTS_URL]: { data: accounts } })
+
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('[data-testid="email-addresses-usage"]').exists()).toBe(false)
+    expect(vi.mocked(api.get).mock.calls.map(call => call[0] as string).some(url => url.endsWith('/usage'))).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the empty state and requests no accounts when the service has no email domains', async () => {
     answerWith({ [DOMAINS_URL]: { data: [], meta: { is_email_dns_records_showed: false } } })
 

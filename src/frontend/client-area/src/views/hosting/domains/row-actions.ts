@@ -130,11 +130,15 @@ export function editDomainButtons (t: Translate): ModalButton[] {
   ]
 }
 
-/** The Delete dialog asks for the `confirm` checkbox, which also gates the submit button. */
+/**
+ * The Delete dialog asks for the `confirm` checkbox, which also gates the submit button. It says that the domain's
+ * files stay: the Engine removes the domain and its vhost but keeps its folder and document root (they may hold files
+ * from before the domain or serve another one; the delete answer lists them as `files_kept`).
+ */
 export function deleteDomainFields (t: Translate): ModalField[] {
   return [
     {
-      message: `<b>${t('message.confirmAction')}</b>`,
+      message: `<p class="mb-4">${t('heading.hosting.domains.modal.delete.filesKept')}</p><b>${t('message.confirmAction')}</b>`,
       label: t('form.confirmDelete.domain'),
       name: 'confirm',
       type: 'checkbox',

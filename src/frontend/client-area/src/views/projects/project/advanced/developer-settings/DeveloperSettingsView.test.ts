@@ -1,14 +1,12 @@
 import type { InstanceResource } from '@/entities/project/instance-resource'
-import type { PhpMyAdminSso } from '@/entities/sso/use-phpmyadmin-sso'
 import { flushPromises } from '@vue/test-utils'
 import i18next from 'i18next'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { reactive, ref } from 'vue'
+import { ref } from 'vue'
 import { VBtn, VSelect } from 'vuetify/components'
 import { clearInstanceModeCache, getInstanceMode, updateInstanceMode } from '@/entities/project/instance-modes.api'
 import { useControlPanelSso } from '@/entities/sso/use-control-panel-sso'
-import { usePhpMyAdminSso } from '@/entities/sso/use-phpmyadmin-sso'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import ButtonSwitch from '@/shared/ui/buttons/ButtonSwitch.vue'
 import FormHelpIcon from '@/shared/ui/form/FormHelpIcon.vue'
@@ -27,6 +25,7 @@ import InstanceModeCard from './InstanceModeCard.vue'
 import PhpSettingsCard from './PhpSettingsCard.vue'
 import PhpVersionCard from './PhpVersionCard.vue'
 import PhpVersionModal from './PhpVersionModal.vue'
+import SearchReplaceCard from './SearchReplaceCard.vue'
 import SsoLoginCard from './SsoLoginCard.vue'
 
 vi.mock('./developer-settings.api', () => ({
@@ -48,20 +47,14 @@ vi.mock('@/entities/sso/use-control-panel-sso', () => ({
   useControlPanelSso: vi.fn(),
 }))
 
-vi.mock('@/entities/sso/use-phpmyadmin-sso', () => ({
-  usePhpMyAdminSso: vi.fn(),
-}))
-
 const HOSTING_ID = 77
 const DOMAIN = 'example.com'
 const INSTANCE_ID = 9
-const SSO_HOST = 'sso.example.com'
 
 const PRIVILEGES = [
   'hasManageDebugModePrivilege',
   'hasManageMaintenanceModePrivilege',
   'hasControlPanelSsoPrivilege',
-  'hasPhpmyadminSsoPrivilege',
   'hasChangePhpVersionPrivilege',
   'hasManagePhpSettingsPrivilege',
 ] as const
@@ -92,11 +85,11 @@ function makeInstance (granted: readonly Privilege[] = PRIVILEGES, overrides: Re
     id: INSTANCE_ID,
     hostingId: HOSTING_ID,
     domain: DOMAIN,
-    hostingServerType: 'plesk',
-    hostingAccountDetails: { mysql_php_my_admin_sso_host: SSO_HOST },
     isContainer: false,
     setDebugMode: vi.fn(),
     setMaintenanceMode: vi.fn(),
+    // Search and replace has its own gate, apart from the PRIVILEGES list of the other cards.
+    hasManageConfigPrivilege: vi.fn(() => false),
     ...privileges,
     ...overrides,
   } as unknown as InstanceResource
@@ -153,10 +146,8 @@ function buttonIn (wrapper: { findAllComponents: Wrapper['findAllComponents'] },
 const DEBUG_TITLE = 'heading.instance.advanced.developer.debug.title'
 const MAINTENANCE_TITLE = 'heading.instance.advanced.developer.maintenance.title'
 const CONTROL_PANEL_BUTTON = 'button.login.controlPanel'
-const PHPMYADMIN_BUTTON = 'button.login.phpmyadmin'
 
 describe('DeveloperSettingsView', () => {
-  let sso: PhpMyAdminSso
   let controlPanelOpen: ReturnType<typeof vi.fn>
 
   beforeAll(async () => {
@@ -179,18 +170,6 @@ describe('DeveloperSettingsView', () => {
       open: controlPanelOpen,
       loading: ref(false),
     } as unknown as ReturnType<typeof useControlPanelSso>)
-
-    sso = {
-      state: reactive({
-        loading: false,
-        ssoModal: { opened: false, hostingAccountId: null, serverType: null, databases: [], dnsMismatchDetected: false },
-        chooseDatabase: { opened: false, hostingAccountId: null, databases: [] },
-      }),
-      login: vi.fn().mockResolvedValue(undefined),
-      loginToDatabase: vi.fn(),
-      closeChooseDatabase: vi.fn(),
-    } as unknown as PhpMyAdminSso
-    vi.mocked(usePhpMyAdminSso).mockReturnValue(sso)
   })
 
   describe('privileges', () => {
@@ -211,7 +190,6 @@ describe('DeveloperSettingsView', () => {
       ['debug mode', 'hasManageDebugModePrivilege', InstanceModeCard],
       ['maintenance mode', 'hasManageMaintenanceModePrivilege', InstanceModeCard],
       ['Control Panel SSO', 'hasControlPanelSsoPrivilege', SsoLoginCard],
-      ['phpMyAdmin SSO', 'hasPhpmyadminSsoPrivilege', SsoLoginCard],
       ['PHP version', 'hasChangePhpVersionPrivilege', PhpVersionCard],
       ['PHP settings', 'hasManagePhpSettingsPrivilege', PhpSettingsCard],
     ] as const)('renders only the %s card with its own privilege', async (_name, privilege: Privilege, component) => {
@@ -285,21 +263,11 @@ describe('DeveloperSettingsView', () => {
       expect(controlPanelOpen).toHaveBeenCalledWith(HOSTING_ID)
     })
 
-    it('logs in to phpMyAdmin with the hosting, its server type and SSO host on click', async () => {
+    it('has no phpMyAdmin card (it lives in MySQL Databases)', async () => {
       const wrapper = await mountView()
 
-      await buttonIn(ssoCard(wrapper, PHPMYADMIN_BUTTON), PHPMYADMIN_BUTTON).trigger('click')
-      await flushPromises()
-
-      expect(sso.login).toHaveBeenCalledWith(HOSTING_ID, 'plesk', SSO_HOST)
-    })
-
-    it('shows the title and the phpMyAdmin hint in the SSO card', async () => {
-      const wrapper = await mountView()
-      const card = ssoCard(wrapper, PHPMYADMIN_BUTTON)
-
-      expect(card.find('h6').exists()).toBe(true)
-      expect(card.text()).toContain('heading.instance.advanced.developer.phpmyadmin.alert')
+      expect(wrapper.findAllComponents(SsoLoginCard)).toHaveLength(1)
+      expect(wrapper.text()).not.toContain('heading.instance.advanced.developer.phpmyadmin.title')
     })
   })
 
@@ -369,21 +337,34 @@ describe('DeveloperSettingsView', () => {
   })
 
   describe('a container project', () => {
-    it('asks for no PHP version or settings and explains why instead', async () => {
+    it('asks for no PHP version or settings and shows no PHP note', async () => {
       const wrapper = await mountView(makeInstance(PRIVILEGES, { type: 'custom', isContainer: true }))
 
       expect(getPhpVersion).not.toHaveBeenCalled()
       expect(getPhpSettings).not.toHaveBeenCalled()
       expect(wrapper.findComponent(PhpVersionCard).exists()).toBe(false)
       expect(wrapper.findComponent(PhpSettingsCard).exists()).toBe(false)
-      expect(wrapper.get('[data-testid=developer-php-container]').text())
-        .toContain('message.hosting.php.containerProject')
+      expect(wrapper.find('[data-testid=developer-php-container]').exists()).toBe(false)
+    })
+  })
+
+  describe('search and replace', () => {
+    it('shows the card for a WordPress project with the config privilege', async () => {
+      const wrapper = await mountView(makeInstance([], { hasManageConfigPrivilege: vi.fn(() => true) }))
+
+      expect(wrapper.findComponent(SearchReplaceCard).exists()).toBe(true)
     })
 
-    it('shows no PHP explanation to a user without a PHP privilege', async () => {
-      const wrapper = await mountView(makeInstance(['hasManageDebugModePrivilege'], { type: 'custom', isContainer: true }))
+    it('hides the card without the config privilege', async () => {
+      const wrapper = await mountView(makeInstance(PRIVILEGES))
 
-      expect(wrapper.find('[data-testid=developer-php-container]').exists()).toBe(false)
+      expect(wrapper.findComponent(SearchReplaceCard).exists()).toBe(false)
+    })
+
+    it('hides the card for a project that is not WordPress', async () => {
+      const wrapper = await mountView(makeInstance([], { type: 'custom', isContainer: true, hasManageConfigPrivilege: vi.fn(() => true) }))
+
+      expect(wrapper.findComponent(SearchReplaceCard).exists()).toBe(false)
     })
   })
 })

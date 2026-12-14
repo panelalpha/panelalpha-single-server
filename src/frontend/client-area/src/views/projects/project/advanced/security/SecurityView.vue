@@ -10,16 +10,27 @@
         @ssl-certificate-ordered="onSslCertificateOrdered"
       />
 
+      <!-- Both cards change what the API refuses without the page's own privilege (a plan can switch it off), besides theirs. -->
       <ForceHttpsCard
-        v-if="instance.hasManageSslPrivilege()"
+        v-if="instance.hasManageSslPrivilege() && instance.hasManageSecurityPrivilege()"
         :loading="fetchingSslInfo"
         :saving="httpsLoading"
         :settings="sslInfo"
         @toggle="onHttpsToggle"
       />
 
+      <SitePasswordCard
+        v-if="instance.isOwner()"
+        :instance="instance"
+      />
+
+      <CloudflareTokenCard
+        v-if="instance.isOwner() && isContainerProject(instance)"
+        :instance="instance"
+      />
+
       <SearchEngineIndexingCard
-        v-if="instance.hasManageSearchEngineIndexingPrivilege()"
+        v-if="indexingAllowed"
         :loading="searchEngineIndexingLoading"
         :status="searchEngineIndexingStatus"
         :submitting="searchEngineIndexingSubmitting"
@@ -57,6 +68,7 @@
   import { computed, onMounted, ref } from 'vue'
   import AdvancedPageLayout from '@/views/projects/project/advanced/ui/AdvancedPageLayout.vue'
   import { useInstanceStore } from '@/views/projects/project/instance.store'
+  import { isContainerProject } from '@/entities/project/container-project'
   import { isSslInstalledEventFor, orderStatusAfterSslEvent } from '@/entities/ssl/security-ssl'
   import { getDetectedCertificate, resetCertificateCache } from '@/entities/ssl/ssl-certificates.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
@@ -67,10 +79,12 @@
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'
+  import CloudflareTokenCard from './CloudflareTokenCard.vue'
   import ForceHttpsCard from './ForceHttpsCard.vue'
   import SearchEngineIndexingCard from './SearchEngineIndexingCard.vue'
   import { clientSslInfoFromCertificate, otherSharedInstances, sharedDomainMessage } from './security-settings'
   import { getSearchEngineIndexing, getSslSettings, updateSearchEngineIndexing, updateSslSettings } from './security.api'
+  import SitePasswordCard from './SitePasswordCard.vue'
   import SslCertificateCard from './SslCertificateCard.vue'
 
   const props = defineProps<{
@@ -92,6 +106,8 @@
   const searchEngineIndexingStatus = ref<boolean | null>(null)
   const modalOpen = ref(false)
   const forceRedirectMessage = ref('')
+  const indexingAllowed = computed(() => props.instance.hasManageSearchEngineIndexingPrivilege() && props.instance.hasManageSecurityPrivilege())
+
   const forceRedirectButtons = computed(() => [
     { id: 'confirm', label: t('button.confirm'), color: 'warning' },
     cancelButton(t),
@@ -226,7 +242,7 @@
     if (props.instance.hasManageSslPrivilege()) {
       void fetchSsl()
     }
-    if (props.instance.hasManageSearchEngineIndexingPrivilege()) {
+    if (indexingAllowed.value) {
       void fetchSearchEngineIndexingStatus()
     }
   })

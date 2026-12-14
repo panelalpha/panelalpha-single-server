@@ -5,6 +5,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import * as projectSettingsApi from '@/entities/project/project-settings.api'
 import * as sslCertificatesApi from '@/entities/ssl/ssl-certificates.api'
 import PendingSslIndicator from '@/entities/ssl/ui/PendingSslIndicator.vue'
 import { emit } from '@/shared/events/app-events'
@@ -14,10 +15,12 @@ import { clickOverlay, expectOverlayBeforeCard, openDialogs } from '@/shared/ui/
 import SettingCardSkeleton from '@/shared/ui/setting-card/SettingCardSkeleton.vue'
 import { mountKit } from '@/test/mount-kit'
 import { normalizeHtml } from '@/test/normalize-html'
+import CloudflareTokenCard from './CloudflareTokenCard.vue'
 import ForceHttpsCard from './ForceHttpsCard.vue'
 import SearchEngineIndexingCard from './SearchEngineIndexingCard.vue'
 import * as securityApi from './security.api'
 import SecurityView from './SecurityView.vue'
+import SitePasswordCard from './SitePasswordCard.vue'
 import SslCertificateCard from './SslCertificateCard.vue'
 
 vi.mock('./security.api', () => ({
@@ -25,6 +28,11 @@ vi.mock('./security.api', () => ({
   updateSslSettings: vi.fn(),
   getSearchEngineIndexing: vi.fn(),
   updateSearchEngineIndexing: vi.fn(),
+}))
+
+vi.mock('@/entities/project/project-settings.api', async importOriginal => ({
+  ...await importOriginal<typeof projectSettingsApi>(),
+  listProjectSettings: vi.fn(),
 }))
 
 vi.mock('@/entities/ssl/ssl-certificates.api', async importOriginal => ({
@@ -45,9 +53,12 @@ interface InstanceOptions {
   ssl?: boolean
   indexing?: boolean
   orderStatus?: string | null
+  owner?: boolean
+  container?: boolean
+  security?: boolean
 }
 
-function makeInstance ({ ssl = true, indexing = true, orderStatus = null }: InstanceOptions = {}): InstanceResource {
+function makeInstance ({ ssl = true, indexing = true, orderStatus = null, owner = false, container = false, security = true }: InstanceOptions = {}): InstanceResource {
   return {
     id: INSTANCE_ID,
     hostingId: HOSTING_ID,
@@ -56,6 +67,11 @@ function makeInstance ({ ssl = true, indexing = true, orderStatus = null }: Inst
     ssl_order_status: orderStatus,
     hasManageSslPrivilege: vi.fn(() => ssl),
     hasManageSearchEngineIndexingPrivilege: vi.fn(() => indexing),
+    hasManageSecurityPrivilege: vi.fn(() => security),
+    isOwner: vi.fn(() => owner),
+    type: container ? 'custom' : 'wordpress',
+    isContainer: container,
+    details: { password_protection: false },
   } as unknown as InstanceResource
 }
 
@@ -106,6 +122,7 @@ describe('SecurityView', () => {
     vi.mocked(securityApi.getSearchEngineIndexing).mockResolvedValue(false)
     vi.mocked(securityApi.updateSearchEngineIndexing).mockResolvedValue(undefined)
     vi.mocked(sslCertificatesApi.getDetectedCertificate).mockResolvedValue(VALID_CERTIFICATE)
+    vi.mocked(projectSettingsApi.listProjectSettings).mockResolvedValue([])
   })
 
   it('renders the three setting cards with an h6 title and their subtitle', async () => {
@@ -137,6 +154,43 @@ describe('SecurityView', () => {
 
       expect(wrapper.findComponent(SearchEngineIndexingCard).exists()).toBe(false)
       expect(securityApi.getSearchEngineIndexing).not.toHaveBeenCalled()
+    })
+
+    // The API refuses both switches without `wordpress.manage_security`, which a plan can switch off; the switch was offered and
+    // every click answered 403.
+    it('renders no Force HTTPS or indexing switch without the page privilege, but keeps the certificate card', async () => {
+      const wrapper = await mountView(makeInstance({ security: false, owner: true }))
+
+      expect(wrapper.findComponent(SslCertificateCard).exists()).toBe(true)
+      expect(wrapper.findComponent(ForceHttpsCard).exists()).toBe(false)
+      expect(wrapper.findComponent(SearchEngineIndexingCard).exists()).toBe(false)
+      expect(securityApi.getSearchEngineIndexing).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('shows the site password card only to the owner, whatever the other privileges are', async () => {
+      const owner = await mountView(makeInstance({ owner: true, ssl: false, indexing: false }))
+      expect(owner.findComponent(SitePasswordCard).exists()).toBe(true)
+      owner.unmount()
+
+      const other = await mountView(makeInstance({ owner: false }))
+      expect(other.findComponent(SitePasswordCard).exists()).toBe(false)
+      other.unmount()
+    })
+
+    it('shows the Cloudflare token card only to the owner of a container project', async () => {
+      const ownerOfContainer = await mountView(makeInstance({ owner: true, container: true }))
+      expect(ownerOfContainer.findComponent(CloudflareTokenCard).exists()).toBe(true)
+      ownerOfContainer.unmount()
+
+      const ownerOfClassic = await mountView(makeInstance({ owner: true }))
+      expect(ownerOfClassic.findComponent(CloudflareTokenCard).exists()).toBe(false)
+      ownerOfClassic.unmount()
+
+      const otherOnContainer = await mountView(makeInstance({ owner: false, container: true }))
+      expect(otherOnContainer.findComponent(CloudflareTokenCard).exists()).toBe(false)
+      expect(projectSettingsApi.listProjectSettings).toHaveBeenCalledTimes(1)
+      otherOnContainer.unmount()
     })
 
     it('keeps only the page title and asks for no data without any Security privilege', async () => {
@@ -200,6 +254,29 @@ describe('SecurityView', () => {
       const label = sslCard(wrapper).find('.text-error')
       expect(label.exists()).toBe(true)
       expect(label.text()).toContain('heading.instance.advanced.security.certificate.label')
+    })
+
+    it('keeps "SSL Certificate Applied" for a trusted certificate', async () => {
+      const wrapper = await mountView()
+
+      expect(sslCard(wrapper).find('h6').text()).toBe('heading.instance.advanced.security.certificate.title')
+    })
+
+    it('names a self-signed certificate instead of saying it is applied (CA#8)', async () => {
+      sslCertificatesApi.getDetectedCertificate.mockResolvedValue({ name_match: false, self_signed: true } as SslCertificate)
+
+      const wrapper = await mountView()
+
+      expect(sslCard(wrapper).find('h6').text()).toBe('Self-Signed Certificate')
+      expect(sslCard(wrapper).text()).toContain('The certificate this domain uses is self-signed')
+    })
+
+    it('says there is no certificate when the domain has none (CA#8)', async () => {
+      sslCertificatesApi.getDetectedCertificate.mockResolvedValue(null)
+
+      const wrapper = await mountView()
+
+      expect(sslCard(wrapper).find('h6').text()).toBe('No SSL Certificate')
     })
 
     it('does not mark a valid certificate with the error text class', async () => {

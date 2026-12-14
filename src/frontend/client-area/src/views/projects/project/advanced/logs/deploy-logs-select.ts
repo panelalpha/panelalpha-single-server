@@ -1,3 +1,4 @@
+import type { DateFormatter } from '@/shared/time/date-format'
 import type { DeployLogEntry } from '@/entities/project/instance-deploy-logs.api'
 import type { LogTranslate } from '@/entities/project/ui/logs/instance-log'
 import { formatSelectDate } from '@/entities/project/ui/deploy/deploy-log-ui'
@@ -6,8 +7,8 @@ import { formatSelectDate } from '@/entities/project/ui/deploy/deploy-log-ui'
 // `formatDuration(started_at, finished_at)` in the template.
 
 /** Start date (falls back to `created_at`) · status. */
-export function deploySelectLabel (log: DeployLogEntry, t: LogTranslate): string {
-  const date = formatSelectDate(log.started_at || log.created_at)
+export function deploySelectLabel (log: DeployLogEntry, t: LogTranslate, formatDate: DateFormatter): string {
+  const date = formatSelectDate(log.started_at || log.created_at, formatDate)
   return `${date} · ${t('deployLogs.status.' + log.status)}`
 }
 

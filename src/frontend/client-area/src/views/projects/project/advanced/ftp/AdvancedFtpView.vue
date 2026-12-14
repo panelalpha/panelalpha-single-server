@@ -1,5 +1,6 @@
 <template>
   <FtpView
+    :instance-id="instance.id"
     :service="service"
     variant="project"
   />

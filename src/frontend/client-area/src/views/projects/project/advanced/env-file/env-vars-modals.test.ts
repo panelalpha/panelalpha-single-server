@@ -1,6 +1,6 @@
 import type { Translate } from './env-vars-modals'
 import { describe, expect, it } from 'vitest'
-import { addModal, deleteModal, displayValue, editModal, ENV_VALUE_MASK, importModal, keyRules } from './env-vars-modals'
+import { addModal, confirmModal, deleteModal, displayValue, editModal, ENV_VALUE_MASK, importModal, keyRules } from './env-vars-modals'
 
 // The mock `t` returns the key
 // and its options, so the assertions check which copy key each rule and title uses.
@@ -166,5 +166,33 @@ describe('displayValue', () => {
   it('shows three dashes for an empty value, revealed or not', () => {
     expect(displayValue({ value: '' }, false)).toBe('---')
     expect(displayValue({ value: '' }, true)).toBe('---')
+  })
+})
+
+describe('confirmModal', () => {
+  it('lists each change with its key escaped and its kind, Save then Cancel, and the restart box off', () => {
+    const modal = confirmModal(t, [{ kind: 'added', key: 'A<b>' }, { kind: 'removed', key: 'B' }], null, { supportsRestart: true })
+
+    expect(modal.kind).toBe('confirm')
+    expect(modal.title).toBe('heading.instance.advanced.envFile.confirm.title')
+    expect(modal.message).toBe('<ul class="env-diff">'
+      + '<li class="env-diff__row env-diff__row--added"><span class="env-diff__key">A&lt;b&gt;</span><span class="env-diff__kind">heading.instance.advanced.envFile.confirm.diff.added</span></li>'
+      + '<li class="env-diff__row env-diff__row--removed"><span class="env-diff__key">B</span><span class="env-diff__kind">heading.instance.advanced.envFile.confirm.diff.removed</span></li>'
+      + '</ul>')
+    expect(modal.buttons.map(button => [button.id, button.label, button.disabled ?? false])).toEqual([
+      ['save-raw', 'heading.instance.advanced.envFile.confirm.save', false],
+      ['cancel', 'heading.instance.advanced.envFile.confirm.cancel', false],
+    ])
+    expect(modal.fields.map(field => field.name)).toEqual(['restart'])
+    expect(modal.initialValues).toEqual({ restart: false })
+  })
+
+  it('says nothing changes, names a key defined twice and disables Save, and has no restart box without restart support', () => {
+    const modal = confirmModal(t, [], 'DUP', { supportsRestart: false })
+
+    expect(modal.message).toContain('<p class="env-diff__error">heading.instance.advanced.envFile.duplicateKey {&quot;key&quot;:&quot;DUP&quot;}</p>')
+    expect(modal.message).toContain('<p class="env-diff__none">heading.instance.advanced.envFile.confirm.noChanges')
+    expect(modal.buttons[0]!.disabled).toBe(true)
+    expect(modal.fields).toEqual([])
   })
 })

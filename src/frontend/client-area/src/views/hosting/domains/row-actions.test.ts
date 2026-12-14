@@ -112,7 +112,7 @@ describe('updatePayload', () => {
 describe('delete and set as primary', () => {
   it('asks for a required confirm checkbox and offers an error submit', () => {
     expect(deleteDomainFields(t)).toEqual([{
-      message: '<b>message.confirmAction</b>',
+      message: '<p class="mb-4">heading.hosting.domains.modal.delete.filesKept</p><b>message.confirmAction</b>',
       label: 'form.confirmDelete.domain',
       name: 'confirm',
       type: 'checkbox',

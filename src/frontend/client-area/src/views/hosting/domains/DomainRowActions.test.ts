@@ -174,4 +174,51 @@ describe('DomainRowActions', () => {
     expect(wrapper.emitted('ssl-edit')).toEqual([[item]])
     wrapper.unmount()
   })
+  describe('public address button', () => {
+    const previewService = makeService({ privileges: ['hosting.manage_domains', 'general.preview_instance'] })
+
+    function mountWith (publicAddress: boolean, svc = previewService) {
+      return mountKit(DomainRowActions, { props: { item: row(), service: svc, mobile: false, publicAddress } })
+    }
+
+    it('sits between Edit and Delete and emits the row on click', async () => {
+      const item = row()
+      const wrapper = await mountKit(DomainRowActions, { props: { item, service: previewService, mobile: false, publicAddress: true } })
+
+      const ids = wrapper.findAll('[data-testid^="domains-row-action-"]').map(button => button.attributes('data-testid'))
+      expect(ids.indexOf('domains-row-action-public-address')).toBe(ids.indexOf('domains-row-action-edit') + 1)
+      expect(ids.indexOf('domains-row-action-delete')).toBe(ids.indexOf('domains-row-action-public-address') + 1)
+      const button = wrapper.get('[data-testid="domains-row-action-public-address"]')
+      expect(button.attributes('aria-label')).toBe('button.domain.publicAddress')
+
+      await button.trigger('click')
+
+      expect(wrapper.emitted('public-address')).toEqual([[item]])
+      wrapper.unmount()
+    })
+
+    it('is hidden off a project page and without the preview privilege', async () => {
+      const off = await mountWith(false)
+      expect(off.find('[data-testid="domains-row-action-public-address"]').exists()).toBe(false)
+      off.unmount()
+
+      const without = await mountWith(true, service)
+      expect(without.find('[data-testid="domains-row-action-public-address"]').exists()).toBe(false)
+      without.unmount()
+    })
+  })
+
+  describe('container project', () => {
+    it('has no Edit, and no mail DNS button on any project', async () => {
+      const container = await mountKit(DomainRowActions, { props: { item: row(), service, mobile: false, container: true } })
+      expect(container.find('[data-testid="domains-row-action-edit"]').exists()).toBe(false)
+      expect(container.find('[data-testid="domains-row-action-mail-dns"]').exists()).toBe(false)
+      container.unmount()
+
+      const classic = await mountKit(DomainRowActions, { props: { item: row(), service, mobile: false } })
+      expect(classic.find('[data-testid="domains-row-action-edit"]').exists()).toBe(true)
+      expect(classic.find('[data-testid="domains-row-action-mail-dns"]').exists()).toBe(false)
+      classic.unmount()
+    })
+  })
 })

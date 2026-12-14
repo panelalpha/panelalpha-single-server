@@ -31,6 +31,12 @@ function build (overrides: Record<string, unknown> = {}, serviceOverrides: Recor
   return { service, actions }
 }
 
+/** The addon domain input: the alias input shares its placeholder but is hidden (`v-show`) in the default Addon mode. */
+function addonInput (): HTMLInputElement {
+  return Array.from(document.body.querySelectorAll<HTMLInputElement>('input[placeholder="form.placeholder.domain"]'))
+    .find(input => !input.closest('[style*="display: none"]'))!
+}
+
 describe('DomainsActionModal', () => {
   it('keeps what is typed in the addon domain input', async () => {
     setActivePinia(createPinia())
@@ -43,7 +49,7 @@ describe('DomainsActionModal', () => {
     actions.openAdd()
     await flushPromises()
 
-    const input = document.body.querySelector<HTMLInputElement>('input[placeholder="domain.name"]')!
+    const input = addonInput()
     input.focus()
     input.value = 'www.example.org'
     input.dispatchEvent(new Event('input'))
@@ -52,7 +58,7 @@ describe('DomainsActionModal', () => {
     await flushPromises()
 
     expect(actions.values.domain).toBe('www.example.org')
-    expect(document.body.querySelector<HTMLInputElement>('input[placeholder="domain.name"]')!.value).toBe('www.example.org')
+    expect(addonInput().value).toBe('www.example.org')
     wrapper.unmount()
   })
   it('opens after the legacy overlay, with the legacy transition, and closes it on an overlay click (kit-dialog-hosting)', async () => {

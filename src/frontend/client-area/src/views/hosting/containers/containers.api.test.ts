@@ -2,35 +2,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
 import {
   containerLogs,
-  createProxyRule,
-  deleteProxyRule,
   listContainerGroups,
   listProxyRules,
   projectAction,
-  type ProxyRulePayload,
   serviceAction,
+  updateProxyRule,
 } from './containers.api'
 
 vi.mock('@/shared/api/client', () => ({
   api: {
     get: vi.fn(),
     post: vi.fn(),
-    delete: vi.fn(),
+    put: vi.fn(),
   },
 }))
 
-const group = { account: { id: 11, username: 'example', domain: 'example.com' }, containers: [] }
-
-const payload: ProxyRulePayload = {
-  transport: 'http',
-  listen_ip: null,
-  listen_port: 8080,
-  server_name: null,
-  upstream_host: 'example',
-  upstream_port: 8080,
-  upstream_protocol: 'http',
-  enabled: true,
+const container = {
+  name: 'example-web-1',
+  service: 'web',
+  status: 'running',
+  status_text: 'Up 5 hours (healthy)',
+  health: 'healthy',
+  image: 'nginx:1.27',
+  created_at: '2026-11-24T07:31:56Z',
+  exit_code: 0,
 }
+const group = { account: { id: 11, username: 'example', domain: 'example.com' }, containers: [container] }
 
 describe('containers.api', () => {
   beforeEach(() => {
@@ -42,6 +39,13 @@ describe('containers.api', () => {
 
     await expect(listContainerGroups(1)).resolves.toEqual([group])
     expect(api.get).toHaveBeenCalledWith('/services/1/containers')
+  })
+
+  it('asks only about one project when its account is given', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { data: [group] } })
+
+    await expect(listContainerGroups(1, 11)).resolves.toEqual([group])
+    expect(api.get).toHaveBeenCalledWith('/services/1/containers?account=11')
   })
 
   it('reads a body without the data envelope as the list', async () => {
@@ -108,20 +112,18 @@ describe('containers.api', () => {
     await expect(containerLogs(1, 11, 'web')).resolves.toBe('plain text')
   })
 
-  it('posts a proxy rule to the service and deletes one by id', async () => {
-    vi.mocked(api.post).mockResolvedValue({ data: { success: true } })
-    vi.mocked(api.delete).mockResolvedValue({ data: { success: true } })
-
-    await createProxyRule(1, payload)
-    await deleteProxyRule(1, 4)
-
-    expect(api.post).toHaveBeenCalledWith('/services/1/proxy-rules', payload)
-    expect(api.delete).toHaveBeenCalledWith('/services/1/proxy-rules/4')
-  })
-
   it('rejects when the request fails, so the caller can show the error', async () => {
     vi.mocked(api.get).mockRejectedValue(new Error('Server Error'))
 
     await expect(listContainerGroups(1)).rejects.toThrow('Server Error')
+  })
+
+  it('updates a proxy rule with PUT and the body as it is', async () => {
+    const body = { upstream_host: 'example', upstream_port: 9090, upstream_protocol: 'https', enabled: false }
+    vi.mocked(api.put).mockResolvedValue({ data: {} })
+
+    await updateProxyRule(1, 5, body)
+
+    expect(api.put).toHaveBeenCalledWith('/services/1/proxy-rules/5', body)
   })
 })

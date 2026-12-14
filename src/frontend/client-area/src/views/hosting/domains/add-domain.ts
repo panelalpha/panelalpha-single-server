@@ -12,6 +12,8 @@ export interface AddDomainValues {
   domain: string | null
   parent_domain: string | null
   target_domain: string | null
+  /** True adds the domain without ordering an SSL certificate (the DNS is not ready yet). */
+  no_ssl: boolean
 }
 
 /**
@@ -27,6 +29,25 @@ export interface DomainInputsHidden {
 }
 
 export const DOMAIN_PATTERN = /^[\w.-]+$/
+
+/**
+ * The name grammar of the panel (`DomainValidation::NAME` in the client-area package, which also lowercases the name): letters,
+ * digits and hyphens, at least one dot, a letters-only TLD, at most 229 characters (the `(?!://)` of the PHP pattern is implied by the first label). An underscore or a name with no dot is a 422.
+ */
+export const ADDON_DOMAIN_PATTERN = /^(?=.{1,229}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
+
+/** The subdomain prefix: one or more such labels; the panel checks the joined `<prefix>.<parent>` against the same grammar. */
+export const SUBDOMAIN_PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i
+
+/** Whether the panel accepts the typed addon name; the DNS records are shown only for such a name. */
+export function isValidAddonDomain (value: unknown): value is string {
+  return typeof value === 'string' && ADDON_DOMAIN_PATTERN.test(value.trim())
+}
+
+/** The name as the panel stores it, which is the one the DNS records must show: trimmed, lower case, and `''` while it is not valid. */
+export function dnsDomainOfTypedName (value: unknown): string {
+  return isValidAddonDomain(value) ? value.trim().toLowerCase() : ''
+}
 const MAX_LENGTH = 255
 
 /** The initial hidden flags (`hidden: item.type !== '…'` of each field). */
@@ -70,17 +91,18 @@ export function initialAddDomainValues (types: readonly string[], parents: reado
     parent_domain: parents[0] ?? null,
     target_domain: parents[0] ?? null,
     domain: null,
+    no_ssl: false,
   }
 }
 
-function domainRules (t: Translate, options: { maxLength: boolean, noWww: boolean }): Array<(value: unknown) => true | string> {
+function domainRules (t: Translate, options: { maxLength: boolean, noWww: boolean, namePattern?: RegExp }): Array<(value: unknown) => true | string> {
   const field = (): string => t('form.label.domain')
   const rules: Array<(value: unknown) => true | string> = [
     v => !!v || t('form.validation.required', { field: field() }),
   ]
   // The order of the rules differs between the three legacy inputs (alias: length before pattern; sub and addon: pattern before length).
   const length = (v: unknown): true | string => (typeof v === 'string' && v.length <= MAX_LENGTH && v !== '') || t('form.validation.maxLength', { field: field(), length: MAX_LENGTH })
-  const pattern = (v: unknown): true | string => (typeof v === 'string' && DOMAIN_PATTERN.test(v)) || t('form.validation.valid', { field: field() })
+  const pattern = (v: unknown): true | string => (typeof v === 'string' && (options.namePattern ?? DOMAIN_PATTERN).test(v)) || t('form.validation.valid', { field: field() })
   if (options.maxLength) {
     rules.push(length, pattern)
   } else {
@@ -92,7 +114,7 @@ function domainRules (t: Translate, options: { maxLength: boolean, noWww: boolea
   return rules
 }
 
-/** The form fields, in legacy order: alias, alias target, subdomain, addon, type. */
+/** The form fields, in legacy order: alias, alias target, subdomain, addon, type; then the SSL checkbox. */
 export function addDomainFields (
   types: readonly string[],
   parents: readonly string[],
@@ -111,6 +133,8 @@ export function addDomainFields (
       rules: domainRules(t, { maxLength: true, noWww: false }),
       placeholder: t('form.placeholder.domain'),
       hidden: hidden.alias,
+      // An alias is refused on the same `domain` key; without this its 422 was only a toast behind the dialog.
+      errorMessages: domainErrors,
     },
     {
       label: t('form.label.domain'),
@@ -129,16 +153,18 @@ export function addDomainFields (
       tooltip: 'tooltip.add_domain.domain.sub',
       options: parentOptions,
       hidden: hidden.sub,
-      rules: domainRules(t, { maxLength: false, noWww: true }),
+      rules: domainRules(t, { maxLength: false, noWww: true, namePattern: SUBDOMAIN_PREFIX_PATTERN }),
+      // The 422 names `domain` in Subdomain mode too (an empty prefix is refused).
+      errorMessages: domainErrors,
     },
     {
       label: t('form.label.domain'),
       type: 'domain-input',
       textName: 'domain',
       tooltip: 'tooltip.add_domain.domain.addon',
-      placeholder: 'domain.name',
+      placeholder: t('form.placeholder.domain'),
       hidden: hidden.addon,
-      rules: domainRules(t, { maxLength: false, noWww: true }),
+      rules: domainRules(t, { maxLength: false, noWww: true, namePattern: ADDON_DOMAIN_PATTERN }),
       errorMessages: domainErrors,
     },
     {
@@ -148,6 +174,13 @@ export function addDomainFields (
       type: 'select',
       options: typeOptions,
       required: true,
+    },
+    {
+      // An alias has no certificate of its own, so the choice is left out for it.
+      label: t('form.label.noSsl'),
+      name: 'no_ssl',
+      type: 'checkbox',
+      hidden: !hidden.alias,
     },
   ]
 }

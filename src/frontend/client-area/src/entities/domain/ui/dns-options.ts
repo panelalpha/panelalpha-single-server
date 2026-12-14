@@ -1,4 +1,5 @@
 // The logic of `DnsOptions` (app variant with the CDN records and `cdnPending`) as pure functions.
+import { normalizeNs } from '@/entities/domain/verify-domain-resolving'
 
 export interface DnsRecordInput {
   [key: string]: unknown
@@ -24,6 +25,15 @@ export interface DnsOptionsInput {
   dnsServerRecords?: DnsRecordInput[] | null
   cdnDnsRecords?: DnsRecordInput[] | null
   cdnPending?: boolean
+}
+
+/**
+ * The nameservers to remove at the registrar: the current ones that are not expected. Letter case and a trailing dot do
+ * not make a nameserver different, so an expected one never shows up here.
+ */
+export function nameserversToRemove (current: readonly string[], expected: readonly string[] | null | undefined): string[] {
+  const keep = new Set((expected ?? []).map(ns => normalizeNs(ns)))
+  return current.filter(ns => !keep.has(normalizeNs(ns)))
 }
 
 /** `displayDnsOptions`: anything but an array is no option. */

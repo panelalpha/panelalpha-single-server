@@ -66,6 +66,16 @@ function buttonsByIcon (wrapper: VueWrapper, icon: string) {
   return wrapper.findAllComponents(VBtn).filter(btn => btn.findAllComponents(VIcon).some(item => item.props('icon') === icon))
 }
 
+/** The Cancel icon of a row in edit mode (the X of the title has the same icon, but the label `button.close`). */
+function rowCancelButtons (wrapper: VueWrapper) {
+  return buttonsByIcon(wrapper, '$close').filter(btn => btn.attributes('aria-label') === 'button.cancel')
+}
+
+/** The Save icon of a row in edit mode. */
+function rowSaveButtons (wrapper: VueWrapper) {
+  return buttonsByIcon(wrapper, '$check').filter(btn => btn.attributes('aria-label') === 'button.save')
+}
+
 function buttonByText (wrapper: VueWrapper, text: string) {
   const button = wrapper.findAllComponents(VBtn).find(item => item.text() === text)
   if (!button) {
@@ -128,6 +138,43 @@ describe('PhpSettingsModal', () => {
       await nextTick()
 
       expect(tableRows()).toHaveLength(1)
+    })
+
+    it('Cancel on a just-added row removes it, so the next Save does not send an empty directive (PA-1177 M11)', async () => {
+      let sent: unknown
+      vi.mocked(updatePhpSettings).mockImplementation(async (_id, _domain, rows) => {
+        sent = structuredClone(toRaw(rows).map(entry => ({ ...toRaw(entry) })))
+      })
+      const wrapper = await mountModal({ rows: [row({ directive: 'memory_limit', value: '256M' })], custom: true })
+
+      await buttonByText(wrapper, 'button.addDirective').trigger('click')
+      await nextTick()
+      expect(tableRows()).toHaveLength(2)
+
+      // The only row in edit mode is the new one, so the only row Cancel is its own.
+      const cancels = rowCancelButtons(wrapper)
+      expect(cancels).toHaveLength(1)
+      await cancels[0]!.trigger('click')
+      await nextTick()
+
+      expect(tableRows()).toHaveLength(1)
+
+      await buttonByText(wrapper, 'button.saveChanges').trigger('click')
+      await flushPromises()
+
+      expect(sent).toEqual([{ directive: 'memory_limit', value: '256M', editing: false }])
+    })
+
+    it('Cancel on an existing row only leaves the edit mode and keeps the row', async () => {
+      const wrapper = await mountModal({ rows: [row({ directive: 'memory_limit', value: '256M' })], custom: true })
+
+      await buttonsByIcon(wrapper, '$edit2')[0]!.trigger('click')
+      await nextTick()
+      await rowCancelButtons(wrapper)[0]!.trigger('click')
+      await nextTick()
+
+      expect(tableRows()).toHaveLength(1)
+      expect(buttonsByIcon(wrapper, '$edit2')).toHaveLength(1)
     })
 
     it('blur without a name change keeps the value of a select row outside its options', async () => {
@@ -255,6 +302,77 @@ describe('PhpSettingsModal', () => {
       expect(wrapper.emitted('update:open')).toContainEqual([false])
     })
 
+    it('shows Save next to Cancel only on a row in edit mode', async () => {
+      const wrapper = await mountModal({ rows: [row({ directive: 'memory_limit', value: '256M' })] })
+
+      expect(rowSaveButtons(wrapper)).toHaveLength(0)
+
+      await buttonsByIcon(wrapper, '$edit2')[0]!.trigger('click')
+      await nextTick()
+
+      expect(rowSaveButtons(wrapper)).toHaveLength(1)
+      expect(rowCancelButtons(wrapper)).toHaveLength(1)
+    })
+
+    it('the Save of an edited row sends the value, reports success and closes', async () => {
+      let sent: unknown
+      vi.mocked(updatePhpSettings).mockImplementation(async (_id, _domain, rows) => {
+        sent = structuredClone(toRaw(rows))
+      })
+      const wrapper = await mountModal({ rows: [row({ directive: 'memory_limit', value: '' })] })
+      const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+
+      await buttonsByIcon(wrapper, '$edit2')[0]!.trigger('click')
+      await wrapper.findComponent(VTextField).find('input').setValue('256M')
+      await rowSaveButtons(wrapper)[0]!.trigger('click')
+      await flushPromises()
+
+      expect(updatePhpSettings).toHaveBeenCalledTimes(1)
+      expect(updatePhpSettings).toHaveBeenCalledWith(HOSTING_ID, DOMAIN, expect.any(Array))
+      expect(sent).toEqual([{ directive: 'memory_limit', value: '256M', editing: true }])
+      expect(wrapper.emitted('saved')![0]![0]).toEqual([{ directive: 'memory_limit', value: '256M', editing: false }])
+      expect(addAlert).toHaveBeenCalledWith(expect.objectContaining({ success: true }))
+      expect(wrapper.emitted('update:open')).toContainEqual([false])
+    })
+
+    it('Enter in the value field saves the edited row instead of dropping it', async () => {
+      let sent: unknown
+      vi.mocked(updatePhpSettings).mockImplementation(async (_id, _domain, rows) => {
+        sent = structuredClone(toRaw(rows))
+      })
+      const wrapper = await mountModal({ rows: [row({ directive: 'memory_limit', value: '' })] })
+
+      await buttonsByIcon(wrapper, '$edit2')[0]!.trigger('click')
+      const input = wrapper.findComponent(VTextField).find('input')
+      await input.setValue('256M')
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      input.element.dispatchEvent(enter)
+      await flushPromises()
+
+      // A default left to the browser is the native form submit, which reloads the page.
+      expect(enter.defaultPrevented).toBe(true)
+      expect(updatePhpSettings).toHaveBeenCalledTimes(1)
+      expect(sent).toEqual([{ directive: 'memory_limit', value: '256M', editing: true }])
+      expect(wrapper.emitted('update:open')).toContainEqual([false])
+    })
+
+    it('a failed row Save keeps the modal and the edited value, and reports the error', async () => {
+      vi.mocked(updatePhpSettings).mockRejectedValue(new Error('boom'))
+      const wrapper = await mountModal({ rows: [row({ directive: 'memory_limit', value: '' })] })
+      const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+
+      await buttonsByIcon(wrapper, '$edit2')[0]!.trigger('click')
+      await wrapper.findComponent(VTextField).find('input').setValue('256M')
+      await rowSaveButtons(wrapper)[0]!.trigger('click')
+      await flushPromises()
+
+      expect(updatePhpSettings).toHaveBeenCalledTimes(1)
+      expect(wrapper.emitted('saved')).toBeUndefined()
+      expect(wrapper.emitted('update:open')).toBeUndefined()
+      expect(addAlert).toHaveBeenCalledWith(expect.objectContaining({ success: false }))
+      expect((wrapper.findComponent(VTextField).find('input').element as HTMLInputElement).value).toBe('256M')
+    })
+
     it('says what an empty value does', async () => {
       await mountModal({ rows: [row({ directive: 'max_execution_time', value: '120' })] })
 
@@ -297,6 +415,43 @@ describe('PhpSettingsModal', () => {
       const text = document.querySelector('[data-testid="php-settings-modal"]')?.textContent ?? ''
       expect(text).toContain('256M')
       expect(text).not.toContain('512M')
+    })
+  })
+
+  // Contract: an empty value in view mode shows the muted "Not set" text; the hint paragraph has no extra side padding.
+  // CA: src/views/projects/project/advanced/developer-settings/PhpSettingsModal.vue:20 (hint), :129 (Not set span)
+  describe('empty value display', () => {
+    const modalRoot = () => document.querySelector('[data-testid="php-settings-modal"]')
+
+    it('shows Not set in muted text for an empty value', async () => {
+      await mountModal({ rows: [row({ directive: 'memory_limit', value: '' })] })
+
+      const notSet = modalRoot()?.querySelector('[data-testid="php-setting-not-set"]')
+      expect(notSet?.textContent).toContain('general.notSet')
+      expect(notSet?.classList.contains('text--gray-darken1')).toBe(true)
+    })
+
+    it('shows the value and no Not set for a filled value', async () => {
+      await mountModal({ rows: [row({ directive: 'memory_limit', value: '256M' })] })
+
+      expect(modalRoot()?.textContent).toContain('256M')
+      expect(modalRoot()?.querySelector('[data-testid="php-setting-not-set"]')).toBeNull()
+    })
+
+    it('shows no Not set on a row in edit mode', async () => {
+      await mountModal({ rows: [row({ directive: 'memory_limit', value: '', editing: true })] })
+
+      expect(modalRoot()?.querySelector('[data-testid="php-setting-not-set"]')).toBeNull()
+    })
+
+    it('renders the hint paragraph muted and without px-3', async () => {
+      await mountModal({ rows: [row({ directive: 'memory_limit', value: '256M' })] })
+
+      const hint = Array.from(modalRoot()?.querySelectorAll('p') ?? [])
+        .find(p => p.textContent?.includes('heading.instance.advanced.modal.phpSettings.emptyValue'))
+      expect(hint).toBeDefined()
+      expect(hint!.classList.contains('px-3')).toBe(false)
+      expect(hint!.classList.contains('text--gray-darken1')).toBe(true)
     })
   })
 

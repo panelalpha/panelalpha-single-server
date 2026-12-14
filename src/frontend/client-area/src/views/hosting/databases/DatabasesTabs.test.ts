@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { mountKit } from '@/test/mount-kit'
-import { DATABASES, PHPMYADMIN, USERS } from './databases-tabs'
+import { DATABASES, USERS } from './databases-tabs'
 import DatabasesTabs from './DatabasesTabs.vue'
 
-function mountTabs (props: { canManageMysql: boolean, canPhpmyadminSso: boolean }, modelValue = DATABASES) {
+function mountTabs (props: { canManageMysql: boolean }, modelValue = DATABASES) {
   return mountKit(DatabasesTabs, { props: { modelValue, ...props } })
 }
 
@@ -13,20 +13,17 @@ function tabIds (wrapper: Awaited<ReturnType<typeof mountTabs>>) {
 
 describe('DatabasesTabs', () => {
   it('keeps the legacy tab indexes (the slot of `data[tab]`)', () => {
-    expect([DATABASES, USERS, PHPMYADMIN]).toEqual([0, 1, 2])
+    expect([DATABASES, USERS]).toEqual([0, 1])
   })
 
-  it('shows Databases and Users for the MySQL privilege and PHPMyAdmin for the SSO privilege', async () => {
-    expect(tabIds(await mountTabs({ canManageMysql: true, canPhpmyadminSso: true })))
-      .toEqual(['databases-tab-databases', 'databases-tab-users', 'databases-tab-phpmyadmin'])
-    expect(tabIds(await mountTabs({ canManageMysql: true, canPhpmyadminSso: false })))
+  it('shows Databases and Users for the MySQL privilege only', async () => {
+    expect(tabIds(await mountTabs({ canManageMysql: true })))
       .toEqual(['databases-tab-databases', 'databases-tab-users'])
-    expect(tabIds(await mountTabs({ canManageMysql: false, canPhpmyadminSso: true })))
-      .toEqual(['databases-tab-phpmyadmin'])
+    expect(tabIds(await mountTabs({ canManageMysql: false }))).toEqual([])
   })
 
   it('emits the index of the clicked tab', async () => {
-    const wrapper = await mountTabs({ canManageMysql: true, canPhpmyadminSso: true })
+    const wrapper = await mountTabs({ canManageMysql: true })
     await wrapper.get('[data-testid="databases-tab-users"]').trigger('click')
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([USERS])
   })

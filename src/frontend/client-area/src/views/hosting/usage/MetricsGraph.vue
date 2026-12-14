@@ -1,6 +1,10 @@
 <template>
-  <div class="usage-chart">
+  <div
+    ref="root"
+    class="usage-chart"
+  >
     <ApexChart
+      v-if="width !== undefined"
       :height="height"
       :options="options"
       :series="series"
@@ -14,11 +18,11 @@
   import type { MetricsPeriod, ServerMetricsBucket } from '@/views/hosting/hosting.types'
   import type { GraphColors, GraphKey } from './metrics-graphs'
   import { useTranslation } from 'i18next-vue'
-  import { computed } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
   import { useSessionStore } from '@/shared/session/session.store'
   import ApexChart from '@/shared/ui/charts/ApexChart.vue'
   import { chartColor } from '@/shared/ui/charts/chart-colors'
-  import { buildSeries, graphConfig, graphOptions } from './metrics-graphs'
+  import { buildSeries, graphConfig, graphOptions, xTickAmount } from './metrics-graphs'
 
   const props = defineProps<{
     metrics: ServerMetricsBucket[] | null
@@ -37,9 +41,31 @@
     grid: chartColor('grid'),
     series: [chartColor('visitors'), chartColor('bandwidth')],
   }
+  // The number of x labels follows the chart width (a half-width card fits fewer). The chart waits for the first measure, so Apex
+  // draws once with the right count; a resize rebuilds the options only when the count changes.
+  const root = ref<HTMLElement>()
+  const width = ref<number>()
+  let observer: ResizeObserver | undefined
+  function measure (): void {
+    width.value = root.value?.clientWidth ?? 0
+  }
+  onMounted(() => {
+    measure()
+    if (root.value) {
+      observer = new ResizeObserver(measure)
+      observer.observe(root.value)
+    }
+  })
+  onBeforeUnmount(() => observer?.disconnect())
+  const tickAmount = computed(() => xTickAmount(width.value))
+
   // The getter is read by Apex callbacks only (not while this computed runs), so new metrics do not rebuild the options: a Live tick
   // updates the series alone.
-  const options = computed(() => graphOptions(() => props.metrics, config.value, t, colors, { period: props.period, dateFormat: session.home?.app?.default_date_format }))
+  const options = computed(() => graphOptions(() => props.metrics, config.value, t, colors, {
+    period: props.period,
+    dateFormat: session.home?.app?.default_date_format,
+    tickAmount: tickAmount.value,
+  }))
   const series = computed(() => buildSeries(props.metrics, config.value, t))
 </script>
 
