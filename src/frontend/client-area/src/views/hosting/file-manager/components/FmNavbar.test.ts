@@ -39,6 +39,9 @@ describe('FmNavbar', () => {
 
     await button(wrapper, 'button.fileManager.upload').trigger('click')
     expect(store.activeModal).toBe('upload')
+
+    await button(wrapper, 'button.fileManager.fetchUrl').trigger('click')
+    expect(store.activeModal).toBe('fetchUrl')
     wrapper.unmount()
   })
 

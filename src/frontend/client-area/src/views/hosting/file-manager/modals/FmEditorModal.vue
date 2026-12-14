@@ -156,7 +156,8 @@
     }
     submitting.value = true
     try {
-      if (await store.saveFile(item.basename, new Blob([editor.getText()]))) {
+      // The listing's time of the file it opened: a change made in the meantime is refused, not overwritten.
+      if (await store.saveFile(item.basename, new Blob([editor.getText()]), item.timestamp)) {
         emit('close')
       }
     } catch {

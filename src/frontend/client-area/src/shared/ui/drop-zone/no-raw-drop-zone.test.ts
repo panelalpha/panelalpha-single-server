@@ -18,6 +18,9 @@ const EXEMPT = new Set([
   join(SRC, 'views', 'projects', 'InstancesDropZone.vue'),
   join(SRC, 'views', 'style-manager', 'StyleManagerChangeLogo.vue'),
   join(SRC, 'views', 'style-manager', 'StyleManagerChangeFavicon.vue'),
+  // The AI Console composer takes images dropped on the conversation column (next to paste and the paperclip): a drop target of a chat
+  // input, no zone of its own and no file list beyond the thumbnails of the message. Its handlers and overlay stay in the composer.
+  join(SRC, 'views', 'ai-console', 'AiConsoleComposer.vue'),
 ])
 const RAW = /@drop\b|@dragenter\b|type="file"|class="drop-zone"/
 const COPY = /@drop\b|class="drop-zone"/

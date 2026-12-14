@@ -157,6 +157,39 @@ describe('file-manager.store', () => {
     expect(store.tree['']).toMatchObject({ expanded: true, loaded: true })
   })
 
+  // Each round trip delays the first paint (MSB deep test: the folders showed ~8 s after the page on a slow host).
+  it('fills the home folder and the tree root from one content request', async () => {
+    vi.mocked(fmApi.content).mockResolvedValue(answer(listing(['docs', 'logs'])))
+    const store = useFileManagerStore()
+
+    await store.open(11)
+
+    expect(fmApi.content).toHaveBeenCalledExactlyOnceWith(11, '')
+    expect(store.directories.map(item => item.basename)).toEqual(['docs', 'logs'])
+    expect(store.tree['']?.children.map(item => item.basename)).toEqual(['docs', 'logs'])
+    expect(store.history).toEqual([''])
+  })
+
+  it('a folder opened while the first content request runs wins the list; the tree root still fills', async () => {
+    let answerRoot: (value: unknown) => void = () => undefined
+    vi.mocked(fmApi.content).mockImplementation(async (_id, path) => path === ''
+      ? new Promise(resolve => {
+        answerRoot = resolve as (value: unknown) => void
+      }) as never
+      : answer(listing(['inner'])))
+    const store = useFileManagerStore()
+
+    const opening = store.open(11)
+    await vi.waitFor(() => expect(fmApi.content).toHaveBeenCalledTimes(1))
+    await store.goTo('docs')
+    answerRoot(answer(listing(['docs'])))
+    await opening
+
+    expect(store.path).toBe('docs')
+    expect(store.directories.map(item => item.basename)).toEqual(['inner'])
+    expect(store.tree['']?.children.map(item => item.basename)).toEqual(['docs'])
+  })
+
   it('fetches a folder again on every navigation (no cache)', async () => {
     vi.mocked(fmApi.content).mockResolvedValue(answer(listing(['docs'])))
     const store = useFileManagerStore()
@@ -220,6 +253,90 @@ describe('file-manager.store', () => {
 
     expect(store.directories.map(item => item.basename)).toEqual(['old', 'new'])
     expect(store.selection).toEqual({ directories: [], files: [] })
+  })
+
+  it('a refresh of a folder that cannot be read any more alerts and stops listing its old entries', async () => {
+    vi.mocked(fmApi.content).mockResolvedValue(answer(listing([])))
+    const store = useFileManagerStore()
+    await store.open(11)
+    vi.mocked(fmApi.content).mockResolvedValueOnce({ result: ok, data: { directories: [], files: [fileEntry('gone/inside.txt')] } })
+    await store.goTo('gone')
+    store.select(fileEntry('gone/inside.txt'))
+    // Answer of the backend for a folder deleted meanwhile: HTTP 200 with `status: danger`, read as an error.
+    vi.mocked(fmApi.content).mockResolvedValueOnce({
+      result: { status: 'error', messageKey: null, message: 'Unable to get content of directory.' },
+      data: null,
+    })
+
+    await store.refresh()
+
+    expect(store.path).toBe('gone')
+    expect(store.files).toEqual([])
+    expect(store.directories).toEqual([])
+    expect(store.selection).toEqual({ directories: [], files: [] })
+    expect(useAlertsStore().activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: 'Unable to get content of directory.' })
+  })
+
+  it('marks the listing failed when the home folder cannot be read, and a folder read later clears it (PA-1141 #6)', async () => {
+    // Answer of the backend on a fresh project: HTTP 200 `{"result":{"status":"danger","message":"Unable to get content of directory."}}`.
+    vi.mocked(fmApi.content).mockResolvedValueOnce({
+      result: { status: 'error', messageKey: null, message: 'Unable to get content of directory.' },
+      data: null,
+    })
+    const store = useFileManagerStore()
+
+    await store.open(11)
+
+    expect(store.directories).toEqual([])
+    expect(store.listingFailed).toBe(true)
+
+    vi.mocked(fmApi.content).mockResolvedValueOnce(answer(listing(['public_html'])))
+    await store.refresh()
+
+    expect(store.listingFailed).toBe(false)
+    expect(store.directories.map(item => item.basename)).toEqual(['public_html'])
+  })
+
+  it('marks the listing failed when the account cannot be initialised', async () => {
+    vi.mocked(fmApi.initialize).mockResolvedValueOnce({ result: { status: 'error', messageKey: null, message: 'No account.' }, data: null })
+    const store = useFileManagerStore()
+
+    await store.open(11)
+
+    expect(store.listingFailed).toBe(true)
+    store.reset()
+    expect(store.listingFailed).toBe(false)
+  })
+
+  it('marks the listing failed when a refresh finds the open folder gone', async () => {
+    vi.mocked(fmApi.content).mockResolvedValue(answer(listing(['gone'])))
+    const store = useFileManagerStore()
+    await store.open(11)
+    expect(store.listingFailed).toBe(false)
+    vi.mocked(fmApi.content).mockResolvedValueOnce({ result: { status: 'error', messageKey: null, message: 'Unable to get content of directory.' }, data: null })
+
+    await store.refresh()
+
+    expect(store.listingFailed).toBe(true)
+  })
+
+  it('a failed refresh that a navigation overtook leaves the new folder listed', async () => {
+    vi.mocked(fmApi.content).mockResolvedValue(answer(listing([])))
+    const store = useFileManagerStore()
+    await store.open(11)
+    let resolveRefresh: (value: unknown) => void = () => {}
+    vi.mocked(fmApi.content).mockReturnValueOnce(new Promise(resolve => {
+      resolveRefresh = resolve
+    }) as never)
+    vi.mocked(fmApi.content).mockResolvedValueOnce(answer(listing(['target'])))
+
+    const refreshing = store.refresh()
+    await store.goTo('a')
+    resolveRefresh({ result: { status: 'error', messageKey: null, message: 'Unable to get content of directory.' }, data: null })
+    await refreshing
+
+    expect(store.path).toBe('a')
+    expect(store.directories.map(item => item.basename)).toEqual(['target'])
   })
 
   it('alerts when a folder or the account cannot be loaded', async () => {

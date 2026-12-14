@@ -1,9 +1,9 @@
 import type { FmClipboard, FmConfig, FmDirectory, FmFile } from './file-manager.types'
 import { fileKind, fileTypeInfo } from './fm-file-type'
 
-// `select` is not in the menu of this change (it is the file callback of legacy, not used by the native File Manager).
+// `select` is not in the menu (it is the file callback of legacy, not used by the native File Manager).
 
-export type FmMenuAction = 'open' | 'audioPlay' | 'videoPlay' | 'view' | 'edit' | 'download' | 'copy' | 'cut' | 'rename' | 'paste' | 'zip' | 'unzip' | 'delete' | 'properties'
+export type FmMenuAction = 'open' | 'audioPlay' | 'videoPlay' | 'view' | 'edit' | 'download' | 'copy' | 'cut' | 'rename' | 'paste' | 'zip' | 'unzip' | 'delete' | 'permissions' | 'properties'
 
 export interface FmMenuItem {
   name: FmMenuAction
@@ -33,6 +33,7 @@ const ITEMS: Readonly<Record<FmMenuAction, FmMenuItem>> = {
   zip: { name: 'zip', label: 'button.fileManager.zip', icon: '$archive' },
   unzip: { name: 'unzip', label: 'button.fileManager.unzip', icon: '$archive' },
   delete: { name: 'delete', label: 'button.delete', icon: '$trashLine', danger: true },
+  permissions: { name: 'permissions', label: 'button.fileManager.permissions', icon: '$lock' },
   properties: { name: 'properties', label: 'button.fileManager.properties', icon: '$infoCircle' },
 }
 
@@ -84,7 +85,7 @@ export function menuItems (
       ['unzip', !multi && info?.archive === true],
     ],
     [['delete', true]],
-    [['properties', !multi]],
+    [['permissions', !multi], ['properties', !multi]],
   ]
 
   return groups

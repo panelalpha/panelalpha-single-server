@@ -48,8 +48,16 @@
     />
 
     <FmPropertiesModal
+      :account-id="store.accountId"
       :item="propertiesItem"
       @close="propertiesItem = null"
+    />
+
+    <FmPermissionsModal
+      v-if="permissionsItem && store.accountId !== null"
+      :account-id="store.accountId"
+      :item="permissionsItem"
+      @close="permissionsItem = null"
     />
 
     <FmContextMenu
@@ -73,6 +81,7 @@
   import { useFileManagerStore } from '@/views/hosting/file-manager/file-manager.store'
   import { openActionFor, openPdf } from '@/views/hosting/file-manager/fm-open'
   import { isAdditiveClick } from '@/views/hosting/file-manager/fm-selection'
+  import FmPermissionsModal from '@/views/hosting/file-manager/modals/FmPermissionsModal.vue'
   import FmPreviewModal from '@/views/hosting/file-manager/modals/FmPreviewModal.vue'
   import FmPropertiesModal from '@/views/hosting/file-manager/modals/FmPropertiesModal.vue'
   import DataIteratorNoResultsContainer from '@/shared/ui/data-iterator/DataIteratorNoResultsContainer.vue'
@@ -93,13 +102,17 @@
 
   const previewFile = ref<FmFile | null>(null)
   const propertiesItem = ref<FmDirectory | FmFile | null>(null)
+  const permissionsItem = ref<FmDirectory | FmFile | null>(null)
   const menu = ref<MenuState | null>(null)
 
   /** A search term that matches nothing in the folder (an empty folder without a term keeps its own state). */
   const noResults = computed(() => store.searchTerm.trim() !== '' && store.visibleDirectories.length === 0 && store.visibleFiles.length === 0)
 
-  /** A folder without items (after the hidden files filter) and without a search term. */
-  const emptyFolder = computed(() => store.searchTerm.trim() === '' && store.visibleDirectories.length === 0 && store.visibleFiles.length === 0 && store.loading === 0)
+  /**
+   * A folder without items (after the hidden files filter) and without a search term. A listing that failed is no empty folder: its
+   * reason is the alert and the status.
+   */
+  const emptyFolder = computed(() => store.searchTerm.trim() === '' && store.visibleDirectories.length === 0 && store.visibleFiles.length === 0 && store.loading === 0 && !store.listingFailed)
 
   function onItemClick (item: FmDirectory | FmFile, event: MouseEvent): void {
     store.select(item, isAdditiveClick(event))
@@ -199,6 +212,10 @@
       }
       case 'properties': {
         propertiesItem.value = entry
+        return
+      }
+      case 'permissions': {
+        permissionsItem.value = entry
         return
       }
       case 'rename':

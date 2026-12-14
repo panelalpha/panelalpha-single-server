@@ -140,7 +140,7 @@ export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEdito
         if (update.docChanged) {
           breaks = trackLineBreaks(breaks, update.changes)
           // A different document is always a different text; only an equal one (typed and undone) needs the full text with its
-          // line breaks. `Text#eq` stops at the length, so a keystroke no longer rebuilds the whole file.
+          // line breaks. `Text#eq` stops at the length, so a keystroke does not rebuild the whole file.
           dirty.value = initialDoc && !update.state.doc.eq(initialDoc) ? true : getText() !== baseline
         }
       }),

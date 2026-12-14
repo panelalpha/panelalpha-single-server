@@ -128,4 +128,42 @@ describe('DropZone', () => {
     await wrapper.setProps({ addMoreLabel: undefined })
     expect(wrapper.find('.drop-zone__add-more').exists()).toBe(false)
   })
+
+  it('folder label: a second picker with webkitdirectory, opened by its button, emitting the folder files as a pick', async () => {
+    const wrapper = await mountKit(DropZone, { props: { ...base, folderLabel: 'Or select a folder', folderInputTestid: 'folder-input', folderButtonTestid: 'folder-button' } })
+    const folderInput = wrapper.get('[data-testid="folder-input"]').element as HTMLInputElement
+    expect(folderInput.webkitdirectory).toBe(true)
+    expectLegacyClasses(folderInput, ['d-none'])
+    const picker = vi.spyOn(wrapper.get('input[type=file]:not([data-testid])').element as HTMLInputElement, 'click').mockReturnValue(undefined)
+    const click = vi.spyOn(folderInput, 'click').mockReturnValue(undefined)
+
+    await wrapper.get('[data-testid="folder-button"]').trigger('click')
+    expect(click).toHaveBeenCalledTimes(1)
+    // The button's click stays its own: the zone does not open the file picker as well.
+    expect(picker).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="folder-button"]').text()).toBe('Or select a folder')
+
+    const picked = file('index.php')
+    Object.defineProperty(picked, 'webkitRelativePath', { value: 'site/index.php' })
+    Object.defineProperty(folderInput, 'files', { value: [picked], configurable: true })
+    await wrapper.get('[data-testid="folder-input"]').trigger('change')
+    expect(wrapper.emitted('files')).toEqual([[[picked], null]])
+
+    await wrapper.setProps({ disabled: true })
+    await wrapper.get('[data-testid="folder-button"]').trigger('click')
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
+  it('folder label on a filled zone: shown beside add-more, gone without it; no label, no folder picker', async () => {
+    const items = [{ id: 's1', label: 'a.txt' }]
+    const wrapper = await mountKit(DropZone, { props: { ...base, items, multiple: true, addMoreLabel: 'Add more', folderLabel: 'Folder' } })
+    expect(wrapper.findAll('.drop-zone__folder')).toHaveLength(1)
+
+    await wrapper.setProps({ addMoreLabel: undefined })
+    expect(wrapper.find('.drop-zone__folder').exists()).toBe(false)
+
+    const plain = await mountKit(DropZone, { props: base })
+    expect(plain.findAll('input[type=file]')).toHaveLength(1)
+    expect(plain.find('.drop-zone__folder').exists()).toBe(false)
+  })
 })

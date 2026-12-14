@@ -21,11 +21,11 @@ function names (groups: ReturnType<typeof menuItems>): string[] {
 
 describe('menuItems', () => {
   it('shows a single file with the view, download and unzip rules of legacy', () => {
-    expect(names(menuItems(photo, [photo], null, config))).toEqual(['view', 'download', 'copy', 'cut', 'rename', 'zip', 'delete', 'properties'])
+    expect(names(menuItems(photo, [photo], null, config))).toEqual(['view', 'download', 'copy', 'cut', 'rename', 'zip', 'delete', 'permissions', 'properties'])
   })
 
   it('shows open, but no view, download or unzip, for a single folder', () => {
-    expect(names(menuItems(folder, [folder], null, config))).toEqual(['open', 'copy', 'cut', 'rename', 'zip', 'delete', 'properties'])
+    expect(names(menuItems(folder, [folder], null, config))).toEqual(['open', 'copy', 'cut', 'rename', 'zip', 'delete', 'permissions', 'properties'])
   })
 
   it('shows unzip for a zip archive, whatever the case of its extension', () => {
@@ -55,7 +55,7 @@ describe('menuItems', () => {
   })
 
   it('shows edit for one text file, between view and download (legacy editRule)', () => {
-    expect(names(menuItems(notes, [notes], null, config))).toEqual(['edit', 'download', 'copy', 'cut', 'rename', 'zip', 'delete', 'properties'])
+    expect(names(menuItems(notes, [notes], null, config))).toEqual(['edit', 'download', 'copy', 'cut', 'rename', 'zip', 'delete', 'permissions', 'properties'])
     expect(names(menuItems(photo, [photo], null, config))).not.toContain('edit')
     expect(names(menuItems(archive, [archive], null, config))).not.toContain('edit')
     expect(names(menuItems(folder, [folder], null, config))).not.toContain('edit')
@@ -73,7 +73,7 @@ describe('menuItems', () => {
   })
 
   it('shows audioPlay for one audio file, first in the first group, without view or edit', () => {
-    expect(names(menuItems(song, [song], null, config))).toEqual(['audioPlay', 'download', 'copy', 'cut', 'rename', 'zip', 'delete', 'properties'])
+    expect(names(menuItems(song, [song], null, config))).toEqual(['audioPlay', 'download', 'copy', 'cut', 'rename', 'zip', 'delete', 'permissions', 'properties'])
     expect(names(menuItems(song, [song], null, config))).not.toContain('videoPlay')
   })
 
@@ -103,7 +103,7 @@ describe('menuItems', () => {
       ['open'],
       ['copy', 'cut', 'rename', 'zip'],
       ['delete'],
-      ['properties'],
+      ['permissions', 'properties'],
     ])
     expect(groups.at(-2)?.[0]?.danger).toBe(true)
   })

@@ -137,6 +137,24 @@ describe('FmEditorModal', () => {
     wrapper.unmount()
   })
 
+  it('saves with the time of the file it opened, so the panel refuses a change made since instead of overwriting it', async () => {
+    const store = setup('notes.txt', 'txt')
+    const opened = { ...file('notes.txt', 'txt'), timestamp: 1_765_590_000 }
+    store.files = [opened]
+    store.select(opened)
+    vi.mocked(fmApi.downloadText).mockResolvedValue({ ok: true, text: 'hello' })
+    vi.mocked(fmApi.updateFile).mockResolvedValue({ result: ok, data: null })
+    vi.mocked(fmApi.content).mockResolvedValue({ result: ok, data: { directories: [], files: [] } })
+    const wrapper = await mountKit(FmEditorModal, { global: { plugins: [pinia] } })
+    await typeAtEnd('!')
+
+    footerButton('button.submit')?.click()
+    await flushPromises()
+
+    expect(vi.mocked(fmApi.updateFile).mock.calls[0]?.[1].mtime).toBe(1_765_590_000)
+    wrapper.unmount()
+  })
+
   it('calls the save once even on a double click', async () => {
     const store = setup('notes.txt', 'txt')
     vi.mocked(fmApi.downloadText).mockResolvedValue({ ok: true, text: 'hello' })

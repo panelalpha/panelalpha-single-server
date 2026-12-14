@@ -42,7 +42,8 @@
   // The size and the date are formatted as in legacy. Copy goes through the kit button (not execCommand).
   import type { FmDirectory, FmFile } from '@/views/hosting/file-manager/file-manager.types'
   import { useTranslation } from 'i18next-vue'
-  import { computed } from 'vue'
+  import { computed, ref, watch } from 'vue'
+  import { fileMode } from '@/views/hosting/file-manager/file-manager.api'
   import { formatBytes } from '@/shared/format/format-bytes'
   import { useDateFormat } from '@/shared/time/use-date-format'
   import CopyTextButton from '@/shared/ui/buttons/CopyTextButton.vue'
@@ -51,6 +52,8 @@
 
   const props = defineProps<{
     item: FmDirectory | FmFile | null
+    /** The account that owns the files. Without it the mode row is left out. */
+    accountId?: number | null
   }>()
 
   const emit = defineEmits<{
@@ -59,6 +62,24 @@
 
   const { t } = useTranslation()
   const formatDate = useDateFormat()
+
+  /** The octal mode of the open item (`0644`); null while it loads or when the read failed (the row is then left out). */
+  const mode = ref<string | null>(null)
+
+  watch(() => [props.item, props.accountId] as const, async ([entry, accountId]) => {
+    mode.value = null
+    if (entry === null || accountId === undefined || accountId === null) {
+      return
+    }
+    try {
+      const value = await fileMode(accountId, entry.path)
+      if (props.item === entry) {
+        mode.value = value
+      }
+    } catch {
+      // A failed read only hides the row: Properties still shows the rest.
+    }
+  }, { immediate: true })
 
   interface PropertiesRow {
     key: string
@@ -77,6 +98,9 @@
     ]
     if (entry.type === 'file') {
       list.push({ key: 'size', label: 'table.header.size', value: formatBytes(entry.size) })
+    }
+    if (mode.value !== null) {
+      list.push({ key: 'mode', label: 'message.fileManager.properties.mode', value: mode.value })
     }
     list.push({ key: 'modified', label: 'message.fileManager.properties.modified', value: formatDate(entry.timestamp * 1000, { time: true }) })
     return list

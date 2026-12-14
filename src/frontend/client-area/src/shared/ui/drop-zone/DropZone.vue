@@ -19,6 +19,17 @@
       @click.stop
     >
 
+    <!-- The folder picker: the same files event, each file with its `webkitRelativePath` below the picked folder. -->
+    <input
+      v-if="folderLabel"
+      ref="folderInput"
+      class="d-none"
+      :data-testid="folderInputTestid"
+      type="file"
+      @change="onPicked"
+      @click.stop
+    >
+
     <v-progress-circular
       v-if="reading && !filled"
       class="mb-2"
@@ -43,6 +54,17 @@
       <p class="drop-zone__hint caption text-gray-darken-1 mb-0 text-center">
         {{ hint }}
       </p>
+
+      <button
+        v-if="folderLabel"
+        class="drop-zone__folder caption mt-2"
+        :data-testid="folderButtonTestid"
+        :disabled="disabled"
+        type="button"
+        @click.stop="openFolder"
+      >
+        {{ folderLabel }}
+      </button>
     </template>
 
     <template v-else>
@@ -102,6 +124,17 @@
 
         {{ addMoreLabel }}
       </button>
+
+      <button
+        v-if="addMoreLabel && folderLabel"
+        class="drop-zone__folder drop-zone__folder--more caption"
+        :data-testid="folderButtonTestid"
+        :disabled="disabled"
+        type="button"
+        @click.stop="openFolder"
+      >
+        {{ folderLabel }}
+      </button>
     </template>
   </div>
 </template>
@@ -113,7 +146,7 @@
   // files through `files`: a pick gives `transfer = null`, a drop gives the `DataTransfer` (read it in the handler, its items are empty later).
   // The input sits inside the zone with `@click.stop`, so its programmatic `click()` does not reach the zone again. No i18n: copy comes in props.
   import type { DropZoneItem } from './drop-zone'
-  import { computed, ref, useTemplateRef } from 'vue'
+  import { computed, ref, useTemplateRef, watchEffect } from 'vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import { dragLeaveDepth, dropZoneClasses, filesOf } from './drop-zone'
 
@@ -127,9 +160,13 @@
     items?: DropZoneItem[]
     removeDisabled?: boolean
     addMoreLabel?: string
+    /** With a label, a second picker takes a whole folder (its button shows the label). */
+    folderLabel?: string
     /** Name of the `×` of a chosen file; the kit has no i18n, so the consumer passes the translated `button.remove`. */
     removeLabel?: string
     inputTestid?: string
+    folderInputTestid?: string
+    folderButtonTestid?: string
     labelTestid?: string
     removeTestid?: string
   }>(), {
@@ -139,8 +176,11 @@
     items: () => [],
     removeDisabled: false,
     addMoreLabel: undefined,
+    folderLabel: undefined,
     removeLabel: undefined,
     inputTestid: undefined,
+    folderInputTestid: undefined,
+    folderButtonTestid: undefined,
     labelTestid: undefined,
     removeTestid: undefined,
   })
@@ -151,6 +191,13 @@
   }>()
 
   const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
+  const folderInput = useTemplateRef<HTMLInputElement>('folderInput')
+  // `webkitdirectory` is a DOM property the template types do not know; every current browser has it.
+  watchEffect(() => {
+    if (folderInput.value) {
+      folderInput.value.webkitdirectory = true
+    }
+  })
   const active = ref(false)
   const dragDepth = ref(0)
 
@@ -167,6 +214,13 @@
       return
     }
     fileInput.value?.click()
+  }
+
+  function openFolder (): void {
+    if (props.disabled) {
+      return
+    }
+    folderInput.value?.click()
   }
 
   function onPicked (event: Event): void {
@@ -210,7 +264,7 @@
     emit('files', filesOf(transfer.files), transfer)
   }
 
-  defineExpose({ open })
+  defineExpose({ open, openFolder })
 </script>
 
 <style lang="scss" scoped>
@@ -250,6 +304,25 @@
 
   &__title {
     text-align: center;
+  }
+
+  &__folder {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    color: rgb(var(--v-theme-primary));
+    font: inherit;
+
+    &--more {
+      align-self: center;
+      padding: 4px 0;
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.6;
+    }
   }
 
   &__add-more {

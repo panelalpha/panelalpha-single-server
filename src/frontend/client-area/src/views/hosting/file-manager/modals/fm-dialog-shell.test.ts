@@ -14,8 +14,10 @@ import FmClipboardModal from './FmClipboardModal.vue'
 import FmCropModule from './FmCropModule.vue'
 import FmDeleteModal from './FmDeleteModal.vue'
 import FmEditorModal from './FmEditorModal.vue'
+import FmFetchUrlModal from './FmFetchUrlModal.vue'
 import FmNewFileModal from './FmNewFileModal.vue'
 import FmNewFolderModal from './FmNewFolderModal.vue'
+import FmPermissionsModal from './FmPermissionsModal.vue'
 import FmPreviewModal from './FmPreviewModal.vue'
 import FmPropertiesModal from './FmPropertiesModal.vue'
 import FmRenameModal from './FmRenameModal.vue'
@@ -25,7 +27,7 @@ import FmUploadModal from './FmUploadModal.vue'
 import FmVideoPlayerModal from './FmVideoPlayerModal.vue'
 import FmZipModal from './FmZipModal.vue'
 
-// Characterization of the dialog shell shared by the 14 file manager modals: the card behind a `div.card-overlay`, the
+// Characterization of the dialog shell shared by the 16 file manager modals: the card behind a `div.card-overlay`, the
 // custom transition, no `persistent`, a click on the overlay or the dialog's own close ends in the `close` emit, and the legacy mobile
 // scroll lock on `<html>`. The assertions carry no scope ids, so they hold when the shell moves into the kit dialog.
 
@@ -53,6 +55,9 @@ vi.mock('@/views/hosting/file-manager/file-manager.api', () => ({
   downloadText: vi.fn(),
   updateFile: vi.fn(),
   streamSource: vi.fn(),
+  fileMode: vi.fn(),
+  changeMode: vi.fn(),
+  fetchUrl: vi.fn(),
 }))
 
 const html = document.documentElement
@@ -84,6 +89,12 @@ const cases: ShellCase[] = [
     mount: pinia => mountKit(FmPreviewModal, { props: { accountId: 7, file: file('photo.png', 'png') }, global: { plugins: [pinia] } }),
   },
   { name: 'FmPropertiesModal', testid: 'fm-properties', mount: () => mountKit(FmPropertiesModal, { props: { item: file('notes.txt', 'txt') } }) },
+  {
+    name: 'FmPermissionsModal',
+    testid: 'fm-permissions',
+    mount: pinia => mountKit(FmPermissionsModal, { props: { item: file('notes.txt', 'txt'), accountId: 7 }, global: { plugins: [pinia] } }),
+  },
+  { name: 'FmFetchUrlModal', testid: 'fm-fetch-url', mount: pinia => mountKit(FmFetchUrlModal, { global: { plugins: [pinia] } }) },
   {
     name: 'FmAudioPlayerModal',
     testid: 'fm-audio-player',
@@ -120,6 +131,7 @@ describe('file manager modal shell', () => {
     vi.mocked(fmApi.downloadText).mockResolvedValue({ ok: true, text: 'hello' })
     vi.mocked(fmApi.streamSource).mockResolvedValue({ ok: true, url: 'https://api.test/stream/x', release: vi.fn() })
     vi.mocked(loadPreview).mockResolvedValue('data:image/png;base64,AAAA')
+    vi.mocked(fmApi.fileMode).mockResolvedValue('644')
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})

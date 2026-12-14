@@ -51,6 +51,11 @@ export interface FmFileWrite {
   dir: string
   name: string
   blob: Blob
+  /**
+   * The modification time of the file the editor opened (its listing `timestamp`): the panel refuses the save with a
+   * 409 when the file changed since, instead of writing over that change. The image crop sends none.
+   */
+  mtime?: number
 }
 
 export interface FmClipboard extends FmSelection {
@@ -66,4 +71,4 @@ export interface FmTreeNode {
 export type FmView = 'table' | 'grid'
 
 /** The modals of the File Manager: one is open at a time. */
-export type FmModal = 'newFile' | 'newFolder' | 'upload' | 'clipboard' | 'delete' | 'rename' | 'zip' | 'unzip' | 'status' | 'editor' | 'audioPlayer' | 'videoPlayer'
+export type FmModal = 'newFile' | 'newFolder' | 'upload' | 'clipboard' | 'delete' | 'rename' | 'fetchUrl' | 'zip' | 'unzip' | 'status' | 'editor' | 'audioPlayer' | 'videoPlayer'

@@ -65,7 +65,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, watch } from 'vue'
   import { isWpCloud } from '@/views/hosting/domains/domains-list'
-  import ActiveServerAccountSelector from '@/views/hosting/ui/ActiveServerAccountSelector.vue'
+  import ActiveServerAccountSelector from '@/entities/hosting-account/ui/ActiveServerAccountSelector.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'

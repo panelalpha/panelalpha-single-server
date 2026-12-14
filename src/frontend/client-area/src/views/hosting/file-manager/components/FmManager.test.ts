@@ -83,6 +83,21 @@ describe('FmManager', () => {
     expect(wrapper.find('[data-testid="fm-no-results"]').exists()).toBe(true)
   })
 
+  it('does not call a folder whose listing failed empty (PA-1141 #6)', async () => {
+    const { pinia, store } = setup()
+    const wrapper = await mountList(pinia)
+
+    store.directories = []
+    store.files = []
+    store.listingFailed = true
+    await flushPromises()
+    expect(wrapper.find('[data-testid="fm-empty"]').exists()).toBe(false)
+
+    store.listingFailed = false
+    await flushPromises()
+    expect(wrapper.find('[data-testid="fm-empty"]').exists()).toBe(true)
+  })
+
   it('shows the no-results state for a term that matches nothing, and Clear filters brings the list back', async () => {
     const { pinia, store } = setup()
     const wrapper = await mountList(pinia)

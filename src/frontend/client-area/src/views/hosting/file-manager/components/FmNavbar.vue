@@ -144,6 +144,7 @@
     { key: 'newFile', label: 'button.fileManager.newFile', icon: '$fileLine', run: () => store.openModal('newFile') },
     { key: 'newFolder', label: 'button.fileManager.newFolder', icon: '$folderPlus', run: () => store.openModal('newFolder') },
     { key: 'upload', label: 'button.fileManager.upload', icon: '$uploadLine', run: () => store.openModal('upload') },
+    { key: 'fetchUrl', label: 'button.fileManager.fetchUrl', icon: '$downloadcloud', run: () => store.openModal('fetchUrl') },
   ])
 
   const selectionActions = computed<NavbarItem[]>(() => [

@@ -2,9 +2,14 @@ import type { FmDirectory, FmFile } from '@/views/hosting/file-manager/file-mana
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as fmApi from '@/views/hosting/file-manager/file-manager.api'
 import { useFileManagerStore } from '@/views/hosting/file-manager/file-manager.store'
 import { mountKit } from '@/test/mount-kit'
 import FmNewFolderModal from './FmNewFolderModal.vue'
+
+vi.mock('@/views/hosting/file-manager/file-manager.api', () => ({
+  createDirectory: vi.fn(),
+}))
 
 function folder (name: string): FmDirectory {
   return { type: 'dir', path: name, basename: name, dirname: '', timestamp: 0 }
@@ -68,6 +73,34 @@ describe('FmNewFolderModal', () => {
 
     expect(createDirectory).toHaveBeenCalledWith('new')
     expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('shows the server refusal of a 200 with status error under the field and stays open, until the name changes', async () => {
+    const store = useFileManagerStore()
+    store.accountId = 3
+    vi.mocked(fmApi.createDirectory).mockReset()
+    vi.mocked(fmApi.createDirectory).mockResolvedValue({
+      result: { status: 'error', messageKey: null, message: '/ is not a folder the project account can write to: choose a folder inside the project.' },
+      data: null,
+    })
+    const wrapper = await mountKit(FmNewFolderModal, { global: { plugins: [pinia] } })
+    await flushPromises()
+    input().value = 'hunt-dir'
+    input().dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    footerButton('button.submit')?.click()
+    await flushPromises()
+
+    expect(fmApi.createDirectory).toHaveBeenCalledWith(3, '', 'hunt-dir')
+    expect(document.querySelector('[data-testid="fm-new-folder-name"]')?.textContent).toContain('is not a folder the project')
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    input().value = 'hunt-dir2'
+    input().dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('is not a folder the project')
     wrapper.unmount()
   })
 })

@@ -1,5 +1,6 @@
 import type { FmClipboard, FmConfig, FmContent, FmDirectory, FmFile, FmFileWrite, FmItemRef, FmSelection } from './file-manager.types'
 import type { FmResult } from './fm-response'
+import { getBlobDownload } from '@/shared/api/blob-download'
 import { api, apiBaseUrl } from '@/shared/api/client'
 import { fmErrorResult, parseFmBody } from './fm-response'
 
@@ -140,13 +141,16 @@ export function upload (accountId: number, path: string, files: readonly File[],
  * `POST /file-manager/update-file/{id}` (multipart): `path` is the folder, `file` is the
  * blob with the name of the file. It always overwrites (no `overwrite` flag, unlike upload).
  */
-export function updateFile (accountId: number, { dir, name, blob }: FmFileWrite): Promise<FmCall<null>> {
+export function updateFile (accountId: number, { dir, name, blob, mtime }: FmFileWrite): Promise<FmCall<null>> {
   const form = new FormData()
   form.append('disk', FM_DISK)
   form.append('path', dir)
   form.append('file', blob, name)
   // A browser escapes `"` in the part header.
   form.append('name', name)
+  if (mtime !== undefined) {
+    form.append('mtime', String(mtime))
+  }
   return call(api.post<FmBody>(`/file-manager/update-file/${accountId}`, form), () => null)
 }
 
@@ -237,6 +241,18 @@ function downloadErrorResult (data: unknown, headers: unknown): FmResult | null 
 }
 
 /**
+ * The bytes of a text download as text, a leading UTF-8 BOM kept: the browser's own text decoding (`responseType: 'text'`)
+ * drops it, so the editor would save the file without it. Anything that is not bytes is returned as it is.
+ */
+function decodeTextBody (data: unknown): unknown {
+  // `toString` as well: a buffer made in another realm (a test environment) is not `instanceof` this one's ArrayBuffer.
+  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data) || Object.prototype.toString.call(data) === '[object ArrayBuffer]') {
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(data as ArrayBuffer)
+  }
+  return data
+}
+
+/**
  * `GET /file-manager/download/{id}` as text, for the text editor. Axios does not parse the body (a JSON file stays text).
  * A handled failure comes back as `{ ok: false, result }` and is never shown as the content of the file.
  */
@@ -244,14 +260,14 @@ export async function downloadText (accountId: number, path: string): Promise<Fm
   try {
     const response = await api.get<unknown>(`/file-manager/download/${accountId}`, {
       params: { disk: FM_DISK, path },
-      responseType: 'text',
+      responseType: 'arraybuffer',
       transformResponse: [(data: unknown) => data],
     })
-    const failure = downloadErrorResult(response.data, response.headers)
+    const data = decodeTextBody(response.data)
+    const failure = downloadErrorResult(data, response.headers)
     if (failure !== null) {
       return { ok: false, result: failure }
     }
-    const { data } = response
     return { ok: true, text: typeof data === 'string' ? data : JSON.stringify(data) }
   } catch (error) {
     return { ok: false, result: fmErrorResult(error) }
@@ -273,15 +289,37 @@ export class FmDownloadError extends Error {
  * (HTTP 200 JSON), so that the error is not opened as a PDF.
  */
 export async function downloadBlob (accountId: number, path: string): Promise<Blob> {
-  const { data, headers } = await api.get<Blob>(`/file-manager/download/${accountId}`, {
-    params: { disk: FM_DISK, path },
-    responseType: 'blob',
-  })
-  if (String((headers as Record<string, unknown> | undefined)?.['content-type'] ?? '').includes('application/json')) {
-    const failure = downloadErrorResult(data instanceof Blob ? await data.text() : String(data), headers)
+  const { blob, jsonText, headers } = await getBlobDownload(`/file-manager/download/${accountId}`, { disk: FM_DISK, path })
+  if (jsonText !== null) {
+    const failure = downloadErrorResult(jsonText, headers)
     if (failure !== null) {
       throw new FmDownloadError(failure)
     }
   }
-  return data
+  return blob
+}
+
+/** The mode a file has, like `0644`: `GET /instances/{id}/files/stat?path=` (the project tool route; the path is the file manager path as is). */
+export async function fileMode (accountId: number, path: string): Promise<string | null> {
+  const { data } = await api.get<{ data?: { mode?: unknown } } | { mode?: unknown }>(`/instances/${accountId}/files/stat`, { params: { path } })
+  const entry = 'data' in data && data.data !== undefined ? data.data : data
+  const mode = (entry as { mode?: unknown }).mode
+  return typeof mode === 'string' && mode !== '' ? mode : null
+}
+
+/** `PUT /instances/{id}/files/chmod`: `mode` is 3 or 4 octal digits. A refusal rejects. */
+export async function changeMode (accountId: number, path: string, mode: string): Promise<void> {
+  await api.put(`/instances/${accountId}/files/chmod`, { path, mode })
+}
+
+export interface FmFetchBody {
+  url: string
+  /** The folder the file goes into. */
+  path: string
+  filename?: string
+}
+
+/** `POST /instances/{id}/files/fetch`: the Engine downloads the URL into `path`. A refusal rejects (422 `host_refused`, `download_failed`). */
+export async function fetchUrl (accountId: number, body: FmFetchBody): Promise<void> {
+  await api.post(`/instances/${accountId}/files/fetch`, body)
 }

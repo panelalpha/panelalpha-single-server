@@ -83,6 +83,11 @@
       @close="store.closeModal()"
     />
 
+    <FmFetchUrlModal
+      v-if="store.activeModal === 'fetchUrl'"
+      @close="store.closeModal()"
+    />
+
     <FmZipModal
       v-if="store.activeModal === 'zip'"
       @close="store.closeModal()"
@@ -135,6 +140,7 @@
   import FmClipboardModal from '@/views/hosting/file-manager/modals/FmClipboardModal.vue'
   import FmDeleteModal from '@/views/hosting/file-manager/modals/FmDeleteModal.vue'
   import FmEditorModal from '@/views/hosting/file-manager/modals/FmEditorModal.vue'
+  import FmFetchUrlModal from '@/views/hosting/file-manager/modals/FmFetchUrlModal.vue'
   import FmNewFileModal from '@/views/hosting/file-manager/modals/FmNewFileModal.vue'
   import FmNewFolderModal from '@/views/hosting/file-manager/modals/FmNewFolderModal.vue'
   import FmRenameModal from '@/views/hosting/file-manager/modals/FmRenameModal.vue'

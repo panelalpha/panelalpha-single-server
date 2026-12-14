@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import {
+  archivePathOf,
+  checkSelections,
   dataTransferHasFiles,
+  deployUploadFile,
   DROP_ERROR_KEYS,
   flattenSelections,
   getFileExtension,
   getUploadContentType,
   getUploadFilename,
+  groupFiles,
   isAllowedStandaloneFile,
+  isDatabaseDump,
+  isSingleArchive,
   MAX_FILE_SELECTIONS,
   normalizePayloadFiles,
+  packedArchiveName,
   selectionsFromDataTransfer,
   selectionsFromEntries,
   selectionsFromFileList,
 } from './drop-files'
+import { zipSize } from './zip-pack'
 
 function file (name: string, relativePath?: string): File {
   const created = new File(['x'], name)
@@ -56,13 +64,15 @@ describe('getFileExtension / isAllowedStandaloneFile', () => {
   it('knows the extensions, compound ones first, case-insensitive', () => {
     expect(getFileExtension('Site.ZIP')).toBe('zip')
     expect(getFileExtension('a.tar.gz')).toBe('tar.gz')
+    // The short name of a .tar.gz, which the Engine unpacks the same way.
+    expect(getFileExtension('Site.TGZ')).toBe('tar.gz')
     expect(getFileExtension('readme.txt')).toBeNull()
     expect(getFileExtension('')).toBeNull()
     expect(getFileExtension(undefined)).toBeNull()
   })
 
-  it('allows only .zip and .tar.gz as standalone files', () => {
-    for (const name of ['a.zip', 'A.TAR.GZ']) {
+  it('knows .zip and .tar.gz (also .tgz) as the archives deployed as they are', () => {
+    for (const name of ['a.zip', 'A.TAR.GZ', 'a.tgz']) {
       expect(isAllowedStandaloneFile({ name })).toBe(true)
     }
     for (const name of ['a.sql', 'a.sql.gz', 'a.sqlite', 'a.db', 'a.gz', 'a.rar']) {
@@ -71,65 +81,200 @@ describe('getFileExtension / isAllowedStandaloneFile', () => {
   })
 })
 
+function sized (name: string, size: number, relativePath?: string): File {
+  const created = file(name, relativePath)
+  Object.defineProperty(created, 'size', { value: size })
+  return created
+}
+
 describe('selectionsFromFileList', () => {
   it('turns one archive into one selection', () => {
-    const result = selectionsFromFileList([file('a.zip')], 0)
+    const result = selectionsFromFileList([file('a.zip')])
     expect(result.errorKey).toBeNull()
     expect(result.selections.map(selection => [selection.kind, selection.label])).toEqual([['file', 'a.zip']])
     expect(flattenSelections(result.selections).map(item => item.name)).toEqual(['a.zip'])
   })
 
-  it('rejects a disallowed type, a database file and more than one archive', () => {
-    expect(selectionsFromFileList([file('b.rar')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
-    expect(selectionsFromFileList([file('b.sql')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
-    expect(MAX_FILE_SELECTIONS).toBe(1)
-    expect(selectionsFromFileList([file('a.zip'), file('b.zip')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.maxSelections })
-    expect(selectionsFromFileList([file('a.zip')], 1).errorKey).toBe(DROP_ERROR_KEYS.maxSelections)
+  it('takes files of any type, up to five picks, and refuses a sixth', () => {
+    const result = selectionsFromFileList([file('index.html'), file('style.css'), file('app.js')])
+    expect(result.errorKey).toBeNull()
+    expect(result.selections.map(selection => [selection.kind, selection.label])).toEqual([
+      ['file', 'index.html'],
+      ['file', 'style.css'],
+      ['file', 'app.js'],
+    ])
+    expect(MAX_FILE_SELECTIONS).toBe(5)
+    expect(selectionsFromFileList([file('d.txt'), file('e.txt'), file('f.txt')], result.selections)).toEqual({
+      selections: [],
+      errorKey: DROP_ERROR_KEYS.maxSelections,
+      errorParams: { count: 5 },
+    })
+    expect(selectionsFromFileList([file('d.txt'), file('e.txt')], result.selections).errorKey).toBeNull()
   })
 
-  it('rejects files with relative paths (a folder), whatever their type', () => {
-    const result = selectionsFromFileList([file('a.zip', 'site/a.zip')], 0)
-    expect(result).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
+  it('groups a folder pick by its folder: one selection with every file below it', () => {
+    const result = selectionsFromFileList([
+      file('index.php', 'site/index.php'),
+      file('app.css', 'site/assets/app.css'),
+    ])
+    expect(result.errorKey).toBeNull()
+    expect(result.selections).toHaveLength(1)
+    expect(result.selections[0]).toMatchObject({ kind: 'directory', label: 'site' })
+    expect(result.selections[0]!.files.map(item => item.webkitRelativePath)).toEqual(['site/index.php', 'site/assets/app.css'])
   })
 
-  it('rejects an archive over the panel upload limit, naming the limit, and takes one at it', () => {
-    const sized = (name: string, size: number) => {
-      const created = file(name)
-      Object.defineProperty(created, 'size', { value: size })
-      return created
+  it('refuses a database dump: a deploy imports no database', () => {
+    for (const name of ['dump.sql', 'dump.SQL.gz', 'data.sqlite', 'app.db']) {
+      expect(selectionsFromFileList([file(name)])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.databaseDump })
     }
-    expect(selectionsFromFileList([sized('big.zip', 5_242_881)], 0, 5_242_880)).toEqual({
+    // Inside a folder it is a file of the project like any other.
+    expect(selectionsFromFileList([file('seed.sql', 'site/db/seed.sql')]).errorKey).toBeNull()
+  })
+
+  it('refuses an archive the Engine cannot unpack picked on its own: packed into a zip it would be deployed still packed (PA-683)', () => {
+    for (const name of ['site.tar', 'site.tar.bz2', 'site.tbz2', 'site.tar.xz', 'site.txz', 'site.tar.zst', 'site.rar', 'Site.7Z']) {
+      expect(selectionsFromFileList([file(name)])).toEqual({
+        selections: [],
+        errorKey: DROP_ERROR_KEYS.unsupportedArchive,
+        errorParams: { name },
+      })
+    }
+    expect(selectionsFromFileList([file('readme.md'), file('old.rar')]).errorKey).toBe(DROP_ERROR_KEYS.unsupportedArchive)
+    // Inside a folder it is a file of the project like any other.
+    expect(selectionsFromFileList([file('old.tar', 'site/old.tar')]).errorKey).toBeNull()
+  })
+
+  it('takes an archive only on its own', () => {
+    expect(selectionsFromFileList([file('a.zip'), file('b.zip')])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.archiveAlone })
+    expect(selectionsFromFileList([file('a.zip'), file('readme.md')])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.archiveAlone })
+    const archive = selectionsFromFileList([file('a.tar.gz')]).selections
+    expect(selectionsFromFileList([file('readme.md')], archive).errorKey).toBe(DROP_ERROR_KEYS.archiveAlone)
+    const loose = selectionsFromFileList([file('readme.md')]).selections
+    expect(selectionsFromFileList([file('a.zip')], loose).errorKey).toBe(DROP_ERROR_KEYS.archiveAlone)
+  })
+
+  it('refuses two files that would share one path in the archive', () => {
+    const first = selectionsFromFileList([file('index.html')]).selections
+    expect(selectionsFromFileList([file('index.html')], first)).toEqual({
+      selections: [],
+      errorKey: DROP_ERROR_KEYS.duplicateName,
+      errorParams: { name: 'index.html' },
+    })
+  })
+
+  it('checks the upload against the panel limit: an archive by its size, packed files by the zip they become', () => {
+    expect(selectionsFromFileList([sized('big.zip', 5_242_881)], [], 5_242_880)).toEqual({
       selections: [],
       errorKey: DROP_ERROR_KEYS.tooLarge,
       errorParams: { size: '5 MB' },
     })
-    expect(selectionsFromFileList([sized('ok.zip', 5_242_880)], 0, 5_242_880).errorKey).toBeNull()
+    expect(selectionsFromFileList([sized('ok.zip', 5_242_880)], [], 5_242_880).errorKey).toBeNull()
+    // Stored zip: 30 + 46 bytes of headers and the name twice per file, and the 22-byte end record.
+    const exact = zipSize([{ path: 'a.txt', size: 1000 }])
+    expect(exact).toBe(1000 + 30 + 46 + 2 * 5 + 22)
+    expect(selectionsFromFileList([sized('a.txt', 1000)], [], exact).errorKey).toBeNull()
+    expect(selectionsFromFileList([sized('a.txt', 1000)], [], exact - 1).errorKey).toBe(DROP_ERROR_KEYS.tooLarge)
+    // The picks already chosen count too.
+    const chosen = selectionsFromFileList([sized('a.txt', 600)]).selections
+    expect(selectionsFromFileList([sized('b.txt', 600)], chosen, 1000).errorKey).toBe(DROP_ERROR_KEYS.tooLarge)
     // No limit given: the rule stays out of the way (the flow checks it too).
-    expect(selectionsFromFileList([sized('big.zip', 5_242_881)], 0).errorKey).toBeNull()
+    expect(selectionsFromFileList([sized('big.zip', 5_242_881)]).errorKey).toBeNull()
+  })
+
+  it('refuses a 0-byte archive by its name and keeps an empty file among packed files (PA-975 #3)', () => {
+    expect(selectionsFromFileList([sized('zero.zip', 0)])).toEqual({
+      selections: [],
+      errorKey: DROP_ERROR_KEYS.emptyArchive,
+      errorParams: { name: 'zero.zip' },
+    })
+    expect(selectionsFromFileList([sized('zero.tar.gz', 0)]).errorKey).toBe(DROP_ERROR_KEYS.emptyArchive)
+    // An empty file of a folder (a .gitkeep) is packed as it is.
+    expect(selectionsFromFileList([sized('.gitkeep', 0, 'site/.gitkeep'), file('index.html', 'site/index.html')]).errorKey).toBeNull()
   })
 
   it('answers an empty list without an error (the zone reports file.empty)', () => {
-    expect(selectionsFromFileList([], 0)).toEqual({ selections: [], errorKey: null })
+    expect(selectionsFromFileList([])).toEqual({ selections: [], errorKey: null })
   })
 })
 
 describe('selectionsFromEntries', () => {
-  it('rejects a dropped folder without reading it', async () => {
-    const tree = directoryEntry('site', [fileEntry('index.php')])
-    expect(await selectionsFromEntries([tree], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
-    expect(await selectionsFromEntries([tree, fileEntry('a.zip')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
+  it('reads a dropped folder: every file below it, with its path from the folder name', async () => {
+    const tree = directoryEntry('site', [fileEntry('index.php'), directoryEntry('assets', [fileEntry('app.css')])])
+    const result = await selectionsFromEntries([tree])
+    expect(result.errorKey).toBeNull()
+    expect(result.selections).toHaveLength(1)
+    expect(result.selections[0]).toMatchObject({ kind: 'directory', label: 'site' })
+    expect(result.selections[0]!.files.map(item => getUploadFilename(item))).toEqual(['site/index.php', 'site/assets/app.css'])
   })
 
-  it('rejects a file of a disallowed type and more than one entry', async () => {
-    expect(await selectionsFromEntries([fileEntry('notes.txt')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
-    expect(await selectionsFromEntries([fileEntry('dump.sql')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.invalidType })
-    expect(await selectionsFromEntries([fileEntry('a.zip'), fileEntry('b.zip')], 0)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.maxSelections })
+  it('takes folders and files together, in the order of the drop', async () => {
+    const result = await selectionsFromEntries([directoryEntry('api', [fileEntry('main.go')]), fileEntry('README.md')])
+    expect(result.selections.map(selection => [selection.kind, selection.label])).toEqual([['directory', 'api'], ['file', 'README.md']])
+  })
+
+  it('refuses an empty folder, a database dump and too many entries (before reading any folder)', async () => {
+    expect(await selectionsFromEntries([directoryEntry('empty', [])])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.emptyFolder })
+    expect(await selectionsFromEntries([fileEntry('dump.sql')])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.databaseDump })
+    const unread = { isFile: false, isDirectory: true, name: 'x', createReader: () => {
+      throw new Error('must not be read')
+    } } as unknown as FileSystemEntry
+    const six = [unread, fileEntry('a'), fileEntry('b'), fileEntry('c'), fileEntry('d'), fileEntry('e')]
+    expect(await selectionsFromEntries(six)).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.maxSelections, errorParams: { count: 5 } })
   })
 
   it('takes one archive', async () => {
-    const result = await selectionsFromEntries([fileEntry('a.tar.gz')], 0)
+    const result = await selectionsFromEntries([fileEntry('a.tar.gz')])
     expect(result.errorKey).toBeNull()
     expect(result.selections.map(selection => selection.label)).toEqual(['a.tar.gz'])
+  })
+})
+
+describe('the upload of the deploy', () => {
+  it('uploads one archive as it is', async () => {
+    const archive = file('site.zip')
+    expect(isSingleArchive(groupFiles([archive]))).toBe(true)
+    expect(await deployUploadFile([archive])).toBe(archive)
+  })
+
+  it('uploads a .tgz as it is, not packed into a zip of one file the Engine finds no application in (PA-683)', async () => {
+    const archive = file('qa658wp.tgz')
+    expect(isSingleArchive(groupFiles([archive]))).toBe(true)
+    const upload = await deployUploadFile([archive])
+    expect(upload).toBe(archive)
+    expect(upload.name).toBe('qa658wp.tgz')
+    expect(getUploadContentType(getFileExtension(upload.name), { type: '' })).toBe('application/gzip')
+  })
+
+  it('packs folders and files into one zip named after the first pick', async () => {
+    const files = [new File(['<?php'], 'index.php'), new File(['body{}'], 'app.css')]
+    Object.defineProperty(files[0], 'webkitRelativePath', { value: 'site/index.php' })
+    Object.defineProperty(files[1], 'webkitRelativePath', { value: 'site/assets/app.css' })
+    const upload = await deployUploadFile([...files, new File(['# hi'], 'README.md')])
+    expect(upload.name).toBe('site.zip')
+    expect(upload.type).toBe('application/zip')
+    expect(upload.size).toBe(zipSize([
+      { path: 'site/index.php', size: 5 },
+      { path: 'site/assets/app.css', size: 6 },
+      { path: 'README.md', size: 4 },
+    ]))
+  })
+
+  it('names the archive after a file without its extension, and falls back to project', () => {
+    expect(packedArchiveName(groupFiles([file('index.html'), file('a.css')]))).toBe('index.zip')
+    expect(packedArchiveName(groupFiles([file('x', 'my:app/x')]))).toBe('my-app.zip')
+    expect(packedArchiveName([])).toBe('project.zip')
+  })
+
+  it('checks the picks together as the zone does', () => {
+    expect(checkSelections(groupFiles([file('a.zip')]))).toBeNull()
+    expect(checkSelections(groupFiles([file('a.zip'), file('b.txt')]))).toEqual({ errorKey: DROP_ERROR_KEYS.archiveAlone })
+    expect(checkSelections(groupFiles([file('a', 's/a'), file('a', 's/a')]))).toEqual({ errorKey: DROP_ERROR_KEYS.duplicateName, errorParams: { name: 's/a' } })
+    expect(archivePathOf(file('a', String.raw`/s\b/./a`))).toBe('s/b/a')
+  })
+
+  it('knows the database dumps', () => {
+    expect(['a.sql', 'a.sql.gz', 'a.sqlite', 'a.db'].every(name => isDatabaseDump({ name }))).toBe(true)
+    expect(isDatabaseDump({ name: 'a.zip' })).toBe(false)
   })
 })
 

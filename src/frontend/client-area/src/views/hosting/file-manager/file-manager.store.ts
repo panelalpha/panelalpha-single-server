@@ -39,6 +39,11 @@ export const useFileManagerStore = defineStore('fileManager', () => {
   /** The text of the last failed folder change, so the modal that stays open on it shows the reason next to its fields. */
   const actionError = ref<string | null>(null)
   const loading = ref(0)
+  /**
+   * True while the open folder's own listing failed (the home on `open`, or a `refresh` of a folder that went away): the list is
+   * empty because it could not be read, not because the folder is, so the screen must not say "This folder is empty".
+   */
+  const listingFailed = ref(false)
   const tree = ref<Record<string, FmTreeNode>>({})
   /** The open modal, or null. Modals are mounted by the screen only while open. */
   const activeModal = ref<FmModal | null>(null)
@@ -136,6 +141,7 @@ export const useFileManagerStore = defineStore('fileManager', () => {
       searchTerm.value = ''
     }
     path.value = target
+    listingFailed.value = false
     directories.value = content.directories
     files.value = content.files
     selection.value = { directories: [], files: [] }
@@ -178,11 +184,27 @@ export const useFileManagerStore = defineStore('fileManager', () => {
     }
     if (response.result.status === 'error') {
       notify(response.result)
+      listingFailed.value = true
       return
     }
     config.value = response.data?.config ?? null
-    await goTo(ROOT_PATH, { history: false })
-    await loadTree(ROOT_PATH, true)
+    // The home folder and the root of the tree are the same folder: one request fills both (each round trip delays the first paint).
+    navigation += 1
+    const request = navigation
+    const content = await fetchContent(ROOT_PATH)
+    if (token !== generation) {
+      return
+    }
+    if (content === null) {
+      if (request === navigation) {
+        listingFailed.value = true
+      }
+      return
+    }
+    if (request === navigation) {
+      applyContent(ROOT_PATH, content)
+    }
+    applyTree(ROOT_PATH, content, true)
   }
 
   /** Opens a folder. `history: true` records it after the current entry and drops the forward entries. */
@@ -235,8 +257,17 @@ export const useFileManagerStore = defineStore('fileManager', () => {
   async function refresh (): Promise<void> {
     const current = path.value
     const request = navigation
+    const token = generation
     const content = await fetchContent(current)
     if (content === null) {
+      // The open folder can no longer be read (it was deleted meanwhile): the alert says why, and its old entries
+      // must not stay listed and selectable as if they were still there.
+      if (token === generation && request === navigation && path.value === current) {
+        directories.value = []
+        files.value = []
+        selection.value = { directories: [], files: [] }
+        listingFailed.value = true
+      }
       return
     }
     if (request === navigation) {
@@ -379,17 +410,18 @@ export const useFileManagerStore = defineStore('fileManager', () => {
   }
 
   /**
-   * Writes a file of the open folder (the text editor, the image crop; it always overwrites). A second call while one
+   * Writes a file of the open folder (the text editor, the image crop). With `mtime` (the editor) the panel refuses a
+   * file changed since it was opened; without, it overwrites. A second call while one
    * is running is rejected (returns false, no request): a double submit must not write twice. Returns true on success; the folder is refreshed
    * by `runAction`, the response `file` is not used.
    */
-  async function saveFile (name: string, blob: Blob): Promise<boolean> {
+  async function saveFile (name: string, blob: Blob, mtime?: number): Promise<boolean> {
     if (fileSaving.value) {
       return false
     }
     fileSaving.value = true
     try {
-      return await runAction((id, dir) => fmApi.updateFile(id, { dir, name, blob }))
+      return await runAction((id, dir) => fmApi.updateFile(id, mtime === undefined ? { dir, name, blob } : { dir, name, blob, mtime }))
     } finally {
       fileSaving.value = false
     }
@@ -500,6 +532,7 @@ export const useFileManagerStore = defineStore('fileManager', () => {
     clipboard.value = null
     errors.value = []
     actionError.value = null
+    listingFailed.value = false
     tree.value = {}
   }
 
@@ -524,6 +557,7 @@ export const useFileManagerStore = defineStore('fileManager', () => {
     errors,
     actionError,
     loading,
+    listingFailed,
     tree,
     open,
     goTo,

@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
 import {
+  changeMode,
   content,
   createDirectory,
   deleteItems,
   downloadText,
   downloadUrl,
+  fetchUrl,
+  fileMode,
   initialize,
   normalizeDirectory,
   normalizeFile,
@@ -17,7 +20,7 @@ import {
 } from './file-manager.api'
 
 vi.mock('@/shared/api/client', () => ({
-  api: { get: vi.fn(), post: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
   apiBaseUrl: () => '/api',
 }))
 
@@ -25,6 +28,7 @@ describe('file-manager.api', () => {
   beforeEach(() => {
     vi.mocked(api.get).mockReset()
     vi.mocked(api.post).mockReset()
+    vi.mocked(api.put).mockReset()
   })
 
   it('reads the envelope and returns the content of a folder, normalized', async () => {
@@ -116,6 +120,17 @@ describe('file-manager.api', () => {
     expect((writeBody as FormData).get('name')).toBe('fmq"x.txt')
   })
 
+  it('sends the opened file\'s time with a save from the editor, and none from a write without it', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { result: { status: 'success', message: 'fileUpdated' } } })
+    const blob = new Blob(['x'])
+
+    await updateFile(11, { dir: 'docs', name: 'a.txt', blob, mtime: 1_765_590_000 })
+    await updateFile(11, { dir: 'docs', name: 'a.png', blob })
+
+    expect((vi.mocked(api.post).mock.calls[0]?.[1] as FormData).get('mtime')).toBe('1765590000')
+    expect((vi.mocked(api.post).mock.calls[1]?.[1] as FormData).has('mtime')).toBe(false)
+  })
+
   it('sends rename with full paths and the delete items as they are', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { result: { status: 'success', message: 'renamed' } } })
 
@@ -182,9 +197,26 @@ describe('file-manager.api', () => {
     const response = await downloadText(11, 'data.json')
 
     const config = vi.mocked(api.get).mock.calls[0]?.[1] as { responseType?: string, transformResponse?: Array<(data: unknown) => unknown> } | undefined
-    expect(api.get).toHaveBeenCalledWith('/file-manager/download/11', expect.objectContaining({ params: { disk: 'local', path: 'data.json' }, responseType: 'text' }))
+    expect(api.get).toHaveBeenCalledWith('/file-manager/download/11', expect.objectContaining({ params: { disk: 'local', path: 'data.json' }, responseType: 'arraybuffer' }))
     expect(config?.transformResponse?.[0]?.('raw')).toBe('raw')
     expect(response).toEqual({ ok: true, text: '{"result":{"status":"ok"}}' })
+  })
+
+  it('keeps the UTF-8 BOM of a text download, so the editor saves it back (PA-1105 #8)', async () => {
+    const bytes = new Uint8Array([0xEF, 0xBB, 0xBF, 0x68, 0x69, 0x0A])
+    vi.mocked(api.get).mockResolvedValue({ data: bytes.buffer, headers: { 'content-type': 'application/octet-stream' } })
+
+    await expect(downloadText(11, 'bom.txt')).resolves.toEqual({ ok: true, text: '\uFEFFhi\n' })
+  })
+
+  it('reads an error JSON sent as bytes in HTTP 200 as an error', async () => {
+    const bytes = new TextEncoder().encode('{"result":{"status":"error","message":"Cannot download file."}}')
+    vi.mocked(api.get).mockResolvedValue({ data: bytes.buffer, headers: { 'content-type': 'application/json' } })
+
+    await expect(downloadText(11, 'a.txt')).resolves.toEqual({
+      ok: false,
+      result: { status: 'error', messageKey: null, message: 'Cannot download file.' },
+    })
   })
 
   it('returns plain text as it is, including text that is not valid JSON', async () => {
@@ -225,5 +257,32 @@ describe('file-manager.api', () => {
   it('normalizes timestamps and sizes to numbers', () => {
     expect(normalizeDirectory({ path: 'd', basename: 'd', dirname: '', timestamp: '5' }).timestamp).toBe(5)
     expect(normalizeFile({ path: 'f', basename: 'f', size: '7', timestamp: 'x' })).toMatchObject({ size: 7, timestamp: 0 })
+  })
+
+  it('reads the mode with the tool route, the path as it is', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { name: 'run.sh', mode: '0755' } } })
+
+    await expect(fileMode(11, 'site/run.sh')).resolves.toBe('0755')
+    expect(api.get).toHaveBeenCalledWith('/instances/11/files/stat', { params: { path: 'site/run.sh' } })
+  })
+
+  it('answers null for a stat without a mode', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { data: {} } })
+
+    await expect(fileMode(11, 'a')).resolves.toBeNull()
+  })
+
+  it('puts the mode', async () => {
+    vi.mocked(api.put).mockResolvedValue({ data: {} })
+
+    await changeMode(11, 'site/run.sh', '600')
+    expect(api.put).toHaveBeenCalledWith('/instances/11/files/chmod', { path: 'site/run.sh', mode: '600' })
+  })
+
+  it('posts the fetch with the folder and the file name', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: {} })
+
+    await fetchUrl(11, { url: 'https://example.com/a.zip', path: 'site', filename: 'a.zip' })
+    expect(api.post).toHaveBeenCalledWith('/instances/11/files/fetch', { url: 'https://example.com/a.zip', path: 'site', filename: 'a.zip' })
   })
 })

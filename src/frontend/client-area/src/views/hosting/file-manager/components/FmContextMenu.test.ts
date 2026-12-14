@@ -53,6 +53,7 @@ describe('FmContextMenu', () => {
       'button.fileManager.rename',
       'button.fileManager.zip',
       'button.delete',
+      'button.fileManager.permissions',
       'button.fileManager.properties',
     ])
 

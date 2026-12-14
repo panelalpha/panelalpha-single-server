@@ -2,9 +2,14 @@ import type { FmFile } from '@/views/hosting/file-manager/file-manager.types'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as fmApi from '@/views/hosting/file-manager/file-manager.api'
 import { useFileManagerStore } from '@/views/hosting/file-manager/file-manager.store'
 import { mountKit } from '@/test/mount-kit'
 import FmNewFileModal from './FmNewFileModal.vue'
+
+vi.mock('@/views/hosting/file-manager/file-manager.api', () => ({
+  createFile: vi.fn(),
+}))
 
 function file (name: string): FmFile {
   return { type: 'file', path: name, basename: name, dirname: '', filename: name, extension: 'txt', size: 1, timestamp: 0 }
@@ -156,6 +161,32 @@ describe('FmNewFileModal', () => {
     await flushPromises()
 
     expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('shows the server refusal of a 200 with status error under the field and stays open, until the name changes', async () => {
+    const store = useFileManagerStore()
+    store.accountId = 3
+    vi.mocked(fmApi.createFile).mockReset()
+    vi.mocked(fmApi.createFile).mockResolvedValue({
+      result: { status: 'error', messageKey: null, message: '/ is not a folder the project account can write to: choose a folder inside the project.' },
+      data: null,
+    })
+    const wrapper = await mountKit(FmNewFileModal, { global: { plugins: [pinia] } })
+    await flushPromises()
+    typeName('hunt.txt')
+    await flushPromises()
+
+    submitButton()?.click()
+    await flushPromises()
+
+    expect(fmApi.createFile).toHaveBeenCalledWith(3, '', 'hunt.txt')
+    expect(document.querySelector('[data-testid="fm-new-file-name"]')?.textContent).toContain('is not a folder the project')
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    typeName('hunt.txt2')
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('is not a folder the project')
     wrapper.unmount()
   })
 })
