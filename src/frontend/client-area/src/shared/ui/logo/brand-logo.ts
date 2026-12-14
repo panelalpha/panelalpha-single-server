@@ -1,5 +1,5 @@
-import defaultLogoDarkUrl from '@/shared/ui/assets/logo-white.svg'
-import defaultLogoLightUrl from '@/shared/ui/assets/logo.svg'
+import defaultLogoLightUrl from '@/shared/ui/assets/brand/panelalpha-logo-black.svg'
+import defaultLogoDarkUrl from '@/shared/ui/assets/brand/panelalpha-logo-white.svg'
 
 export interface BrandLogoValues {
   logo?: string | false | null

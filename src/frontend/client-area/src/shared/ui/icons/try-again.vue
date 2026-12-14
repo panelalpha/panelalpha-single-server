@@ -6,7 +6,6 @@
     :width="width"
     xmlns="http://www.w3.org/2000/svg"
   >
-    <!-- <g clip-path="url(#clip0_14494_28107)"> -->
     <path
       d="M0.666748 2.66675V6.66675H4.66675"
       :stroke="iconColor"
@@ -30,12 +29,6 @@
       stroke-linejoin="round"
       stroke-width="2"
     />
-    <!-- </g> -->
-    <!-- <defs>
-        <clipPath id="clip0_14494_28107">
-        <rect width="16" height="16" fill="white"/>
-        </clipPath>
-        </defs> -->
   </svg>
 </template>
 

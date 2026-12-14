@@ -7,7 +7,7 @@
     xmlns="http://www.w3.org/2000/svg"
   >
     <!-- Feather "cpu": the chip of the Plus/Pro My Server item, drawn like $user and $logout (24 grid, stroke 2, round caps): one
-         style in the user menu of every edition (2026-11-18). -->
+         style in the user menu of every edition. -->
     <rect
       height="16"
       rx="2"

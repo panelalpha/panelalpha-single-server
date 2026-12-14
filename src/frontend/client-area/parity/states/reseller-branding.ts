@@ -8,7 +8,7 @@ import { focusButton, noFocusRing } from './sftp'
 import { liteTabs, NOW, shellHandlers, shellState } from './shell'
 
 // S-123 ui-reseller-branding, measured on app-lite (`target: 'lite'`, M-2 default): the Reseller Area frame and the Branding page.
-// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-branding.parity.ts`. Plan: context/changes/ui-reseller-branding/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-branding.parity.ts`.
 // `Branding.vue` is byte-identical in app-lite and app, so the states need no `target: 'app'`.
 
 /** The page path of the states. */
@@ -25,10 +25,8 @@ export function brandingSettings (patch: Partial<{ brand_name: string, domain: s
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The Branding card (title, card, label, field box and input, the Manage Styles and Save buttons), then the DNS Record card
 // (second title, info alert, the gray well, the first CNAME row). Legacy and next keep the same classes; the field box is a Vuetify part.
-// ---------------------------------------------------------------------------------------------
 
 export const brandingTitleProbe: Probe = {
   key: 'reseller-branding-title',
@@ -137,11 +135,9 @@ export const brandingDnsProbes: Probe[] = [
   brandingRecordProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 7: hover and copied of the Name row (the first record row, value = the domain). The copy icon shows on the row hover; its tooltip
 // reads "Copy" on hover and "Copied" after a click (legacy `reseller-area/Branding.vue:93-123,264-275`, next `CopyRecordItem`).
 // Only the Name row: the position of its icon depends on the length of its text. The tooltip waits open on desktop only.
-// ---------------------------------------------------------------------------------------------
 
 /** The copy icon of the Name row (opacity and visibility follow the row hover). */
 export const brandingCopyIconProbe: Probe = {
@@ -224,7 +220,6 @@ export function clickNameRow (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: hover of the page's main buttons (matrix state `hover`). Same pattern as `buttonHoverState` in auth.ts, but scoped to `.v-main`:
 // the legacy DOM also holds the Style Manager drawer with its own "Save Changes" button, so a page-wide name lookup would match twice.
 // Each side passes its own locator, because the buttons carry test ids in next only.
@@ -281,7 +276,6 @@ export const brandingSaveButton: BrandingButtonLocators = {
   next: page => page.getByTestId('branding-save'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: keyboard focus. The button state works like `buttonFocusState` in auth.ts, but the locators stay in `.v-main` (see the note on
 // phase 8). `focusButton` and `noFocusRing` come from sftp.ts: Shift, then `focus()`, then `:focus-visible`; no Tab (the tab order differs).
 
@@ -304,7 +298,6 @@ export function brandingButtonFocusState (base: Omit<ParityState, 'id'>, id: str
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: the error and save states. The GET and PUT errors raise the error alert (`addAlert`, legacy `Branding.vue:282-288,304-310`),
 // the successful save raises the success alert (`message.alertManager.success`, legacy `Branding.vue:299-302`). Each state hovers the
 // alert text box and keeps the pointer there, so the alert does not close before the capture (lesson "Toast z timerem").
@@ -332,7 +325,6 @@ export function clickSave (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: the loading states. Legacy `Branding.vue:30-38` shows one skeleton per field while `fetching` (set before the GET), and
 // `:loading="submitting"` on Save (`:198-209`). A held GET keeps the skeletons; a held PUT keeps the Save spinner. Both are masked: the
 // bones and the spinner move on their own, the page under them is the content under test.
@@ -370,7 +362,6 @@ export function waitForBrandingSaveSpinner (next: boolean): StateAction {
 }
 
 // State skeleton
-// ---------------------------------------------------------------------------------------------
 
 export interface ResellerBrandingStateOptions {
   /** Overrides keyed by `METHOD /path`, applied after the defaults. */

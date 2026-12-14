@@ -33,7 +33,7 @@ import { focusButton } from './sftp'
 
 // S-123 ui-reseller-branding, measured on app-lite (`target: 'lite'`, M-2 default): the Reseller Area frame and the Branding page.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Builder and probes: `reseller-branding.ts`. Plan: context/changes/ui-reseller-branding/plan.md.
+// Builder and probes: `reseller-branding.ts`.
 
 // Phase 6: the default state, the frame and the Branding card with no domain (the DNS Record card is hidden).
 export const resellerBrandingDefault: ParityState = {

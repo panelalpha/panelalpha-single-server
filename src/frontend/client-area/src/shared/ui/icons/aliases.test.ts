@@ -204,6 +204,18 @@ describe('icon aliases Phase 1 contract', () => {
     expect(wrapper.html()).toContain('viewBox="0 0 24 24"')
   })
 
+  it('$panelalphaMark keeps the brand green #07C07E', () => {
+    const wrapper = mount(VIcon, { props: { icon: '$panelalphaMark' }, global: { plugins: [vuetify] } })
+
+    expect(wrapper.html()).toContain('fill="#07C07E"')
+  })
+
+  it('$cloudflare renders an svg', () => {
+    const wrapper = mount(VIcon, { props: { icon: '$cloudflare' }, global: { plugins: [vuetify] } })
+
+    expect(wrapper.find('svg').exists()).toBe(true)
+  })
+
   it('$alertTriangle keeps stroke #E71D1D', () => {
     const wrapper = mount(VIcon, {
       props: {
@@ -218,7 +230,7 @@ describe('icon aliases Phase 1 contract', () => {
   })
 })
 
-// Next-only line icons of the container actions (owner review of Containers): one grid and stroke with `restore` and `filetext`.
+// Next-only line icons of the container actions: one grid and stroke with `restore` and `filetext`.
 const NEXT_ONLY_KEYS = [
   // My Server in the user menu: the Plus/Pro chip drawn in the Feather style of the menu.
   'server',
@@ -248,6 +260,13 @@ const NEXT_ONLY_KEYS = [
   'flipVertical',
   'minusCircle',
   'repeat',
+  // AI Console.
+  'paperclip',
+  'stopSquare',
+  'hand',
+  // Public address providers.
+  'panelalphaMark',
+  'cloudflare',
 ]
 
 describe('icon aliases Phase 2 union', () => {
@@ -269,5 +288,30 @@ describe('icon aliases Phase 2 union', () => {
   it('close is a component, not an MDI string', () => {
     expect(typeof aliases.close).not.toBe('string')
     expect(aliases.close).toBeTypeOf('object')
+  })
+})
+
+describe('filled brand icons', () => {
+  it.each(['$discordIcon'])('%s fills with currentColor and has no stroke', icon => {
+    const wrapper = mount(VIcon, { props: { icon }, global: { plugins: [vuetify] } })
+    const svg = wrapper.get('svg')
+    expect(svg.attributes('fill')).toBe('currentColor')
+    const path = wrapper.get('path')
+    expect(path.attributes('fill')).toBe('currentColor')
+    expect(wrapper.html()).not.toContain('stroke')
+    expect(wrapper.html()).not.toMatch(/#[0-9a-f]{3,6}/i)
+  })
+})
+
+describe('stroked arrow icon', () => {
+  it('$arrowRightUp strokes with currentColor and has no literal color', () => {
+    const wrapper = mount(VIcon, { props: { icon: '$arrowRightUp' }, global: { plugins: [vuetify] } })
+    expect(wrapper.get('svg').attributes('fill')).toBe('none')
+    const paths = wrapper.findAll('path')
+    expect(paths.length).toBeGreaterThan(0)
+    for (const path of paths) {
+      expect(path.attributes('stroke')).toBe('currentColor')
+    }
+    expect(wrapper.html()).not.toMatch(/#[0-9a-f]{3,6}/i)
   })
 })

@@ -6,7 +6,7 @@
     :width="width"
     xmlns="http://www.w3.org/2000/svg"
   >
-    <!-- Feather "settings" (24 grid, stroke 2, round caps) like $user and $logout: one style in the user menu (2026-11-17). -->
+    <!-- Feather "settings" (24 grid, stroke 2, round caps) like $user and $logout: one style in the user menu. -->
     <path
       d="M12 15C13.6569 15 15 13.6569 15 12C15 10.3431 13.6569 9 12 9C10.3431 9 9 10.3431 9 12C9 13.6569 10.3431 15 12 15Z"
       :stroke="iconColor"

@@ -6,7 +6,7 @@
     :width="width"
     xmlns="http://www.w3.org/2000/svg"
   >
-    <!-- Headset (24 grid, stroke 2, round caps) like $user and $logout: one style in the user menu (2026-11-17). -->
+    <!-- Headset (24 grid, stroke 2, round caps) like $user and $logout: one style in the user menu. -->
     <path
       d="M3 13a9 9 0 0 1 18 0"
       :stroke="iconColor"

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { useTheme } from 'vuetify'
-import defaultLogoDarkUrl from '@/shared/ui/assets/logo-white.svg'
-import defaultLogoLightUrl from '@/shared/ui/assets/logo.svg'
+import defaultLogoLightUrl from '@/shared/ui/assets/brand/panelalpha-logo-black.svg'
+import defaultLogoDarkUrl from '@/shared/ui/assets/brand/panelalpha-logo-white.svg'
 import { mountKit } from '@/test/mount-kit'
 import BrandLogo from './BrandLogo.vue'
 

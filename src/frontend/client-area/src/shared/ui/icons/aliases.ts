@@ -36,6 +36,7 @@ import CirclePlus from './circle-plus.vue'
 import Clipboard from './clipboard.vue'
 import Clock from './clock.vue'
 import Close from './close.vue'
+import Cloudflare from './cloudflare.vue'
 import Code from './code.vue'
 import Codex from './codex.vue'
 import CollaborateIcon from './collaborate-icon.vue'
@@ -78,6 +79,7 @@ import FtpaccountsIcon from './ftpaccountsIcon.vue'
 import Fullscreen from './fullscreen.vue'
 import Globe from './globe.vue'
 import Grid from './grid.vue'
+import Hand from './hand.vue'
 import Help from './help.vue'
 import Home from './home.vue'
 import Hourglass from './hourglass.vue'
@@ -111,6 +113,8 @@ import MysqldatabasesIcon from './mysqldatabasesIcon.vue'
 import OkCircle from './ok-circle.vue'
 import PaginationLeft from './pagination-left.vue'
 import PaginationRight from './pagination-right.vue'
+import PanelalphaMark from './panelalpha-mark.vue'
+import Paperclip from './paperclip.vue'
 import Paste from './paste.vue'
 import PauseLine from './pause-line.vue'
 import Pause from './pause.vue'
@@ -152,6 +156,7 @@ import StarFullPremium from './star-full-premium.vue'
 import StarFull from './star-full.vue'
 import Star from './star.vue'
 import Stars from './stars.vue'
+import StopSquare from './stop-square.vue'
 import Storage from './storage.vue'
 import SubdomainsIcon from './subdomainsIcon.vue'
 import Sun from './sun.vue'
@@ -219,6 +224,13 @@ export const aliases = {
   flipVertical: FlipVertical,
   minusCircle: MinusCircle,
   repeat: Repeat,
+  // Line icons of the AI Console (composer attach and stop, a tool call waiting for approval).
+  paperclip: Paperclip,
+  stopSquare: StopSquare,
+  hand: Hand,
+  // Fixed-colour brand marks of the Public address providers.
+  panelalphaMark: PanelalphaMark,
+  cloudflare: Cloudflare,
   alertTriangle: AlertTriangle,
   tryAgain: TryAgain,
   systemInstallations: SystemInstallations,
