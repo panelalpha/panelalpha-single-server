@@ -1,4 +1,4 @@
-// Shared logic of the UI contract scan (change `ui-guard`, F-14). Plain node: `node:*` imports, `./x.ts` specifiers, erasable TypeScript only,
+// Shared logic of the UI contract scan. Plain node: `node:*` imports, `./x.ts` specifiers, erasable TypeScript only,
 // because `scripts/ui-contract/ui-scan.ts` runs it with Node type-stripping and the contract test imports the same code.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

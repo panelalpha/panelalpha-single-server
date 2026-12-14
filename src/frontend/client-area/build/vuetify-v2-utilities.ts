@@ -1,7 +1,7 @@
 import type { AtRule, Container, Document, Node, Plugin, Rule } from 'postcss'
 
 /**
- * PostCSS plugin giving Vuetify 4 utilities the strength of Vuetify 2 ones (F-11).
+ * PostCSS plugin giving Vuetify 4 utilities the strength of Vuetify 2 ones.
  * V4 puts them in `@layer vuetify-utilities.*` with a bare selector and no `!important`, so any unlayered rule
  * (the legacy layer, scoped SFC styles) beats them. V2 utilities were unlayered, `!important` and `.v-application .x`.
  * Used by vite.config.ts. PostCSS plugins from the Vite config are loaded once, so changing this file needs a dev server restart (no HMR).

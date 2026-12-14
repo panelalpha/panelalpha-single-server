@@ -1,7 +1,14 @@
 # client-area-next
 
 The new PanelAlpha client area: Vue 3, Vuetify 4, TypeScript, Vite, Pinia. It replaces the legacy Vue 2 client areas
-(multi-server `app` and single-server `app-lite`) view by view; the legacy apps are the reference for look, copy and behaviour.
+(multi-server `app` and single-server `app-lite`).
+
+It is one interface in every edition: the Community panel's (app-lite's) pages, navigation, components and layouts. The
+Community interface is the reference for look, copy and behaviour in every edition, Multi included; the old multi-server `app`
+is not a reference for layout or navigation. A panel differs only by what `/home` returns: `app.capabilities`
+(`src/shared/session/capabilities.ts`, decided by the server from the edition, the licence, the plans, the user's privileges and
+demo mode) and the user's data (services, plans, billing, reseller settings). Nothing branches on the edition's name
+(`app.edition` is for display only); `scripts/arch-boundaries/no-edition-branching.test.ts` fails on code that does.
 
 ## Requirements
 
@@ -28,7 +35,7 @@ The dev host must be a subdomain of the API host (Sanctum session cookies), so d
 | `npm run lint` | ESLint (including import-direction rules between layers) |
 | `npm test` | Vitest: unit and component tests, UI contract (`scripts/ui-contract`), architecture boundaries (`scripts/arch-boundaries`), parity harness libs |
 | `npm run build` | type-check and production build to `dist/` |
-| `npm run e2e` | Playwright e2e against a local build with a fake backend (`e2e/support/`), including `toHaveScreenshot` baselines |
+| `npm run e2e` | Playwright e2e against a local build with a fake backend (`e2e/support/`); behaviour only, no screenshot baselines |
 | `npm run ui:scan -- <files>` | lists colour literals that should be design tokens |
 | `npm run parity`, `parity:gate`, `parity:quick` | visual and computed-style comparison with the deployed legacy (see below) |
 
@@ -41,7 +48,7 @@ src/app        boot, router, signed-in shell, global styles and theme
 src/views      screens, one directory per route group (auth, projects, hosting, account, reseller, ...)
 src/entities   domain: API, models and small components of one entity (project, domain, ssl, service, ...)
 src/shared     no domain knowledge: HTTP client, session, formatting, UI kit (src/shared/ui)
-e2e/           Playwright e2e tests and screenshot baselines
+e2e/           Playwright e2e tests (behaviour) on a fake backend
 parity/        parity harness: states, fixtures, driver, report
 scripts/       UI contract and architecture boundary checks
 ```

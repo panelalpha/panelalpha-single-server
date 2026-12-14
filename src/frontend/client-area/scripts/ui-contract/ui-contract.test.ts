@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { CLEAN_FILES, EXEMPT, STRICT_DIRS } from './ui-contract.files.ts'
 import { declaredVars, gate, isAllowed, scanText, undeclaredVars } from './ui-contract.ts'
 
-// The one UI contract test (change `ui-guard`, F-14; AGENTS.md "UI: tokeny i kit"): every file on `CLEAN_FILES` takes its colours from
+// The one UI contract test (AGENTS.md "UI: brand colors on buttons"): every file on `CLEAN_FILES` takes its colours from
 // the token layer. A hex, `rgb()`/`rgba()`/`hsl()`/`oklch()` literal fails (`rgb(var(--…))` is a token reference), a `strict` file also
 // fails on inline `style=`, and a `var(--v-…)` no stylesheet of `src/app/styles` declares fails (a typo would silently fall back to
 // the inherited value). Add the files of a cleaned view to `scripts/ui-contract/ui-contract.files.ts`.

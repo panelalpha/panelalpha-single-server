@@ -1,4 +1,4 @@
-// `npm run ui:scan -- <files|directories> [--fail]`: prints every UI contract hit and the counts (change `ui-guard`, F-14).
+// `npm run ui:scan -- <files|directories> [--fail]`: prints every UI contract hit and the counts.
 // Measurement for the pre-audit of a slice: exit 0 always, `--fail` exits 1 when hits exist, no arguments exit 2.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { formatFileSummary, formatHit, formatTotal, scanText, sourceFiles } from './ui-contract.ts'

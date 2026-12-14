@@ -1,5 +1,5 @@
-// Single list of files cleaned of colour literals (change `ui-guard`, F-14; AGENTS.md "UI: tokeny i kit"). `scripts/ui-contract/ui-contract.test.ts` scans every entry.
-// A slice of M-2 adds the files of its view here, one line each. `strict` also forbids inline `style=`; `allow` lists trimmed lines kept 1:1 with legacy.
+// Single list of files cleaned of colour literals (AGENTS.md "UI: brand colors on buttons"). `scripts/ui-contract/ui-contract.test.ts` scans every entry.
+// A cleaned view adds its files here, one line each. `strict` also forbids inline `style=`; `allow` lists trimmed lines kept 1:1 with legacy.
 
 export interface CleanFile {
   /** Repo-root-relative path, starting with `src/`. */
@@ -11,11 +11,15 @@ export interface CleanFile {
 export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Global button styles (ui-buttons-tokens): disabled/loading values come from --v-btn-* tokens
   { file: 'src/app/styles/legacy/_buttons.scss', strict: true },
+  // Brand label and text colors (brand-button-contrast): the label comes from `on-primary`, the brand text from `--v-primary-text`; named constants live in theme-colors.ts
+  { file: 'src/app/shell/theme/primary-shades.ts', strict: true },
+  { file: 'src/app/shell/theme/theme-sync.ts', strict: true },
   // List of instances (ui-project-list): the view, its kit (deploy logs, data iterator, selection) and avatars
   { file: 'src/views/projects/InstanceItem.vue', strict: true },
   { file: 'src/views/projects/InstanceCardImgImportPending.vue', strict: true },
   { file: 'src/views/projects/InstancesDropZone.vue', strict: true },
   { file: 'src/views/projects/InstancesView.vue', strict: true },
+  { file: 'src/views/projects/illustrations/FirstProjectIllustration.vue', strict: true },
   { file: 'src/views/projects/InstanceActionSnackbar.vue', strict: true },
   { file: 'src/views/projects/InstanceTable.vue', strict: true },
   { file: 'src/views/projects/InstanceCardImgDeployPending.vue', strict: true },
@@ -24,25 +28,26 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/projects/ui/instance-pending.ts', strict: true },
   // Legacy `InstanceItemActions.vue:34`: the checkbox box is painted inline with `var(--v-link-base)`.
   { file: 'src/views/projects/InstanceItemActions.vue', strict: true, allow: ['style="background-color: var(--v-link-base);"'] },
-  // Legacy `InstanceNoData.vue:4`: the background image is a runtime value.
-  { file: 'src/views/projects/InstanceNoData.vue', strict: true, allow: [':style="{ \'background-image\': \'url(\' + backgroundImage + \')\' }"'] },
   { file: 'src/views/projects/InstanceSubinstanceIndicator.vue', strict: true },
   { file: 'src/views/projects/InstanceTableCustomSort.vue', strict: true },
   { file: 'src/views/projects/InstanceItemSkeleton.vue', strict: true },
   { file: 'src/views/projects/InstanceTableItemSkeleton.vue', strict: true },
   { file: 'src/views/projects/InstanceDeployLogsModal.vue', strict: true },
-  { file: 'src/views/projects/table-items/BandwidthItem.vue', strict: true },
   { file: 'src/views/projects/table-items/CollaborateItem.vue', strict: true },
   { file: 'src/views/projects/table-items/NameItem.vue', strict: true },
   { file: 'src/views/projects/table-items/SelectItem.vue', strict: true },
   { file: 'src/views/projects/table-items/SharedItem.vue', strict: true },
   { file: 'src/views/projects/table-items/StatusItem.vue', strict: true },
-  { file: 'src/views/projects/table-items/StorageItem.vue', strict: true },
   { file: 'src/views/projects/table-items/TagsItem.vue', strict: true },
+  { file: 'src/views/projects/table-items/UsageItem.vue', strict: true },
   { file: 'src/views/projects/table-items/VisitorsItem.vue', strict: true },
   { file: 'src/entities/project/ui/deploy/DeployLogsConsole.vue', strict: true },
   // Inline `style=` on six elements stays (not strict)
   { file: 'src/shared/ui/selection/SelectSnackbar.vue' },
+  { file: 'src/entities/project/ui/deploy/DeployCancelAction.vue', strict: true },
+  { file: 'src/entities/project/ui/deploy/DeployLogsActions.vue', strict: true },
+  { file: 'src/entities/project/ui/deploy/DeployLogsLiveBadge.vue', strict: true },
+  { file: 'src/entities/project/ui/deploy/DeployLogsLiveHint.vue', strict: true },
   { file: 'src/entities/project/ui/deploy/DeployLogsModal.vue', strict: true },
   { file: 'src/entities/project/ui/deploy/DeployLogsSkeleton.vue', strict: true },
   { file: 'src/entities/project/ui/deploy/DeployLogsViewer.vue', strict: true },
@@ -88,6 +93,9 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Hub login (ui-hub-login, S-75): the logic modules of `HubLoginView.vue` (ticket exchange, start of the button), next to `sso/*.ts`.
   { file: 'src/shared/session/hub-login-exchange.ts', strict: true },
   { file: 'src/views/auth/hub/hub-login-start.ts', strict: true },
+  // MCP OAuth consent (Community): the view and its logic module.
+  { file: 'src/views/connect-ai/McpOAuthConsentView.vue', strict: true },
+  { file: 'src/views/connect-ai/mcp-oauth-consent.ts', strict: true },
   // Accept invite (ui-accept-invite, S-82): the logic module of the view, next to the `sso/*.ts` modules.
   { file: 'src/views/auth/accept-invite/accept-invite-flow.ts', strict: true },
   // Legacy `VerifyEmail.vue:93`: the countdown label is painted inline with `var(--v-gray-lighten2)`.
@@ -102,7 +110,6 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/wizard/steps/GeneralConfigStep.vue', strict: true },
   { file: 'src/views/wizard/steps/PanelAlphaConnectStep.vue', strict: true },
   { file: 'src/views/wizard/steps/SummaryStep.vue', strict: true },
-  { file: 'src/views/wizard/WizardAiPanel.vue', strict: true },
   { file: 'src/views/wizard/WizardConfetti.vue', strict: true },
   { file: 'src/views/wizard/WizardHubAccount.vue', strict: true },
   { file: 'src/views/wizard/WizardHubCard.vue', strict: true },
@@ -112,6 +119,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/shared/ui/feature-card/FeatureFlag.vue', strict: true },
   { file: 'src/shared/ui/feature-card/FeatureStarIcon.vue', strict: true },
   { file: 'src/entities/hub/ui/HubDiagram.vue', strict: true },
+  { file: 'src/entities/hub/ui/HubIllustration.vue', strict: true },
   { file: 'src/views/wizard/WizardLanguage.vue', strict: true },
   { file: 'src/views/wizard/WizardLayout.vue', strict: true },
   { file: 'src/views/wizard/WizardSidebar.vue', strict: true },
@@ -148,7 +156,6 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/auth/login/social-callback-flow.ts', strict: true },
   { file: 'src/shared/session/social-callback-path.ts', strict: true },
   { file: 'src/views/auth/login/social-callback-redirect.ts', strict: true },
-  { file: 'src/views/auth/login/social-callback-state.ts', strict: true },
   { file: 'src/views/auth/login/verify-email-outcome.ts', strict: true },
   // Register entry and quick-register query steps (ui-register, Charges C-D): logic modules, no colours
   { file: 'src/views/auth/login/register-entry.ts', strict: true },
@@ -161,12 +168,64 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/account/settings/backups/BackupStorage.vue', strict: true },
   { file: 'src/views/account/settings/backups/BackupStoreModal.vue', strict: true },
   { file: 'src/views/account/settings/backups/BackupStoreRemoveModal.vue', strict: true },
+  // The Backup key section of Settings > Backups and its Manage dialog: the status of the key, its confirmations, the recovery file and the import.
+  { file: 'src/views/account/settings/backup-key/BackupKeySection.vue', strict: true },
+  { file: 'src/views/account/settings/backup-key/BackupKeyManageModal.vue', strict: true },
+  { file: 'src/views/account/settings/backup-key/BackupKeySettings.vue', strict: true },
+  { file: 'src/views/account/settings/backup-key/BackupKeyConfirmModal.vue', strict: true },
+  { file: 'src/views/account/settings/backup-key/BackupKeyExportModal.vue', strict: true },
+  { file: 'src/views/account/settings/backup-key/BackupKeyImportModal.vue', strict: true },
+  // Community API access: the API tab of Settings (the REST API and MCP switches, one token tab for both kinds with its activity log and
+  // the permissions of each token) and the shared risk-grouped picker.
+  { file: 'src/views/account/settings/api/ApiActivity.vue', strict: true },
+  { file: 'src/views/account/settings/api/ApiActivityCell.vue', strict: true },
+  { file: 'src/views/account/settings/api/ApiSettings.vue', strict: true },
+  { file: 'src/views/account/settings/api/ApiTokenActions.vue', strict: true },
+  // The ⋮ menu of a table row: icon left of the label, the destructive action in the error colour.
+  { file: 'src/shared/ui/data-table/RowActionsMenu.vue', strict: true },
+  { file: 'src/shared/ui/data-table/row-actions.ts', strict: true },
+  { file: 'src/views/account/settings/api/ApiTokenConfirmModal.vue', strict: true },
+  { file: 'src/entities/api-access/ui/ApiTokenModal.vue', strict: true },
+  { file: 'src/views/account/settings/api/ApiTokenTab.vue', strict: true },
+  { file: 'src/views/account/settings/api/api-activity.ts', strict: true },
+  { file: 'src/views/account/settings/api/api-settings.ts', strict: true },
+  { file: 'src/entities/api-access/token-api.ts', strict: true },
+  { file: 'src/entities/api-access/connect-ai-access.ts', strict: true },
+  // The REST API reference page (Scalar, lazily loaded, the whole width under the navbar): Scalar's own colours stay in its stylesheet,
+  // the accent is the panel token; the way back to Settings is the panel's own one-line link.
+  { file: 'src/views/account/settings/api/docs/ApiDocsView.vue', strict: true },
+  { file: 'src/views/account/settings/api/docs/ApiDocsBack.vue', strict: true },
+  { file: 'src/views/account/settings/api/docs/ApiDocsReference.vue', strict: true },
+  { file: 'src/views/account/settings/api/docs/ApiDocsSkeleton.vue', strict: true },
+  { file: 'src/views/account/settings/api/docs/api-docs.api.ts', strict: true },
+  { file: 'src/views/account/settings/api/docs/api-docs-config.ts', strict: true },
+  { file: 'src/views/account/settings/api/api-backend.ts', strict: true },
+  // My Account's API tab of the paid editions: the API pieces above on the user API, and the REST reference.
+  { file: 'src/views/account/api-access/ApiAccessPanel.vue', strict: true },
+  { file: 'src/views/account/api-access/ApiAccessActivity.vue', strict: true },
+  { file: 'src/views/account/api-access/ApiAccessDocsView.vue', strict: true },
+  { file: 'src/views/account/api-access/api-access-page.ts', strict: true },
+  { file: 'src/views/account/api-access/user-api-backend.ts', strict: true },
+  { file: 'src/entities/user-api/user-api.api.ts', strict: true },
+  { file: 'src/entities/api-access/ui/RiskGroupedPicker.vue', strict: true },
+  { file: 'src/entities/api-access/api-access.ts', strict: true },
+  { file: 'src/entities/api-access/risk-groups.ts', strict: true },
+  // Settings > AI Console (package `panelalpha/ai-console`): the console's language model and its skills, each with its pure half beside it.
+  { file: 'src/views/account/settings/ai-console/AiConsoleSettings.vue', strict: true },
+  { file: 'src/views/account/settings/ai-console/ai-console-settings.ts', strict: true },
+  { file: 'src/views/account/settings/ai-console/AiConsoleSkills.vue', strict: true },
+  { file: 'src/views/account/settings/ai-console/ai-console-skills.ts', strict: true },
+  { file: 'src/entities/ai-console/ai-console-settings.api.ts', strict: true },
   { file: 'src/views/account/tasks/TaskDetails.vue', strict: true },
   { file: 'src/views/account/tasks/TaskProjectCell.vue', strict: true },
   { file: 'src/views/account/tasks/TaskStatusLabel.vue', strict: true },
   { file: 'src/views/account/tasks/TasksTableCell.vue', strict: true },
   { file: 'src/views/account/tasks/TasksView.vue', strict: true },
   { file: 'src/shared/ui/settings-section/SettingsSection.vue', strict: true },
+  // Address rows and heading shared by the Public address and Public URLs dialogs.
+  { file: 'src/shared/ui/address-list/AddressList.vue', strict: true },
+  { file: 'src/shared/ui/address-list/AddressListHeading.vue', strict: true },
+  { file: 'src/shared/ui/address-list/AddressListRow.vue', strict: true },
   { file: 'src/shared/ui/error-card/ErrorCard.vue', strict: true },
   // Error page of the standalone screens (ui-sso-login, S-81): the only primitive of the view is its shell.
   { file: 'src/shared/ui/error-page/ErrorPage.vue', strict: true },
@@ -177,6 +236,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/app/shell/navbar/AddNewInstanceButton.vue', strict: true },
   { file: 'src/app/shell/navbar/AdminAreaDropdown.vue', strict: true },
   { file: 'src/app/shell/navbar/AppNavbar.vue', strict: true },
+  { file: 'src/app/shell/navbar/HubStatusMenu.vue', strict: true },
   { file: 'src/app/shell/navbar/NavbarTopNavigation.vue', strict: true },
   { file: 'src/app/shell/navbar/UserInfoDropdown.vue', strict: true },
   { file: 'src/app/shell/navbar/NavbarTopNavigation.scss', strict: true },
@@ -187,8 +247,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/app/shell/trial/TrialInfoBox.vue', strict: true },
   { file: 'src/shared/ui/alerts/AlertManager.vue', strict: true },
   { file: 'src/shared/ui/alerts/AlertSm.vue', strict: true },
-  { file: 'src/shared/ui/alerts/ErrorAlert.vue', strict: true },
-  { file: 'src/shared/ui/alerts/SuccessAlert.vue', strict: true },
+  { file: 'src/shared/ui/alerts/AlertToast.vue', strict: true },
   // Alert surfaces (ui-forgot-password, S-83): success and error tones come from `--v-alert-*` tokens (Charge A). The 15 lines
   // below are info/warning tones, `.alert-header` and `.login-message`, which other screens measure; kept 1:1 with `_alert.scss`
   // until those slices move them (deferred, `ui-forgot-password` change notes).
@@ -227,6 +286,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/shared/ui/user-avatar/UserAvatar.vue', strict: true },
   // Project frame and General page (ui-instance-general): `!important` kept only where the scan note explains it
   { file: 'src/views/projects/project/InstanceView.vue', strict: true },
+  { file: 'src/views/projects/project/DiskLimitWarning.vue', strict: true },
   { file: 'src/views/projects/project/general/GeneralView.vue', strict: true },
   { file: 'src/views/projects/project/general/cards/GeneralCardSkeleton.vue', strict: true },
   { file: 'src/views/projects/project/general/cards/FilesSourceInfoCard.vue', strict: true },
@@ -389,10 +449,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/projects/project/backups/BackupsSelectSnackbar.vue', strict: true },
   { file: 'src/views/projects/project/backups/BackupsTable.scss', strict: true },
   { file: 'src/views/projects/project/backups/BackupsTable.vue', strict: true },
-  { file: 'src/views/projects/project/backups/BackupsTableItemSkeleton.vue', strict: true },
-  { file: 'src/views/projects/project/backups/BackupsTableItemSkeletonMobile.vue', strict: true },
   { file: 'src/views/projects/project/backups/BackupsTableResponsiveItem.vue', strict: true },
-  { file: 'src/views/projects/project/backups/BackupsTableSortSkeleton.vue', strict: true },
   { file: 'src/views/projects/project/backups/BackupsMobileFields.vue', strict: true },
   { file: 'src/views/projects/project/backups/BackupDataCheck.vue', strict: true },
   { file: 'src/views/projects/project/backups/BackupsUsageItem.vue', strict: true },
@@ -439,17 +496,6 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/hosting/usage/GraphsChartSkeleton.vue', strict: true },
   { file: 'src/shared/ui/sidebar/PagesSidebar.vue', strict: true },
   { file: 'src/shared/ui/sidebar/pages-sidebar.ts', strict: true },
-  // Summary page (ui-hosting-summary, S-114): the view, its cards and the skeleton (every `.vue` of `src/views/hosting/summary` is listed).
-  // `!important` lines (HostingSummaryCard.vue, HostingInstancesCard.vue) are counted by `ui:scan` only, 1:1 with legacy. The grey of the space
-  // tile without a limit is the chart track token, so `plan-usage.ts` has no literal.
-  { file: 'src/views/hosting/summary/SummaryView.vue', strict: true },
-  { file: 'src/views/hosting/summary/HostingSummaryCard.vue', strict: true },
-  { file: 'src/views/hosting/summary/HostingSummaryCardSkeleton.vue', strict: true },
-  { file: 'src/views/hosting/summary/HostingAvailableSpaceCard.vue', strict: true },
-  { file: 'src/views/hosting/summary/HostingNameserversCard.vue', strict: true },
-  { file: 'src/views/hosting/summary/HostingInstancesCard.vue', strict: true },
-  { file: 'src/views/hosting/summary/skeleton.scss', strict: true },
-  { file: 'src/views/hosting/summary/plan-usage.ts', strict: true },
   // Advanced frame and Details page (change `ui-instance-advanced-frame`, S-89): the view, its sidebar and the sidebar kit copy.
   // No `allow` lines: the files carry no colour literal and no inline style. Their `!important` lines are annotated in the files.
   { file: 'src/views/projects/project/advanced/AdvancedView.vue', strict: true },
@@ -459,15 +505,20 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Details page (`details/*`, every `.vue` below is listed, see STRICT_DIRS)
   { file: 'src/views/projects/project/advanced/details/DetailsView.vue', strict: true },
   { file: 'src/views/projects/project/advanced/details/EditableHeader.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/details/EditableSelect.vue', strict: true },
   { file: 'src/views/projects/project/advanced/details/InstallationDetailsCard.vue', strict: true },
   { file: 'src/views/projects/project/advanced/details/ProjectUsageCards.vue', strict: true },
   { file: 'src/views/projects/project/advanced/details/SiteDetailsCard.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/details/SiteLanguageSelect.vue', strict: true },
   { file: 'src/views/projects/project/advanced/details/_details.scss' },
+  { file: 'src/views/projects/project/advanced/details/_editable.scss' },
   { file: 'src/views/projects/project/advanced/details/installation-details.ts' },
   { file: 'src/views/projects/project/advanced/details/site-details.ts' },
-  // Env file page (ui-instance-env-vars, S-129): the view, its table, the line model (`env-vars.ts`, port of legacy `EnvFileUtil.js`), the modal
+  // Env file page (ui-instance-env-vars, S-129): the view, its table, the confirm and value dialogs, the line model (`env-vars.ts`, port of legacy `EnvFileUtil.js`), the modal
   // definitions and the API module. The editor modules were removed in phase 5. No `allow`: no colour literal and no inline `style=` (`ui:scan` = 0).
+  { file: 'src/views/projects/project/advanced/env-file/EnvConfirmModal.vue', strict: true },
   { file: 'src/views/projects/project/advanced/env-file/EnvFileView.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/env-file/EnvValueModal.vue', strict: true },
   { file: 'src/views/projects/project/advanced/env-file/EnvVarsTable.vue', strict: true },
   { file: 'src/views/projects/project/advanced/env-file/env-vars.ts', strict: true },
   { file: 'src/views/projects/project/advanced/env-file/env-vars-modals.ts', strict: true },
@@ -478,6 +529,11 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/projects/project/advanced/security/SslCertificateCard.vue', strict: true },
   { file: 'src/views/projects/project/advanced/security/ForceHttpsCard.vue', strict: true },
   { file: 'src/views/projects/project/advanced/security/SearchEngineIndexingCard.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/security/SitePasswordCard.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/security/SslCheckModal.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/security/CloudflareTokenCard.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/security/cloudflare-token.ts' },
+  { file: 'src/views/projects/project/advanced/security/ssl-check.ts' },
   { file: 'src/views/projects/project/advanced/security/security-settings.ts' },
   { file: 'src/views/projects/project/advanced/security/security.api.ts' },
   { file: 'src/shared/ui/skeletons/AutoUpdatesCardSkeleton.vue', strict: true },
@@ -501,14 +557,11 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // `!important` is not failed by the gate; the kept ones carry their reason in the file (PluginReadMoreModal.vue, PluginCardSkeleton.vue).
   { file: 'src/views/projects/project/plugins/NewPluginCard.vue', strict: true },
   { file: 'src/views/projects/project/plugins/NewPluginTable.vue', strict: true },
-  { file: 'src/views/projects/project/plugins/NewPluginTableItemsSkeleton.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginCard.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginCardSkeleton.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginIllustrationMain.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginReadMoreModal.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginTable.vue', strict: true },
-  { file: 'src/views/projects/project/plugins/PluginTableItemsSkeleton.vue', strict: true },
-  { file: 'src/views/projects/project/plugins/PluginTableSortSkeleton.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginsSelectSnackbar.vue', strict: true },
   // LITE views/instance/Plugins.vue:207 (`style="min-height: 360px"` on the empty-state card), no colour.
   { file: 'src/views/projects/project/plugins/PluginsView.vue', strict: true, allow: ['style="min-height: 360px"'] },
@@ -538,14 +591,11 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/projects/project/advanced/themes/ThemeSelectSnackbar.vue', strict: true },
   { file: 'src/views/projects/project/advanced/themes/ThemesIllustration.vue', strict: true },
   { file: 'src/views/projects/project/advanced/themes/ThemeCardSkeleton.vue', strict: true },
-  { file: 'src/views/projects/project/advanced/themes/ThemeTableSkeletonItem.vue', strict: true },
-  { file: 'src/views/projects/project/advanced/themes/ThemeTableSortSkeleton.vue', strict: true },
-  { file: 'src/views/projects/project/advanced/themes/NewThemeTableItemSkeleton.vue', strict: true },
   // Inline `style` inside the HTML of the modals (v-html of BasicModal), 1:1 with LITE mixins/ThemesActionsMixin.js (`margin-top: 24px` / `display: none`) and the rating `<b>` of the install dialog (`Themes.vue:565-570`); no colours. Same as plugin-actions.ts.
   { file: 'src/views/projects/project/advanced/themes/theme-actions.ts', strict: true, allow: ['const rating = theme.rating ? `<span style="margin-left: auto; min-width: 48px"><b style="font-size: 13px; line-height: 18px; font-weight: 400">${ratingLabel(theme.rating)}</b></span>` : \'\'', '+ `<ul style="${rows ? \'margin-top: 24px\' : \'display: none\'}">${rows}</ul>`,'] },
-  // Connect AI (ui-connect-ai, S-121): the view, its panel, sidebar, tokens, capabilities, activity log and the three token modals,
+  // Connect AI (ui-connect-ai, S-121): the view, its panel, sidebar, tokens, capabilities, activity log and the revoke and delete token modals,
   // plus the shared MCP steps kit. Every `!important` kept carries its reason in the file (ConnectAiView.scss, McpToolPanel.vue,
-  // McpToolSidebar.vue, McpTokenCreateModal.vue, McpTokenRevokeModal.vue, McpTokenModal.vue, McpStep.vue, McpCode.vue); no inline style and no colour literal is left.
+  // McpToolSidebar.vue, McpTokenRevokeModal.vue, McpTokenModal.vue, McpStep.vue, McpCode.vue); no inline style and no colour literal is left.
   // S-133 (ui-connect-ai-confirm): `disabled` Revoke with the soft warning chip (`.revoke-btn` in McpTokenRevokeModal.vue, 5 `!important`,
   // one per declaration, the reason stated there) and Delete disabled through the app's `bg-error` layer (no `!important`).
   { file: 'src/views/connect-ai/ConnectAiView.vue', strict: true },
@@ -553,20 +603,65 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/connect-ai/McpActivityLog.vue', strict: true },
   { file: 'src/views/connect-ai/McpActivityLogTableCell.vue', strict: true },
   { file: 'src/views/connect-ai/McpCapabilities.vue', strict: true },
-  { file: 'src/entities/mcp/ui/McpTokenCreateModal.vue', strict: true },
-  { file: 'src/views/connect-ai/McpTokenDeleteModal.vue', strict: true },
-  { file: 'src/views/connect-ai/McpTokenRevokeModal.vue', strict: true },
-  { file: 'src/views/connect-ai/McpTokensSection.vue', strict: true },
-  { file: 'src/views/connect-ai/McpTokensTableCell.vue', strict: true },
+  { file: 'src/entities/mcp/ui/McpTokenDeleteModal.vue', strict: true },
+  { file: 'src/entities/mcp/ui/McpTokenRevokeModal.vue', strict: true },
+  { file: 'src/entities/mcp/ui/McpTokensSection.vue', strict: true },
+  { file: 'src/entities/mcp/ui/McpTokensTableCell.vue', strict: true },
   { file: 'src/views/connect-ai/McpToolPanel.vue', strict: true },
   { file: 'src/views/connect-ai/McpToolSidebar.vue', strict: true },
+  // The numbered steps of one way to connect a tool (the OAuth way, or the token way that every OAuth tool has under "Create a token").
+  { file: 'src/entities/mcp/ui/McpToolSteps.vue', strict: true },
+  // The tool picker shared by the wizard step and the Connect AI page (ca-2429-connect-ai-tiles): six tiles, and the tabs of a tile with two tools.
+  { file: 'src/entities/mcp/ui/AiToolIcon.vue', strict: true },
+  { file: 'src/entities/mcp/ui/AiToolTiles.vue', strict: true },
+  { file: 'src/entities/mcp/ui/ToolVariantSwitch.vue', strict: true },
   { file: 'src/entities/mcp/ui/McpTokenModal.vue', strict: true },
-  // MCP entity logic (wizard-summary-page, impl-review F4): `STRICT_DIRS` covers only the `.vue` files, so the modules are listed here.
+  // MCP entity logic: `STRICT_DIRS` covers only the `.vue` files, so the modules are listed here.
   { file: 'src/entities/mcp/mcp.api.ts', strict: true },
   { file: 'src/entities/mcp/mcp-url.ts', strict: true },
   { file: 'src/entities/mcp/mcp-tokens.ts', strict: true },
+  // AI Console (next-only, package `panelalpha/ai-console`): every file of the view is colour-free and takes the theme tokens
+  // (`src/views/ai-console` is in STRICT_DIRS); the markdown renderer of the answers is a shared module next to the sanitizer.
+  { file: 'src/views/ai-console/AiConsoleActivity.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleApprovalCard.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleAssistantTurn.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleChoicesCard.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleCompactionDivider.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleComposer.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleConversationBar.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleDeleteModal.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleFiles.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleHistory.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleHistoryModal.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleImageLightbox.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleIntro.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleLimitUpgrade.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleMarkdown.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleModal.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsolePermissions.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleReasoning.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleRenameModal.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleSwitcher.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleThread.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleToolCallDetails.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleToolCallRow.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleToolGroup.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleTopBar.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleUserMessage.vue', strict: true },
+  { file: 'src/views/ai-console/AiConsoleView.vue', strict: true },
+  { file: 'src/views/ai-console/ai-console-layout.ts', strict: true },
+  { file: 'src/views/ai-console/ai-console-live.ts', strict: true },
+  { file: 'src/views/ai-console/ai-console-tabs.ts', strict: true },
+  { file: 'src/views/ai-console/ai-console-timeline.ts', strict: true },
+  { file: 'src/views/ai-console/ai-console.api.ts', strict: true },
+  { file: 'src/views/ai-console/ai-console.routes.ts', strict: true },
+  { file: 'src/views/ai-console/ai-console.store.ts', strict: true },
+  { file: 'src/shared/html/markdown.ts', strict: true },
   { file: 'src/shared/ui/mcp/McpStep.vue', strict: true },
   { file: 'src/shared/ui/mcp/McpCode.vue', strict: true },
+  // The copyable value well of the MCP screens: one line centred with its copy icon, a block with the icon on its first line.
+  { file: 'src/shared/ui/mcp/McpCodeWell.vue', strict: true },
+  { file: 'src/shared/ui/mcp/mcp-code.ts', strict: true },
   // FTP page (ui-ftp, S-105): the hosting view and its logic modules, the project variant (Advanced) and the table shared with SFTP
   // (`hosting-sftp-*` states). No `allow`: the view and the table carry no colour literal and no inline `style=` (the Info modal HTML
   // uses utilities, phase 5). The two `!important` of the usage menu widths in HostingFtpTable.vue are counted by `ui:scan` only.
@@ -592,12 +687,13 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/hosting/dns/dns-modals.ts', strict: true },
   { file: 'src/views/hosting/dns/dns-record-fields.ts', strict: true },
   { file: 'src/views/hosting/dns/dns.api.ts', strict: true },
-  { file: 'src/views/hosting/hosting-sidebar-items.ts', strict: true },
+  { file: 'src/entities/hosting-account/hosting-sidebar-items.ts', strict: true },
+  { file: 'src/entities/hosting-account/ui/PlanUsageModal.vue', strict: true },
   { file: 'src/views/hosting/hosting-service.ts', strict: true },
   // Databases page (ui-databases, S-107): the hosting view, its tab strip and logic modules, the project variant (Advanced) and the phpMyAdmin
   // SSO dialogs shared with Developer Settings. No `allow`: no colour literal and no inline `style=` (the modal HTML uses utilities, phase 3).
-  // The two `!important` of `.outlined-button` in DatabasesView.scss are counted by `ui:scan` only (they beat the global `_buttons.scss` ones).
   { file: 'src/views/hosting/databases/DatabasesView.vue', strict: true },
+  { file: 'src/views/hosting/databases/ImportSqlModal.vue', strict: true },
   { file: 'src/views/hosting/databases/DatabasesView.scss', strict: true },
   { file: 'src/views/hosting/databases/DatabasesTabs.vue', strict: true },
   { file: 'src/views/hosting/databases/database-modals.ts', strict: true },
@@ -618,6 +714,9 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/hosting/domains/DomainsActionModal.vue', strict: true },
   { file: 'src/views/hosting/domains/SslCell.vue', strict: true },
   { file: 'src/views/hosting/domains/TransferDomainModal.vue', strict: true },
+  { file: 'src/views/hosting/domains/PublicAddressModal.vue', strict: true },
+  { file: 'src/views/hosting/domains/tunnels.ts', strict: true },
+  { file: 'src/views/hosting/domains/tunnels.api.ts', strict: true },
   { file: 'src/views/hosting/domains/row-actions.ts', strict: true },
   { file: 'src/views/hosting/domains/add-domain.ts', strict: true },
   { file: 'src/views/hosting/domains/domains-actions.ts', strict: true },
@@ -636,12 +735,12 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/hosting/sftp/sftp-accounts.ts', strict: true },
   { file: 'src/views/hosting/sftp/sftp.api.ts', strict: true },
   { file: 'src/views/projects/project/advanced/sftp/AdvancedSftpView.vue', strict: true },
-  // Containers page (ui-containers, S-110): the My server view and the project variant (Advanced), their port editor, and the logic
-  // modules. No `allow`: `ui:scan` finds no colour literal and no inline `style=` (the 1:1 legacy comments do not count). The Actions
-  // button is the shared kit `shared/ui/buttons/QuickActionsButton.vue` (strict, listed above with the SFTP entry).
+  // Containers page (ui-containers, S-110): the My server view and the project variant (Advanced), and the logic modules. No `allow`:
+  // `ui:scan` finds no colour literal and no inline `style=` (the 1:1 legacy comments do not count). The Actions button is the shared kit
+  // `shared/ui/buttons/QuickActionsButton.vue` (strict, listed above with the SFTP entry).
   { file: 'src/views/hosting/containers/ContainersView.vue', strict: true },
-  { file: 'src/views/hosting/containers/ContainerPorts.vue', strict: true },
   { file: 'src/views/hosting/containers/ContainersEmpty.vue', strict: true },
+  { file: 'src/views/hosting/containers/ContainerUrlsCell.vue', strict: true },
   { file: 'src/views/hosting/containers/ContainersEmptyIllustration.vue', strict: true },
   { file: 'src/views/hosting/containers/containers.ts', strict: true },
   { file: 'src/views/hosting/containers/containers.api.ts', strict: true },
@@ -662,9 +761,6 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/account/billing/InvoicesTableCell.vue', strict: true },
   { file: 'src/views/account/billing/NoAvailableInvoicesView.vue', strict: true },
   { file: 'src/views/account/billing/InvoiceStatusLabel.vue', strict: true },
-  { file: 'src/views/account/billing/InvoiceTableSkeletonItem.vue', strict: true },
-  { file: 'src/views/account/billing/InvoiceTableItemSkeletonMobile.vue', strict: true },
-  { file: 'src/views/account/billing/InvoiceTableSkeletonSort.vue', strict: true },
   { file: 'src/views/account/billing/billing.api.ts', strict: true },
   { file: 'src/views/account/billing/invoices-table.ts', strict: true },
   { file: 'src/views/account/billing/invoice-actions.ts', strict: true },
@@ -696,6 +792,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Developer Settings page (ui-instance-developer-settings, S-100): the view, its cards and the two PHP modals; column and field widths are classes, not inline styles.
   { file: 'src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue', strict: true },
   { file: 'src/views/projects/project/advanced/developer-settings/InstanceModeCard.vue', strict: true },
+  { file: 'src/views/projects/project/advanced/developer-settings/SearchReplaceCard.vue', strict: true },
   { file: 'src/views/projects/project/advanced/developer-settings/PhpSettingsCard.vue', strict: true },
   { file: 'src/views/projects/project/advanced/developer-settings/PhpSettingsModal.vue', strict: true },
   { file: 'src/views/projects/project/advanced/developer-settings/PhpVersionCard.vue', strict: true },
@@ -738,9 +835,12 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/hosting/file-manager/modals/FmAudioPlayerModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmClipboardModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmDeleteModal.vue', strict: true },
+  { file: 'src/views/hosting/file-manager/modals/FmFetchUrlModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmModalFileName.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmNewFileModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmNewFolderModal.vue', strict: true },
+  { file: 'src/views/hosting/file-manager/modals/FmNewItemModal.vue', strict: true },
+  { file: 'src/views/hosting/file-manager/modals/FmPermissionsModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmPreviewModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmPropertiesModal.vue', strict: true },
   { file: 'src/views/hosting/file-manager/modals/FmRenameModal.vue', strict: true },
@@ -764,6 +864,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // (`EmailDomainSelector`, `RecordConfiguration`; chip and record icon tokens from phase 1). `AccountConfigurationDetails.vue` is not
   // strict: its two `!important` are the tab colours kept 1:1 with LITE (`AccountConfigurationDetails.vue:144-156`), the gate does not count them.
   { file: 'src/views/hosting/email-addresses/EmailAddressesView.vue', strict: true },
+  { file: 'src/views/hosting/email-addresses/NoEmailServerView.vue', strict: true },
   { file: 'src/views/hosting/email-addresses/AccountConfigurationDetails.vue' },
   { file: 'src/views/hosting/email-addresses/email-account-modals.ts', strict: true },
   { file: 'src/views/hosting/email-addresses/email-accounts.ts', strict: true },
@@ -779,11 +880,9 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/views/account/services/ServicesTableCell.vue', strict: true },
   { file: 'src/views/account/services/CancelServiceButton.vue', strict: true },
   { file: 'src/views/account/services/CustomLabel.vue', strict: true },
-  { file: 'src/views/account/services/ServicesTableSkeletonSort.vue', strict: true },
-  { file: 'src/views/account/services/ServicesTableSkeletonItem.vue', strict: true },
-  { file: 'src/views/account/services/ServicesTableItemSkeletonMobile.vue', strict: true },
   { file: 'src/views/account/services/ServiceLimitsButton.vue', strict: true },
   { file: 'src/views/account/services/ServiceLimitsCell.vue', strict: true },
+  { file: 'src/views/account/services/ServiceUsageButton.vue', strict: true },
   { file: 'src/views/account/services/services-cells.ts', strict: true },
   { file: 'src/views/account/services/services-list.ts', strict: true },
   { file: 'src/views/account/services/cancel-service.ts', strict: true },
@@ -820,6 +919,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Reseller Branding page and the record row kit (ui-reseller-branding, S-123): strict, no `allow`.
   { file: 'src/views/reseller/branding/BrandingView.vue', strict: true },
   { file: 'src/shared/ui/record-box/CopyRecordItem.vue', strict: true },
+  { file: 'src/shared/ui/record-box/CopyField.vue', strict: true },
   // Reseller Area Logs page (ui-reseller-logs, S-125): strict, no `allow`. The one `!important` left (`LogsTable.scss`, the instance log item span
   // beats the Vuetify `d-flex` utility, as in LITE `reseller-area/LogsTableCell.vue:95`) is counted only by `ui:scan` (1 `important`).
   { file: 'src/views/reseller/logs/LogsView.vue', strict: true },
@@ -835,18 +935,11 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/shared/ui/skeletons/LogsTableSkeletonItem.vue', strict: true },
   { file: 'src/shared/ui/skeletons/LogsTableSortSkeleton.vue', strict: true },
   { file: 'src/shared/ui/skeletons/LogsTableItemSkeletonMobile.vue', strict: true },
-  { file: 'src/shared/ui/skeletons/ConfigTableSkeletonItem.vue', strict: true },
-  { file: 'src/shared/ui/skeletons/ConfigTableSkeletonSort.vue', strict: true },
-  { file: 'src/shared/ui/skeletons/ConfigTableItemSkeletonMobile.vue', strict: true },
   // Devices presets (D13): moved from `EXEMPT`, the colours of the page stay in `DevicesTable.vue`.
-  { file: 'src/views/account/profile/DevicesTableSkeletonItem.vue', strict: true },
-  { file: 'src/views/account/profile/DevicesTableSkeletonMobileItem.vue', strict: true },
-  { file: 'src/views/account/profile/DevicesTableSortSkeleton.vue', strict: true },
-  // Reseller Area API page (ui-reseller-api, S-126): strict, no `allow`. The five `!important` left (ApiTokensTable.vue sort header padding, ApiTokenCreateModal.vue field padding) are counted by `ui:scan` only, not by the gate.
+  // Reseller Area API page (ui-reseller-api, S-126): strict, no `allow`. The `!important` left (ApiTokensTable.vue sort header padding) are counted by `ui:scan` only, not by the gate.
   { file: 'src/views/reseller/api/ApiView.vue', strict: true },
   { file: 'src/views/reseller/api/ApiTokensTable.vue', strict: true },
   { file: 'src/views/reseller/api/ApiTokensTableCell.vue', strict: true },
-  { file: 'src/views/reseller/api/ApiTokenCreateModal.vue', strict: true },
   { file: 'src/views/reseller/api/ApiTokenDeleteModal.vue', strict: true },
   { file: 'src/views/reseller/api/api-tokens-table.ts', strict: true },
   // Message pattern `AppMessage` (kit-message, K-19, KC-17); presets `AuthMessage`, `AlertBox`, `ErrorCard` are listed above.
@@ -859,7 +952,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Drop zone kit (kit-drop-zone, K-24, KC-22): one zone for the status issue upload, the files upload version and the onboarding zip step.
   { file: 'src/shared/ui/drop-zone/DropZone.vue', strict: true },
   { file: 'src/shared/ui/drop-zone/drop-zone.ts', strict: true },
-  // Setting card kit (kit-setting-card, K-15, KC-12): the card of the Advanced settings pages and of the phpMyAdmin tab, with its skeleton.
+  // Setting card kit (kit-setting-card, K-15, KC-12): the card of the Advanced settings pages, with its skeleton.
   { file: 'src/shared/ui/setting-card/SettingCard.vue', strict: true },
   { file: 'src/shared/ui/setting-card/SettingCardSkeleton.vue', strict: true },
   // Form field patterns (kit-form-fields, K-20, KC-19): defaults in `form-field.ts`, one look per pattern.
@@ -877,8 +970,9 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/shared/ui/modal/OnboardingCard.vue', strict: true },
   { file: 'src/views/onboarding/ui/OnboardingDialog.vue', strict: true },
   { file: 'src/views/onboarding/ui/OnboardingStepFooter.vue', strict: true },
-  { file: 'src/views/onboarding/ui/ChoiceCardGrid.vue', strict: true },
+  { file: 'src/shared/ui/selection/ChoiceCardGrid.vue', strict: true },
   { file: 'src/views/onboarding/ui/ProgressScreen.vue', strict: true },
+  { file: 'src/views/onboarding/ui/onboarding-form-box.scss', strict: true },
   // Token created step (kit-token-created, K-27, KC-24): one panel for the reseller API token and the Connect AI token modals.
   { file: 'src/shared/ui/record-box/TokenCreatedPanel.vue', strict: true },
   // Catalogue card of the kit (kit-catalog-card, K-31): the card, its screenshot with the hover buttons and the skeleton.
@@ -894,13 +988,20 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/shared/ui/title-row/TitleRow.vue', strict: true },
   { file: 'src/shared/ui/buttons/PageAddButton.vue', strict: true },
   { file: 'src/views/projects/project/advanced/ui/AdvancedPageLayout.vue', strict: true },
+  // ca-2429-pro-teasers: the locked DNS Zone and Email Accounts pages.
+  { file: 'src/views/projects/project/advanced/pro-locked/ProLockedView.vue', strict: true },
+  { file: 'src/shared/ui/table-preview/TablePreviewShell.vue', strict: true },
   // Empty state of every place (kit-empty-state, K-17, KC-16): table, card, compact and intro, one look per variant, tokens only.
   { file: 'src/shared/ui/empty-state/EmptyState.vue', strict: true },
   { file: 'src/shared/ui/empty-state/empty-state.ts', strict: true },
+  // PRO badge and teaser modal of the Community panel (ca-2429-admin-area-community): theme tokens only, no colour literals.
+  { file: 'src/shared/ui/pro-badge/ProBadge.vue', strict: true },
+  { file: 'src/app/shell/upgrade/ProFeatureDetails.vue', strict: true },
+  { file: 'src/app/shell/upgrade/ProFeatureModal.vue', strict: true },
 ]
 
 /** Directories whose every `.vue` must be on the list (or in `EXEMPT`): the screens already cleaned as a whole. */
-export const STRICT_DIRS: ReadonlyArray<string> = ['src/views/auth', 'src/views/wizard', 'src/views/account', 'src/app/shell', 'src/entities/project/ui/deploy', 'src/shared/ui/data-iterator', 'src/shared/ui/charts', 'src/views/projects/project/backups', 'src/entities/project/ui/backups', 'src/views/projects/project/plugins', 'src/views/projects/project/advanced/details', 'src/views/account/profile', 'src/views/connect-ai', 'src/entities/mcp', 'src/views/projects/project/advanced/themes', 'src/views/projects/project/advanced/security', 'src/views/projects/project/advanced/developer-settings', 'src/views/hosting/ftp', 'src/views/projects/project/advanced/ftp', 'src/views/projects/project/advanced/users', 'src/views/hosting/databases', 'src/views/projects/project/advanced/databases', 'src/views/hosting/cron', 'src/views/projects/project/advanced/cron', 'src/views/hosting/domains', 'src/views/projects/project/advanced/domains', 'src/views/hosting/sftp', 'src/views/projects/project/advanced/sftp', 'src/views/hosting/file-manager', 'src/views/projects/project/advanced/file-manager', 'src/views/hosting/containers', 'src/views/projects/project/advanced/containers', 'src/views/projects/project/advanced/env-file', 'src/views/projects/project/advanced/cloudflare', 'src/views/projects/project/advanced/cdn', 'src/views/projects/project/advanced/edge-cache', 'src/views/hosting/email-addresses', 'src/views/hosting/email-forwarders', 'src/views/hosting/dns', 'src/views/account/billing', 'src/views/reseller/users', 'src/views/reseller/email-settings', 'src/views/account/services', 'src/views/style-manager', 'src/views/reseller/branding', 'src/shared/ui/record-box', 'src/views/reseller/logs', 'src/views/reseller/api']
+export const STRICT_DIRS: ReadonlyArray<string> = ['src/views/auth', 'src/views/wizard', 'src/views/account', 'src/app/shell', 'src/entities/project/ui/deploy', 'src/shared/ui/data-iterator', 'src/shared/ui/charts', 'src/views/projects/project/backups', 'src/entities/project/ui/backups', 'src/views/projects/project/plugins', 'src/views/projects/project/advanced/details', 'src/views/account/profile', 'src/views/connect-ai', 'src/entities/mcp', 'src/views/ai-console', 'src/views/projects/project/advanced/themes', 'src/views/projects/project/advanced/security', 'src/views/projects/project/advanced/developer-settings', 'src/views/hosting/ftp', 'src/views/projects/project/advanced/ftp', 'src/views/projects/project/advanced/users', 'src/views/hosting/databases', 'src/views/projects/project/advanced/databases', 'src/views/hosting/cron', 'src/views/projects/project/advanced/cron', 'src/views/hosting/domains', 'src/views/projects/project/advanced/domains', 'src/views/hosting/sftp', 'src/views/projects/project/advanced/sftp', 'src/views/hosting/file-manager', 'src/views/projects/project/advanced/file-manager', 'src/views/hosting/containers', 'src/views/projects/project/advanced/containers', 'src/views/projects/project/advanced/env-file', 'src/views/projects/project/advanced/cloudflare', 'src/views/projects/project/advanced/cdn', 'src/views/projects/project/advanced/edge-cache', 'src/views/hosting/email-addresses', 'src/views/hosting/email-forwarders', 'src/views/hosting/dns', 'src/views/account/billing', 'src/views/reseller/users', 'src/views/reseller/email-settings', 'src/views/account/services', 'src/views/style-manager', 'src/views/reseller/branding', 'src/shared/ui/record-box', 'src/views/reseller/logs', 'src/views/reseller/api']
 
 /** `.vue` files under `STRICT_DIRS` deliberately not on the list. */
 export const EXEMPT: ReadonlyArray<string> = [
@@ -919,7 +1020,6 @@ export const EXEMPT: ReadonlyArray<string> = [
   // `!important` is not failed by the gate; the kept ones carry their 1:1 LITE reason in the file.
   'src/views/account/profile/DevicesSnackbar.vue',
   'src/views/account/profile/DevicesTable.vue',
-  'src/views/account/profile/DevicesTableResponsiveItem.vue',
   'src/views/account/profile/MyAccountModal.vue',
   'src/views/account/profile/MyAccountView.vue',
   'src/views/account/profile/TwoFactorAuthDisableConfirmation.vue',

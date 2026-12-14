@@ -9,7 +9,7 @@ import { V2_SELECTORS } from '@/app/styles/v2-selectors'
 
 const srcDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const sharedUiDir = resolve(srcDir, 'shared/ui')
-// The components of the entities (`entities/<thing>/ui/`) used to be part of the kit, so they stay under the same guard.
+// The components of the entities (`entities/<thing>/ui/`) are under the same guard as the kit.
 const entitiesDir = resolve(srcDir, 'entities')
 // Same for `views/hosting/ui/` (the hosting components shared by the pages of My server and the project's Advanced).
 const roots = [sharedUiDir, entitiesDir, resolve(srcDir, 'views/hosting/ui')]

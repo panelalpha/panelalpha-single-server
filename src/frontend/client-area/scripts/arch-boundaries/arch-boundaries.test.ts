@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { ESLint } from 'eslint'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-// Contract test of the import boundaries (change `arch-boundaries-lint`, architecture-review pt 6 and 7). Direction `app -> views ->
+// Contract test of the import boundaries. Direction `app -> views ->
 // entities -> shared`; the groups of `src/views/` do not import each other, except Advanced of a project -> hosting; imports go through
 // `@/`, never `../`. `eslint.config.js` enforces it for code; this test proves each rule fires (and the exceptions pass) and covers
 // the stylesheets, which ESLint does not read (`<style src>`, `@use`).

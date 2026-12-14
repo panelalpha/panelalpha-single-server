@@ -5,7 +5,7 @@ const config = await vuetify()
 
 export default [
   {
-    ignores: ['.cursor/**', 'context/**', 'dist/**'],
+    ignores: ['.cursor/**', 'dist/**'],
   },
   ...config,
   {
@@ -65,7 +65,7 @@ export default [
 ]
 
 /**
- * Import boundaries (arch-boundaries-lint; architecture-review pt 6 and 7).
+ * Import boundaries.
  *
  * Direction `app -> views -> entities -> shared`, and the groups of `src/views/` (the first directory under it) do not import each other.
  * The one exception is Advanced of a project -> hosting (`src/views/projects/project/advanced/**` may import `@/views/hosting/**`): the
@@ -75,7 +75,7 @@ export default [
  * patterns in one block. The blocks below are disjoint, except the base block (only `../`), which every other block replaces for its files;
  * files left out of a block (`ignores`) keep the base block. `scripts/arch-boundaries/arch-boundaries.test.ts` proves each rule.
  * ESLint does not read `.scss` and `<style>`: the tokens `@use '@/app/styles/legacy/tokens/*'` from shared/, entities/ and views/ are the
- * known exception to "no `@/app` outside app/" (AGENTS.md), and the same test checks the stylesheets.
+ * known exception to "no `@/app` outside app/", and the same test checks the stylesheets.
  */
 function boundaryBlocks () {
   const SRC_CODE = 'src/**/*.{ts,vue}'
@@ -84,7 +84,7 @@ function boundaryBlocks () {
 
   const relative = {
     regex: String.raw`^\.\.(?:/|$)`,
-    message: 'Import through the `@/` alias, not `../` (AGENTS.md, imports).',
+    message: 'Import through the `@/` alias, not `../`.',
   }
   const noViews = { group: ['@/views/*'], message: 'shared/ and app/ must not import view code; move the shared piece to src/shared/.' }
   const noEntities = { group: ['@/entities/*'], message: 'shared/ must not import entities; move the shared piece to src/entities/ or pass the data in.' }
@@ -150,7 +150,7 @@ function boundaryBlocks () {
     // shared/ knows no domain: no entities, views, or the app shell (tests may build the Vuetify instance from `@/app/plugins/vuetify`).
     restrict('src/shared/**/*.{ts,vue}', [relative, noViews, noEntities], { ignores: ['src/shared/ui/**'] }),
     restrict('src/shared/**/*.{ts,vue}', [relative, noViews, noEntities, noApp], { ignores: ['src/shared/ui/**', TESTS] }),
-    // The shared UI kit is props-only (F-06 plan, contract rules). language/ predates the kit and is app-shell chrome: it follows the
+    // The shared UI kit is props-only (contract rules). language/ predates the kit and is app-shell chrome: it follows the
     // shared/ rule above until it moves.
     restrict('src/shared/ui/**/*.{ts,vue}', [relative, ...kitPatterns], { ignores: ['src/shared/ui/language/**'], paths: kitPaths }),
     restrict('src/shared/ui/**/*.{ts,vue}', [relative, ...kitPatterns, noApp], { ignores: ['src/shared/ui/language/**', TESTS], paths: kitPaths }),
@@ -169,10 +169,10 @@ function boundaryBlocks () {
         'no-restricted-syntax': [
           'error',
           'TSEnumDeclaration[const=true]',
-          { selector: String.raw`ImportExpression[source.value=/^\.\.(\W|$)/]`, message: 'Import through the `@/` alias, not `../` (AGENTS.md, imports).' },
+          { selector: String.raw`ImportExpression[source.value=/^\.\.(\W|$)/]`, message: 'Import through the `@/` alias, not `../`.' },
           {
             selector: String.raw`CallExpression[callee.object.name='vi'][callee.property.name=/^(mock|doMock|importActual|importMock|unmock)$/][arguments.0.value=/^\.\.(\W|$)/]`,
-            message: 'Mock through the `@/` alias, not `../` (AGENTS.md, imports).',
+            message: 'Mock through the `@/` alias, not `../`.',
           },
         ],
       },
