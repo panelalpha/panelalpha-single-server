@@ -1,3 +1,4 @@
+import { FM_PATH } from './support/fake-file-manager-api'
 import { expect, test } from './support/fixtures'
 
 // Seed for `/10x-e2e`: the pattern generated tests copy. Risk `fm-home-listing` (provisional, no test-plan.md in this repo):
@@ -5,7 +6,7 @@ import { expect, test } from './support/fixtures'
 // so the seed creates no data and has nothing to clean up.
 
 test('file manager lists the home directory returned by the API', async ({ page }) => {
-  await page.goto('/hosting/file-manager')
+  await page.goto(FM_PATH)
 
   await expect(page.getByRole('heading', { name: 'File Manager' })).toBeVisible()
   // The folder also sits in the tree, so the assertion targets the table cell, not the text.

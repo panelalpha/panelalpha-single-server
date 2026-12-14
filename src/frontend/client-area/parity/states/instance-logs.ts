@@ -7,7 +7,6 @@ import { inDays, isDesktop, shellHandlers } from './shell'
 
 // S-95 ui-instance-logs: the Logs page of a project inside the Advanced frame, measured on app-lite (`/projects/:id/advanced/logs`,
 // `target: 'lite'`). Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-logs.parity.ts`.
-// Plan: context/changes/ui-instance-logs/plan.md.
 
 export const LOGS_PROJECT_ID = 41
 
@@ -117,10 +116,8 @@ export function logsHandlers (overrides: Record<string, Handler> = {}, instance:
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. Both apps keep the legacy classes of the page (`page-title__title-box`, `.data-table`, `.custom-sort`, `.action-name`,
 // `.data-iterator-footer`, `.nodata-container`); the active tab is `.v-tab--active` on legacy and `.v-tab--selected` on next.
-// ---------------------------------------------------------------------------------------------
 
 const both = (locator: (page: Page) => Locator): Pick<Probe, 'legacy' | 'next'> => ({ legacy: locator, next: locator })
 
@@ -189,9 +186,7 @@ export const logsDefaultProbes: Probe[] = [
   logsFooterProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Probes of the other tabs and states.
-// ---------------------------------------------------------------------------------------------
 
 /** The card of the active tab (`.v-window-item--active` on both: V2 `v-tabs-items`, V4 `v-window`). */
 export const logsPanelCardProbe: Probe = { key: 'logs-panel-card', ...both(page => page.locator('.v-window-item--active .v-card').first()) }

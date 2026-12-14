@@ -9,7 +9,6 @@ import { NOW } from './shell'
 
 // S-98 ui-instance-users: the Users page of a project, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a literal
 // `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes: `instance-users.ts`.
-// Plan: context/changes/ui-instance-users/plan.md.
 
 /** The readiness anchor: the e-mail of the first row is on the page (the skeleton rows also match `tbody tr`, so the text is the anchor). */
 const waitForRows = {

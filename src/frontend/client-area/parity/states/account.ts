@@ -55,9 +55,7 @@ export function accountState (options: AccountStateOptions = {}): Omit<ParitySta
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes
-// ---------------------------------------------------------------------------------------------
 
 /** The `.v-input` at `index` in the user tab, in DOM order: first, last, company, language, email, 2FA switch, device detection. */
 const legacyInput = (index: number) => (page: Page) => page.locator('.panel-bg .v-input').nth(index)
@@ -213,9 +211,7 @@ export const userFormProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Account modal (change password, change email). Legacy `.v-dialog__content--active`; next `account-modal-*`.
-// ---------------------------------------------------------------------------------------------
 
 const LEGACY_DIALOG = '.v-dialog__content--active'
 
@@ -298,9 +294,7 @@ export function openModal (buttonKey: string, nextTestId: string): { legacy: Sta
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Two-factor authentication (enable: two steps, disable)
-// ---------------------------------------------------------------------------------------------
 
 /** A small static stand-in for the QR code the API returns; both apps render it with `v-html`. */
 const QR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="#fff"/><rect x="16" y="16" width="52" height="52"/><rect x="132" y="16" width="52" height="52"/><rect x="16" y="132" width="52" height="52"/><rect x="88" y="88" width="24" height="24"/><rect x="132" y="132" width="20" height="20"/><rect x="164" y="164" width="20" height="20"/></svg>'
@@ -395,9 +389,7 @@ export function clickSwitch (nextCardTestId: string): { legacy: StateAction[], n
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Devices tab
-// ---------------------------------------------------------------------------------------------
 
 export interface DeviceFixture {
   ip_address: string
@@ -558,9 +550,7 @@ function desktopRowProbes (rows: number): Probe[] {
   ]
 }
 
-// ---------------------------------------------------------------------------------------------
 // Device selection, snackbar and the forget / log out modals
-// ---------------------------------------------------------------------------------------------
 
 /** Checks the rows at `indices` (0-based) of the devices table. */
 export function selectRows (indices: number[]): { legacy: StateAction, next: StateAction } {

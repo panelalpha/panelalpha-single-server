@@ -6,9 +6,7 @@ import { isDesktop, isoFromNow } from './shell'
 
 // Probes, fixtures and actions of the S-50 capabilities and activity-log states (phase 3). Not a spec file (testMatch is `*.parity.ts`).
 
-// ---------------------------------------------------------------------------------------------
 // Capabilities
-// ---------------------------------------------------------------------------------------------
 
 export const capabilitiesTitleProbe: Probe = {
   key: 'capabilities-title',
@@ -49,9 +47,7 @@ export const openFirstCapability: StateAction = async page => {
   await settled(page.locator('.v-expansion-panel').first())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Activity log
-// ---------------------------------------------------------------------------------------------
 
 export const activityTitleProbe: Probe = {
   key: 'activity-title',

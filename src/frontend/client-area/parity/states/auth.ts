@@ -69,10 +69,8 @@ export function submitEmail (buttonKey: 'button.logIn' | 'button.register' | 'bu
   ]
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes used by more than one state. Legacy locators prefer role / label / text, then the
 // legacy class names next copied; next locators use the data-testid vocabulary.
-// ---------------------------------------------------------------------------------------------
 
 export const cardProbe: Probe = {
   // Anchor. In legacy the email, password, 2FA and verify cards all sit in `.login-container`.
@@ -164,9 +162,7 @@ export function resendLabelProbeFor (target: LegacyTarget = 'app'): Probe {
 }
 export const resendLabelProbe: Probe = resendLabelProbeFor()
 
-// ---------------------------------------------------------------------------------------------
 // Pending submit (`'hold'` handler): the request never completes, so the button stays in its loading state.
-// ---------------------------------------------------------------------------------------------
 
 /** The loading submit button and its loader wrapper (`.v-btn__loader` in both Vuetify generations). */
 export const pendingSubmitProbes: Probe[] = [
@@ -206,10 +202,8 @@ export function readParityClipboard (page: Page): Promise<string | undefined> {
   return page.evaluate(() => (window as unknown as { __parityClipboard?: string }).__parityClipboard)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Two password fields (accept-invite, reset-password). Legacy fields have no `name`, so they are addressed by position
 // (the two `input[type=password]`); the next ones by test id.
-// ---------------------------------------------------------------------------------------------
 
 export interface PasswordPairProbes {
   /** Box and native input of both fields. */
@@ -299,10 +293,8 @@ export function alertProbes (alert: (page: Page) => Locator): Probe[] {
   ]
 }
 
-// ---------------------------------------------------------------------------------------------
 // 7-state matrix of the session screens (change auth-pages, 10x-ui): hover and keyboard focus of a
 // screen's main button, derived from the screen's default state. Same accessible name in both apps.
-// ---------------------------------------------------------------------------------------------
 
 // `role: 'link'` for a button rendered as `<a>` (V2 `v-btn :to`, V4 `to`), e.g. "Back To Home" on the 404 screen.
 type ButtonRole = 'button' | 'link'

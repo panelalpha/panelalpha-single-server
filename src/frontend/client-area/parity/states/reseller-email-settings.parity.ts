@@ -26,7 +26,7 @@ import { hoverResellerErrorAlert, resellerAlertProbe } from './reseller-users'
 
 // S-124 ui-reseller-email-settings, measured on app-lite (`target: 'lite'`, M-2 default): the Reseller Area frame and the Email Settings page.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Builder and probes: `reseller-email-settings.ts`. Plan: context/changes/ui-reseller-email-settings/plan.md.
+// Builder and probes: `reseller-email-settings.ts`.
 
 // Phase 5: the default state, the frame and the form with the saved settings.
 export const resellerEmailSettingsDefault: ParityState = {
@@ -166,8 +166,8 @@ export const resellerEmailSettingsModal: ParityState = {
   }),
 }
 
-// Phase 13: the Send request hangs (`'hold'`), so Send shows its loader and the X is hidden. The loader is masked (app colour, decision
-// 2026-10-04), so it is not a measured delta.
+// Phase 13: the Send request hangs (`'hold'`), so Send shows its loader and the X is hidden. The loader is masked (app colour),
+// so it is not a measured delta.
 export const resellerEmailSettingsModalSending: ParityState = {
   id: 'reseller-email-settings-modal-sending',
   ...resellerEmailSettingsState({

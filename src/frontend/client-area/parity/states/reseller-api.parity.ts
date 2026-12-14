@@ -5,7 +5,7 @@ import { resellerApiCreateFail, resellerApiCreateForm, resellerApiCreateHeld, re
 
 // S-126 ui-reseller-api, measured on app-lite (`target: 'lite'`, M-2 default): the Reseller Area frame and the API tokens page.
 // Source of the LITE copy: `views/reseller-area/ApiTokensTable.vue`. Each state id is a literal `id: '…',` line, which `registeredStates`
-// in report/write-report.ts reads as text. Builder and probes: `reseller-api.ts`. Plan: context/changes/ui-reseller-api/plan.md.
+// in report/write-report.ts reads as text. Builder and probes: `reseller-api.ts`.
 
 // Phase 6: the default state, the frame and the first page of the tokens (twelve rows, name ascending).
 // Phase 7: hover of the first row's Delete icon, and the full-date tooltip of the created date (both desktop only).

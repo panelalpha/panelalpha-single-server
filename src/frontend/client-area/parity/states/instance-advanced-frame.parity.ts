@@ -10,7 +10,7 @@ import { NOW } from './shell'
 
 // S-89 ui-instance-advanced-frame: the Details page of a project inside the Advanced frame, measured on app-lite (`target: 'lite'`, M-2
 // default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and
-// probes: `instance-advanced-frame.ts`. Plan: context/changes/ui-instance-advanced-frame/plan.md ("Phase 6", "Stany parity").
+// probes: `instance-advanced-frame.ts`.
 
 /** Ready when the Details card and the sidebar are both on the page (the title is the first probe). Each app has its own sidebar hook. */
 const waitForDetails = {
@@ -146,6 +146,33 @@ export const instanceAdvancedFrameDisabled: ParityState = {
   actions: {
     legacy: [...instanceAdvancedFrameDefault.actions.legacy, submitSiteName(), savingSiteName],
     next: [...instanceAdvancedFrameDefault.actions.next, submitSiteName(), savingSiteName],
+  },
+  probes: [...instanceAdvancedFrameDefault.probes, ...siteNameDisabledProbes],
+}
+
+// Phase 2: the Site name editor just opened, with no save in flight (no held PUT). The handlers are
+// those of `instance-advanced-frame-disabled`. The editor is open once the field is enabled. Intended difference: the new app shows the
+// green tick and a solid line; legacy keeps the grey tick and the dashed line.
+function openSiteNameEditor (): StateAction {
+  return async page => {
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000))
+    await page.locator('.info-panel__data--name').click()
+  }
+}
+
+const siteNameEditorOpen = waitFor(page => page.locator('.info-panel__input input:enabled').first())
+
+export const instanceAdvancedFrameEdit: ParityState = {
+  ...instanceAdvancedFrameDefault,
+  id: 'instance-advanced-frame-edit',
+  target: 'lite',
+  handlers: advancedFrameHandlers({
+    [`GET /projects/${ADVANCED_PROJECT_ID}`]: { json: { data: advancedFrameInstanceWithoutRename } },
+  }),
+  handlersByApp: nextWithRename,
+  actions: {
+    legacy: [...instanceAdvancedFrameDefault.actions.legacy, openSiteNameEditor(), siteNameEditorOpen],
+    next: [...instanceAdvancedFrameDefault.actions.next, openSiteNameEditor(), siteNameEditorOpen],
   },
   probes: [...instanceAdvancedFrameDefault.probes, ...siteNameDisabledProbes],
 }
@@ -329,7 +356,7 @@ export const instanceAdvancedFrameTrial: ParityState = {
   probes: [...instanceAdvancedFrameDefault.probes, trialPlanRow],
 }
 
-const states: ParityState[] = [instanceAdvancedFrameDefault, instanceAdvancedFrameHover, instanceAdvancedFrameFocus, instanceAdvancedFrameDisabled, instanceAdvancedFrameError, instanceAdvancedFrameNameError, instanceAdvancedFrameEmpty, instanceAdvancedFrameLoading, instanceAdvancedFrameNoHosting, instanceAdvancedFrameTrial]
+const states: ParityState[] = [instanceAdvancedFrameDefault, instanceAdvancedFrameHover, instanceAdvancedFrameFocus, instanceAdvancedFrameEdit, instanceAdvancedFrameDisabled, instanceAdvancedFrameError, instanceAdvancedFrameNameError, instanceAdvancedFrameEmpty, instanceAdvancedFrameLoading, instanceAdvancedFrameNoHosting, instanceAdvancedFrameTrial]
 
 for (const state of states) {
   test(`${state.id} legacy vs next`, async ({ browser }, testInfo) => {

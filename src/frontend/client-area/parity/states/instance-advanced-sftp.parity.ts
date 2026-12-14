@@ -5,12 +5,12 @@ import { runState } from '../driver/run-state'
 import { alertManagerProbe, listSearch, sftpAccountsBody, waitFor } from './hosting'
 import { INSTANCE_PAGE_DNS } from './instance'
 import { ADVANCED_PROJECT_ID, advancedActiveItemProbe } from './instance-advanced-frame'
-import { addModalFieldProbes, clickSftpActionsItem, clickSftpAdd, fillAndSubmitSftpAdd, focusButton, hovered, noFocusRing, openSftpRowModal, pickSshKey, SFTP_ADD_422, SFTP_PROJECT_HOME, sftpEmptyAddProbe, sftpEmptyProbe, sftpFooterProbe, sftpManyAccounts, sftpModalFieldProbe, sftpModalInfoItemProbe, sftpModalMessageProbe, sftpModalProbe, sftpModalSubmitProbe, sftpModalTitleProbe, sftpNoResultsProbe, sftpPageActiveProbe, sftpProjectActionsChevronProbe, sftpProjectActionsProbe, sftpProjectAddIconProbe, sftpProjectAddOverlayProbe, sftpProjectAddProbe, sftpProjectHandlers, sftpProjectSearchProbe, sftpProjectTitleProbe, sftpRowActionButton, sftpRowActionsProbe, sftpRowDeleteOverlayProbe, sftpRowProbe, sftpRowUserProbe, sftpTableProbe, tickSftpConfirm } from './sftp'
+import { addModalFieldProbes, clickSftpActionsItem, clickSftpAdd, fillAndSubmitSftpAdd, focusButton, hovered, noFocusRing, openSftpRowModal, pickSshKey, SFTP_ADD_422, SFTP_PROJECT_HOME, sftpEmptyAddProbe, sftpEmptyProbe, sftpFooterProbe, sftpManyAccounts, sftpModalFieldProbe, sftpModalLoginDetailsHostProbe, sftpModalLoginDetailsProbe, sftpModalMessageProbe, sftpModalProbe, sftpModalSubmitProbe, sftpModalTitleProbe, sftpNoResultsProbe, sftpPageActiveProbe, sftpProjectActionsChevronProbe, sftpProjectActionsProbe, sftpProjectAddIconProbe, sftpProjectAddOverlayProbe, sftpProjectAddProbe, sftpProjectHandlers, sftpProjectSearchProbe, sftpProjectTitleProbe, sftpRowActionButton, sftpRowActionsProbe, sftpRowDeleteOverlayProbe, sftpRowProbe, sftpRowUserProbe, sftpTableProbe, tickSftpConfirm } from './sftp'
 import { NOW } from './shell'
 
 // S-106 ui-sftp: the SFTP list in the Advanced tab of a project (`/projects/:id/advanced/sftp`), measured on app-lite (`target: 'lite'`, M-2
 // default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Probes, handlers and
-// the project header: `sftp.ts`; the frame: `instance-advanced-frame.ts`. Plan: context/changes/ui-sftp/plan.md ("Phase 7").
+// the project header: `sftp.ts`; the frame: `instance-advanced-frame.ts`.
 
 /** Ready when the Advanced sidebar and the first account row are both on the page (the title is the first probe). Each app has its own hook. */
 const waitForSftp = {
@@ -250,7 +250,7 @@ export const instanceAdvancedSftpInfoModal: ParityState = {
     legacy: [...waitForSftp.legacy, openSftpRowModal(false, 0)],
     next: [...waitForSftp.next, openSftpRowModal(true, 0)],
   },
-  probes: [sftpModalProbe, sftpModalTitleProbe, sftpModalInfoItemProbe(0), sftpModalInfoItemProbe(1), sftpModalInfoItemProbe(2), sftpModalSubmitProbe],
+  probes: [sftpModalProbe, sftpModalTitleProbe, sftpModalLoginDetailsProbe, sftpModalLoginDetailsHostProbe, sftpModalSubmitProbe],
 }
 
 // Phase 17: the Delete modal after its `confirm` checkbox is ticked (the submit is enabled; the state ends before it is pressed, so no DELETE

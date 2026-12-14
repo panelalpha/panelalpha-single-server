@@ -9,7 +9,7 @@ import { liteShellHome } from './instances'
 import { isDesktop } from './shell'
 
 // S-98 ui-instance-users: the Users page of a project on app-lite (`/projects/:id/advanced/users`, `target: 'lite'`; app has no such page).
-// Not a spec file (testMatch is `*.parity.ts`). States: `instance-users.parity.ts`. Plan: context/changes/ui-instance-users/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `instance-users.parity.ts`.
 
 /** The single-server `/home` without the `admin` key: the style manager drawer would widen the full-page shot (as the Plugins states do). */
 const { admin: _styleManagerAdmin, ...liteHomeWithoutAdmin } = liteShellHome()
@@ -72,10 +72,8 @@ export function usersHandlers (overrides: Record<string, Handler> = {}): Record<
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor (first probe), then "Create User", the table card, the sort header row (desktop), the first row
 // and the pagination footer. Legacy and next keep the same classes (`page-title__title`, `add-new-button`, `data-table`, `custom-sort`).
-// ---------------------------------------------------------------------------------------------
 
 export const usersTitleProbe: Probe = {
   key: 'users-title',
@@ -127,9 +125,7 @@ export const usersProbes: Probe[] = [
   advancedActiveItemProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Actions and probes of the list states (phase 6 onwards).
-// ---------------------------------------------------------------------------------------------
 
 /** The table switches to cards below 1400 px (legacy `$vuetify.breakpoint.width >= 1400`): the data rows differ per layout. */
 function dataRows (page: Page) {
@@ -209,9 +205,7 @@ export const resetIconStillHovered: { legacy: StateAction, next: StateAction } =
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phases 9-11: disabled Delete (`id: 1`), empty, search without results, loading.
-// ---------------------------------------------------------------------------------------------
 
 /**
  * Six users, the last row (id `1`, a number as in legacy's `item.id === 1`) has its Delete disabled. The ids sort as text descending, so `1` is
@@ -287,9 +281,7 @@ export const createLoadingProbe: Probe = {
   next: page => page.locator('.add-new-button').first(),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phases 12-15: the Create, Reset password and Delete modals. Legacy `.v-dialog--active .basic-modal`, next the view's `users-modal`.
-// ---------------------------------------------------------------------------------------------
 
 type PageLocator = (page: Page) => Locator
 

@@ -31,8 +31,8 @@ export default defineConfig({
       ? { proxy: { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } }
       : {}),
   },
-  // Theme and viewport are covered pairwise: no dark-mobile, it never found a delta that dark-desktop or light-mobile missed (roadmap F-01).
-  // Exception for the signed-in shell (user decisions 2026-10-05, signed-in-shell research Follow-up 4-5), only for `shell.parity.ts`:
+  // Theme and viewport are covered pairwise: no dark-mobile, it never found a delta that dark-desktop or light-mobile missed.
+  // Exception for the signed-in shell, only for `shell.parity.ts`:
   // - dark-mobile: the shell has mobile-only chrome (FAB, second tab row, 100 px app bar, 40 px avatar) whose dark colours only this variant sees;
   // - light-tablet (960 px): the app bar has a third height, 64 px, between the 100 px and 88 px bands, and no other variant lands in it.
   // login-* and register-* keep their three variants; write-report.ts mirrors this split (SHELL_ONLY_VARIANTS).

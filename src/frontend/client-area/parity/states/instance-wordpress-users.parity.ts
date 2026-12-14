@@ -9,10 +9,9 @@ import { isDesktop, NOW } from './shell'
 
 // S-97 ui-instance-wordpress-users: the WordPress Users page of a project (`/projects/:id/advanced/wordpress-users`), measured on app-lite
 // (`target: 'lite'`). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Plan: context/changes/ui-instance-wordpress-users/plan.md ("Phase 6", "Stany parity").
 //
 // UNVERIFIED: written in a session without the app-lite source or access to the deployed legacy, so every LEGACY locator below (classes of the
-// V2 table, the dialog and the mobile card) comes from the M-1 research (`context/archive/2026-10-23-instance-wordpress-users/research.md`),
+// V2 table, the dialog and the mobile card) comes from research,
 // not from a run. The first `parity:quick -- --grep instance-wordpress-users` on the server must confirm them (and the fixtures, e.g. no
 // `unmatched API requests` in the log) before any delta is read.
 
@@ -46,9 +45,7 @@ function usersHandlers (overrides: Record<string, Handler> = {}): Record<string,
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Locators and probes. Next has `wordpress-users-*` test ids; legacy only the classes of its kit (UNVERIFIED, see the header).
-// ---------------------------------------------------------------------------------------------
 
 const titleProbe: Probe = {
   key: 'users-title',

@@ -25,10 +25,12 @@
     },
     "integrations": {
       "report_provider_enabled": true,
+      "google_analytics_enabled": true,
       "preview_site_provider_enabled": true,
       "atarim_enabled": false,
       "auth": []
     },
+    "edition": "multi-server-business",
     "single_server": {
       "active": false,
       "show_feedback_button": true,

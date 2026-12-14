@@ -8,9 +8,7 @@ import { isDesktop } from './shell'
 // (`hosting-dns.parity.ts`). Not a spec: a spec importing another spec would register its tests twice. Measured on app-lite
 // (`target: 'lite'`, M-2); the DNS screen is the same in app and app-lite (ui-hosting-dns research §2). Builder: `hosting.ts`.
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/Dns.vue, shared HostingTable / TableFullScreenMessage / DataIteratorFilterControls)
-// ---------------------------------------------------------------------------------------------
 
 export const dnsTitleProbe: Probe = {
   key: 'dns-title',
@@ -98,10 +96,8 @@ export const dnsProxyProbe: Probe = {
   when: isDesktop,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Delete modal (phase 8). Legacy `showDeleteRecordModal` (`DnsActionsMixin.js:529-591`): one `confirm` checkbox, Delete disabled until it
 // is ticked. The modal probes follow `cron.ts` (`LEGACY_DIALOG` is repeated here so this module does not import the cron module).
-// ---------------------------------------------------------------------------------------------
 
 const LEGACY_DIALOG = '.v-dialog__content--active'
 
@@ -143,10 +139,8 @@ export const dnsModalCancelProbe: Probe = {
 
 export const dnsDeleteProbes: Probe[] = [dnsModalProbe, dnsModalTitleProbe, dnsConfirmProbe, dnsModalSubmitProbe, dnsModalCancelProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Add and Edit modals (phase 10). Legacy `formFields("A")` renders the visible fields in order type, name, ttl, address; hidden fields
 // use `v-show`, so the legacy index counts only the first four slots. Next reads the field by its `dns-modal-field-<name>` test id.
-// ---------------------------------------------------------------------------------------------
 
 /** One field of the record form: legacy `.v-input__slot` at `index` (the `v-show` fields count, so the index is the visible order). */
 export function dnsModalFieldProbe (index: number, name: string, key: string): Probe {
@@ -215,11 +209,9 @@ export function openRowModal (next: boolean, index: 0 | 1): StateAction {
 
 export const rowsReady = { legacy: dnsRowProbe.legacy, next: dnsRowProbe.next }
 
-// ---------------------------------------------------------------------------------------------
 // Proxy warning modal (phase 12). Legacy `showProxyCloudflareWarningModal` (`Dns.vue:448-486`): the warning before a record goes behind the
 // Cloudflare proxy. The enable button is first (legacy `buttons.unshift`), Cancel second. The modal alert is the `.warning-box` in both apps
 // (`BasicModal.vue:68`, legacy `BasicModal.vue:66`), not a `.v-alert`.
-// ---------------------------------------------------------------------------------------------
 
 export const dnsModalAlertProbe: Probe = {
   key: 'dns-modal-alert',
@@ -242,11 +234,9 @@ export function openProxyWarning (next: boolean): StateAction {
 /** Probes of every DNS state: the title, the zone selector, the search, Add, the table and its first row. */
 export const dnsDefaultProbes: Probe[] = [dnsTitleProbe, dnsZoneProbe, dnsSearchProbe, dnsAddProbe, dnsTableProbe, dnsRowProbe, dnsRowEditProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Empty states (phase 13). Legacy `Dns.vue:143-152` renders the full-screen message in the table when there are no zones or no records;
 // `.no-data` is the same class in both apps (`cronEmptyProbe`). The no-results container is the `DataIteratorNoResultsContainer` of the
 // table. The cannot-manage alert is the warning under the title row (legacy `Dns.vue:111-118`, next `DnsView.vue` `cannotManageAlert`).
-// ---------------------------------------------------------------------------------------------
 
 /** The empty message of the table (`TableFullScreenMessage`, class `no-data`) in both apps. */
 export const dnsEmptyProbe: Probe = {
@@ -269,11 +259,9 @@ export const dnsCannotManageProbe: Probe = {
   next: page => page.locator('.v-main .v-container.mt-3 .v-alert'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Loading states (phase 14). Legacy `records.loading` (`Dns.vue:314,378`, `HostingTable` `itemsLoading`) puts `data-table--loading` on the
 // table while the records request is pending (the skeleton, as `cronLoadingProbe`). The submit spinner is the `.v-progress-circular` inside the
 // modal's submit button (legacy `submitting` on the `BasicModal`, next the same prop).
-// ---------------------------------------------------------------------------------------------
 
 export const dnsLoadingProbe: Probe = {
   key: 'dns-loading',
@@ -288,9 +276,7 @@ export function waitForSubmitSpinner (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Fixtures: one zone with six records (the last one with TTL `Auto`); the proxy variant marks A/AAAA/CNAME as proxiable
-// ---------------------------------------------------------------------------------------------
 
 /** The DNS screen reads `/services/{id}/dns/…`; the default service id is 1. */
 export const DNS_ZONES_KEY = 'GET /services/1/dns/zones'

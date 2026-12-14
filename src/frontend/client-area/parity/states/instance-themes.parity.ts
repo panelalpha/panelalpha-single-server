@@ -9,7 +9,7 @@ import { NOW } from './shell'
 
 // S-90 ui-instance-themes: the Themes screen of a project on app-lite (`/projects/:id/advanced/themes`, `target: 'lite'`, M-2 default). Each
 // state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes:
-// `instance-themes.ts`. Plan: context/changes/ui-instance-themes/plan.md ("Stany parity").
+// `instance-themes.ts`.
 
 // Phase 6: the default state, the first page of the installed themes (6 of 8) with the pagination footer, inside the Advanced frame.
 export const instanceThemesDefault: ParityState = {

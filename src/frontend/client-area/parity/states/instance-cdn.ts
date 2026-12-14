@@ -6,8 +6,8 @@ import { liteShellHome } from './instances'
 import { NOW } from './shell'
 
 // S-93 ui-instance-cdn: the CDN page of a project (`/projects/:id/advanced/cdn`), measured on app-lite (`target: 'lite'`, M-2 default).
-// Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-cdn.parity.ts`. Plan: context/changes/
-// ui-instance-cdn/plan.md ("Phase 5"). The page sits in the Advanced frame, whose handlers it reuses (`advancedFrameHandlers`); its API
+// Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-cdn.parity.ts`.
+// The page sits in the Advanced frame, whose handlers it reuses (`advancedFrameHandlers`); its API
 // calls are `/projects/41/cdn/*` on lite (the API layer maps `/instances/` to `/projects/` on single-server).
 
 /** The page path of the states (the project of the Advanced frame states). */
@@ -88,9 +88,7 @@ export function cdnDisabledHandlers (): Record<string, Handler> {
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Locators. The cards are found by their title (`h6`), the copy is the lite fixture's (`heading.instance.advanced.cdn.*`).
-// ---------------------------------------------------------------------------------------------
 
 export const PURGE_TITLE = 'heading.instance.advanced.cdn.purge.title'
 export const UNDER_ATTACK_TITLE = 'heading.instance.advanced.cdn.under-attack.title'
@@ -108,9 +106,7 @@ function underAttackSwitch (page: Page, app: 'legacy' | 'next'): Locator {
     : cardByTitle(page, UNDER_ATTACK_TITLE).locator('.v-selection-control__wrapper').first()
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor; the three cards follow, then the Purge button and its alert, the switch, the feature list.
-// ---------------------------------------------------------------------------------------------
 
 export const cdnTitleProbe: Probe = {
   key: 'cdn-title',
@@ -212,9 +208,7 @@ export const cdnDisabledProbes: Probe[] = [
   advancedActiveItemProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Error (Phase 8). The POST answers with an error: the purge 500, the under-attack switch 422. The error alert is the readiness anchor.
-// ---------------------------------------------------------------------------------------------
 
 /** The refused purge: `POST /projects/41/cdn/purge` answers 500 (`getErrorMessage` reads `message`). */
 export const CDN_PURGE_REFUSED_MESSAGE = 'Server Error'
@@ -343,9 +337,7 @@ export const cdnUnderAttackErrorProbes: Probe[] = [
   cdnUnderAttackSwitchProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Readiness: the status answer has arrived (the features card is rendered only after it, and the skeleton is gone).
-// ---------------------------------------------------------------------------------------------
 
 async function cdnReady (page: Page): Promise<void> {
   await cardByTitle(page, FEATURES_TITLE).waitFor({ state: 'visible', timeout: 20_000 })
@@ -401,10 +393,8 @@ export const cdnEmptyCardsReady: { legacy: StateAction[], next: StateAction[] } 
   next: [cdnEmptyReady],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Loading (Phase 10). The status GET is held: the Purge and Under Attack cards are skeletons (`CDN:13,43`), the features card stays with
 // its empty list (`CDN:65`, shown by the plan alone). The purge POST is held: the dialog is persistent and both Purge buttons show a loader.
-// ---------------------------------------------------------------------------------------------
 
 /** The cards container below the title: the V2 `.container` on legacy, the V4 `.v-container` on next (as `instance-cloudflare.ts`). */
 export const cdnCardsContainerProbe: Probe = {

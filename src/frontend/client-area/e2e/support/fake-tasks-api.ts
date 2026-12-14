@@ -1,8 +1,9 @@
 import type { Page, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { shellHome } from '../../parity/states/shell'
+import { LITE_HOSTING, shellHome } from '../../parity/states/shell'
+import { COMMUNITY_CAPABILITIES } from '../../src/shared/session/capabilities.fixtures'
 
-// Fake of the API for the Tasks screen of the Community panel (`/tasks`, `e2e/tasks.visual.spec.ts`): the single-server shell, `GET /community/tasks`
+// Fake of the API for the Tasks screen of the Community panel (`/tasks`, `e2e/tasks.spec.ts`): the single-server shell, `GET /community/tasks`
 // with the filters the screen sends, and the project list of the project select. Each test gets its own fake. A request nobody answers is
 // listed in `unhandled`; the fixture fails the test with it.
 
@@ -28,8 +29,6 @@ export interface TaskFixture {
 export interface FakeTasksBackend {
   /** Requests no handler answers. The fixture fails the test with these. */
   readonly unhandled: string[]
-  /** `style.darkMode` of the app in `GET /home`, read on every request; undefined keeps the fixture. */
-  darkMode?: boolean
   /** The tasks `GET /community/tasks` filters and pages; a test may replace it before it navigates (an empty list gives the empty state). */
   rows: TaskFixture[]
   /** The queries of `GET /community/tasks` so far. */
@@ -113,10 +112,8 @@ export async function installFakeTasksBackend (page: Page): Promise<FakeTasksBac
     const key = `${request.method()} ${path}`
 
     if (key === 'GET /home') {
-      const app = backend.darkMode === undefined
-        ? home.app
-        : { ...home.app, theme: { ...home.app.theme, style: { ...home.app.theme?.style, darkMode: backend.darkMode } } }
-      await json(route, 200, shellHome({ app, user: { is_ss_default: true, has_hosting_access: true } }))
+      // The Community panel's capabilities: the Tasks page opens only where `/home` offers it (`tasks_page`).
+      await json(route, 200, shellHome({ app: { ...home.app, capabilities: COMMUNITY_CAPABILITIES }, user: { is_ss_default: true, has_hosting_access: true, hosting: LITE_HOSTING } }))
       return
     }
     if (request.method() === 'GET' && /^\/[A-Za-z_-]+\/translation\.json$/.test(path)) {
@@ -126,6 +123,11 @@ export async function installFakeTasksBackend (page: Page): Promise<FakeTasksBac
     switch (key) {
       case 'GET /csrf-cookie': {
         await route.fulfill({ status: 204, body: '' })
+        return
+      }
+      // The navbar's Hub pill (`hub_pairing` is on in COMMUNITY_CAPABILITIES) reads the Hub status.
+      case 'GET /community/hub': {
+        await json(route, 200, { paired: false })
         return
       }
       case 'GET /community/tasks': {

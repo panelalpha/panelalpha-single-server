@@ -1,6 +1,6 @@
 {
   "extends": "@tsconfig/node24/tsconfig.json",
-  "include": ["parity/**/*.ts"],
+  "include": ["parity/**/*.ts", "src/shared/session/capabilities.ts", "src/shared/session/capabilities.fixtures.ts"],
   "compilerOptions": {
     "composite": true,
     "noEmit": true,

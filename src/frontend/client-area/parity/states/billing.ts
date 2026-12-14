@@ -100,9 +100,7 @@ export function billingState (options: BillingStateOptions = {}): Omit<ParitySta
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Actions
-// ---------------------------------------------------------------------------------------------
 
 /** The table has its first row (next test id rows). */
 export const billingLoaded: StateAction = async page => {
@@ -114,9 +112,7 @@ export const legacyBillingLoaded: StateAction = async page => {
   await settled(page.locator('.custom-data-table tbody tr').first())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes
-// ---------------------------------------------------------------------------------------------
 
 const legacyRow = (page: Page) => page.locator('.custom-data-table tbody tr').first()
 
@@ -161,7 +157,7 @@ export const billingDownloadOverlayProbe: Probe = {
 }
 
 /**
- * Keyboard focus on the button `locate` finds (`.first()` in the locator), as `buttonFocusState` (`auth.ts:357`): the pointer leaves
+ * Keyboard focus on the button `locate` finds (`.first()` in the locator), as `buttonFocusState` (`auth.ts:349`): the pointer leaves
  * the page, a key that moves no focus is pressed, then `focus()`. No Tab: the tab order is not what is measured.
  */
 export function focusFirst (locate: (page: Page) => Locator): StateAction {
@@ -175,7 +171,7 @@ export function focusFirst (locate: (page: Page) => Locator): StateAction {
   }
 }
 
-/** V4 paints the focus ring on `.v-btn::after`; `_buttons.scss` switches it off, so the opacity must be 0 (next only, as `auth.ts:368`). */
+/** V4 paints the focus ring on `.v-btn::after`; `_buttons.scss` switches it off, so the opacity must be 0 (next only, as `auth.ts:360`). */
 export function noFocusRing (locate: (page: Page) => Locator): StateAction {
   return async page => {
     const ring = await locate(page).evaluate(element => getComputedStyle(element, '::after').opacity)
@@ -289,10 +285,8 @@ export const billingProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10, empty. `NoAvailableInvoicesView` replaces the screen when `items` is empty and not loading (next `BillingView.vue`,
 // legacy `Billing.vue:239-243` and `:250`). `invoices: []` and `data: null` (no billing account) give the same view.
-// ---------------------------------------------------------------------------------------------
 
 /** Waits for the empty view: the card (legacy `.intro-page`, next test id `billing-empty`). */
 export function waitForEmptyView (next: boolean): StateAction {
@@ -335,9 +329,7 @@ export const billingEmptyProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10, search without a match (D2). The table keeps its card and header; the rows go and the no-results container shows.
-// ---------------------------------------------------------------------------------------------
 
 export const billingNoResultsProbe: Probe = {
   key: 'billing-no-results',
@@ -355,7 +347,7 @@ export const billingEmptyRowProbe: Probe = {
 const NO_MATCH_TERM = 'zzz-no-match'
 
 /**
- * Types a term that matches no invoice and waits for the no-results container. Same steps as `listSearch` (`hosting.ts:737`): the
+ * Types a term that matches no invoice and waits for the no-results container. Same steps as `listSearch` (`hosting.ts:729`): the
  * mobile search is an icon that opens the field, and legacy's debounce reads `Date.now()`, so the frozen clock moves a second per step.
  */
 export function searchNoMatch (next: boolean): StateAction {

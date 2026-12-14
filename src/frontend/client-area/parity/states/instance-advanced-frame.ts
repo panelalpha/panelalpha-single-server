@@ -10,7 +10,7 @@ import { inDays, isDesktop, isMobile, NOW, shellHandlers, shellHome } from './sh
 
 // S-89 ui-instance-advanced-frame: the Advanced frame (sidebar, tabs below `lgAndDown`) and the Details page of a project, measured on
 // app-lite (`/projects/:id/advanced/details`, `target: 'lite'`). Not a spec file (testMatch is `*.parity.ts`). States and their registration:
-// `instance-advanced-frame.parity.ts`. Plan: context/changes/ui-instance-advanced-frame/plan.md ("Phase 6").
+// `instance-advanced-frame.parity.ts`.
 
 /** The project of the states (the plan's id, as `instance-monitoring` uses its own). */
 export const ADVANCED_PROJECT_ID = 41
@@ -24,8 +24,8 @@ const SCREENSHOT_TIME = Math.floor(Date.parse(NOW) / 1000) - 7200
 const MB = 1024 * 1024
 
 /**
- * project-usage: the `resources` block of the project, so the Project usage cards and the Limits row render (legacy has neither, so they
- * are accepted pixel deltas). The sample is a minute old at run time, so the caption reads the same in every run; legacy ignores the key.
+ * project-usage: the `resources` block of the project. The WordPress project shows no Project usage cards and no Limits row, as legacy;
+ * the sample is a minute old at run time, so a container project's caption reads the same in every run.
  */
 export function advancedResources (): Record<string, unknown> {
   const sampledAt = new Date(Date.now() - 60_000).toISOString()
@@ -75,7 +75,7 @@ export const advancedFrameInstanceEmpty = instancePageRaw(ADVANCED_PROJECT_ID, {
  */
 export function liteNoHostingHome (): Record<string, unknown> {
   return shellHome({
-    app: { beta_mode: false, single_server: { active: false, has_running_tasks: false, has_uncompleted_imports: false }, page_speed_enabled: false },
+    app: { beta_mode: false, edition: 'multi-server-business', single_server: { active: false, has_running_tasks: false, has_uncompleted_imports: false }, page_speed_enabled: false },
     user: { is_ss_default: true, has_hosting_access: true },
     admin: { app_url: 'https://admin.example.com' },
   })
@@ -152,10 +152,8 @@ export function advancedFrameHandlers (overrides: Record<string, Handler> = {}):
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The page title is the readiness anchor (after the sidebar and the Details card). The desktop list is measured by its items
 // and the active item (the pill); the mobile tabs by the selected tab. Legacy classes first, next by its own test ids where it has them.
-// ---------------------------------------------------------------------------------------------
 
 /** The page title (`h4`), the same class on both apps. */
 export const advancedTitleProbe: Probe = {
@@ -238,11 +236,9 @@ export const advancedFrameProbes: Probe[] = [
   advancedInstallationCardProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Hover (Phase 7). The Security item of the desktop list (`advanced-sidebar-security`) moves 12 px right and its title turns primary
 // (next `AdvancedPagesSidebar.scss` `&:hover`, LITE `AdvancedPagesSidebar.vue:472-477`). Below `lgAndDown` the same item is a tab
 // (`advanced-tab-security`); only one of the two is rendered at a time.
-// ---------------------------------------------------------------------------------------------
 
 /** The Security title as the lite sidebar shows it (`heading.instance.advanced.security.title`). */
 const securityTitle = (): string => tr('heading.instance.advanced.security.title', 'lite')
@@ -288,10 +284,8 @@ export const advancedSecurityTitleProbe: Probe = {
 /** The probes of the hover state, added to the default ones. */
 export const advancedSecurityHoverProbes: Probe[] = [advancedSecurityItemProbe, advancedSecurityOverlayProbe, advancedSecurityTitleProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Focus (Phase 8). The first item of the desktop list (`advanced-sidebar-details`, the Site details item) takes keyboard focus after Tab:
 // its overlay paints as the focus ring (`:focus-visible`). Below `lgAndDown` the same item is the first tab (`advanced-tab-details`).
-// ---------------------------------------------------------------------------------------------
 
 /** The legacy first item of the desktop list (`.v-list-item`) or of the tabs (`.v-tab`): the Site details item, always shown first. */
 function legacyFirstItem (page: Page): Locator {
@@ -317,10 +311,8 @@ export const advancedFirstItemOverlayProbe: Probe = {
 /** The probes of the focus state, added to the default ones. */
 export const advancedFirstItemFocusProbes: Probe[] = [advancedFirstItemOverlayProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Disabled (Phase 9). The Site name editor of the card, opened on a privilege list without `wordpress.update_site_name`: a save in flight
 // (`PUT .../wordpress/site-name` held) disables the field and both icons and shows the field's loading bar (`EditableHeader.vue:12,22,30`).
-// ---------------------------------------------------------------------------------------------
 
 /** The Site name field of the open editor (the `v-text-field` input inside the editor form). */
 export const siteNameFieldProbe: Probe = {
@@ -346,10 +338,8 @@ export const siteNameCancelProbe: Probe = {
 /** The probes of the disabled state, added to the default ones. */
 export const siteNameDisabledProbes: Probe[] = [siteNameFieldProbe, siteNameSubmitProbe, siteNameCancelProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Name error (Phase 11). The save answers 422: the alert shows the errors and the editor closes; the name header keeps the old name
 // (legacy sets the title only on success, `Instance.updateSiteName`).
-// ---------------------------------------------------------------------------------------------
 
 /** The site name as the header shows it once the editor is closed (the plain name row, the same class on both apps). */
 export const siteNameHeaderProbe: Probe = {
@@ -358,10 +348,8 @@ export const siteNameHeaderProbe: Probe = {
   next: page => page.locator('.info-panel__data--name'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Empty (Phase 12). No screenshot: the card shows `InstanceCardImgNotAvailable` (the `preview-not-available` placeholder, the same class on
 // both apps). The sidebar items are the list's `.v-list-item` on desktop and the tabs `.v-tab` below `lgAndDown` (only one is rendered).
-// ---------------------------------------------------------------------------------------------
 
 /** The placeholder card of the screenshot column (`InstanceCardImgNotAvailable`), the card that holds `.preview-not-available`. */
 export const advancedScreenshotUnavailableProbe: Probe = {
@@ -383,10 +371,8 @@ export const advancedSidebarTabs: Record<'legacy' | 'next', (page: Page) => Loca
   next: page => page.getByTestId('advanced-sidebar').locator('.v-tab'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Loading (Phase 13). The installation details request hangs, so the Installation card keeps its text skeleton (four `text@2` rows, the
 // same on both apps). The card is the one that holds the skeleton text: the Site card has `.details-box` rows, the screenshot has its image.
-// ---------------------------------------------------------------------------------------------
 
 /** The Installation card while its details load: the card that holds the skeleton text rows (`.v-skeleton-loader__text`). */
 export const advancedInstallationSkeletonProbe: Probe = {

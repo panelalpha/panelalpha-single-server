@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { INSTANCE_PAGE_PRIVILEGES, instancePageRaw } from '../../parity/states/instance'
 import { backupRow, backupsEndpoints, backupsHandlers, instanceBackupsHome } from '../../parity/states/instance-backups.parity'
 
-// Fake of the API for the Backups page of a `custom` project (`/projects/1/backups`, `e2e/project-backups-custom.visual.spec.ts`). The frame,
+// Fake of the API for the Backups page of a `custom` project (`/projects/1/backups`, `e2e/project-backups-custom.spec.ts`). The frame,
 // the shell and the Backups endpoints come from the parity handlers (`backupsHandlers`); only the project type and the rows are set here.
 // Each test gets its own fake. A request nobody answers is listed in `unhandled`; the fixture fails the test with it.
 
@@ -12,8 +12,6 @@ const FIXTURES = new URL('../../parity/fixtures/lite/', import.meta.url)
 export interface FakeBackupsBackend {
   /** Requests no handler answers. The fixture fails the test with these. */
   readonly unhandled: string[]
-  /** `style.darkMode` of the app in `GET /home`, read on every request; undefined keeps the fixture. */
-  darkMode?: boolean
 }
 
 /** The files of a full backup of a custom project: the code, two volumes and a database. */
@@ -64,11 +62,7 @@ export async function installFakeBackupsBackend (page: Page): Promise<FakeBackup
     const key = `${request.method()} ${path}`
 
     if (key === 'GET /home') {
-      const home = instanceBackupsHome as { app: any }
-      const app = backend.darkMode === undefined
-        ? home.app
-        : { ...home.app, theme: { ...home.app.theme, style: { ...home.app.theme?.style, darkMode: backend.darkMode } } }
-      await json(route, 200, { ...home, app })
+      await json(route, 200, instanceBackupsHome)
       return
     }
     if (request.method() === 'GET' && /^\/[A-Za-z_-]+\/translation\.json$/.test(path)) {

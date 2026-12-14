@@ -46,7 +46,7 @@ import { focusButton, hovered, noFocusRing } from './sftp'
 
 // S-122 ui-reseller-users, measured on app-lite (`target: 'lite'`, M-2 default): the Reseller Area frame and the Users page.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Builder and probes: `reseller-users.ts`. Plan: context/changes/ui-reseller-users/plan.md.
+// Builder and probes: `reseller-users.ts`.
 
 // Phase 6: the default state, the frame and the first page of the users (nine rows, name ascending).
 export const resellerUsersDefault: ParityState = {

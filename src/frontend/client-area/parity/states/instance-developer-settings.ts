@@ -8,8 +8,7 @@ import { advancedFrameHandlers } from './instance-advanced-frame'
 import { screenshotHandlers } from './instances'
 
 // S-100 ui-instance-developer-settings: the Developer Settings page of a project on app-lite (`/projects/:id/advanced/developer-settings`,
-// `target: 'lite'`). Not a spec file (testMatch is `*.parity.ts`). States: `instance-developer-settings.parity.ts`. Plan:
-// context/changes/ui-instance-developer-settings/plan.md.
+// `target: 'lite'`). Not a spec file (testMatch is `*.parity.ts`). States: `instance-developer-settings.parity.ts`.
 
 /** The project of the states: the id and the hosting account the Advanced frame states use. */
 export const DEV_PROJECT_ID = 41
@@ -86,15 +85,13 @@ export function devHandlers (overrides: Record<string, Handler> = {}, privileges
 
 export const DEV_PATH = `/projects/${DEV_PROJECT_ID}/advanced/developer-settings`
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor. A card is found by its heading (`.v-card` with the title text, the same on both apps).
-// ---------------------------------------------------------------------------------------------
 
 function title (key: string): string {
   return tr(`heading.instance.advanced.developer.${key}.title`, 'lite')
 }
 
-/** A card of the page by its heading key (`debug`, `maintenance`, `controlpanel`, `phpmyadmin`, `phpVersion`, `phpSettings`). */
+/** A card of the page by its heading key (`debug`, `maintenance`, `controlpanel`, `phpVersion`, `phpSettings`). */
 function card (page: Page, key: string): Locator {
   return page.locator('.v-card', { has: page.locator('h6', { hasText: title(key) }) }).first()
 }
@@ -106,7 +103,7 @@ export const devTitleProbe: Probe = {
 }
 
 /** The card probes of the default state, in page order. */
-export const devCardProbes: Probe[] = ['debug', 'maintenance', 'controlpanel', 'phpmyadmin', 'phpVersion', 'phpSettings'].map(key => ({
+export const devCardProbes: Probe[] = ['debug', 'maintenance', 'controlpanel', 'phpVersion', 'phpSettings'].map(key => ({
   key: `card-${key}`,
   legacy: (page: Page) => card(page, key),
   next: (page: Page) => card(page, key),
@@ -150,9 +147,7 @@ export const devPhpSettingsManageProbe: Probe = {
 
 export const devDefaultProbes: Probe[] = [devTitleProbe, ...devCardProbes, devSwitchProbe, devManageProbe, devSsoButtonProbe, devSsoContentProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Actions.
-// ---------------------------------------------------------------------------------------------
 
 /** Ready: the PHP version card shows its status (the slowest of the cards: a GET behind a skeleton). */
 export const waitForCards: { legacy: StateAction[], next: StateAction[] } = {

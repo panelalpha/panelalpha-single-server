@@ -123,9 +123,7 @@ export function servicesState (options: ServicesStateOptions = {}): Omit<ParityS
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. Legacy: role/copy first, then the legacy classes; next: `services-*` test ids (attribute only) and the table below them.
-// ---------------------------------------------------------------------------------------------
 
 export const titleProbe: Probe = {
   key: 'title',
@@ -253,11 +251,9 @@ export const listProbes: Probe[] = [
   footerProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 5: hover states (`services-upgrade-hover`, `services-sites-tooltip`). Both are desktop and mobile; on mobile the
 // hover runs only when the element's centre is inside the viewport (a full-page capture that resets the scroll would move
 // an element below the fold away from the pointer, lesson "hover/focus tylko powyżej zagięcia").
-// ---------------------------------------------------------------------------------------------
 
 /** Whether the element's centre is inside the viewport at the moment of the call. */
 async function centreInViewport (page: Page, element: Locator): Promise<boolean> {
@@ -396,11 +392,9 @@ export function sitesTooltipState (): Omit<ParityState, 'id'> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 6: focus-visible (`services-cancel-focus`). `buttonFocusState` (auth.ts) finds its button by role and copy, and every
 // row has a Cancel button, so that lookup is ambiguous here. The state keeps its helper's steps (Shift, then `focus()`, no Tab)
 // on the first row's Cancel button, located as `cancelProbe` does.
-// ---------------------------------------------------------------------------------------------
 
 /** The overlay of the first row's Cancel button: V2 paints it as `::before`, V4 as `.v-btn__overlay` (as `upgradeOverlayProbe`). */
 export const cancelOverlayProbe: Probe = {
@@ -445,11 +439,9 @@ export function cancelFocusState (): Omit<ParityState, 'id'> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 7: the cancel modal (`services-cancel-modal`, `services-cancel-modal-filled`). Legacy: the one open `.v-dialog--active`
 // card (V2 classes `.v-card__title`, `.v-card__actions`); next: the card with the `services-cancel-modal` test id. The modal is
 // opened by a DOM click on the first row's Cancel (lesson "Modal w stanie parity otwieraj bez przewijania strony").
-// ---------------------------------------------------------------------------------------------
 
 type Side = 'legacy' | 'next'
 
@@ -602,11 +594,9 @@ export function cancelErrorState (): Omit<ParityState, 'id'> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: the empty list and the search with no results. Legacy `no-data` slot (V2): `TableFullScreenMessage` while there is no
 // search term, `DataIteratorNoResultsContainer` (with "Clear Filter") for a search on an empty list. A search that hides a
 // non-empty list shows the Vuetify default text in both apps (`services-no-matches`), which is not one of these states.
-// ---------------------------------------------------------------------------------------------
 
 /** The empty-list message (`TableFullScreenMessage`, class `no-data` in both apps). */
 export const emptyProbe: Probe = {
@@ -667,11 +657,9 @@ export function servicesSearchNoResultsState (): Omit<ParityState, 'id'> {
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: loading. Legacy `v-slot:body v-if="loading"` (`ServicesTable.vue:124-132`): five `ServicesTableItemSkeletonMobile` below
 // `lgAndDown`, otherwise `ServicesTableSkeletonSort` and `ServicesTableSkeletonItem`. The cancel submit shows its loader while the
 // PUT hangs (`CancelServiceButton.vue:87`, `:loading="submitting"`; full primary with a white loader).
-// ---------------------------------------------------------------------------------------------
 
 /** The first skeleton bone of the table (desktop sort and item skeletons, or the mobile card skeletons). */
 export const skeletonProbe: Probe = {
@@ -730,10 +718,8 @@ export function cancelLoadingState (): Omit<ParityState, 'id'> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: status filter (`services-status-menu`, `services-filter-all`). Legacy `statusFilterOptions` has three options:
 // Active, Cancelled, All (`views/Services.vue:137-146`, same in app-lite). Active is `active` + `suspended`; All is every row.
-// ---------------------------------------------------------------------------------------------
 
 /** Plan name of the cancelled row added for `services-filter-all` (hidden under Active, so the default fixtures stay as they are). */
 const CANCELLED_PLAN = 'Old Plan'

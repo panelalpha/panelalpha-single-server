@@ -40,7 +40,7 @@ import { NOW } from './shell'
 
 // S-95 ui-instance-logs: the Logs page of a project inside the Advanced frame, measured on app-lite (`target: 'lite'`, M-2 default). Each
 // state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes:
-// `instance-logs.ts`. Plan: context/changes/ui-instance-logs/plan.md.
+// `instance-logs.ts`.
 
 const path = `/projects/${LOGS_PROJECT_ID}/advanced/logs`
 

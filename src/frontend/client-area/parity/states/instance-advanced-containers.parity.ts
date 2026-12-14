@@ -2,7 +2,7 @@ import type { Handler, ParityState, Probe, StateAction } from './state'
 import type { Locator, Page } from '@playwright/test'
 import { test } from '@playwright/test'
 import { runState } from '../driver/run-state'
-import { clickContainersActionsItem, containerGroup, CONTAINERS_PROJECT_HOME, containersBody, containersDialogCancelProbe, containersDialogDownProbe, containersDialogProbe, containersDialogTextProbe, containersDialogTitleProbe, containersLogsPath, containersLogsPreProbe, containersLogsRefreshProbe, containersLogsSpinnerProbe, containersPortWrapperProbe, containersProjectActionsChevronProbe, containersProjectActionsIconProbe, containersProjectActionsItemProbe, containersProjectActionsLabelProbe, containersProjectActionsLoaderProbe, containersProjectActionsMenuProbe, containersProjectActionsOverlayProbe, containersProjectActionsProbe, containersProjectCardProbe, containersProjectDefaultProbes, containersProjectEmptyProbe, containersProjectHandlers, containersProjectHeaderCellProbe, containersProjectInstanceNoProxy, containersProjectRefreshIconProbe, containersProjectRefreshLabelProbe, containersProjectRefreshProbe, containersProjectTableProbe, containersProjectTitleProbe, containersProxyRuleError, containersRowActionProbe, containersUrlsAddProbe, containersUrlsPortProbe, containersUrlsPreviewProbe, containersUrlsSelectProbe, domainsHandler, domainsLoaded, exampleAccount, openContainersActions, openContainersDownDialog, portChip, previewShown, proxiedContainers, proxiedRules, rowAction, waitForContainersProject } from './containers'
+import { clickContainersActionsItem, containerGroup, CONTAINERS_PROJECT_HOME, containersBody, containersDialogCancelProbe, containersDialogDownProbe, containersDialogProbe, containersDialogTextProbe, containersDialogTitleProbe, containersLogsPath, containersLogsPreProbe, containersLogsRefreshProbe, containersLogsSpinnerProbe, containersPortWrapperProbe, containersProjectActionsChevronProbe, containersProjectActionsIconProbe, containersProjectActionsItemProbe, containersProjectActionsLabelProbe, containersProjectActionsLoaderProbe, containersProjectActionsMenuProbe, containersProjectActionsOverlayProbe, containersProjectActionsProbe, containersProjectCardProbe, containersProjectDefaultProbes, containersProjectEmptyProbe, containersProjectHandlers, containersProjectHeaderCellProbe, containersProjectInstanceNoProxy, containersProjectRefreshIconProbe, containersProjectRefreshLabelProbe, containersProjectRefreshProbe, containersProjectTableProbe, containersProjectTitleProbe, containersProxyRuleError, containersRowActionProbe, containersUrlsAddProbe, containersUrlsPortProbe, containersUrlsPreviewProbe, containersUrlsSelectProbe, domainsHandler, domainsLoaded, exampleAccount, openContainersActions, openContainersDownDialog, openUrlsDialog, previewShown, proxiedContainers, proxiedRules, rowAction, waitForContainersProject } from './containers'
 import { alertManagerProbe, waitFor } from './hosting'
 import { INSTANCE_PAGE_DNS } from './instance'
 import { ADVANCED_PROJECT_ID, advancedActiveItemProbe } from './instance-advanced-frame'
@@ -13,8 +13,7 @@ type Target = (page: Page) => Locator
 
 // S-110 ui-containers: the Containers list in the Advanced tab of a project (`/projects/:id/advanced/containers`), measured on app-lite
 // (`target: 'lite'`, M-2 default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as
-// text. Probes, handlers and the project header: `containers.ts`; the frame: `instance-advanced-frame.ts`. Plan:
-// context/changes/ui-containers/plan.md ("Phase 10").
+// text. Probes, handlers and the project header: `containers.ts`; the frame: `instance-advanced-frame.ts`.
 
 // Phase 10: the list of a project with one group of three containers (running, exited, restarting) and the Actions button in the header.
 // The first load of the first state needs `PARITY_LEGACY_CACHE=refresh` (the deployed lite has a new project chunk).
@@ -239,9 +238,10 @@ export const instanceAdvancedContainersLogsLoading: ParityState = {
   probes: [...containersProjectDefaultProbes, containersDialogProbe, containersDialogTitleProbe, containersLogsRefreshProbe, containersLogsSpinnerProbe],
 }
 
-// Phase 20: the Manage Public URLs dialog of the 8080 chip (`port-chip--clickable`; the chip ignores the pointer on external ports, so the
-// click is forced). The dialog asks the account domains after it opens: the domain select holds `example.com` (the primary domain), the
-// listen port is 8080 and the preview reads the example.com address on port 8080 (next waits for it; legacy waits for any preview).
+// Phase 20: the Manage Public URLs dialog. Legacy opens it from the 8080 chip (forced click, the chip ignores the pointer on external
+// ports); next from the globe of the first row. The dialog asks the account domains after it opens: the domain select holds
+// `example.com` (the primary domain), the listen port is 8080 and the preview reads the example.com address on port 8080 (next waits
+// for it; legacy waits for any preview).
 const urlsDialogProbes: Probe[] = [...containersProjectDefaultProbes, containersDialogProbe, containersDialogTitleProbe, containersUrlsSelectProbe, containersUrlsPortProbe, containersUrlsPreviewProbe]
 
 function urlsOpened (handlers: Record<string, Handler>): ParityState {
@@ -249,8 +249,8 @@ function urlsOpened (handlers: Record<string, Handler>): ParityState {
     ...instanceAdvancedContainersDefault,
     handlers: containersProjectHandlers({ [`GET /server-accounts/${exampleAccount.id}/domains`]: domainsHandler, ...handlers }),
     actions: {
-      legacy: [...instanceAdvancedContainersDefault.actions.legacy, portChip('legacy'), previewShown],
-      next: [...instanceAdvancedContainersDefault.actions.next, portChip('next'), domainsLoaded],
+      legacy: [...instanceAdvancedContainersDefault.actions.legacy, openUrlsDialog('legacy', 'project'), previewShown],
+      next: [...instanceAdvancedContainersDefault.actions.next, openUrlsDialog('next', 'project'), domainsLoaded],
     },
     probes: urlsDialogProbes,
   }
@@ -283,8 +283,8 @@ export const instanceAdvancedContainersUrlsError: ParityState = {
   ...urlsOpened({ 'POST /services/1/proxy-rules': containersProxyRuleError }),
   id: 'containers-urls-error',
   actions: {
-    legacy: [...instanceAdvancedContainersDefault.actions.legacy, portChip('legacy'), previewShown, submitUrl('legacy'), waitFor(alertManagerProbe.legacy)],
-    next: [...instanceAdvancedContainersDefault.actions.next, portChip('next'), domainsLoaded, submitUrl('next'), waitFor(alertManagerProbe.next)],
+    legacy: [...instanceAdvancedContainersDefault.actions.legacy, openUrlsDialog('legacy', 'project'), previewShown, submitUrl('legacy'), waitFor(alertManagerProbe.legacy)],
+    next: [...instanceAdvancedContainersDefault.actions.next, openUrlsDialog('next', 'project'), domainsLoaded, submitUrl('next'), waitFor(alertManagerProbe.next)],
   },
   probes: [...urlsDialogProbes, alertManagerProbe],
 }

@@ -1,10 +1,18 @@
 import type { Page, Request, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { FTP_PROJECT_HOME } from '../../parity/states/ftp'
 import { hostingService, hostingState } from '../../parity/states/hosting'
-import { shellHome } from '../../parity/states/shell'
+import { ADVANCED_PRIVILEGES, ADVANCED_PROJECT_ID, advancedFrameHandlers, advancedInstance } from '../../parity/states/instance-advanced-frame'
+import { COMMUNITY_CAPABILITIES } from '../../src/shared/session/capabilities.fixtures'
 
-// Stateful in-memory fake of the API for the signed-in File Manager (`/hosting/file-manager`). Each test gets a fresh one,
-// so tests stay independent. Frame calls (`/home`, `/services`, `/instances`, shell) come from the parity states; the
+/**
+ * The File Manager's page: the Advanced tab of a project, where it lives in every edition (the Client Area is the Community
+ * interface everywhere; there is no `/hosting/file-manager` page).
+ */
+export const FM_PATH = `/projects/${ADVANCED_PROJECT_ID}/advanced/file-manager`
+
+// Stateful in-memory fake of the API for the signed-in File Manager (`FM_PATH`). Each test gets a fresh one,
+// so tests stay independent. Frame calls (`/home`, the project, `/services`, shell) come from the parity states; the
 // `/file-manager/*` calls are answered here from a directory tree. Every JSON body carries `result`, as the backend does.
 // Files keep their bytes: `download` and `stream-file` answer the bytes with their type, `preview` and `thumbnails` answer
 // a data URI of an image, and `update-file` (the text editor and the cropper) replaces the bytes of the file.
@@ -66,16 +74,11 @@ export interface FakeBackend {
   /** `uploadMaxFilesize` of the config: the most bytes one upload may total. Default 1 GB. */
   uploadMaxFilesize: number
   /**
-   * `style.darkMode` of the app in `GET /home`, read on every request (the visual tests set it before they navigate). Undefined
-   * keeps the fixture as it is, so the flow tests see the same app as before.
-   */
-  darkMode?: boolean
-  /**
    * Extra frame calls (`GET /projects/41`, ...), read on every request and added to the ones built from the parity hosting state. The
    * project mounting of the File Manager (`/projects/:id/advanced/file-manager`) sets them before it navigates.
    */
   frameHandlers?: Record<string, unknown>
-  /** A whole `GET /home` body that replaces the default one (the single-server home of the project frame). */
+  /** A whole `GET /home` body that replaces the default one (`FTP_PROJECT_HOME`, the Community panel's home of the project frame). */
   home?: Record<string, unknown>
   /** Paths of one account's tree now (`''` is home and is not listed). */
   paths: (accountId?: number) => string[]
@@ -379,7 +382,6 @@ function createFileManager (unsupportedActions: () => string[], uploadMaxFilesiz
 export async function installFakeBackend (page: Page): Promise<FakeBackend> {
   const services: unknown[] = [hostingService()]
   const managers = new Map<number, ReturnType<typeof createFileManager>>()
-  const home = readFixture('home.json')
   const translation = readFixture('translation.en.json')
   const unhandled: string[] = []
   const failures = new Map<string, { status?: number, message?: string }>()
@@ -450,16 +452,17 @@ export async function installFakeBackend (page: Page): Promise<FakeBackend> {
       await json(route, 200, answer)
       return
     }
-    if (key === 'GET /home' && backend.home !== undefined) {
-      await json(route, 200, backend.home)
+    if (key === 'GET /community/hub') {
+      // The navbar's Hub pill (`hub_pairing` is on in COMMUNITY_CAPABILITIES) reads the Hub status.
+      await json(route, 200, { paired: false })
       return
     }
     if (key === 'GET /home') {
-      // Hosting pages need `has_hosting_access`, or the router sends the user to My Instances (as the parity hosting states do).
-      const app = backend.darkMode === undefined
-        ? home.app
-        : { ...home.app, theme: { ...home.app.theme, style: { ...home.app.theme?.style, darkMode: backend.darkMode } } }
-      await json(route, 200, shellHome({ app, user: { has_hosting_access: true } }))
+      // The Community panel's `/home` of the project frame, with its capabilities (the Advanced tab lists the File Manager where
+      // `hosting_sections` has it).
+      const body = structuredClone(backend.home ?? FTP_PROJECT_HOME) as { app: Record<string, unknown> }
+      body.app.capabilities = body.app.capabilities ?? COMMUNITY_CAPABILITIES
+      await json(route, 200, body)
       return
     }
     if (request.method() === 'GET' && /^\/[A-Za-z_-]+\/translation\.json$/.test(path)) {
@@ -471,8 +474,13 @@ export async function installFakeBackend (page: Page): Promise<FakeBackend> {
       return
     }
 
-    // Frame calls (`/services`, `/instances`, usage) come from the parity states, built from the services of this test.
-    const frame = { ...hostingState({ services, path: '/hosting/file-manager' }).handlers, ...backend.frameHandlers } as Record<string, any>
+    // Frame calls (the project, `/services`, `/instances`) come from the parity states, built from the services of this test.
+    const frame = {
+      ...hostingState({ services, path: FM_PATH }).handlers,
+      // The project's server account is the default one, whose tree the tests fill.
+      ...advancedFrameHandlers({ [`GET /projects/${ADVANCED_PROJECT_ID}`]: { json: { data: advancedInstance(ADVANCED_PRIVILEGES, { server_account_id: DEFAULT_ACCOUNT_ID }) } } }),
+      ...backend.frameHandlers,
+    } as Record<string, any>
     const spec = frame[key]
     if (spec === undefined || typeof spec !== 'object' || Array.isArray(spec)) {
       unhandled.push(key)

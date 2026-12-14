@@ -6,7 +6,7 @@ import { labelHandlers, OWNER_PRIVILEGES, pushDiff, rawInstance } from './instan
 import { inDays, shellHandlers } from './shell'
 
 // Shared building blocks of the instance page (S-10 instance-general): the frame (top bar, tabs, title) and the General screen.
-// Not a spec file (testMatch is `*.parity.ts`). Plan: context/changes/instance-general/plan.md, "Harness ramy".
+// Not a spec file (testMatch is `*.parity.ts`).
 //
 // Legacy locators prefer the legacy classes (`.top-bar-title__button`, `.instance-domain-link`, `.top-bar__item`, `.subinstance-bar__*`).
 // Next uses the `instance-*` / `top-bar-*` data-testid vocabulary (`instance-title`, `instance-url`, `instance-change-domain`,

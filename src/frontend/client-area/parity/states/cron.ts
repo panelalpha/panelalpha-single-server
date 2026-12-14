@@ -6,14 +6,11 @@ import { advancedFrameHandlers } from './instance-advanced-frame'
 import { liteShellHome } from './instances'
 import { isDesktop } from './shell'
 
-// Cron page (S-36 hosting-cron, S-64 instance-advanced-cron, S-108 ui-cron): probes, fixtures and actions shared by the two mounts of
-// `CronView`, My server (`hosting-cron.parity.ts`, `/hosting/cron`) and the Advanced tab of a project (`instance-advanced-cron.parity.ts`,
-// `/projects/41/advanced/cron`). Not a spec: a spec importing another spec would register its tests twice. Measured on app-lite
+// Cron page (S-36 hosting-cron, S-64 instance-advanced-cron, S-108 ui-cron): probes, fixtures and actions used by `CronView` in the Advanced
+// tab of a project (`instance-advanced-cron.parity.ts`, `/projects/41/advanced/cron`), the one place cron lives in every edition. Not a spec: a spec importing another spec would register its tests twice. Measured on app-lite
 // (`target: 'lite'`, M-2); the cron screen is the same in app and app-lite, the WP Cloud branch included (ui-cron research §2).
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/Cron.vue, shared HostingTable / TableFullScreenMessage / DataIteratorFilterControls)
-// ---------------------------------------------------------------------------------------------
 
 export const cronTitleProbe: Probe = {
   key: 'cron-title',
@@ -85,9 +82,7 @@ export const cronSelectorProbe: Probe = {
 
 export const rowsReady = { legacy: cronRowProbe.legacy, next: cronRowProbe.next }
 
-// ---------------------------------------------------------------------------------------------
 // Fixtures: three jobs, the third one with a minute the parser rejects ("Invalid Expression")
-// ---------------------------------------------------------------------------------------------
 
 /** The jobs of the My server account (`serverAccount()` id 11 in `hosting.ts`). */
 export const CRON_JOBS_KEY = 'GET /server-accounts/11/cron-jobs'
@@ -114,9 +109,7 @@ export const sortByCommand: StateAction = async page => {
   await page.locator('.v-main .custom-sort .item--command .custom-sort__item').first().click()
 }
 
-// ---------------------------------------------------------------------------------------------
 // Add and Edit modal (phase 2). Legacy `.v-dialog__content--active .basic-modal`; next `cron-modal` (BasicModal root).
-// ---------------------------------------------------------------------------------------------
 
 export const LEGACY_DIALOG = '.v-dialog__content--active'
 
@@ -222,9 +215,7 @@ export const blurEmptyCommandNext: StateAction = async page => {
   await page.getByTestId('cron-command').locator('.v-messages__message').first().waitFor({ state: 'visible' })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Delete modal (phase 3). Legacy `showDeleteModal`: one checkbox, Delete disabled until it is ticked.
-// ---------------------------------------------------------------------------------------------
 
 export const cronConfirmProbe: Probe = {
   key: 'cron-confirm',
@@ -259,11 +250,9 @@ export const tickConfirmNext: StateAction = async page => {
   await cronConfirmProbe.next(page).click()
 }
 
-// ---------------------------------------------------------------------------------------------
 // Project mount (S-108 ui-cron, `LITE/views/instance/advanced/Cron.vue:2-38`): the Advanced tab of a project. The header is
 // `.page-title--advanced` (no title row, no account selector); next keeps the test ids of the list header (`CronView.vue`), so only the
 // legacy selectors differ. The table, row and modal probes above are shared.
-// ---------------------------------------------------------------------------------------------
 
 const projectHeader = '.advanced-hosting-page .page-title--advanced'
 

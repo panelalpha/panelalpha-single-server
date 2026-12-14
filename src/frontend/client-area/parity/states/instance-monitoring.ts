@@ -7,7 +7,7 @@ import { liteAppUsers, liteAppUsersHandler } from './instances-lite'
 import { shellHandlers } from './shell'
 
 // S-87 ui-instance-monitoring: the Monitoring screen of a project on app-lite (`/projects/:id/monitoring`, `target: 'lite'`). Not a spec
-// file (testMatch is `*.parity.ts`). Builder and states: `instance-monitoring.parity.ts`. Plan: context/changes/ui-instance-monitoring/plan.md.
+// file (testMatch is `*.parity.ts`). Builder and states: `instance-monitoring.parity.ts`.
 
 /** The single-server `/home` with the report provider on: the Monitoring tab and its cards read `app.integrations.report_provider_enabled`. */
 const liteHome = liteShellHome() as { app: Record<string, unknown> }
@@ -173,10 +173,8 @@ export const monitoringPartial: Record<string, Handler> = Object.fromEntries(
     .map(metric => [`GET /projects/1/reporting/visits-by-${metric}/last-week`, { json: { data: [] } } as Handler]),
 )
 
-// ---------------------------------------------------------------------------------------------
 // Probes (plan "Overview"): the title is the readiness anchor, then the period select, the visits card and its legend, the first
 // shares card, the doughnut and a pie card. Cards are found by their exact title copy (`Visits By Device` is a prefix of `… Device Brand`).
-// ---------------------------------------------------------------------------------------------
 
 function exactTitle (key: string): RegExp {
   const text = tr(key, 'lite').replace(/\{\{.*$/, '').trim()
@@ -277,10 +275,8 @@ export const monitoringProbes: Probe[] = [
   monitoringPieProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Masks (plan "Overview", wzór `hosting-usage.parity.ts`): the chart SVG and the pie and doughnut drawings. The Apex legend lies inside
 // `.apexcharts-canvas`, so the container is not masked: only the SVG of the visits chart and the `.chart` of pie and doughnut cards.
-// ---------------------------------------------------------------------------------------------
 
 export const monitoringMasks: NonNullable<ParityState['masks']> = {
   legacy: [

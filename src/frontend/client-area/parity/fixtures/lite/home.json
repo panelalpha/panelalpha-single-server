@@ -25,12 +25,14 @@
     },
     "integrations": {
       "report_provider_enabled": true,
+      "google_analytics_enabled": true,
       "preview_site_provider_enabled": false,
       "atarim_enabled": false,
       "auth": []
     },
     "beta_mode": false,
     "setup_required": false,
+    "edition": "single-server-community",
     "community_panel": true,
     "single_server": {
       "active": true,

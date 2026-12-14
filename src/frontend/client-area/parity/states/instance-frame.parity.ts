@@ -43,7 +43,6 @@ import { isDesktop, NOW, shellHandlers, shellHome } from './shell'
 // S-10 instance-general, phase 3: the top bar in its base state (live WordPress, full privileges, no Atarim, no staging, DNS in order)
 // and the loading skeleton. The frame's router-view is masked: the General screen is measured in its own states.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Plan: context/changes/instance-general/plan.md ("Faza 3", "Stany parity").
 
 /** The top bar of the default instance page: title, URL, Change domain, the subinstance bar and the action buttons, the tabs. */
 const topBarProbes = [
@@ -498,7 +497,7 @@ export const instanceFrameStagingProgress: ParityState = {
   viewportOnly: true,
 }
 
-/** A staging copy whose clone failed: the tab shows the error chip (the hover menu's Try again and Cancel have no action yet). */
+/** A staging copy whose clone failed: the tab shows the error chip (the hover menu's Try again and Cancel: `e2e/project-staging-failed.spec.ts`). */
 export const instanceFrameStagingError: ParityState = {
   id: 'instance-frame-staging-error',
   path: '/instances/1/general',
@@ -566,10 +565,10 @@ export const instanceFrameLitePush: ParityState = {
 // S-10 instance-general, phase 7: the tab chips (maintenance on, the report provider in error) and the lite status alert of a custom project.
 
 /** A tab's chip: the legacy `.v-chip` inside the tab, next the `data-testid` the next chip carries. */
-function tabChipProbe (key: 'monitoring' | 'backups' | 'plugins' | 'advanced', labelKey: string): Probe {
+function tabChipProbe (key: 'statistics' | 'backups' | 'plugins' | 'advanced', labelKey: string, legacyLabelKey: string = labelKey): Probe {
   return {
     key: `instance-tab-${key}-chip`,
-    legacy: page => page.locator('.top-bar__item', { hasText: trPattern(labelKey, 'lite') }).first().locator('.v-chip').first(),
+    legacy: page => page.locator('.top-bar__item', { hasText: trPattern(legacyLabelKey, 'lite') }).first().locator('.v-chip').first(),
     next: page => page.getByTestId(`instance-tab-${key}-chip`),
   }
 }
@@ -594,7 +593,8 @@ export const instanceFrameTabsAlerts: ParityState = {
   external: { 'dns.google': INSTANCE_PAGE_DNS },
   actions: waitForInstanceTitle,
   probes: [
-    tabChipProbe('monitoring', 'heading.instance.tab.monitoring'),
+    // Legacy still labels the tab "Monitoring"; next says "Statistics".
+    tabChipProbe('statistics', 'heading.instance.tab.statistics', 'heading.instance.tab.monitoring'),
     tabChipProbe('backups', 'heading.instance.tab.backups'),
     tabChipProbe('plugins', 'heading.instance.tab.plugins'),
     tabChipProbe('advanced', 'heading.instance.tab.advanced'),

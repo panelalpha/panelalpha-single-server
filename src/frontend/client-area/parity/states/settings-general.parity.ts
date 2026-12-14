@@ -134,7 +134,7 @@ export const settingsGeneralDirty: ParityState = {
 }
 
 // 7-state matrix: hover and keyboard focus of Connect (the helpers match the buttons by accessible name). Change Domain is gone
-// (ID-53: the Application URL is edited in place, so next has no button and no URL modal; expected delta of the General states).
+// (the Application URL is edited in place, so next has no button and no URL modal; expected delta of the General states).
 // Connect is below the fold at 375px (the Hub card is taller): the scroll is kept for the same reason.
 export const settingsHubConnectHover: ParityState = {
   ...buttonHoverState(settingsGeneralDefault, 'settings-hub-connect-hover', 'settings.hub.connect', 'lite'),

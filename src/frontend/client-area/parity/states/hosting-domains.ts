@@ -13,7 +13,6 @@ import { isoFromNow, NOW, singleServerHome } from './shell'
 // names next copied; next uses the `domains-*` vocabulary: `domains-title`, `domains-controls`, `domains-add`, `domains-account-selector`,
 // `domains-table`, `domains-row`, `domains-row-link`, `domains-row-redirect`, `domains-row-ssl`, `domains-row-actions`,
 // `domains-row-action-{set-primary,ssl-edit,edit,delete}`, `domains-empty`, `domains-empty-add`.
-// Plan: context/changes/hosting-domains/plan.md ("Stany parity").
 
 export const ACCOUNT_ID = 11
 const UPDATED_AT = isoFromNow(-3 * 3_600_000)
@@ -142,9 +141,7 @@ export interface DomainsStateOptions {
   pointer?: ParityState['pointer']
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes
-// ---------------------------------------------------------------------------------------------
 
 const legacyRows = (page: Page) => page.locator('.v-main .data-table tbody tr')
 
@@ -321,9 +318,7 @@ export const domainsListProbes: Probe[] = [
 export const domainsListReady: Pick<Probe, 'legacy' | 'next'> = { legacy: domainsRowProbe.legacy, next: domainsRowProbe.next }
 export const domainsTitleReady: Pick<Probe, 'legacy' | 'next'> = { legacy: domainsTitleProbe.legacy, next: domainsTitleProbe.next }
 
-// ---------------------------------------------------------------------------------------------
 // Waits
-// ---------------------------------------------------------------------------------------------
 
 /** The spinner that stands in a row's SSL cell while its certificates load (the pending indicator's spinner is nested deeper). */
 const legacySslSpinners = (page: Page) => page.locator('.v-main .data-table tbody td > .v-progress-circular, .v-main .data-table tbody .mobile-table-item__value > .v-progress-circular')
@@ -362,9 +357,7 @@ export function searchDomains (term: string, shown: (page: Page) => Locator): St
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Builder
-// ---------------------------------------------------------------------------------------------
 
 function certificateHandler (kind: 'installed' | 'detected', certs: Record<string, DomainCertificates>): Handler {
   return ({ query }) => {

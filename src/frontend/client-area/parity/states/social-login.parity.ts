@@ -24,7 +24,8 @@ export const socialLoginPending: ParityState = {
 
 // Error from the callback (`POST /auth/{provider}/callback` 422 `account_already_exists`): both apps land on `/login` with the
 // account-exists banner (legacy `SocialLogin.vue:58-63`, next `social-callback-redirect.ts`). Other 4xx errors end on bare `/login`
-// (the same screen as `login-email-lite`), so they have no state of their own.
+// in the old panel (the same screen as `login-email-lite`). The new CA shows a banner for `registration_closed`, `no_email` and
+// `two_factor_enabled`, the old panel has none, so no parity state is added for them.
 export const socialLoginAccountExists: ParityState = {
   id: 'social-login-account-exists',
   path: '/auth/google/callback?code=parity-code',

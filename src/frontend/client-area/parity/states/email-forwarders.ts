@@ -16,9 +16,7 @@ export function forwardersPath (domainId: number): string {
   return `GET /services/1/email/domains/${domainId}/forwarders`
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy `views/hosting/EmailForwarders.vue`, `HostingTable`; next `EmailForwardersView.vue`, `data-testid` `email-forwarders-*`)
-// ---------------------------------------------------------------------------------------------
 
 export const forwardersTitleProbe: Probe = {
   key: 'forwarders-title',
@@ -129,9 +127,7 @@ export const forwardersDeleteTooltipProbe: Probe = {
   when: isDesktop,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Fixtures
-// ---------------------------------------------------------------------------------------------
 
 /** The service with the email server on (the page is hidden without it). */
 export const emailService = hostingService({ email_server_enabled: true })
@@ -174,9 +170,7 @@ export const manyForwarders = Array.from({ length: 12 }, (_, index) => emailForw
   updated_at: '2026-09-20T10:00:00.000Z',
 }))
 
-// ---------------------------------------------------------------------------------------------
 // Base state builder
-// ---------------------------------------------------------------------------------------------
 
 /**
  * The page on lite: `hostingState` with the lite shell and the email service. The forwarders list and the domains answer
@@ -211,9 +205,7 @@ export function forwardersBase (options: Partial<HostingStateOptions> = {}): Omi
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: the Add modal (legacy `EmailForwardersActionsMixin.js:5-48`; next `BasicModal` `data-testid="email-forwarders-modal"`)
-// ---------------------------------------------------------------------------------------------
 
 const forwardersModalBox = (page: Page) => page.locator('.basic-modal')
 
@@ -275,9 +267,7 @@ export function submitAddWithErrors (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: error states (legacy `EmailForwarders.vue` list `catch` and `EmailForwardersActionsMixin.js` Add `catch`: both show the alert)
-// ---------------------------------------------------------------------------------------------
 
 /** The list request fails: the alert shows and the table is gone (next `isError` hides it, legacy has no table either). */
 export const forwardersListError: Handler = { status: 500, json: { message: 'Server Error' } }
@@ -299,10 +289,8 @@ export function fillAndSubmitAdd (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: the Delete modal (legacy `EmailForwardersActionsMixin.js:86-110`; next `BasicModal` `data-testid="email-forwarders-modal"`, the
 // checkbox field `email-forwarders-modal-field-confirm`). One checkbox; Delete stays disabled until it is ticked.
-// ---------------------------------------------------------------------------------------------
 
 /** The `confirm` checkbox of the Delete modal (the only field of the form). */
 export const forwardersDeleteConfirmProbe = forwardersModalFieldProbe('confirm', 0)
@@ -318,9 +306,7 @@ export function openForwarderDeleteModal (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: empty states (legacy `HostingTable` `.no-data` and `.no-results-container`; next `email-forwarders-empty`, `-empty-add`, `.no-results-container` in the table)
-// ---------------------------------------------------------------------------------------------
 
 export const forwardersEmptyProbe: Probe = {
   key: 'forwarders-empty',
@@ -340,10 +326,8 @@ export const forwardersNoResultsProbe: Probe = {
   next: page => page.getByTestId('email-forwarders-table').locator('.no-results-container'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: SPF/DKIM chip, records dot, domain menu, records modal (legacy `EmailForwarders.vue` `.record-configuration` and `.select-dot`,
 // the same markup as `EmailAddresses.vue`; next the shared `EmailDomainSelector` and `RecordConfiguration`, kit not edited here)
-// ---------------------------------------------------------------------------------------------
 
 /** Domain 1 with a DKIM and an SPF record; domain 2 (`shop.example.com`) with its own records. */
 const recordDomain = emailDomain({
@@ -451,9 +435,7 @@ export function openForwardersDomainMenu (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 14: pagination (legacy `HostingTable` footer, `.data-iterator-footer`; next the same class in `email-forwarders-table`)
-// ---------------------------------------------------------------------------------------------
 
 /** The pagination footer of the forwarders table (`DataIteratorFooter`). */
 export const forwardersFooterProbe: Probe = {

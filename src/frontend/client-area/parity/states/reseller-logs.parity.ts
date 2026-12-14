@@ -8,7 +8,7 @@ import { NOW } from './shell'
 
 // S-125 ui-reseller-logs, measured on app-lite (`target: 'lite'`, M-2 default): the Reseller Area frame and the Logs page.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Builder and probes: `reseller-logs.ts`. Plan: context/changes/ui-reseller-logs/plan.md.
+// Builder and probes: `reseller-logs.ts`.
 
 // Phase 5: the default state, the frame and the first page of the logs (ten rows, date descending, three pages).
 export const resellerLogsDefault: ParityState = {

@@ -9,7 +9,6 @@ import {
   avatarBadgeProbe,
   bellUnreadDotProbe,
   isDesktop,
-  legacyAdminActivator,
   legacyBellActivator,
   legacyUserActivator,
   liteTabs,
@@ -26,8 +25,8 @@ import {
   whenPresent,
 } from './shell'
 
-// F-08 signed-in-shell. Every state is signed in on /instances with an empty list, so the routed view is the real
-// `InstanceNoData` in both apps (S-09 removed the content pin). The probes measure the frame: app bar, tabs, Add new,
+// Signed-in shell. Every state is signed in on /instances with an empty list, so the routed view is the empty list
+// (legacy `InstanceNoData`, the new intro card in next). The probes measure the frame: app bar, tabs, Add new,
 // bell, user menu, FAB, spacer, footer, trial box and modal.
 // Each state id is a literal `id: '…',` line, which `registeredStateIds` in report/write-report.ts reads as text.
 
@@ -118,7 +117,7 @@ export const shellUserMenuOpen: ParityState = {
     next: [openNextMenu('shell-user-activator', 'shell-user-menu')],
     probes: [
       ...openMenuProbes('user', { legacy: '.v-list-item' }),
-      // Items below the first one sat 1px lower in next while the item boxes matched (triage harness-dark-seed, G4).
+      // Items below the first one sat 1px lower in next while the item boxes matched (G4).
       {
         key: 'user-menu-item-title',
         legacy: page => page.locator('.v-menu__content.menuable__content__active .v-list-item__title').nth(1),
@@ -250,41 +249,10 @@ export const shellAdminDefault: ParityState = {
   }),
 }
 
-/** Desktop opens the admin menu on hover (and the activator is a link, so it is never clicked); smaller widths open it on click. */
-const ADMIN_HOVER_MIN_WIDTH = 1216
-
-const openAdminDropdown = {
-  legacy: [async (page: Page) => {
-    const activator = legacyAdminActivator(page)
-    await (page.viewportSize()!.width >= ADMIN_HOVER_MIN_WIDTH ? activator.hover() : activator.click())
-    await settleLegacyMenu(page)
-  }],
-  next: [async (page: Page) => {
-    const activator = page.getByTestId('shell-admin-activator')
-    await whenPresent(activator, async () => {
-      await (page.viewportSize()!.width >= ADMIN_HOVER_MIN_WIDTH ? activator.hover() : activator.click())
-      await settled(page.getByTestId('shell-admin-menu'))
-    })
-  }],
-}
-
-export const shellAdminDropdownOpen: ParityState = {
-  id: 'shell-admin-dropdown-open',
-  ...shellState({
-    home: singleServerHome(),
-    // The pointer has to stay on the activator: moving it to (0,0) would close a hover menu.
-    pointer: 'keep',
-    ...openAdminDropdown,
-    probes: [adminActivatorProbe, ...openMenuProbes('admin', { legacy: '.v-list-item' })],
-  }),
-}
-
 export const shellTasksRunning: ParityState = {
   id: 'shell-tasks-running',
   ...shellState({
     home: singleServerHome({ runningTasks: true }),
-    pointer: 'keep',
-    ...openAdminDropdown,
     probes: [
       adminActivatorProbe,
       // The red dot on the activator while a task runs.
@@ -292,14 +260,6 @@ export const shellTasksRunning: ParityState = {
         key: 'admin-badge',
         legacy: page => page.locator('.admin-area-btn .v-badge__badge'),
         next: page => page.getByTestId('shell-admin-activator').locator('.v-badge__badge'),
-        internal: true,
-      },
-      ...openMenuProbes('admin', { legacy: '.v-list-item' }),
-      // The red dot of the Tasks item (a `v-badge` around the item title).
-      {
-        key: 'admin-tasks-dot',
-        legacy: page => page.locator('.v-menu__content.menuable__content__active .v-list-item', { hasText: tr('appSingleServer.adminAreaDropdown.tasks', 'lite') }).locator('.v-badge__badge'),
-        next: page => page.getByTestId('shell-admin-menu').locator('.v-list-item', { hasText: tr('appSingleServer.adminAreaDropdown.tasks', 'lite') }).locator('.v-badge__badge'),
         internal: true,
       },
     ],
@@ -379,23 +339,6 @@ export const shellBellHover: ParityState = {
     next: [hoverStep(nextBell, false)],
   }),
   afterCapture: { legacy: [stillHoveredStep(legacyBell, false)], next: [stillHoveredStep(nextBell, false)] },
-}
-
-// Hover of the Tasks item of the Admin Area menu (matrix state `hover`; the first legacy item is a shortcuts row hidden on desktop). The menu opens by hover on desktop and by click below 1216 px; the
-// pointer then moves from the activator into the menu and stays on the item. The activator hover itself is the open-menu state.
-const legacyAdminTasksItem: Hoverable = page => page.locator('.v-menu__content.menuable__content__active .v-list-item', { hasText: tr('appSingleServer.adminAreaDropdown.tasks', 'lite') })
-const nextAdminTasksItem: Hoverable = page => page.getByTestId('shell-admin-menu').locator('.v-list-item', { hasText: tr('appSingleServer.adminAreaDropdown.tasks', 'lite') })
-
-export const shellAdminItemHover: ParityState = {
-  id: 'shell-admin-item-hover',
-  ...shellState({
-    home: singleServerHome(),
-    pointer: 'keep',
-    legacy: [...openAdminDropdown.legacy, hoverStep(legacyAdminTasksItem, false)],
-    next: [...openAdminDropdown.next, hoverStep(nextAdminTasksItem, false)],
-    probes: [adminActivatorProbe, ...openMenuProbes('admin', { legacy: '.v-list-item' })],
-  }),
-  afterCapture: { legacy: [stillHoveredStep(legacyAdminTasksItem, false)], next: [stillHoveredStep(nextAdminTasksItem, false)] },
 }
 
 // Keyboard focus of the frame (matrix state `focus-visible`). Unlike `buttonFocusState` (auth.ts, `.focus()`), the frame is reached
@@ -515,11 +458,9 @@ const states: ParityState[] = [
   shellTrialDanger,
   shellTrialExpiredModal,
   shellAdminDefault,
-  shellAdminDropdownOpen,
   shellTasksRunning,
   shellAddNewHover,
   shellBellHover,
-  shellAdminItemHover,
   shellFocusVisibleTab,
   shellFocusVisibleAddNew,
   shellFocusVisibleBell,

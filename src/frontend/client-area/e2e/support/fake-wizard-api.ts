@@ -2,6 +2,7 @@ import type { Page, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { onboardingService } from '../../parity/states/onboarding'
 import { shellHome } from '../../parity/states/shell'
+import { COMMUNITY_CAPABILITIES } from '../../src/shared/session/capabilities.fixtures'
 import { WIZARD_FLOW_KEY } from '../../src/shared/session/wizard-path'
 
 // Fake of the API for the first-run wizard (`/wizard/*`, `e2e/admin-wizard*.spec.ts`). Each test gets its own, so tests stay independent.
@@ -145,12 +146,13 @@ export async function installFakeWizardBackend (page: Page): Promise<FakeWizardB
     const key = `${request.method()} ${path}`
 
     if (key === 'GET /home') {
-      let app = { ...home.app, name: backend.serverName, setup_required: backend.setupRequired }
+      // The Community panel's capabilities, which the backend sends a guest and a user alike: the wizard's steps are gated on `setup_wizard`.
+      let app = { ...home.app, name: backend.serverName, setup_required: backend.setupRequired, capabilities: COMMUNITY_CAPABILITIES }
       if (backend.darkMode !== undefined) {
         app = { ...app, theme: { ...app.theme, style: { ...app.theme?.style, darkMode: backend.darkMode } } }
       }
-      // The signed-in admin has the active service of the Community panel (WordPress, Git, files; room for projects), so "Create your first
-      // project" opens the choice of the installation type, not "No Active Plans" (impl-review F7).
+      // The signed-in admin has the active service of the Community panel (WordPress, Git, files; room for projects), so Add new
+      // opens the choice of the installation type, not "No Active Plans".
       const user = { email: backend.userEmail, password_generated: backend.passwordGenerated, services: [FREE_SERVICE] }
       await json(route, 200, backend.signedIn ? shellHome({ app, user }) : { app })
       return

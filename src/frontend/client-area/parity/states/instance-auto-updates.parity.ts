@@ -10,7 +10,7 @@ import { NOW, shellHome } from './shell'
 
 // S-99 ui-instance-auto-updates: the Auto Updates page of a project on app-lite (`target: 'lite'`, M-2 default) and the two branches only app
 // has (`target: 'app'`). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Builder and probes: `instance-auto-updates.ts`. Plan: context/changes/ui-instance-auto-updates/plan.md.
+// Builder and probes: `instance-auto-updates.ts`.
 // Matrix: `disabled` is N/A (legacy `ButtonSwitch` is never disabled here, `AutoUpdates.vue:29-33,75-79,97-101`); hover/focus are measured on
 // the version select, because the switches have `pointer-events: none` and are not focusable in either app.
 

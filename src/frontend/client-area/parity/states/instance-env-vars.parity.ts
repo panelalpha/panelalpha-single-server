@@ -10,7 +10,7 @@ import { NOW } from './shell'
 
 // ui-instance-env-vars (S-129): the Env file page of a project inside the Advanced frame, measured on app-lite (`target: 'lite'`, M-2
 // default; the page is lite-only). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads
-// as text. Builder and probes: `instance-env-vars.ts`. Plan: context/changes/ui-instance-env-vars/plan.md.
+// as text. Builder and probes: `instance-env-vars.ts`.
 
 const path = `/projects/${ENV_PROJECT_ID}/advanced/env-file`
 

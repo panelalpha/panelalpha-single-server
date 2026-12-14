@@ -10,7 +10,7 @@ import { inDays, isDesktop, isMobile, NOW, shellHandlers, shellHome } from './sh
 // Legacy locators prefer role / text, then the legacy class names next copied. Next locators use the `instances-*` /
 // `instance-card-*` data-testid vocabulary: `instances-title`, `instances-style-switch`, `instances-filter-controls`,
 // `instances-content`, `instance-card`, `instance-card-title`, `instance-card-url`, `instance-card-skeleton`,
-// `instances-no-data`, `instances-no-data-card`, `instances-no-data-title`, `instances-no-data-create`; the table adds
+// `instances-no-data`, `instances-no-data-title`, `instances-no-data-create`; the table adds
 // `instance-table` (the card), `instance-table-sort`, `instance-table-row`, `instance-table-subrow`, `instance-table-title`,
 // `instance-table-url` and `instance-table-skeleton`.
 
@@ -274,9 +274,7 @@ export function instancesState (options: InstancesStateOptions = {}): Omit<Parit
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes
-// ---------------------------------------------------------------------------------------------
 
 export const titleProbe: Probe = {
   key: 'title',
@@ -325,16 +323,13 @@ export const skeletonCardProbe: Probe = {
   next: page => page.getByTestId('instance-card-skeleton').first(),
 }
 
+// Intended difference from legacy: the empty list is a new intro card in next, legacy shows `InstanceNoData` (base#411 note 616951).
+// Only the probes both apps have are compared (box, title, create button). The card and the picture are not.
 export const noDataProbes: Probe[] = [
   {
     key: 'no-data',
     legacy: page => page.locator('.no-data--instances'),
     next: page => page.getByTestId('instances-no-data'),
-  },
-  {
-    key: 'no-data-card',
-    legacy: page => page.locator('.no-data--instances .v-card'),
-    next: page => page.getByTestId('instances-no-data-card'),
   },
   {
     key: 'no-data-title',
@@ -437,9 +432,7 @@ export const footerProbe: Probe = {
   internal: true,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Toolbar (S-09 Phase 3)
-// ---------------------------------------------------------------------------------------------
 
 /** Waits until the list shows exactly `count` cards (a search or filter answer replaced the first page). */
 export function waitForCardCount (count: number): StateAction {
@@ -592,9 +585,7 @@ export const filterLabels = [
   { title: 'Staging', color: '#F2994A' },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Labels menu (S-09c phase 1): the menu behind a card's or a table row's labels
-// ---------------------------------------------------------------------------------------------
 
 /**
  * The account list the menu reads. `Production` and `Client` are on the labelled card, so the Assign list leaves them out;
@@ -756,9 +747,7 @@ export const hoverLabelRemove: { legacy: StateAction, next: StateAction } = {
   next: hoverDisabledRemove,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Selection, mass actions, card variants (S-09 Phase 4)
-// ---------------------------------------------------------------------------------------------
 
 /** Clicks the checkbox of each listed card (the cards show it on hover or once selected) and waits for the selection bar. */
 export function selectCards (indices: number[]): { legacy: StateAction, next: StateAction } {
@@ -868,6 +857,23 @@ function openFromSnackbar (
 export const openClearCache = openFromSnackbar(tr('button.clearCache'), 0)
 export const openShare = openFromSnackbar(tr('button.share'), 1, { legacy: '.v-dialog--active .share-instance-modal', next: 'share-modal' })
 export const openRemove = openFromSnackbar(tr('button.remove'), 2)
+
+/**
+ * Changes the role of the first user row of the open Share dialog to Custom. Both apps then swap the dialog body for the custom
+ * privileges screen (legacy `.v-expansion-panel-header` groups, next `share-custom-privileges`).
+ */
+export const chooseCustomRole: { legacy: StateAction, next: StateAction } = {
+  legacy: async page => {
+    await page.locator('.v-dialog--active .share-access-table__body .share-access-table__row').first().locator('.v-select').click()
+    await page.locator('.menuable__content__active .v-list-item').filter({ hasText: /^\s*Custom\s*$/ }).click()
+    await settled(page.locator('.v-dialog--active .v-expansion-panel-header').first())
+  },
+  next: async page => {
+    await page.getByTestId('share-user-row').first().getByTestId('share-row-role').click()
+    await page.locator('.v-overlay--active .v-list-item').filter({ hasText: /^\s*Custom\s*$/ }).click()
+    await settled(page.getByTestId('share-privileges-group-general-toggle'))
+  },
+}
 
 /** The `BasicModal` dialog of the mass actions: card, title, icon, message and the two buttons. */
 export const modalProbes: Probe[] = [
@@ -1006,9 +1012,7 @@ export function pendingInstance (id: number, name: string, installation: 'in_pro
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // app-lite (S-09 Phase 5): `/projects` on the lite target
-// ---------------------------------------------------------------------------------------------
 
 /** The single-server `/home` of the lite states (the same flags as `shell-lite-*`: `beta_mode` off, no running tasks). */
 export function liteShellHome (): Record<string, unknown> {
@@ -1099,7 +1103,7 @@ export function openDeployLogs (index: number, ready: 'dialog' | 'loader' | 'con
     const dialog = page.locator('.deploy-logs-modal')
     return ready === 'dialog' ? dialog : (ready === 'loader' ? dialog.locator('.loader') : dialog.locator('.deploy-console'))
   }
-  // Next shows the steps and console skeleton in place of the legacy spinner (user request 2026-11-09).
+  // Next shows the steps and console skeleton in place of the legacy spinner.
   const waitForNext = (page: Page): Locator => ready === 'loader' ? page.getByTestId('deploy-logs-skeleton') : waitFor(page)
   const open = (button: (page: Page) => Locator, target: (page: Page) => Locator): StateAction => async page => {
     await page.locator('.data-iterator-card').nth(index).hover({ position: { x: 20, y: 20 } })
@@ -1161,7 +1165,7 @@ export const deployLogsConsoleProbes: Probe[] = [
 export const deployLogsLoaderProbe: Probe = {
   key: 'logs-loader',
   legacy: page => page.locator('.v-dialog--active .deploy-logs-modal .v-card__text .loader'),
-  // Next: the steps and console skeleton in place of the spinner (user request 2026-11-09).
+  // Next: the steps and console skeleton in place of the spinner.
   next: page => page.getByTestId('deploy-logs-skeleton'),
 }
 
@@ -1396,9 +1400,7 @@ export const errorAlertProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Row kebab and its simple actions (S-09b Phase 1)
-// ---------------------------------------------------------------------------------------------
 
 /** Gives every item (and its staging apps) the plan flag the Copy item reads (`plan_settings.copy_instance_allowed`). */
 export function withCopyAllowed (items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
@@ -1508,9 +1510,7 @@ export const rowMenuProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Update and copy (S-09b Phase 2)
-// ---------------------------------------------------------------------------------------------
 
 /** `GET /instances/<id>/wordpress/updates`: the versions the update dialog offers (the first one is preselected). */
 export function updatesHandler (id: number, availableUpdates: string[]): Record<string, Handler> {
@@ -1585,9 +1585,7 @@ export function chooseCopyService (label: string): { legacy: StateAction, next: 
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Push to live (S-09b Phase 3)
-// ---------------------------------------------------------------------------------------------
 
 /**
  * Legacy cannot open the push dialog from its list (the kebab item is a no-op), only from the instance page of the staging
@@ -1659,9 +1657,7 @@ export const pushLoadingProbes: Probe[] = [
 /** The push dialog with its form: the loading probes and the first checkbox. */
 export const pushProbes: Probe[] = [...pushLoadingProbes, modalFormProbes[1]!]
 
-// ---------------------------------------------------------------------------------------------
 // WP Admin SSO (S-09b Phase 4)
-// ---------------------------------------------------------------------------------------------
 
 /** `GET /instances/<id>/wordpress/users?role=administrator&for_sso=1` (the query string is not part of the handler key). */
 export function ssoUsersHandler (id: number, users: Array<Record<string, unknown>>): Record<string, Handler> {
@@ -1769,9 +1765,7 @@ export function ssoButtonProbe (index: number): Probe {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Create staging (S-09b Phase 5)
-// ---------------------------------------------------------------------------------------------
 
 /** The table set with the staging settings of row `id` (`plan_settings` / `server_settings` replace the item's own). */
 export function stagingInstances (
@@ -1876,9 +1870,7 @@ export const stagingBillableProbe: Probe = stagingProbe('staging-billable', '.al
 
 export const stagingSkeletonProbe: Probe = stagingProbe('staging-skeleton', '.v-skeleton-loader', '.v-skeleton-loader')
 
-// ---------------------------------------------------------------------------------------------
 // Installation flows (S-09b Phase 6): cancel installation / import and the import details
-// ---------------------------------------------------------------------------------------------
 
 /** `import_details` of a running or failed import: three steps in three statuses and the current step. */
 export function importDetails (failed: boolean): Record<string, unknown> {
@@ -1975,9 +1967,7 @@ export function importDetailsProbes (failed: boolean): Probe[] {
   ]
 }
 
-// ---------------------------------------------------------------------------------------------
 // S-09c phase 4: preview site, collaborate, the DNS / SSL indicator and its Fix DNS dialog
-// ---------------------------------------------------------------------------------------------
 
 /** `dns_settings` of a card that checks DNS: the A record must match, and `DnsOptions` lists the A record panel. */
 export const DNS_SETTINGS = { verification_methods: ['resolve_a_record'], verification_mode: 'any', display_options: ['a_records'], valid_cname_addresses: [] }

@@ -48,7 +48,7 @@ export const billingOverdueHover: ParityState = {
   id: 'billing-overdue-hover',
 }
 
-// Phase 7, focus-visible. Keyboard focus on the first "Pay Now" and the first Download, as `buttonFocusState` (`auth.ts:357`) but without
+// Phase 7, focus-visible. Keyboard focus on the first "Pay Now" and the first Download, as `buttonFocusState` (`auth.ts:349`) but without
 // Tab. Next also checks that V4's focus ring (`.v-btn::after`) is hidden.
 function focusedOn (target: { legacy: (page: Page) => Locator, next: (page: Page) => Locator }, probes: Probe[]): ParityState {
   return {

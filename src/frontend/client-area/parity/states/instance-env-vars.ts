@@ -12,7 +12,6 @@ import { isDesktop, NOW, shellHandlers } from './shell'
 // ui-instance-env-vars (S-129): the Env file page of a project inside the Advanced frame, measured on app-lite
 // (`/projects/:id/advanced/env-file`, `target: 'lite'`; the page exists only in app-lite, `LITE/views/instance/advanced/EnvFile.vue`).
 // Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-env-vars.parity.ts`.
-// Plan: context/changes/ui-instance-env-vars/plan.md. The S-103 editor states (`instance-env-file-*`) are gone with the editor (phase 5).
 
 export const ENV_PROJECT_ID = 41
 
@@ -107,11 +106,9 @@ export function envHandlers (overrides: Record<string, Handler> = {}, instance: 
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. Both apps keep the legacy classes of the table (`custom-data-table`, `custom-sort`, `env-value`, `env-value__text`,
 // `actions-row`, `data-iterator-footer`, `my-hostings-search`, `page-title__add-button`, `add-new-button`); the next table is
 // `EnvVarsTable.vue` and carries the same classes.
-// ---------------------------------------------------------------------------------------------
 
 const both = (locator: (page: Page) => Locator): Pick<Probe, 'legacy' | 'next'> => ({ legacy: locator, next: locator })
 
@@ -295,18 +292,14 @@ export const waitForWordpressCard: { legacy: StateAction[], next: StateAction[] 
   next: [waitFor(page => page.locator('.advanced-hosting-page .v-card'))],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Actions.
-// ---------------------------------------------------------------------------------------------
 
 /** Waits until the first row is on the page (the file loads after the meta). */
 export const waitForRows: StateAction = async page => {
   await page.locator('.env-value__text').first().waitFor({ state: 'visible', timeout: 20_000 })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 12: the no-results state. Legacy `no-results` and next `EnvVarsTable` both render `DataIteratorNoResultsContainer` (`.no-results-container`).
-// ---------------------------------------------------------------------------------------------
 
 /** The no-results container of the table, with its Clear filter button (`.no-results-container .v-btn`). Both apps keep the class. */
 export const envNoResultsProbe: Probe = { key: 'env-no-results', ...both(page => page.locator('.v-main .no-results-container').first()) }
@@ -323,10 +316,8 @@ export const searchEnvNothing: StateAction = async page => {
   await waitFor(current => current.locator('.v-main .no-results-container'))(page)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: the Add modal. Legacy `.v-dialog--active .basic-modal`, next the `env-modal` test id (`EnvFileView.vue`). The fields are the
 // text inputs of the form in order (key, value), then the restart checkbox or the File Manager link.
-// ---------------------------------------------------------------------------------------------
 
 /** The modal dialog of the page (legacy `.v-dialog--active .basic-modal`, next the `env-modal` test id). */
 export function envDialog (page: Page, app: 'legacy' | 'next'): Locator {
@@ -538,11 +529,9 @@ export const envImportErrorProbe: Probe = {
   internal: true,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 17: the save is refused. The PUT of the file answers 500 `{ message }`; the Add modal stays open (legacy `mutate` `EF:520-529`
 // leaves the dialog open, its `submittingError` line is commented out in `BasicModal.vue`), the Save button is back out of loading, and the
 // error alert carries `saveError` with the message.
-// ---------------------------------------------------------------------------------------------
 
 /** The 500 body of the refused PUT (`getErrorMessage` reads `message`). */
 export const ENV_SAVE_REFUSED_MESSAGE = 'The .env file could not be saved.'

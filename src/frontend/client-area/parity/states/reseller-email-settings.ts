@@ -7,7 +7,7 @@ import { RESELLER_HOME, resellerDividerProbe, resellerSidebarActiveProbe, resell
 import { liteTabs, shellHandlers, shellState } from './shell'
 
 // S-124 ui-reseller-email-settings: the Email Settings page of the Reseller Area on app-lite (`/reseller-area/email-settings`, `target: 'lite'`).
-// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-email-settings.parity.ts`. Plan: context/changes/ui-reseller-email-settings/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-email-settings.parity.ts`.
 
 export const RESELLER_EMAIL_SETTINGS_PATH = '/reseller-area/email-settings'
 

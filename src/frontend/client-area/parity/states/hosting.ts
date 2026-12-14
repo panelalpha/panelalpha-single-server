@@ -2,14 +2,14 @@ import type { Handler, ParityState, Probe, StateAction } from './state'
 import type { Locator, Page } from '@playwright/test'
 import { settled, tr } from './auth'
 import { liteShellHome } from './instances'
-import { appBarProbe, NOW, openLegacyMenu, shellHandlers, shellHome, tabProbe } from './shell'
+import { appBarProbe, LITE_HOSTING, MULTI_SERVER_HOSTING, NOW, openLegacyMenu, shellHandlers, shellHome, tabProbe } from './shell'
 
-// Shared building blocks of the hosting states (S-30: frame + Summary). Not a spec file (testMatch is `*.parity.ts`).
+// Shared building blocks of the hosting states (the My Server frame). Not a spec file (testMatch is `*.parity.ts`).
 //
-// A hosting state is signed in on `/hosting/summary` with `has_hosting_access`, one active service `Pro` / `example.com` with one
+// A hosting state is signed in on `/hosting/usage` with `has_hosting_access`, one active service `Pro` / `example.com` with one
 // server account (11) and the full set of `hosting.*` privileges, no DNS verification and no email server (so neither app asks
 // dns.google), instances without `host_ip_address` (so no SSL detection call) and a frozen clock. A state sets only what differs.
-// Fixtures follow the legacy deploy run of 2026-10-06 (`context/changes/hosting-summary/evidence/`).
+// Fixtures follow a legacy deploy run.
 
 export const GB = 1_073_741_824
 
@@ -238,7 +238,7 @@ export function emailAccountDetails () {
 
 /**
  * Waits (up to 10 s) for the app bar avatar to be drawn. V4 `v-img` creates its `<img>` only when its intersection observer fires, so
- * the media tracker can see nothing pending and the shot showed an empty circle (hosting states, from 2026-10-12). Legacy paints a
+ * the media tracker can see nothing pending and the shot would show an empty circle. Legacy paints a
  * background image. Gives up quietly: the pixel diff reports a missing avatar.
  */
 export const waitForAvatar: { legacy: StateAction, next: StateAction } = {
@@ -329,9 +329,7 @@ export interface HostingStateOptions {
 
 export type MetricsPeriodKey = 'last-5-minutes' | 'last-hour' | 'last-12-hours'
 
-// ---------------------------------------------------------------------------------------------
 // Server metrics (S-31): `ServerMetricsController` of the engine, behind `/server/metrics/*`
-// ---------------------------------------------------------------------------------------------
 
 /** Bucket width in seconds per period (about 60 buckets; the window ends one bucket before "now"). */
 const BUCKET_SECONDS: Record<MetricsPeriodKey, number> = { 'last-5-minutes': 5, 'last-hour': 60, 'last-12-hours': 720 }
@@ -391,9 +389,7 @@ export function metricsPeriodBody (period: MetricsPeriodKey, options: { gaps?: n
   return { data }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Frame probes (views/hosting/index.vue, components/HostingPagesSidebar.vue)
-// ---------------------------------------------------------------------------------------------
 
 export const hostingTitleProbe: Probe = {
   key: 'hosting-title',
@@ -415,9 +411,7 @@ export const sidebarActiveProbe: Probe = {
   internal: true,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Summary probes (views/hosting/Summary.vue and the cards)
-// ---------------------------------------------------------------------------------------------
 
 const summaryColumns = (page: Page) => page.locator('.v-main .container.mt-3 > .row > .col-md-6')
 const leftCard = (page: Page, index: number) => summaryColumns(page).first().locator(':scope > .v-card').nth(index)
@@ -536,10 +530,8 @@ export const summaryLoadMoreProbe: Probe = {
   next: page => page.getByTestId('summary-load-more'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // File Manager probes (views/hosting/FileManager.vue, S-37). The fm content is masked: legacy embeds the `/fm/` app (stubbed blank by
 // the driver), next renders its native file manager.
-// ---------------------------------------------------------------------------------------------
 
 export const fileManagerTitleProbe: Probe = {
   key: 'file-manager-title',
@@ -622,8 +614,8 @@ export const nsSpinnerMasks: NonNullable<ParityState['masks']> = {
 }
 
 /**
- * The hosting tab: "My Hosting" on app and on multi-server app-lite. Single-server lite has none in next (decision of the user 2026-11-17,
- * usage-redesign: "My Server" moved to the user menu), so it has no probe; legacy still shows it.
+ * The hosting tab: "My Hosting" on app and on multi-server app-lite. Single-server lite has none in next
+ * ("My Server" moved to the user menu), so it has no probe; legacy still shows it.
  */
 function hostingTab (lite: boolean | 'multi' | undefined): Probe[] {
   if (lite === true) {
@@ -648,13 +640,13 @@ function frameProbes (lite: boolean | 'multi' | undefined): Probe[] {
 /** `home` of a state: the app one, or the single-server lite one with the state's differences merged over it. */
 function hostingHome (options: HostingStateOptions): Record<string, unknown> {
   if (!options.lite) {
-    return shellHome({ ...options.home, user: { has_hosting_access: true, ...options.home?.user } })
+    return shellHome({ ...options.home, user: { has_hosting_access: true, hosting: MULTI_SERVER_HOSTING, ...options.home?.user } })
   }
   const base = liteShellHome() as { user: Record<string, unknown>, app: Record<string, unknown>, admin: Record<string, unknown> }
-  const singleServer = options.lite === 'multi' ? { single_server: { active: false, has_running_tasks: false, has_uncompleted_imports: false } } : {}
+  const singleServer = options.lite === 'multi' ? { edition: 'multi-server-business', single_server: { active: false, has_running_tasks: false, has_uncompleted_imports: false } } : {}
   return {
     ...base,
-    user: { ...base.user, has_hosting_access: true, ...options.home?.user },
+    user: { ...base.user, has_hosting_access: true, hosting: options.lite === 'multi' ? MULTI_SERVER_HOSTING : LITE_HOSTING, ...options.home?.user },
     app: { ...base.app, ...singleServer, ...options.home?.app },
     admin: { ...base.admin, ...options.home?.admin },
   }
@@ -698,7 +690,7 @@ export function hostingState (options: HostingStateOptions = {}): Omit<ParitySta
     }
   }
   return {
-    path: options.path ?? '/hosting/summary',
+    path: options.path ?? '/hosting/usage',
     ...(options.lite ? { target: 'lite' as const } : {}),
     signedIn: true,
     clock: options.clock ?? NOW,

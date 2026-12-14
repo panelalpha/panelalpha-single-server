@@ -7,7 +7,7 @@ import { hoverResellerErrorAlert, RESELLER_HOME, resellerAlertProbe, resellerDiv
 import { inDays, isDesktop, liteTabs, NOW, shellHandlers, shellState } from './shell'
 
 // S-125 ui-reseller-logs: the Reseller Area frame and the Logs page on app-lite (`/reseller-area/logs`, `target: 'lite'`, M-2 default).
-// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-logs.parity.ts`. Plan: context/changes/ui-reseller-logs/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-logs.parity.ts`.
 // The frame probes and the home fixture come from `reseller-users.ts` (S-122), the same Reseller Area shell.
 
 /** The page path of the states. */
@@ -66,10 +66,8 @@ export function resellerLogsHandlers (overrides: Record<string, Handler> = {}): 
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The Logs page keeps the legacy classes (`.logs-table__instance`, `.user-item`, `.action-name`, `.data-iterator-footer`),
 // so both apps share one locator per probe.
-// ---------------------------------------------------------------------------------------------
 
 const both = (locator: (page: Page) => Locator): Pick<Probe, 'legacy' | 'next'> => ({ legacy: locator, next: locator })
 
@@ -291,9 +289,7 @@ export function resellerLogsLoadingState (): Omit<ParityState, 'id'> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // State skeleton
-// ---------------------------------------------------------------------------------------------
 
 export interface ResellerLogsStateOptions {
   /** Overrides keyed by `METHOD /path`, applied after the defaults. */

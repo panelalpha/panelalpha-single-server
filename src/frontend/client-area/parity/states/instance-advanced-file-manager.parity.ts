@@ -11,7 +11,7 @@ import { NOW } from './shell'
 // S-111 ui-file-manager: the File Manager screen in the Advanced tab of a project (`/projects/:id/advanced/file-manager`), measured on
 // app-lite (`target: 'lite'`, M-2 default). The fm content is masked in both apps (legacy iframe `/fm/`, stubbed blank by the driver;
 // next's native file manager). Each state id is a literal `id: '…',` line, which `registeredStates` in
-// report/write-report.ts reads as text. Plan: context/changes/ui-file-manager/plan.md ("Phase 3").
+// report/write-report.ts reads as text.
 
 /** Ready when the Advanced sidebar and the fm box are both on the page (the title is the first probe). Each app has its own hook. */
 const waitForFileManager = {

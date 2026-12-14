@@ -8,7 +8,6 @@ import { NOW } from './shell'
 
 // S-91 ui-instance-cloudflare: the Cloudflare page of a project (`/projects/:id/advanced/cloudflare`), measured on app-lite (`target: 'lite'`,
 // M-2 default). Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-cloudflare.parity.ts`.
-// Plan: context/changes/ui-instance-cloudflare/plan.md ("Critical Implementation Details"). The page sits in the Advanced frame, whose
 // handlers it reuses (`advancedFrameHandlers`); its API calls are `/projects/41/wordpress/cloudflare/*` on lite (the API layer maps
 // `/instances/` to `/projects/` on single-server).
 
@@ -71,9 +70,7 @@ export function cloudflareHandlers (overrides: Record<string, Handler> = {}): Re
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Locators. The cards are found by their title (`h5`), the copy is the lite fixture's (`heading.instance.advanced.cloudflare.*`).
-// ---------------------------------------------------------------------------------------------
 
 export const MANAGE_TITLE = 'heading.instance.advanced.cloudflare.manage.title'
 export const CACHE_TITLE = 'heading.instance.advanced.cloudflare.cache.title'
@@ -108,9 +105,7 @@ function cardSwitch (page: Page, key: string, app: 'legacy' | 'next'): Locator {
     : cardByTitle(page, key).locator('.v-selection-control__wrapper').first()
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor; the five cards follow, then the badge, the buttons, the alert, the two switches and the select.
-// ---------------------------------------------------------------------------------------------
 
 export const cloudflareTitleProbe: Probe = {
   key: 'cloudflare-title',
@@ -274,9 +269,7 @@ export const cloudflareWrongDnsHoverProbes: Probe[] = [
   cloudflareNameserverCopyProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Busy: the development switch while its PATCH is held (Phase 10). The matrix marks `disabled` N/A (the switch has `:loading`, no `:disabled`).
-// ---------------------------------------------------------------------------------------------
 
 /** The `.switch-container` of the development card: the element that carries the click handler on both apps (`ButtonSwitch` root). */
 export const cloudflareDevelopmentContainerProbe: Probe = {
@@ -319,9 +312,7 @@ export function expectDevelopmentSwitchBusy (app: 'legacy' | 'next'): StateActio
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Error: the development-mode PATCH answers 500 (Phase 11). The switch stays OFF with no loader (no local flip on failure), the error alert shows.
-// ---------------------------------------------------------------------------------------------
 
 /** The refused development-mode save: the 500 body the error alert shows (`getErrorMessage` reads `message`). */
 export const CLOUDFLARE_DEVELOPMENT_REFUSED_MESSAGE = 'The development mode could not be saved.'
@@ -343,11 +334,9 @@ export const cloudflareErrorProbes: Probe[] = [
   ...alertProbes(cloudflareErrorAlert),
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Loading: the three settings GETs are held (Phase 12). The five cards are their skeletons (`AutoUpdatesCardSkeleton`) on both apps: legacy
 // `isDataFetched` and next `isCloudflareLoading` are the AND of the three fetching flags. The cards sit in the container right after the
 // title container. Vuetify 2 renders `v-container` as `.container` (the legacy class), so the legacy side has its own selector.
-// ---------------------------------------------------------------------------------------------
 
 /** The container of the five cards (the sibling after the title container; `.container` on legacy, `.v-container` on next). */
 export const cloudflareCardsContainerProbe: Probe = {
@@ -366,9 +355,7 @@ export const cloudflareSkeletonProbes: Probe[] = [0, 1, 2, 3, 4].map(index => ({
 /** The loading state: the title (readiness anchor), the cards container, then the five skeleton cards. */
 export const cloudflareLoadingProbes: Probe[] = [cloudflareTitleProbe, cloudflareCardsContainerProbe, ...cloudflareSkeletonProbes]
 
-// ---------------------------------------------------------------------------------------------
 // Readiness: the five cards are on the page (the skeleton is gone) and the status badge has its answer from `dns.google`.
-// ---------------------------------------------------------------------------------------------
 
 function cloudflareReady (app: 'legacy' | 'next', badge: CloudflareBadge): (page: Page) => Promise<void> {
   return async page => {
@@ -387,10 +374,8 @@ export const cloudflareWrongDnsCardsReady = {
   next: [cloudflareReady('next', 'wrong-dns')],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Purge modal (Phase 13). The Purge button of the Cache card opens a `BasicModal` (icon `$restore`, title, info, Purge Everything and Cancel).
 // The button is clicked by `evaluate` (no scroll, lessons: modal in a parity state). The probes are narrowed to the dialog box.
-// ---------------------------------------------------------------------------------------------
 
 /** The purge modal box: a `BasicModal` (`.basic-modal`) found by its info text (the title alone is generic). Same box on both apps. */
 export function purgeModalBox (page: Page): Locator {
@@ -444,10 +429,8 @@ export const cloudflarePurgeModalProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Purge error (Phase 14). The POST answers 500: the modal closes anyway (legacy `finally`, `CF:451-455`; next `purgeEverything` `finally`),
 // and the error alert shows. The alert is the readiness anchor of the state.
-// ---------------------------------------------------------------------------------------------
 
 /** The refused purge: the 500 body the error alert shows (`getErrorMessage` reads `message`). */
 export const CLOUDFLARE_PURGE_REFUSED_MESSAGE = 'The cache could not be purged.'
@@ -482,12 +465,10 @@ export const cloudflarePurgeErrorProbes: Probe[] = [
   { key: 'cloudflare-purge-dialog-absent', legacy: page => purgeModalBox(page).filter({ visible: true }), next: page => purgeModalBox(page).filter({ visible: true }) },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Security level select, menu open (Phase 15). The outlined select of the Security card opens its six options; `medium` is the selected one.
 // Clicked by synthetic mouse events on the activator (no scroll; the card sits below the fold). Legacy V2 opens on `.v-input__slot`, next V4
 // on `.v-field`. The menu is teleported: legacy `.menuable__content__active` (the one with the options), next `.v-select__content` in an
 // active overlay.
-// ---------------------------------------------------------------------------------------------
 
 /** The open security select menu: the teleported options list of its select. */
 function securityMenu (page: Page, app: 'legacy' | 'next'): Locator {

@@ -9,7 +9,6 @@ import { NOW } from './shell'
 
 // S-94 ui-instance-security: the Security page of a project, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a literal
 // `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes: `instance-security.ts`.
-// Plan: context/changes/ui-instance-security/plan.md ("Phase 4" and the state phases).
 
 // Phase 4: the default state. A trusted certificate, HTTPS redirect allowed and on, indexing on (switch OFF): the three cards.
 export const instanceSecurityDefault: ParityState = {
@@ -50,9 +49,9 @@ export const instanceSecurityHover: ParityState = {
   id: 'instance-security-hover',
 }
 
-// Phase 7: the matrix state `focus-visible` on the same Manage button, keyboard focus through `buttonFocusState` (pattern of auth.ts:357:
+// Phase 7: the matrix state `focus-visible` on the same Manage button, keyboard focus through `buttonFocusState` (pattern of auth.ts:349:
 // the pointer is moved off, a key that moves no focus is pressed, the button is focused programmatically). Tab is not used: the helper
-// documents why. Switches are not focusable in either app (zarzut 4, deferred Q5), so they are outside this state. The Manage button has
+// documents why. Switches are not focusable in either app (deferred Q5), so they are outside this state. The Manage button has
 // a text name, so the missing name of the switches does not block the locator.
 export const instanceSecurityFocus: ParityState = {
   ...buttonFocusState(instanceSecurityDefault, 'instance-security-focus', 'button.manage', 'lite'),
@@ -190,7 +189,7 @@ export const instanceSecurityNoPrivileges: ParityState = {
 }
 
 // Phase 14: both pending requests are held: the SSL settings and the search-engine indexing answer never arrive. Next keeps the skeletons of
-// the SSL and HTTPS cards until the requests end (odstępstwo 1, Q3), and the indexing card is an `AutoUpdatesCardSkeleton` on both sides.
+// the SSL and HTTPS cards until the requests end (Q3), and the indexing card is an `AutoUpdatesCardSkeleton` on both sides.
 // Lite shows the SSL and HTTPS cards with an empty `sslInfo` (switch OFF, disabled), so their probes are a structural delta, expected and
 // written to exceptions.json at the parity gate (phase 17), not fixed towards lite. The cards are measured by their position (nth), since
 // a skeleton has no title `h6`. The anchor is the title and the first skeleton loader.
@@ -222,8 +221,8 @@ export const instanceSecurityLoading: ParityState = {
 }
 
 // Phase 15: the domain is shared with two other instances, so the HTTPS switch opens the warning modal instead of saving. The modal is
-// measured open: `openSharedDomainModal` clicks the switch and the modal box is awaited on both sides. Confirm is not clicked (odstępstwo 2,
-// Q3: lite only flips the switch; the Confirm button is probed as it stands, not pressed).
+// measured open: `openSharedDomainModal` clicks the switch and the modal box is awaited on both sides. Confirm is not clicked
+// (Q3: lite only flips the switch; the Confirm button is probed as it stands, not pressed).
 export const instanceSecuritySharedModal: ParityState = {
   id: 'instance-security-shared-modal',
   target: 'lite',

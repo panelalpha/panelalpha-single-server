@@ -92,7 +92,6 @@ import { isDesktop, NOW } from './shell'
 // S-109 ui-domains: the Domains list in the Advanced tab of a project (`/projects/:id/advanced/domains`), measured on app-lite (`target: 'lite'`,
 // M-2 default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Probes, handlers
 // and the project header: `domains.ts`; rows and modals: `hosting-domains.ts`; the frame: `instance-advanced-frame.ts`.
-// Plan: context/changes/ui-domains/plan.md.
 
 const legacySslSpinners = (page: Page) => page.locator('.v-main .data-table tbody td > .v-progress-circular, .v-main .data-table tbody .mobile-table-item__value > .v-progress-circular')
 const nextSslSpinners = (page: Page) => page.getByTestId('domains-row-ssl').and(page.locator('.v-progress-circular'))
@@ -161,9 +160,7 @@ const listBase: ParityState = { ...instanceAdvancedDomainsDefault, probes: domai
 
 type Target = (page: Page) => Locator
 
-// ---------------------------------------------------------------------------------------------
 // Phases 6-7: hover and keyboard focus
-// ---------------------------------------------------------------------------------------------
 
 /**
  * `base` with the pointer resting on the element of `target` (transitions are frozen, so the hover is final), as `hovered` of
@@ -261,9 +258,7 @@ export const instanceAdvancedDomainsFocus: ParityState = {
   afterCapture: { legacy: [], next: [noFocusRing] },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phases 8, 13: the dialogs of a row (Delete before and after its confirm box, Edit, Set as primary) and of the header's Add
-// ---------------------------------------------------------------------------------------------
 
 /** Only the modal's probes are read, as in the M-1 states: the page behind it is the default state (measured above). */
 const modalOnly = (state: Omit<ParityState, 'id'>, id: string): ParityState => ({ ...state, id })
@@ -359,7 +354,7 @@ export const instanceAdvancedDomainsAddModalErrors: ParityState = modalOnly({
     next: [
       ...openAddDialog.next,
       async page => {
-        await nextDialog(page).getByPlaceholder('domain.name').fill('www.example.org')
+        await nextDialog(page).getByPlaceholder(tr('form.placeholder.domain')).filter({ visible: true }).fill('www.example.org')
         await page.keyboard.press('Tab')
         await expect(modalErrorProbe.next(page)).toBeVisible()
       },
@@ -368,9 +363,7 @@ export const instanceAdvancedDomainsAddModalErrors: ParityState = modalOnly({
   probes: [...modalFrameProbes, modalErrorProbe, modalDnsOptionsProbe],
 }, 'domains-add-modal-errors')
 
-// ---------------------------------------------------------------------------------------------
 // Phases 9-12: error, empty, loading, the list fragments
-// ---------------------------------------------------------------------------------------------
 
 const sidebarReady = {
   legacy: waitFor(page => page.locator('.sticky-sidebar').first()),
@@ -469,9 +462,7 @@ export const instanceAdvancedDomainsPaged: ParityState = {
 // Phase 12: no `diagnostic` state in the project: legacy replaces the whole Advanced frame of a project in diagnostic mode (no `.advanced-hosting-page`),
 // so the alert of that mode is measured on My server (`hosting-domains-diagnostic`), as `ui-ftp` did.
 
-// ---------------------------------------------------------------------------------------------
 // Phase 14: the SSL dialog (lite) and the blocked SSL button
-// ---------------------------------------------------------------------------------------------
 
 export const instanceAdvancedDomainsSslModal: ParityState = modalOnly({
   ...listBase,
@@ -518,9 +509,7 @@ export const instanceAdvancedDomainsSslBlocked: ParityState = {
   probes: [domainsRowSslProbe(1), pendingSslProbe(2), { key: 'ssl-blocked-tooltip', legacy: legacyBlockedTooltip, next: nextBlockedTooltip, when: isDesktop }],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 15: the domain transfer dialog and a domain that does not resolve to the hosting
-// ---------------------------------------------------------------------------------------------
 
 function transferInstance (enabled: boolean) {
   return {
@@ -539,7 +528,7 @@ const openTransfer = {
     await expect(legacyTransfer(page)).toBeVisible()
   },
   next: async (page: Page) => {
-    await nextDialog(page).getByPlaceholder('domain.name').fill('taken.example.org')
+    await nextDialog(page).getByPlaceholder(tr('form.placeholder.domain')).filter({ visible: true }).fill('taken.example.org')
     await nextDialog(page).getByRole('button', { name: addLabel, exact: true }).click()
     await expect(nextTransfer(page)).toBeVisible()
   },

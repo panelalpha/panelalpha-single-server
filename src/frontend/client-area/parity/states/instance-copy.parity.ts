@@ -9,7 +9,6 @@ import { NOW } from './shell'
 
 // S-104 ui-instance-copy: the Copy Instance page of a project, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a
 // literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes: `instance-copy.ts`.
-// Plan: context/changes/ui-instance-copy/plan.md ("Stany parity").
 
 /** Ready when the page title and the card button are on the page (the title is the first probe). */
 const waitForCard = {

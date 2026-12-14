@@ -8,7 +8,7 @@ import { liteShellHome } from './instances'
 import { shellHandlers } from './shell'
 
 // S-102 ui-instance-git: the Git screen of a project on app-lite (`/projects/:id/advanced/git`, `target: 'lite'`). Not a spec file (testMatch is
-// `*.parity.ts`). States: `instance-git.parity.ts`. Plan: context/changes/ui-instance-git/plan.md.
+// `*.parity.ts`). States: `instance-git.parity.ts`.
 // `toProjectRoutes` is a local copy (as in `instance-plugins.ts`): nothing is exported from that file.
 
 /** The single-server `/home` without the `admin` key: the style manager drawer would widen the full-page shot (as the Plugins states do). */
@@ -176,9 +176,7 @@ export function gitHandlers (status: Record<string, unknown> | Handler = gitStat
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Locators and probes. Legacy and next keep the legacy markup (`.v-card` with an `h6` title per section), so a card is found by its title.
-// ---------------------------------------------------------------------------------------------
 
 /** The card of one section of the page, by the title key (`heading.instance.advanced.git.<section>.title`). */
 export function sectionCard (page: Page, titleKey: string): Locator {
@@ -334,9 +332,7 @@ export const connectedProbes: Probe[] = [
   logFooterProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Actions
-// ---------------------------------------------------------------------------------------------
 
 /** Waits until the log of a connected project shows its first commit (the cards load before the log). */
 export const waitForConnected = {
@@ -453,9 +449,7 @@ export const alertStillHovered: { legacy: StateAction, next: StateAction } = {
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Banners, connect form, loading (phases 4-9)
-// ---------------------------------------------------------------------------------------------
 
 /**
  * The first alert banner of the page (drift, local repository missing, setup: legacy `.alert`, a plain div; hosting unsupported: a real

@@ -7,7 +7,6 @@ import { NOW } from './shell'
 
 // S-92 ui-instance-edge-cache: the Edge Cache page of a project (`/projects/:id/advanced/edge-cache`), measured on app-lite (`target: 'lite'`,
 // M-2 default). Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-edge-cache.parity.ts`.
-// Plan: context/changes/ui-instance-edge-cache/plan.md ("Critical Implementation Details"). The page sits in the Advanced frame, whose
 // handlers it reuses (`advancedFrameHandlers`); its API calls are `/projects/41/wordpress/edge-cache/*` on lite (the API layer maps
 // `/instances/` to `/projects/` on single-server).
 
@@ -37,9 +36,7 @@ export function edgeCacheHandlers (overrides: Record<string, Handler> = {}): Rec
   })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Locators. The cards are found by their title (`h6`), the copy is the lite fixture's (`heading.instance.advanced.edge-cache.*`).
-// ---------------------------------------------------------------------------------------------
 
 export const MANAGE_TITLE = 'heading.instance.advanced.edge-cache.manage.title'
 export const PURGE_TITLE = 'heading.instance.advanced.edge-cache.purge.title'
@@ -57,9 +54,7 @@ function cardSwitch (page: Page, key: string, app: 'legacy' | 'next'): Locator {
     : cardByTitle(page, key).locator('.v-selection-control__wrapper').first()
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor; the cards follow, then the buttons, the alert, the two switches and the select.
-// ---------------------------------------------------------------------------------------------
 
 export const edgeCacheTitleProbe: Probe = {
   key: 'edge-cache-title',
@@ -184,10 +179,8 @@ export const edgeCacheCardsReady = {
   next: [edgeCacheReady],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Loading: the GET of the switch positions is held (Phase 9). The Manage and Defensive mode cards show `AutoUpdatesCardSkeleton`
 // (`fetchingEdgeCache`, legacy `EdgeCache.vue:18,86`); the Purge card (`:55`) is shown without a skeleton.
-// ---------------------------------------------------------------------------------------------
 
 /** The cards container: `.page-title + .container` on legacy, `.page-title + .v-container` on next (as `cloudflareCardsContainerProbe`). */
 export const edgeCacheCardsContainerProbe: Probe = {
@@ -206,9 +199,7 @@ export const edgeCacheSkeletonProbes: Probe[] = [0, 2].map(index => ({
 /** The loading state: the title (readiness anchor), the cards container, the two skeleton cards, then the Purge card (no skeleton). */
 export const edgeCacheLoadingProbes: Probe[] = [edgeCacheTitleProbe, edgeCacheCardsContainerProbe, ...edgeCacheSkeletonProbes, edgeCachePurgeCardProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Busy: the cache switch while its PUT is held (Phase 7). The matrix marks `disabled` N/A: the switch has `:loading` and no `:disabled`.
-// ---------------------------------------------------------------------------------------------
 
 /** The `.switch-container` of the Manage card: the element that carries the click handler on both apps (`ButtonSwitch` root). */
 export const edgeCacheManageContainerProbe: Probe = {
@@ -251,10 +242,8 @@ export function expectEdgeCacheSwitchBusy (app: 'legacy' | 'next'): StateAction 
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Error: the cache switch's PUT answers 500 (Phase 8). The switch flips only after the server accepts the PUT, so it stays OFF with no
 // loader; the error alert (`AlertManager`, the shared `.alert--error`) shows the body's `message` (`getErrorMessage` reads it).
-// ---------------------------------------------------------------------------------------------
 
 /** The refused cache save: the 500 body the error alert shows (`getErrorMessage` reads `message`). */
 export const EDGE_CACHE_REFUSED_MESSAGE = 'Server Error'
@@ -285,11 +274,9 @@ export const edgeCacheErrorProbes: Probe[] = [
   ...alertProbes(edgeCacheErrorAlert),
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Cloudflare conflict (Phase 10): the cache is on (GET `isActive: true`) and the instance has DNS on Cloudflare, so the Manage card shows
 // the `.warning-box` note under the switch (`EdgeCacheView.vue`, `cloudflareNoteShown`; legacy `EdgeCache.vue:40-47`). The `.warning-box`
 // has no global rule on either app (`change.md` Notes, plan Faza 16 decides on a local one).
-// ---------------------------------------------------------------------------------------------
 
 /** The warning note under the cache switch of the Manage card. */
 export const edgeCacheCloudflareNoteProbe: Probe = {
@@ -325,10 +312,8 @@ export const edgeCacheCloudflareConflictProbes: Probe[] = [
   advancedActiveItemProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Defensive mode on (Phase 11): GET `{ isActive: false, isDefensiveMode: true }`. The divider and the TTL select are gone (`EdgeCacheView.vue`,
 // `v-if="!defensiveModeStatus"`), and the card's first `v-card-text` carries `pb-6` (`:class`), so the card ends after the subtitle.
-// ---------------------------------------------------------------------------------------------
 
 /** The body of the Defensive mode card: its first `v-card-text` (the subtitle and the switch; `pb-6` while the mode is on). */
 export const edgeCacheDefensiveBodyProbe: Probe = {
@@ -357,10 +342,8 @@ export const edgeCacheDefensiveOnProbes: Probe[] = [
   advancedActiveItemProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Purge modal (Phase 12). The Purge button of the Purge card opens the confirmation (`EC:279-293`): a `BasicModal` with the `$restore` icon,
 // the title, the info text, Purge and Cancel, and no alert. Measured open; Purge is not clicked (no PUT).
-// ---------------------------------------------------------------------------------------------
 
 /** The purge modal box: a `BasicModal` (`.basic-modal`) found by its info text (the title alone is generic). Same box on both apps. */
 export function edgeCachePurgeModalBox (page: Page): Locator {
@@ -418,10 +401,8 @@ export const edgeCachePurgeModalProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Purge error (Phase 13). The PUT of the purge answers 500: the modal closes anyway (`EdgeCacheView` `submitPurge` `finally`, legacy
 // `EC:314-318`), and the error alert shows the body's `message`. The alert closes itself after 5 s, so it is held with the pointer.
-// ---------------------------------------------------------------------------------------------
 
 /** The PUT of the purge answers 500 (`PUT .../edge-cache/purge`); the other requests keep the default handlers (`edgeCacheHandlers`). */
 export const edgeCachePurgeFailureHandler: Record<string, Handler> = {
@@ -453,11 +434,9 @@ export const edgeCachePurgeErrorProbes: Probe[] = [
   { key: 'edge-cache-purge-dialog-absent', legacy: page => edgeCachePurgeModalBox(page).filter({ visible: true }), next: page => edgeCachePurgeModalBox(page).filter({ visible: true }) },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Cloudflare modal (Phase 14). The instance has DNS on Cloudflare and the cache is off, so the click on the cache switch opens the warning
 // instead of the PUT (`EdgeCacheView` `shouldWarnCloudflare`, legacy `EC:233-249`, `:251-253`): a `BasicModal` with the `$alertwarning` icon
 // in `warning`, the title, the info text, the warning alert box, and "Enable Anyway" in front of Cancel. Measured open; no PUT is answered.
-// ---------------------------------------------------------------------------------------------
 
 /** The Cloudflare warning box: a `BasicModal` (`.basic-modal`) found by its info text (the title alone is generic). Same box on both apps. */
 export function edgeCacheCloudflareModalBox (page: Page): Locator {
@@ -517,10 +496,8 @@ export const edgeCacheCloudflareModalProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // TTL menu (Phase 15). The TTL select of the defensive mode card opens its menu (`EDGE_CACHE_TTL_OPTIONS`, five `general.time.*` options,
 // 30 minutes selected). The opening follows `openSecurityMenu` of the Cloudflare state: `evaluate` on the activator, the clock moves on first.
-// ---------------------------------------------------------------------------------------------
 
 /** The copy of a TTL option as the select shows it: the plural form of `general.time.<unit>` with `{{count}}` filled in (`1 hour`, `30 minutes`). */
 export function edgeCacheTtlLabel (count: number, unit: 'minute' | 'hour' | 'day'): string {

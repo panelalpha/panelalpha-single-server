@@ -11,7 +11,7 @@ import { NOW } from './shell'
 
 // S-100 ui-instance-developer-settings: the Developer Settings page of a project on app-lite (`target: 'lite'`, M-2 default). Each state id is
 // a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes:
-// `instance-developer-settings.ts`. Plan: context/changes/ui-instance-developer-settings/plan.md.
+// `instance-developer-settings.ts`.
 
 /** The single-server `/home` without the `admin` key: the style manager drawer would widen the full-page shot (as the Plugins states do). */
 const { admin: _styleManagerAdmin, ...liteHome } = liteShellHome()

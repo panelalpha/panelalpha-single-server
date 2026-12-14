@@ -10,7 +10,7 @@ import { hoverCard, liteShellHome } from './instances'
 import { isDesktop, NOW } from './shell'
 
 // S-90 ui-instance-themes: the Themes screen of a project inside the Advanced frame, measured on app-lite (`target: 'lite'`, M-2 default).
-// Not a spec file (testMatch is `*.parity.ts`). States: `instance-themes.parity.ts`. Plan: context/changes/ui-instance-themes/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `instance-themes.parity.ts`.
 // The frame (sidebar, title bar, `GET /projects/41`) comes from `instance-advanced-frame.ts` (S-89), imported and not copied.
 
 /** The single-server `/home` without the `admin` key: the style manager drawer would widen the full-page shot (as the Plugins states do). */
@@ -112,11 +112,9 @@ export function themesHandlers (overrides: Record<string, Handler> = {}): Record
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The page title is the readiness anchor, then "Add New", the active card (green band), the card with an update (the warning
 // icon: `error--text` on V2, `text-error` on V4), an inactive card and the footer of the pagination. Legacy and next keep the same card
 // classes (`data-iterator-card--green`), so the icon colour is the only per-app part.
-// ---------------------------------------------------------------------------------------------
 
 /** The readiness anchor: the first installed card is on the page (the list comes from `GET …/wordpress/themes`). */
 export const themesCardsAnchor: { legacy: StateAction[], next: StateAction[] } = {
@@ -484,11 +482,9 @@ export const themesAlertStillOpen: { legacy: StateAction, next: StateAction } = 
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 12: the empty states. `instance-themes-empty`: `GET …/wordpress/themes` answers `[]`, so the page shows the empty block
 // (`TableFullScreenMessage` with `ThemesIllustration`, `ThemesView.vue` empty branch) and no title or cards (legacy `Themes.vue:10-40`).
 // `instance-themes-search-empty`: a term with no hit on the installed list (filtered on the client, `use-themes-page.ts`).
-// ---------------------------------------------------------------------------------------------
 
 /** The installed list is empty (`GET …/wordpress/themes` -> `[]`). The featured and search catalogue keep their defaults. */
 export const themesEmptyHandler: Handler = themesList([])
@@ -540,12 +536,10 @@ export const themesSearchEmptyProbes: Probe[] = [
   { key: 'no-results', legacy: page => page.locator('.no-results-container:visible').first(), next: page => page.locator('.no-results-container:visible').first() },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: the loading states. `GET …/wordpress/themes` never answers (`'hold'`): `instance-themes-loading` shows the six `ThemeCardSkeleton`s
 // of the `#loading` slot (`ThemesView.vue`); `instance-themes-table-loading` switches to the table before the answer, so it shows the sort
 // skeleton and the skeleton rows (`ThemeTable.vue`, `loading`). The featured catalogue answers as usual. The shimmer is frozen by the harness
 // (`FREEZE_CSS`), not masked.
-// ---------------------------------------------------------------------------------------------
 
 /** The installed list stays pending (`GET …/wordpress/themes`); the featured and search catalogue keep their defaults. */
 export const themesLoadingHandler: Handler = 'hold'
@@ -933,12 +927,10 @@ export const themesInstallErrorActions: { legacy: StateAction[], next: StateActi
   next: [openAddNew.next, ...addFeaturedAnchor.next, openThemeInstall.next, submitThemeInstall('next'), themesInstallRefusedAlert('next')],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 18: the update and the delete dialogs of an installed theme (`ThemesActionsMixin.js:168-183` update, `:293-320` delete). Update is in
 // the card only with an update (lite `ThemeCard.vue`, `v-if="item.update === 'available'"`; "Astra" in the fixtures). Remove is the delete
 // button: it is disabled on the active card, so the delete state uses the inactive "GeneratePress". Both dialogs come from `instance-plugins.ts`
 // (`actionDialog`, `actionDialogProbes`): the same `.basic-modal` / `instances-modal` lookup as the activation and install dialogs.
-// ---------------------------------------------------------------------------------------------
 
 export const UPDATE_THEME_MESSAGE = 'Are you sure that you want to update this theme to version'
 export const DELETE_THEME_MESSAGE = 'Are you sure that you want to delete this theme?'

@@ -1,10 +1,11 @@
-import type { ParityState } from './state'
+import type { ParityState, Probe } from './state'
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { runState } from '../driver/run-state'
-import { tr } from './auth'
+import { settled, tr } from './auth'
 import {
   cardProbes,
+  chooseCustomRole,
   deleteFormProbes,
   deployHistoryHandlers,
   deployingProject,
@@ -263,9 +264,7 @@ export const instancesSortMenu: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 4: selection, mass actions, card variants
-// ---------------------------------------------------------------------------------------------
 
 // Cards with a screenshot (an open dialog or overlay above a "preview not available" card flaps the blurred backdrop): Acme Blog,
 // Old Shop (suspended, still has its screenshot) and Studio (with a staging).
@@ -540,9 +539,75 @@ export const instancesModalShare: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
+// The custom privileges screen of the Share dialog (role Custom on the first user row, mass Share of one selected card).
+const sharePrivilegesUsers = [{ email: 'ann@example.com', name: 'Ann Lee', role: 'developer', accepted_at: '2026-09-01T00:00:00.000Z', invited_at: '2026-09-01T00:00:00.000Z' }]
+const sharePrivilegesWordpress = shotProject(1, 'WP Blog', { type: 'wordpress', shared_access: sharePrivilegesUsers })
+const sharePrivilegesCustom = shotProject(1, 'Node API', { type: 'custom', shared_access: sharePrivilegesUsers })
+
+const sharePrivilegesProbes: Probe[] = [
+  ...headerProbes,
+  { key: 'share-privileges-dialog', legacy: page => page.locator('.v-dialog--active .v-card'), next: page => page.getByTestId('share-custom-privileges') },
+  { key: 'share-privileges-group-header', legacy: page => page.locator('.v-dialog--active .v-expansion-panel-header').first(), next: page => page.getByTestId('share-privileges-group-general-toggle'), internal: true },
+]
+
+const sharePrivilegesHandlers = {
+  'GET /projects/1/wordpress/users': { json: { data: [{ id: 1, display_name: 'admin', user_email: 'admin@example.com' }] } },
+  'GET /invitation-suggestions': { json: { data: [{ email: 'cara@example.com', name: 'Cara Fox' }] } },
+}
+
+export const instancesModalSharePrivileges: ParityState = {
+  id: 'instances-modal-share-privileges',
+  ...instancesState({
+    lite: true,
+    items: [sharePrivilegesWordpress],
+    handlers: sharePrivilegesHandlers,
+    legacy: [selectCards([0]).legacy, openShare.legacy, chooseCustomRole.legacy],
+    next: [selectCards([0]).next, openShare.next, chooseCustomRole.next],
+    probes: sharePrivilegesProbes,
+  }),
+}
+
+export const instancesModalSharePrivilegesOpen: ParityState = {
+  id: 'instances-modal-share-privileges-open',
+  ...instancesState({
+    lite: true,
+    items: [sharePrivilegesWordpress],
+    handlers: sharePrivilegesHandlers,
+    legacy: [
+      selectCards([0]).legacy,
+      openShare.legacy,
+      chooseCustomRole.legacy,
+      async page => {
+        await page.locator('.v-dialog--active .v-expansion-panel-header').nth(1).click()
+        await settled(page.locator('.v-dialog--active .v-expansion-panel--active .v-expansion-panel-content').first())
+      },
+    ],
+    next: [
+      selectCards([0]).next,
+      openShare.next,
+      chooseCustomRole.next,
+      async page => {
+        await page.getByTestId('share-privileges-group-wordpress-toggle').click()
+        await settled(page.getByTestId('share-privileges-group-wordpress').locator('.privileges__items'))
+      },
+    ],
+    probes: sharePrivilegesProbes,
+  }),
+}
+
+export const instancesModalSharePrivilegesCustom: ParityState = {
+  id: 'instances-modal-share-privileges-custom',
+  ...instancesState({
+    lite: true,
+    items: [sharePrivilegesCustom],
+    handlers: sharePrivilegesHandlers,
+    legacy: [selectCards([0]).legacy, openShare.legacy, chooseCustomRole.legacy],
+    next: [selectCards([0]).next, openShare.next, chooseCustomRole.next],
+    probes: sharePrivilegesProbes,
+  }),
+}
+
 // Phase 5: app-lite on the lite target (`/projects`, single server)
-// ---------------------------------------------------------------------------------------------
 
 // A custom project with a screenshot, one without, and a WordPress site (lite lists both). Custom projects carry the two deploy
 // issues, so their cards show the red status chip.
@@ -624,7 +689,7 @@ export const instancesLiteCustomDeployFailed: ParityState = {
 // then with the log loaded (steps and console lines). The modal reads the history of a finished deploy, not the live endpoint.
 const liteSpinnerMasks = {
   legacy: [(page: Page) => page.locator('.deploy-logs-modal .loader')],
-  // Next has the skeleton in place of the spinner (user request 2026-11-09); nothing to mask.
+  // Next has the skeleton in place of the spinner; nothing to mask.
   next: [],
 }
 
@@ -699,6 +764,9 @@ const states: ParityState[] = [
   instancesModalMassDelete,
   instancesModalClearCache,
   instancesModalShare,
+  instancesModalSharePrivileges,
+  instancesModalSharePrivilegesOpen,
+  instancesModalSharePrivilegesCustom,
   instancesSearchResults,
   instancesSearchNoResults,
   instancesFilterMenu,
@@ -725,7 +793,7 @@ const states: ParityState[] = [
 
 for (const state of states) {
   test(`${state.id} legacy vs next`, async ({ browser }, testInfo) => {
-    // explicit app for the states the S-70 (ui-project-list-actions) review has not moved to lite yet; `lite: true` states keep the lite target (S-69)
+    // explicit app for the states not moved to lite yet; `lite: true` states keep the lite target (S-69)
     await runState(browser, testInfo, { target: 'app', ...state })
   })
 }

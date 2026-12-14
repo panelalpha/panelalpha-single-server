@@ -11,7 +11,6 @@ import { isDesktop, isMobile, shellHandlers } from './shell'
 // S-86 instance-backups, phase 8 (base) and phase 9 (default state): the fixtures, the handlers and the probes every state of the Backups screen shares. The states
 // themselves come from phase 9 on; this file only builds the base they patch (no `ParityState` with an `id` here, so the registry
 // reads no state from it). app-lite is the source of truth (M-2), so the screen is measured on `/projects/:id/backups`.
-// Plan: context/changes/ui-instance-backups/plan.md, "Phase 8".
 
 /** The fixed clock both apps see. The rows are dated back from it, so the list text does not drift. */
 export const BACKUPS_CLOCK = '2026-10-25T10:00:00Z'
@@ -448,7 +447,7 @@ export const instanceBackupsEmpty: ParityState = instanceBackupsState({
 /** The lite `/home` with the Community panel on: the switcher's "configure store" link is a router link to Settings only then (`community_panel`). */
 const instanceBackupsFreePanelHome: Record<string, unknown> = {
   ...instanceBackupsHome,
-  app: { ...(instanceBackupsHome.app as Record<string, unknown>), community_panel: true },
+  app: { ...(instanceBackupsHome.app as Record<string, unknown>), edition: 'single-server-community', community_panel: true },
 }
 
 /**

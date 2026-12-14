@@ -1,7 +1,9 @@
 import type { AppName, ExternalHost, FulfillSpec, Handler, LegacyTarget, ParityState, Variant } from '../states/state'
 import type { Page, Route } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { COMMUNITY_CAPABILITIES, MULTI_SERVER_CAPABILITIES } from '../../src/shared/session/capabilities.fixtures'
 import { pickFromSequence } from '../lib/sequence'
+import { LITE_HOSTING, MULTI_SERVER_HOSTING } from '../states/shell'
 import { targetOf, TARGETS } from './targets'
 
 export interface FixtureSession {
@@ -53,7 +55,15 @@ function deepMerge (base: any, override: any): any {
 
 export function buildHome (state: ParityState, variant: Variant) {
   const home = deepMerge(baseFixtures(targetOf(state)).home, state.home ?? {})
+  // The Client Area is the Community interface in every edition; a panel differs only by what `/home` sends. The captured
+  // fixtures predate `app.capabilities`, so a state gets the map of its target's panel (app-lite: the Community panel; app: a
+  // client of a multi-server panel) and the hosting pages it offers (`user.hosting`) unless it names its own.
+  const community = targetOf(state) === 'lite' && home.app?.single_server?.active !== false
+  if (isPlainObject(home.user) && !('hosting' in home.user)) {
+    home.user.hosting = community ? LITE_HOSTING : MULTI_SERVER_HOSTING
+  }
   home.app = home.app ?? {}
+  home.app.capabilities = home.app.capabilities ?? (community ? COMMUNITY_CAPABILITIES : MULTI_SERVER_CAPABILITIES)
   home.app.theme = home.app.theme ?? {}
   home.app.theme.style = { ...home.app.theme.style, darkMode: variant.theme === 'dark' }
   return home

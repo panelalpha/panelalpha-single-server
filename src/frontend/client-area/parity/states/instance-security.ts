@@ -8,7 +8,7 @@ import { liteShellHome } from './instances'
 import { NOW, shellHandlers } from './shell'
 
 // S-94 ui-instance-security: the Security page of a project on app-lite (`/projects/:id/advanced/security`, `target: 'lite'`). Not a spec file
-// (testMatch is `*.parity.ts`). States: `instance-security.parity.ts`. Plan: context/changes/ui-instance-security/plan.md.
+// (testMatch is `*.parity.ts`). States: `instance-security.parity.ts`.
 // `toProjectRoutes` is a local copy (as in `instance-plugins.ts`): nothing is exported from that file.
 
 /** The single-server `/home` without the `admin` key: the style manager drawer would widen the full-page shot (as the Plugins states do). */
@@ -93,10 +93,8 @@ export function securityHandlers (fixtures: SecurityFixtures = {}, overrides: Re
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes (plan "Critical Implementation Details"): the title is the readiness anchor with the three cards; the cards are measured on their
 // heading (`h6`) and subtitle (`p`), the certificate label and `SslIndicator`, the Manage button and the switch containers.
-// ---------------------------------------------------------------------------------------------
 
 export const securityTitleProbe: Probe = {
   key: 'security-title',
@@ -214,9 +212,7 @@ export const waitForCards: { legacy: StateAction[], next: StateAction[] } = {
   ],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10 (error): the PUT of the HTTPS redirect answers 500 `{ message }`; the switch goes back to its saved position and the error alert shows.
-// ---------------------------------------------------------------------------------------------
 
 /** The refused save: the 500 body the error alert shows (`getErrorMessage` reads `message`). */
 export const SECURITY_SAVE_REFUSED_MESSAGE = 'The SSL settings could not be saved.'
@@ -244,10 +240,8 @@ export function clickHttpsSwitch (app: 'legacy' | 'next'): StateAction {
 /** The error alert probes (the alert, its icon, title and text), as in the Plugins error states. */
 export const securityErrorProbes: Probe[] = alertProbes(securityErrorAlert)
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11 (indexing-error): the PUT of the search-engine indexing answers 500 `{ message }`; the switch keeps its saved position (no local flip
 // on failure, SearchEngineIndexingCard) and the error alert shows.
-// ---------------------------------------------------------------------------------------------
 
 /** The refused indexing save: the 500 body the error alert shows (`getErrorMessage` reads `message`). */
 export const SECURITY_INDEXING_REFUSED_MESSAGE = 'The search engine indexing setting could not be saved.'
@@ -269,10 +263,8 @@ export function clickIndexingSwitch (app: 'legacy' | 'next'): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 15 (shared-modal): the domain is shared with two other instances. Clicking the HTTPS switch opens the warning modal instead of
 // saving (SecurityView `onHttpsToggle`, LITE Security.vue:372-378). The other instances are the ones whose id is not this project (1).
-// ---------------------------------------------------------------------------------------------
 
 /** The other instances on the domain (`domain_shared_instances`): two items, neither is project 1, so both show in the modal list. */
 export const SECURITY_SHARED_INSTANCES = [
@@ -339,11 +331,9 @@ export const securitySharedModalProbes: Probe[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 16 (ssl-modal): Manage opens `SslEditModal` (lite). The modal asks for the SSL offers and, since the card passes no certificate,
 // for the installed and the detected certificate of the domain (`ssl-edit-modal.ts`, `SslEditModal.vue` `loadData`). The `error` of the
 // modal belongs to the SSL kit, so this state is the default page with the modal open.
-// ---------------------------------------------------------------------------------------------
 
 /** The modal answers of the SSL card: the offers (`GET /ssl-offer`) and the installed certificate of the domain (the detected one is in the defaults). */
 export const securitySslModalHandlers: Record<string, Handler> = {

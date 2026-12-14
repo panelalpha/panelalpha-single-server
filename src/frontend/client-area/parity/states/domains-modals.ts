@@ -6,16 +6,13 @@ import { baseCertificates, baseDomains, domainItem, domainsBody, domainsListProb
 import { isDesktop } from './shell'
 
 // S-32 hosting-domains / S-109 ui-domains: the probes, fixtures and open-a-dialog actions of the Domains list that do not depend on the frame
-// (the dialogs and cells are the same in `/hosting/domains` and in the Advanced tab of a project). Not a spec file: `hosting-domains.parity.ts`
-// and `instance-advanced-domains.parity.ts` import it, and importing one spec from another would register its tests twice.
+// (the Advanced tab of a project, the one place Domains live in every edition). Not a spec file:
+// `instance-advanced-domains.parity.ts` imports it, and importing one spec from another would register its tests twice.
 
-// S-32 hosting-domains: My Hosting -> Domains (`/hosting/domains`). Builder and fixtures: `hosting-domains.ts`.
+// Builder and fixtures: `hosting-domains.ts`.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Plan: context/changes/hosting-domains/plan.md ("Stany parity"). Phase 1: the base list, loading, empty, two accounts, diagnostic. Phase 2: search, sort, paging, wp-cloud. Phase 3: the NS error icon, its menu and its dialog. Phase 4: the Add dialog. Phase 5: the transfer dialog. Phase 6: Edit, Delete, Set as primary. Phase 7: the pending SSL cell (app) and `SslEditModal` (lite).
 
-// ---------------------------------------------------------------------------------------------
 // Phase 1: route, list, loading, empty, accounts selector, diagnostic account
-// ---------------------------------------------------------------------------------------------
 
 /** Hover and sort-header actions are measured on desktop only (plan: hover states 11, 25, 28; mobile sort is not in the desktop table). */
 export const isDesktopPage = (page: Page) => (page.viewportSize()?.width ?? 0) >= 976
@@ -36,9 +33,7 @@ export const manyDomains = Array.from({ length: 12 }, (_, index) => domainItem({
   document_root: `/home/example/public_html/site${String(index + 1).padStart(2, '0')}`,
 }))
 
-// ---------------------------------------------------------------------------------------------
 // Phase 3: a domain that does not resolve to the hosting (`DomainsNameserverChecker`, `DnsOptions`)
-// ---------------------------------------------------------------------------------------------
 
 // The A record is the only verification method and `dns.google` answers an address other than the account's (192.0.2.10). Only the
 // first row (the main domain) has a DNS zone, so only that row is verified, and it fails; a `sub` and a row without a zone are skipped.
@@ -128,9 +123,7 @@ export const nsBase = {
   external: nsExternal,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 4: the Add dialog and its DNS instructions step
-// ---------------------------------------------------------------------------------------------
 
 export const legacyDialog = (page: Page) => page.locator('.v-dialog--active .basic-modal')
 export const nextDialog = (page: Page) => page.getByTestId('domains-modal')
@@ -221,9 +214,7 @@ export function pickType (label: string) {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 5: the domain transfer dialog (`verification_required` after Add)
-// ---------------------------------------------------------------------------------------------
 
 export const legacyTransfer = (page: Page) => page.locator('.v-dialog--active .v-card').filter({ has: page.locator('.close-model') })
 export const nextTransfer = (page: Page) => page.getByTestId('transfer-modal')
@@ -295,16 +286,14 @@ export function openTransfer (domainName: string) {
     },
     next: async (page: Page) => {
       await openAdd.next(page)
-      await nextDialog(page).getByPlaceholder('domain.name').fill(domainName)
+      await nextDialog(page).getByPlaceholder(tr('form.placeholder.domain')).filter({ visible: true }).fill(domainName)
       await nextDialog(page).getByRole('button', { name: addLabel, exact: true }).click()
       await expect(nextTransfer(page)).toBeVisible()
     },
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 6: Edit, Delete and Set as primary (the same dialog as Add)
-// ---------------------------------------------------------------------------------------------
 
 // Row 1 is `shop.example.net` (an addon with the redirect on), row 2 `selfsigned.example.org` (an addon without it).
 // Buttons of a fully capable row, in order: set as primary, SSL, edit, delete (`.actions-row` on desktop, the last value on mobile).
@@ -351,9 +340,7 @@ export const modalSecondInputProbe = {
   internal: true,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 7: SSL. The pending cell on app (the legacy appearance of `PendingSslIndicator`), `SslEditModal` and the blocked button on lite
-// ---------------------------------------------------------------------------------------------
 
 export const legacyRowAt = (page: Page, row: number) => page.locator('.v-main .data-table tbody tr').nth(row)
 

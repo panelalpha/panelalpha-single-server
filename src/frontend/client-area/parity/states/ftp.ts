@@ -6,14 +6,11 @@ import { advancedFrameHandlers } from './instance-advanced-frame'
 import { liteShellHome } from './instances'
 import { isDesktop } from './shell'
 
-// S-33 hosting-ftp / S-105 ui-ftp: the probes, row and modal helpers and the shared handlers of the FTP list, measured in two frames: the
-// `/hosting/ftp` page (My server on app-lite, `hosting-ftp.parity.ts`) and the Advanced tab of a project (`instance-advanced-ftp.parity.ts`).
-// Each frame differs in its header only (the project variant has no title row, `.advanced-hosting-page .page-title--advanced`). Plan:
-// context/changes/ui-ftp/plan.md ("Phase 7").
+// S-33 hosting-ftp / S-105 ui-ftp: the probes, row and modal helpers and the shared handlers of the FTP list, measured in the Advanced tab of a project
+// (`instance-advanced-ftp.parity.ts`), the one place FTP lives in every edition (the project variant has no title row,
+// `.advanced-hosting-page .page-title--advanced`).
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/Ftp.vue, components/dataIterator/tables/HostingFtpTable.vue)
-// ---------------------------------------------------------------------------------------------
 
 export const ftpTitleProbe: Probe = {
   key: 'ftp-title',
@@ -157,9 +154,7 @@ export const ftpAccountMenuProbe: Probe = {
   when: isDesktop,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 4 probes: the modal (legacy views/hosting/Ftp.vue:120-130, BasicModal.vue; next BasicModal `data-testid="ftp-modal"`)
-// ---------------------------------------------------------------------------------------------
 
 export const modalBox = (page: Page) => page.locator('.basic-modal')
 
@@ -202,33 +197,22 @@ export const ftpModalSubmitProbe: Probe = {
   next: page => modalSubmit(page, true),
 }
 
-/** One `<li>` of the Info modal, in legacy order: username (0), host (1), port (2). */
-export function ftpModalInfoItemProbe (index: number): Probe {
-  return {
-    key: `ftp-modal-info-item-${index}`,
-    legacy: page => modalBox(page).locator('li').nth(index),
-    next: page => page.getByTestId('ftp-modal').locator('li').nth(index),
-  }
+/**
+ * The Info modal body. Legacy is the `<ul>` of rows; next is the login-details view (`login-details-*` test ids).
+ * The two are different designs by intent, so this state is expected to differ.
+ */
+export const ftpModalLoginDetailsProbe: Probe = {
+  key: 'ftp-modal-login-details',
+  legacy: page => modalBox(page).locator('ul'),
+  next: page => page.getByTestId('ftp-modal').getByTestId('login-details'),
 }
 
-/** Phase 16: the username inside the Info modal's title (`span` in the `h6`: `text-no-wrap` in next, the inline `text-wrap: nowrap` in legacy). */
-export const ftpModalInfoTitleNameProbe: Probe = {
-  key: 'ftp-modal-info-title-name',
-  legacy: page => modalBox(page).locator('h6 span span'),
-  next: page => page.getByTestId('ftp-modal').locator('h6 span span'),
+/** The Host value row of the Info modal: legacy is the second `<li>` (username 0, host 1, port 2), next is the Host field. */
+export const ftpModalLoginDetailsHostProbe: Probe = {
+  key: 'ftp-modal-login-details-host',
+  legacy: page => modalBox(page).locator('li').nth(1),
+  next: page => page.getByTestId('ftp-modal').getByTestId('login-details-host'),
 }
-
-/** Phase 16: the `strong` (label) or the `span` (value) of one `<li>` of the Info modal, in legacy order (username 0, host 1, port 2). */
-export function ftpModalInfoPartProbe (index: number, part: 'strong' | 'span'): Probe {
-  return {
-    key: `ftp-modal-info-${part}-${index}`,
-    legacy: page => modalBox(page).locator('li').nth(index).locator(part),
-    next: page => page.getByTestId('ftp-modal').locator('li').nth(index).locator(part),
-  }
-}
-
-/** Phase 16: the label and the value of each of the three Info rows (`display` of `strong` and `span`, moved to classes in phase 5). */
-export const ftpModalInfoPartProbes: Probe[] = [0, 1, 2].flatMap(index => [ftpModalInfoPartProbe(index, 'strong'), ftpModalInfoPartProbe(index, 'span')])
 
 /** Opens the modal from the title-bar Add button. */
 export function clickAdd (next: boolean): StateAction {
@@ -295,10 +279,8 @@ export function hoverUnsupported (next: boolean): StateAction {
 
 export const openAccountSelector = accountSelectorSteps('ftp-account-selector')
 
-// ---------------------------------------------------------------------------------------------
 // Project frame (S-105, `LITE/views/instance/advanced/Ftp.vue`): the Advanced tab of a project. The header is `.page-title--advanced` (no
 // title row, no account selector). Next keeps the test ids of the list header (`FtpView.vue`), so only the legacy selectors differ.
-// ---------------------------------------------------------------------------------------------
 
 const projectHeader = '.advanced-hosting-page .page-title--advanced'
 

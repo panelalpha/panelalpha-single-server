@@ -73,7 +73,6 @@ import { NOW } from './shell'
 
 // S-102 ui-instance-git: the Git screen of a project, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a literal
 // `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes: `instance-git.ts`.
-// Plan: context/changes/ui-instance-git/plan.md.
 
 // Phase 3: the default state, a connected and synced project with every card and the first page of the log. Every other state spreads it.
 export const instanceGitDefault: ParityState = {

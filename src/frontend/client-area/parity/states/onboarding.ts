@@ -113,7 +113,7 @@ export function onboardingDialogProbes (testId: string): Probe[] {
   ]
 }
 
-// --- Template chooser (S-51a Phase 4) ---------------------------------------------------------------------------------
+// Template chooser (S-51a Phase 4)
 
 const THEME_SCREENSHOT = readFileSync(new URL('../fixtures/screenshot.png', import.meta.url))
 

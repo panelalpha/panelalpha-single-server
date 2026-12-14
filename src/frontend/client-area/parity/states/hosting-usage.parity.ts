@@ -10,14 +10,12 @@ import { openLegacyMenu, whenPresent } from './shell'
 // S-31 hosting-usage: `/hosting/usage` (single-server only), measured on the app-lite legacy (`target: 'lite'`). The page is identical in
 // app and app-lite, but it exists only with single server, so the lite deploy is the one that can render it (AGENTS.md, target lite).
 // Builder and fixtures: `hosting.ts` (`lite`, `metrics`). Each state id is a literal `id: '…',` line, which `registeredStates` in
-// report/write-report.ts reads as text. Plan: context/changes/hosting-usage/plan.md ("Stany parity").
-// usage-redesign (2026-11-17): the body of Usage and the frame of single-server next differ from legacy on purpose (mockup D, no sidebar
+// report/write-report.ts reads as text.
+// usage-redesign: the body of Usage and the frame of single-server next differ from legacy on purpose (mockup D, no sidebar
 // without DNS or e-mail). The probes measure what is still comparable (frame, title, divider, admin button, period select, alerts); the
 // redesigned body is covered by pixel exceptions, and the chart areas and the live note are masked in next.
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/{Usage,UsageCard,GraphsCard}.vue)
-// ---------------------------------------------------------------------------------------------
 
 const usagePanel = (page: Page) => page.locator('.v-main .manage-panel.mb-6')
 const graphsPanel = (page: Page) => page.locator('.v-main .manage-panel:not(.mb-6)')
@@ -53,9 +51,7 @@ const waitForChart: StateAction = async page => {
 
 const cardProbes: Probe[] = [usageAdminButtonProbe, graphsPeriodProbe]
 
-// ---------------------------------------------------------------------------------------------
 // Masks: the charts and the Live note (next), the chart, the Live counter and the fetching spinner (legacy) change in time
-// ---------------------------------------------------------------------------------------------
 
 const CHART_KEYS = ['cpu-percent', 'disk-throughput', 'disk-iops', 'network-traffic', 'network-pps']
 
@@ -85,12 +81,10 @@ const base = {
   ready: usageReady,
 } as const
 
-// ---------------------------------------------------------------------------------------------
 // Phase 1: chrome (both requests held, both failing)
-// ---------------------------------------------------------------------------------------------
 
-// `hosting-usage-loading` and `hosting-usage-frame-loading` differ from legacy on purpose (decision of the user 2026-11-03, AGENTS.md
-// rule 1, "skeletony Usage w My server"): next shows the ring and chart skeletons while GET /services is held. Since usage-redesign (D3)
+// `hosting-usage-loading` and `hosting-usage-frame-loading` differ from legacy on purpose (AGENTS.md
+// rule 1): next shows the ring and chart skeletons while GET /services is held. Since usage-redesign (D3)
 // it shows them with no sidebar (the sidebar needs a service), where legacy keeps its frame: a recorded exception.
 
 export const hostingUsageLoading: ParityState = {
@@ -117,9 +111,7 @@ export const hostingUsageError: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: `GET /services` fails, so the frame has no service: title and alert only (no sidebar page, no Usage card)
-// ---------------------------------------------------------------------------------------------
 
 export const hostingUsageServicesError: ParityState = {
   id: 'hosting-usage-services-error',
@@ -132,9 +124,7 @@ export const hostingUsageServicesError: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: `GET /services` held: the frame has the title and the divider only (no sidebar, no page), as legacy `serviceLoading`
-// ---------------------------------------------------------------------------------------------
 
 const frameContainerProbe: Probe = {
   key: 'frame-divider',
@@ -150,15 +140,13 @@ export const hostingUsageFrameLoading: ParityState = {
     path: '/hosting/usage',
     ready: hostingTitleProbe,
     handlers: { 'GET /services': 'hold' },
-    // Next renders Usage while the list is held (decision of the user 2026-11-03), so its metrics are held too; legacy never asks.
+    // Next renders Usage while the list is held, so its metrics are held too; legacy never asks.
     metrics: { current: 'hold', periods: { 'last-5-minutes': 'hold' } },
     probes: [alertManagerProbe, frameContainerProbe],
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 12: the only service is `suspended`: the suspended card (Upgrade and Support) replaces the frame (`NoAvailableHostingView`)
-// ---------------------------------------------------------------------------------------------
 
 export const hostingUsageSuspended: ParityState = {
   id: 'hosting-usage-suspended',
@@ -194,9 +182,7 @@ export const hostingUsageSuspended: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 2: rings with data, CPU chart in Live
-// ---------------------------------------------------------------------------------------------
 
 export const hostingUsage: ParityState = {
   id: 'hosting-usage',
@@ -210,15 +196,13 @@ export const hostingUsage: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: default with the "Full server management" button (Free panel fixture hides it)
-// ---------------------------------------------------------------------------------------------
 
 export const hostingUsageAdmin: ParityState = {
   id: 'hosting-usage-admin',
   ...hostingState({
     ...base,
-    home: { app: { community_panel: false }, user: { is_ss_default: true } },
+    home: { app: { edition: 'single-server-pro', community_panel: false }, user: { is_ss_default: true } },
     metrics: {},
     masks: chartMasks,
     legacy: [waitForChart],
@@ -240,9 +224,7 @@ export const hostingUsageNoAdmin: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 3: empty buckets (the four other graphs are part of `hosting-usage` now: the grid shows all five)
-// ---------------------------------------------------------------------------------------------
 
 export const hostingUsageNoData: ParityState = {
   id: 'hosting-usage-no-data',
@@ -256,9 +238,7 @@ export const hostingUsageNoData: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 4: period selector
-// ---------------------------------------------------------------------------------------------
 
 const legacyPeriodSelect = (page: Page) => graphsPanel(page).locator('.v-select')
 const nextPeriodSelect = (page: Page) => page.getByTestId('graphs-period').locator('.v-field')
@@ -292,9 +272,7 @@ export const hostingUsagePeriodOpen: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: hover on the Usage item of the sidebar in legacy (desktop list item; below 1200 px the tab), on the CPU chart in next
-// ---------------------------------------------------------------------------------------------
 
 /** Below 1200 px the sidebar is the plan selector and the tabs (`HostingPagesSidebar.vue`), so the viewport picks the item. */
 const narrowSidebar = (page: Page) => (page.viewportSize()?.width ?? 1440) < 1200
@@ -341,9 +319,7 @@ export const hostingUsageHover: ParityState = {
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: keyboard focus on the Usage item (`focus-visible`), reached with real Tab presses from the page start
-// ---------------------------------------------------------------------------------------------
 
 // Both apps use the same sidebar item (desktop list item, below 1200 px the tab), so the press count is measured per side and width.
 // usage-redesign: the lite fixture has no sidebar in next, so next focuses the admin button of the frame head (the first stop of the new
@@ -436,9 +412,7 @@ export const hostingUsageLastHour: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 14: two services, the plan selector of the sidebar is open (`ActiveHostingPlanSelector`, rendered from two services on both apps)
-// ---------------------------------------------------------------------------------------------
 
 const planSelectorProbe: Probe = {
   key: 'plan-selector',
@@ -489,9 +463,7 @@ export const hostingUsagePlansOpen: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // usage-redesign D1: one service with DNS and e-mail on, so single-server next shows the sidebar (Usage first, then DNS and the e-mail pages)
-// ---------------------------------------------------------------------------------------------
 
 export const hostingUsageSidebar: ParityState = {
   id: 'hosting-usage-sidebar',

@@ -6,14 +6,11 @@ import { sftpAccount, sftpAccountsBody, sftpServerInfoBody } from './hosting'
 import { advancedFrameHandlers } from './instance-advanced-frame'
 import { isDesktop, openLegacyMenu } from './shell'
 
-// S-34 hosting-sftp / S-106 ui-sftp: the probes, row and modal helpers and the shared handlers of the SFTP list, measured in two frames: the
-// `/hosting/sftp` page (My server on app-lite, `hosting-sftp.parity.ts`) and the Advanced tab of a project (`instance-advanced-sftp.parity.ts`).
-// The frames differ in the header only (the project variant has no title row, `.advanced-hosting-page .page-title--advanced`). The table
-// is the FTP one (`HostingFtpTable`), so the legacy selectors under `.v-main .data-table` are shared. Plan: context/changes/ui-sftp/plan.md ("Phase 7").
+// S-34 hosting-sftp / S-106 ui-sftp: the probes, row and modal helpers and the shared handlers of the SFTP list, measured in the Advanced tab of a project
+// (`instance-advanced-sftp.parity.ts`), the one place SFTP lives in every edition (no title row, `.advanced-hosting-page .page-title--advanced`). The table
+// is the FTP one (`HostingFtpTable`), so the legacy selectors under `.v-main .data-table` are shared.
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/Sftp.vue, components/dataIterator/tables/HostingFtpTable.vue)
-// ---------------------------------------------------------------------------------------------
 
 export const sftpTitleProbe: Probe = {
   key: 'sftp-title',
@@ -201,13 +198,21 @@ export const sftpModalSubmitProbe: Probe = {
   next: page => sftpModalSubmit(page, true),
 }
 
-/** One `<li>` of the Info modal, in legacy order: username (0), host (1), port (2). */
-export function sftpModalInfoItemProbe (index: number): Probe {
-  return {
-    key: `sftp-modal-info-item-${index}`,
-    legacy: page => sftpModalBox(page).locator('li').nth(index),
-    next: page => page.getByTestId('sftp-modal').locator('li').nth(index),
-  }
+/**
+ * The Info modal body. Legacy is the `<ul>` of rows; next is the login-details view (`login-details-*` test ids).
+ * The two are different designs by intent, so this state is expected to differ.
+ */
+export const sftpModalLoginDetailsProbe: Probe = {
+  key: 'sftp-modal-login-details',
+  legacy: page => sftpModalBox(page).locator('ul'),
+  next: page => page.getByTestId('sftp-modal').getByTestId('login-details'),
+}
+
+/** The Host value row of the Info modal: legacy is the second `<li>` (username 0, host 1, port 2), next is the Host field. */
+export const sftpModalLoginDetailsHostProbe: Probe = {
+  key: 'sftp-modal-login-details-host',
+  legacy: page => sftpModalBox(page).locator('li').nth(1),
+  next: page => page.getByTestId('sftp-modal').getByTestId('login-details-host'),
 }
 
 export function clickSftpRowAction (next: boolean, index: number): StateAction {
@@ -245,9 +250,7 @@ export const sftpModalMessageProbe: Probe = {
   next: page => page.getByTestId('sftp-modal').locator('.v-card-text p').first(),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Frame-dependent steps: the header controls live in `.title-row` (My server) or `.page-title--advanced` (project)
-// ---------------------------------------------------------------------------------------------
 
 const projectHeader = '.advanced-hosting-page .page-title--advanced'
 const legacyHeader = (project: boolean) => (project ? projectHeader : '.v-main .title-row')
@@ -282,10 +285,8 @@ export function clickSftpActionsItem (next: boolean, index: number, project = fa
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Project frame (S-106, `LITE/views/instance/advanced/Sftp.vue`): the Advanced tab of a project. No title row, no account selector. Next keeps
 // the test ids of the list header (`SftpView.vue`), so only the legacy selectors differ.
-// ---------------------------------------------------------------------------------------------
 
 export const sftpProjectTitleProbe: Probe = {
   key: 'sftp-title',
@@ -347,9 +348,7 @@ export function sftpProjectHandlers (overrides: Record<string, Handler> = {}): R
 
 export { FTP_PROJECT_HOME as SFTP_PROJECT_HOME } from './ftp'
 
-// ---------------------------------------------------------------------------------------------
 // Shared steps of the project states (S-106 phases 8-17)
-// ---------------------------------------------------------------------------------------------
 
 type Target = (page: Page) => Locator
 

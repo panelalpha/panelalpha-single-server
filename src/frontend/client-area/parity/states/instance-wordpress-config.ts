@@ -10,7 +10,6 @@ import { NOW } from './shell'
 
 // S-96 ui-instance-wordpress-config: the WordPress Config page of a project (`/projects/41/advanced/wordpress-config`), measured on app-lite
 // (`target: 'lite'`). Not a spec file (testMatch is `*.parity.ts`). States: `instance-wordpress-config.parity.ts`.
-// Plan: context/changes/ui-instance-wordpress-config/plan.md.
 
 const BASE = `/projects/${ADVANCED_PROJECT_ID}`
 
@@ -41,9 +40,7 @@ export const CONFIG_DNS = INSTANCE_PAGE_DNS
 
 const T = (key: string): string => tr(key, 'lite')
 
-// ---------------------------------------------------------------------------------------------
 // Probes. Legacy keeps the page classes (`.page-title__title`, `.v-data-table`); next the same plus `data-testid`s.
-// ---------------------------------------------------------------------------------------------
 
 const titleProbe: Probe = { key: 'config-title', legacy: page => page.locator('.page-title__title'), next: page => page.locator('.page-title__title') }
 const addProbe: Probe = {
@@ -75,9 +72,7 @@ export const waitForTitle = {
   next: [waitFor(page => page.locator('.page-title__title'))],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Dialog helpers: legacy `.v-dialog--active .basic-modal`, next the `wordpress-config-modal` test id.
-// ---------------------------------------------------------------------------------------------
 
 export function dialog (page: Page, app: 'legacy' | 'next'): Locator {
   return app === 'legacy' ? page.locator('.v-dialog--active .basic-modal') : page.getByTestId('wordpress-config-modal')

@@ -2,7 +2,7 @@ import type { Handler, LegacyTarget, ParityState, Probe, StateAction } from './s
 import type { Locator, Page } from '@playwright/test'
 import { settled, tr } from './auth'
 
-// Shared building blocks of the signed-in shell states (F-08). Not a spec file (testMatch is `*.parity.ts`).
+// Shared building blocks of the signed-in shell states. Not a spec file (testMatch is `*.parity.ts`).
 //
 // Next locators use the `shell-*` data-testid vocabulary. Next renders none of it yet (the placeholder navbar has no
 // test ids), so those probes report `missing` until the phase that ports the element adds the attribute and updates the
@@ -17,18 +17,25 @@ const MINUTE = 60_000
 export const isoFromNow = (offsetMs: number): string => new Date(Date.parse(NOW) + offsetMs).toISOString()
 export const inDays = (days: number): string => isoFromNow(days * DAY)
 
-// ---------------------------------------------------------------------------------------------
 // Variants. A state only knows the viewport, so conditions are widths. 976 is the V2 `mobile` edge (the measured value
 // is recorded in change.md Notes); the shell variants sit at 375, 960 and 1440, so the exact edge does not matter here.
-// ---------------------------------------------------------------------------------------------
 
 type ProbeVariant = Parameters<NonNullable<Probe['when']>>[0]
 export const isMobile = (variant: ProbeVariant): boolean => variant.viewport.width < 976
 export const isDesktop = (variant: ProbeVariant): boolean => variant.viewport.width >= 976
 
-// ---------------------------------------------------------------------------------------------
 // Fixtures
-// ---------------------------------------------------------------------------------------------
+
+/**
+ * `user.hosting` of a signed-in `/home`: the My Server pages the backend offers and the service switcher. The frame is the
+ * Community panel's in every edition; a multi-server panel offers it without Usage (no one server). The parity services carry
+ * DNS and e-mail servers, so both lists end with those pages (the sidebar still drops them per service).
+ */
+export const MULTI_SERVER_HOSTING = {
+  pages: ['containers', 'dns', 'email-addresses', 'email-forwarders'],
+  service_switcher: true,
+}
+export const LITE_HOSTING = { pages: ['usage', 'containers', 'dns', 'email-addresses', 'email-forwarders'], service_switcher: false }
 
 export const baseUser = {
   email: 'jane@example.com',
@@ -109,9 +116,7 @@ export function shellHandlers (notifications: NotificationFixture[] = [], segmen
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes
-// ---------------------------------------------------------------------------------------------
 
 const MENU_OPEN = '.v-menu__content.menuable__content__active'
 
@@ -158,13 +163,13 @@ export function tabSliderProbeFor (key: TabKey = 'my-instances'): Probe {
 export const tabSliderProbe = tabSliderProbeFor()
 
 /**
- * Single-server `/home` of the lite frame (F-10): app-lite has the `myProjects`, Connect AI and Tasks items app lacks.
+ * Single-server `/home` of the lite frame: app-lite has the `myProjects`, Connect AI and Tasks items app lacks.
  * `beta_mode` off: the lite feedback/beta button belongs to the demo-mode slice. `community_panel` off: these states measure the non-Free
  * single-server frame (the refreshed lite fixture is the Community panel, which has no Admin Area).
  */
 export function singleServerHome (flags: { runningTasks?: boolean } = {}) {
   return {
-    app: { beta_mode: false, community_panel: false, single_server: { active: true, has_running_tasks: flags.runningTasks ?? false, has_uncompleted_imports: false } },
+    app: { beta_mode: false, community_panel: false, edition: 'single-server-pro', single_server: { active: true, has_running_tasks: flags.runningTasks ?? false, has_uncompleted_imports: false } },
     user: { is_ss_default: true, has_hosting_access: true },
     admin: { app_url: 'https://admin.example.com' },
   }
@@ -172,7 +177,7 @@ export function singleServerHome (flags: { runningTasks?: boolean } = {}) {
 
 /**
  * The tabs of the single-server frame in next: the list tab is `my-projects`, then Connect AI. Legacy still has a "My Server" tab between
- * them; next moved it to the user menu (decision of the user 2026-11-17, usage-redesign), so it has no probe.
+ * them; next moved it to the user menu, so it has no probe.
  */
 export const liteTabs = [
   { key: 'my-instances', copyKey: 'heading.navbar.tab.myProjects', probeKey: 'my-projects' },
@@ -297,9 +302,7 @@ export function openMenuProbes (kind: string, firstItem: { legacy: string, nextI
   ]
 }
 
-// ---------------------------------------------------------------------------------------------
 // Actions
-// ---------------------------------------------------------------------------------------------
 
 /** Waits for the menu content to be open and still, then makes V2 measure its position again (see login-language-menu). */
 export async function settleLegacyMenu (page: Page, selector = MENU_OPEN): Promise<void> {
@@ -345,11 +348,8 @@ export function openNextMenu (activatorId: string, menuId: string): StateAction 
 
 export const legacyUserActivator = (page: Page) => page.locator('.navbar__menu-items .button-activator')
 export const legacyBellActivator = (page: Page) => page.locator('.navbar__menu-items .v-btn--icon')
-export const legacyAdminActivator = (page: Page) => page.locator('.admin-area-btn')
 
-// ---------------------------------------------------------------------------------------------
 // State skeleton
-// ---------------------------------------------------------------------------------------------
 
 export interface ShellStateOptions {
   home?: ShellHomeOptions
@@ -373,7 +373,7 @@ export interface ShellStateOptions {
   activeTab?: TabKey
 }
 
-/** Everything a shell state shares: signed in, `/instances` (an empty list: the real `InstanceNoData` in both apps), the common frame probes. `id` stays a literal in the spec file. */
+/** Everything a shell state shares: signed in, `/instances` (an empty list: legacy `InstanceNoData`, the new intro card in next), the common frame probes. `id` stays a literal in the spec file. */
 /** The routed `/projects` content belongs to S-09 phase 5: it is masked in both apps, the frame is measured. */
 export const liteContentMasks = {
   legacy: [(page: Page) => page.locator('.v-main')],

@@ -621,8 +621,8 @@ export const projectActionsImportFailedModal: ParityState = {
   }),
 }
 
-// Cancel installation (S-70 phase 10): the card overlay's Cancel opens `CancelInstallationDialog` with the checkbox unchecked (the red button is
-// disabled, the look of the F-07 decision). Card 1 is the installing project; Show logs opens `InstanceDeployLogsModal` (measured by S-69).
+// Cancel installation: the card overlay's Cancel opens `CancelInstallationDialog` with the checkbox unchecked (the red button is
+// disabled). Card 1 is the installing project; Show logs opens `InstanceDeployLogsModal` (measured separately).
 const cancelInstallButton = tr('button.installation.cancel')
 const installingProject = pendingInstance(1, 'New Site', 'in_progress')
 

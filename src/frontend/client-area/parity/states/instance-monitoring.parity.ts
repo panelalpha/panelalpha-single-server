@@ -9,7 +9,6 @@ import { NOW } from './shell'
 
 // S-87 ui-instance-monitoring: the Monitoring screen of a project, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a
 // literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes: `instance-monitoring.ts`.
-// Plan: context/changes/ui-instance-monitoring/plan.md ("Stany parity").
 
 /** Both apps draw the visits chart once the reports are in; the state is captured after that (the readiness anchor is the title probe). */
 const waitForCharts = {

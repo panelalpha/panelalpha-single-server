@@ -19,12 +19,14 @@
     "general-information": "{{- app_name}}: {{instance_name}} - General Information",
     "backups": "{{- app_name}}: {{instance_name}} - Backups",
     "monitoring": "{{- app_name}}: {{instance_name}} - Monitoring",
+    "statistics": "{{- app_name}}: {{instance_name}} - Statistics",
     "plugins": "{{- app_name}}: {{instance_name}} - Plugins",
     "themes": "{{- app_name}}: {{instance_name}} - Themes",
     "details": "{{- app_name}}: {{instance_name}} - Details",
     "security": "{{- app_name}}: {{instance_name}} - Security",
     "cloudflare": "{{- app_name}}: {{instance_name}} - Cloudflare",
     "edge-cache": "{{- app_name}}: {{instance_name}} - Edge Cache",
+    "reporting": "{{- app_name}}: {{instance_name}} - Google Analytics",
     "logs": "{{- app_name}}: {{instance_name}} - Logs",
     "wordpress-config": "{{- app_name}}: {{instance_name}} - WordPress Configuration",
     "users": "{{- app_name}}: {{instance_name}} - Users",
@@ -112,7 +114,7 @@
       "day_other": "{{count}} days"
     },
     "trialExpires": "Your trial expires",
-    "trialUpgradePlan": "To avoid limitations on system functionality, upgrade your plan.",
+    "trialUpgradePlan": "Upgrade your plan to avoid limits on system functions.",
     "trialExpired": "Your trial has expired",
     "trialExpiredUpgradePlan": "and system functions have been limited. Update your plan to restore full access.",
     "instancesSuspended": "Hosting Instances Are Suspended",
@@ -131,7 +133,7 @@
     "contactSupportLink": "contact support",
     "language": "Language",
     "active": "Active",
-    "cancelled": "Cancelled",
+    "cancelled": "Canceled",
     "suspended": "Suspended",
     "sites": "Sites",
     "never": "Never",
@@ -188,8 +190,11 @@
     "apiTokens.savedToken": "Yes, I understand and have saved my token",
     "apiTokens.removeToken": "I confirm the deletion of the token. I am aware that this action is irreversible.",
     "apiTokens.noTokens": "No Tokens Were Found...",
-    "apiTokens.noTokensDesc": "No tokens have been created. Click the Create API Token button to create the first one.",
+    "apiTokens.noTokensDesc": "No tokens from an earlier version of the panel are left.",
     "apiTokens.documentationAt": "<b>API Documentation </b> can be found at:",
+    "apiTokens.keysPointer": "These are reseller API tokens made by an earlier version of the panel. They no longer sign in and can only be deleted here. API keys for your account (REST and MCP) are made on the API page.",
+    "apiTokens.openApiPage": "Open the API page",
+    "apiTokens.legacyOnly": "These are reseller API tokens made by an earlier version of the panel. They no longer sign in and can only be deleted here.",
     "user.sharedInstances": "Shared Instances",
     "user.fullList": "See Full List",
     "user.created": "Created",
@@ -256,7 +261,7 @@
       },
       "reason": {
         "label": "Reason",
-        "placeholder": "Choose reason",
+        "placeholder": "Choose a reason",
         "option": {
           "performance": "Website speed or performance issues",
           "expensive": "The plan was too expensive",
@@ -275,7 +280,7 @@
       "title": "My Billing",
       "noData": {
         "title": "No Information To Display",
-        "text": "You're currently using a trial account. Once you upgrade to a paid plan, you'll get access to this section and all the information it contains."
+        "text": "You are using a trial account. This section is available after you upgrade to a paid plan."
       },
       "details": {
         "title": "Billing Details",
@@ -316,6 +321,7 @@
       "tag.add.title": "Add New Tag",
       "tab.siteDetails": "Site Details",
       "tab.monitoring": "Monitoring",
+      "tab.statistics": "Statistics",
       "tab.backups": "Backups",
       "tab.plugins": "Plugins",
       "tab.advanced": "Advanced",
@@ -521,6 +527,22 @@
       "siteDetails.installation.title": "Installation",
       "siteDetails.installation.current.wordpress": "WordPress is up to date",
       "siteDetails.installation.current.system": "Systems are up to date",
+      "siteDetails.installation.updateAvailable": "Update available",
+      "siteDetails.source.settings.notSet": "Not set",
+      "siteDetails.source.settings.serve.label": "How it is served",
+      "siteDetails.source.settings.serve.title": "How the project is served",
+      "siteDetails.source.settings.serve.info": "This applies from the next deploy. Static serves a site of pages. Single page app answers every path with index.html. Server runs the start command of the app.",
+      "siteDetails.source.settings.serve.static": "Static site",
+      "siteDetails.source.settings.serve.spa": "Single page app",
+      "siteDetails.source.settings.serve.server": "Server",
+      "siteDetails.source.settings.outputDirectory.label": "Output directory",
+      "siteDetails.source.settings.outputDirectory.title": "Output directory",
+      "siteDetails.source.settings.outputDirectory.info": "The folder inside the app that the build writes its files to, for example dist. This applies from the next deploy.",
+      "siteDetails.source.settings.workload.label": "Web or worker",
+      "siteDetails.source.settings.workload.title": "Web or worker",
+      "siteDetails.source.settings.workload.info": "The project is redeployed when you change this. A worker is a long running process with no port: it gives up its domain and every rule to it. A web project gets its domain back.",
+      "siteDetails.source.settings.workload.web": "Web",
+      "siteDetails.source.settings.workload.worker": "Worker",
       "siteDetails.security.title": "Security",
       "siteDetails.security.automaticBackup.title": "Automatic Backups:",
       "siteDetails.security.automaticBackup.modal.title": "Disable Auto Backups",
@@ -544,6 +566,9 @@
       "monitoring.chart.visits.deviceBrand": "Visits By Device Brand",
       "monitoring.chart.visits.os": "Visits By Device Operating System",
       "monitoring.chart.visits.browser": "Visits By Device Browser",
+      "monitoring.chart.cpu": "CPU usage",
+      "monitoring.chart.memory": "Memory usage",
+      "monitoring.chart.last30Days": "Last 30 days (the longest period available)",
       "automaticBackup.title": "Automatic Backups",
       "backups.title": "Backup History",
       "backups.delete.title_one": "Delete Backup",
@@ -606,6 +631,7 @@
       "advanced.siteDetails.card.site.url": "URL",
       "advanced.siteDetails.card.site.version": "Version",
       "advanced.siteDetails.card.site.siteName": "Site Name",
+      "advanced.siteDetails.card.site.language": "Language",
       "advanced.siteDetails.card.site.created": "Created",
       "advanced.siteDetails.card.installation.title": "Installation Details",
       "advanced.siteDetails.card.installation.directory": "Directory",
@@ -627,6 +653,41 @@
       "advanced.security.modal.forceRedirect.info": "This instance is installed on {{domain}} along with other instances. Changing this option, it will also affect the following instances:",
       "advanced.security.disableSearchEngineIndexing.title": "Disable Search Engine Indexing",
       "advanced.security.disableSearchEngineIndexing.subtitle": "If enabled, search engines will be discouraged from indexing this domain.",
+      "advanced.security.sitePassword.title": "Site Password",
+      "advanced.security.sitePassword.subtitle": "Ask visitors for a password before they can open any domain of this site.",
+      "advanced.security.sitePassword.modal.set.title": "Turn on the site password",
+      "advanced.security.sitePassword.modal.set.info": "Choose a password. Visitors must enter it to open this site.",
+      "advanced.security.sitePassword.modal.unset.title": "Turn off the site password",
+      "advanced.security.sitePassword.modal.unset.info": "Visitors will be able to open this site without a password.",
+      "advanced.security.sslCheck.title": "What visitors see",
+      "advanced.security.sslCheck.info": "This is the certificate that visitors get for <b>{{domain}}</b>. It is read from the internet and from the server of this site.",
+      "advanced.security.sslCheck.public": "From the internet",
+      "advanced.security.sslCheck.engine": "From the server",
+      "advanced.security.sslCheck.issuer": "Issuer",
+      "advanced.security.sslCheck.names": "Names",
+      "advanced.security.sslCheck.expires": "Expires",
+      "advanced.security.sslCheck.notInstalled": "The server does not use the installed certificate yet. The web server may need a reload.",
+      "advanced.security.sslCheck.status.trusted": "Trusted",
+      "advanced.security.sslCheck.status.self_signed": "Self-signed",
+      "advanced.security.sslCheck.status.untrusted_issuer": "Issuer not trusted",
+      "advanced.security.sslCheck.status.expired": "Expired",
+      "advanced.security.sslCheck.status.not_yet_valid": "Not valid yet",
+      "advanced.security.sslCheck.status.domain_mismatch": "Wrong domain",
+      "advanced.security.sslCheck.status.unreadable": "Could not be read",
+      "advanced.security.sslCheck.status.not_resolving": "Domain does not resolve",
+      "advanced.security.sslCheck.status.refused_address": "Address not allowed",
+      "advanced.security.sslCheck.status.unreachable": "Could not connect",
+      "advanced.security.cloudflareToken.title": "Cloudflare API token",
+      "advanced.security.cloudflareToken.subtitle": "Lets this project make public addresses on your own domains through Cloudflare.",
+      "advanced.security.cloudflareToken.field": "API token",
+      "advanced.security.cloudflareToken.status.set": "Set",
+      "advanced.security.cloudflareToken.status.notSet": "Not set",
+      "advanced.security.cloudflareToken.modal.set.title": "Set the Cloudflare API token",
+      "advanced.security.cloudflareToken.modal.set.info": "The token is checked with Cloudflare before it is saved. It is not shown again.",
+      "advanced.security.cloudflareToken.modal.remove.title": "Remove the Cloudflare API token",
+      "advanced.security.cloudflareToken.modal.remove.info": "Public addresses made with Cloudflare need this token. Do you want to remove it?",
+      "advanced.security.cloudflareToken.modal.force.title": "Remove the token and the Cloudflare addresses",
+      "advanced.security.cloudflareToken.modal.force.info": "This project still has public addresses made with Cloudflare. If you continue, they are removed too. This cannot be undone.",
       "advanced.autoUpdates.title": "Auto Updates",
       "advanced.autoUpdates.blockedBy": "Automatic updates are blocked by WordPress constant(s): {{constants}}. The panel will not apply auto-updates until this is resolved.",
       "advanced.autoUpdates.upgrade.title": "Auto Upgrade",
@@ -684,6 +745,10 @@
       "advanced.cdn.features.origin_shield": "Origin Shield — cache misses funneled through a single POP near the origin",
       "advanced.cdn.modal.purge.title": "Confirm Purge CDN Cache",
       "advanced.cdn.modal.purge.info": "Purge all cached content from the CDN edge network. This may slow your website temporarily while the cache is rebuilt.",
+      "advanced.reporting.title": "Google Analytics",
+      "advanced.reporting.tag.title": "Google Analytics Tag",
+      "advanced.reporting.tag.subtitle": "If enabled, the panel adds its Google Analytics tag to this site to collect visitor statistics displayed in the panel.",
+      "advanced.reporting.tag.disabledNote": "The tag is disabled. The panel will not add its Google Analytics tag to this site and no new statistics will be collected. Previously collected statistics remain available.",
       "advanced.git.title": "Git",
       "advanced.git.hostingUnsupported": "Git is not available for this server yet.",
       "advanced.git.connect.title": "Connect repository",
@@ -799,6 +864,13 @@
       "advanced.git.drift.divergedHint": "The repository also has newer commits. Pull first to get those updates. If you need to keep changes made on this site, use Push local changes first, then pull in the Pull dialog.",
       "advanced.git.connect.partialSyncFailed": "Repository connected, but the first sync did not finish: {{message}} Use the banner above to complete it.",
       "advanced.developer.title": "Developer Settings",
+      "advanced.developer.searchReplace.title": "Search and replace",
+      "advanced.developer.searchReplace.subtitle": "Replace text in the WordPress database. Run a dry run first to see how many places would change.",
+      "advanced.developer.searchReplace.search": "Search for",
+      "advanced.developer.searchReplace.replacement": "Replace with",
+      "advanced.developer.searchReplace.dryRun": "Dry run (count only, no changes)",
+      "advanced.developer.searchReplace.modal.title": "Run search and replace",
+      "advanced.developer.searchReplace.modal.info": "This changes your database and cannot be undone. Make a backup first.",
       "advanced.developer.debug.title": "Debug Mode",
       "advanced.developer.debug.subtitle": "Enable WP_DEBUG to display application errors when browsing the site.",
       "advanced.developer.maintenance.title": "Maintenance Mode",
@@ -827,6 +899,17 @@
       "advanced.wordpressConfig.modal.edit.title": "Edit Configuration Setting",
       "advanced.users.title": "Users",
       "advanced.users.noData": "No Users Were Found",
+      "advanced.users.appPasswords.title": "Application passwords of {{user}}",
+      "advanced.users.appPasswords.info": "An application password lets an app use the WordPress REST API as this user, without the login password.",
+      "advanced.users.appPasswords.empty": "This user has no application passwords.",
+      "advanced.users.appPasswords.nameLabel": "Name",
+      "advanced.users.appPasswords.namePlaceholder": "Name of the app, for example my-app",
+      "advanced.users.appPasswords.passwordLabel": "Application password",
+      "advanced.users.appPasswords.shownOnce": "Copy this password now. It is shown only once and cannot be read again.",
+      "advanced.users.appPasswords.savedConfirm": "I have copied the password and saved it in a safe place.",
+      "advanced.users.appPasswords.delete.title": "Delete application password",
+      "advanced.users.appPasswords.delete.message": "The password <b>{{name}}</b> stops working at once. This cannot be undone.",
+      "advanced.users.unsupportedTitle": "User management is not available",
       "advanced.users.modal.delete.title": "Delete User",
       "advanced.users.modal.delete.message": "Are you sure that you want to delete a user with email address: \"{{email}}\"?",
       "advanced.users.modal.delete.confirm": "Yes, I understand and want to remove this user.",
@@ -924,6 +1007,11 @@
       "advanced.projectUsage.card.ram": "RAM",
       "advanced.projectUsage.card.cpu": "CPU",
       "advanced.projectUsage.card.disk": "Disk",
+      "advanced.projectUsage.card.addonDomains": "Addon domains",
+      "advanced.projectUsage.card.subdomains": "Subdomains",
+      "advanced.projectUsage.card.ftpAccounts": "FTP accounts",
+      "advanced.projectUsage.card.sftpAccounts": "SFTP accounts",
+      "advanced.projectUsage.card.mysqlDatabases": "MySQL databases",
       "advanced.projectUsage.used": "Used",
       "advanced.projectUsage.limit": "Limit",
       "advanced.projectUsage.perCore": "% of 1 core",
@@ -952,12 +1040,37 @@
       "advanced.projectLimits.summary.cpu": "{{value}} CPU",
       "advanced.projectLimits.summary.disk": "{{value}} disk",
       "advanced.projectLimits.rebuildNote": "Some limits apply after the next rebuild.",
-      "advanced.projectLimits.redeployNow": "Redeploy now"
+      "advanced.projectLimits.redeployNow": "Redeploy now",
+      "otherServerRestore": {
+        "restore": "The project will be restored on another server than the one the backup comes from. The files, the databases and one domain are restored.",
+        "notCarried": "Not carried over unless the result says it was set up again:",
+        "items": {
+          "extra_domains": "additional domains",
+          "certificates": "SSL certificates",
+          "cron_jobs": "cron jobs",
+          "ftp_logins": "FTP/SFTP accounts",
+          "php": "PHP version and settings",
+          "site_password": "site password",
+          "access_rules": "access rules"
+        }
+      },
+      "accessDetails.title": "Access Details",
+      "accessDetails.info": "This is the login the app was set up with. If you change the password inside the app, this one will no longer work.",
+      "accessDetails.unavailable": "This app has no generated login.",
+      "accessDetails.field.username": "Username",
+      "accessDetails.field.email": "Email",
+      "accessDetails.field.password": "Password",
+      "accessDetails.dontShowAgain": "Do not show these details again when I open the project",
+      "accessDetails.loginInfo": "The app login. Copy it and keep it in a safe place.",
+      "statusIndicator.ok": "No issues",
+      "statusIndicator.warning": "Needs attention"
     },
     "hosting": {
       "sidebar.manage.title": "Manage",
       "sidebar.email.title": "Emails",
       "usage.title": "Usage",
+      "accountUsage.used": "{{used}} of {{maximum}} used",
+      "accountUsage.usedNoLimit": "{{used}} used, no limit",
       "usage.currentLoad": "Current load",
       "usage.graphs.title": "Graphs",
       "usage.graphs.cpuUsage": "CPU Usage",
@@ -1006,17 +1119,50 @@
       "domains.domain.alias": "Alias",
       "domains.domain.primary": "Primary Domain",
       "domains.redirectedTo": "redirected to {domain}",
+      "domains.aliases": "Aliases: {{aliases}}",
       "domains.modal.create.title": "Add New Domain",
       "domains.modal.update.title": "Edit Domain: {{- domain}}",
       "domains.modal.delete.title": "Delete Domain",
       "domains.modal.setAsPrimary.title": "Set As Primary Domain",
       "domains.modal.setAsPrimary.message": "Are you sure you want to change your primary domain to <strong class='font-weight-bold'>{{ domain }}</strong>? Please note that this action will cause all other domains to redirect to this domain.",
+      "domains.publicAddress.title": "Public address",
+      "domains.publicAddress.info": "Give <b>{{domain}}</b> an address on the internet. It works without a DNS record of your own.",
+      "domains.publicAddress.empty": "This domain has no public address yet.",
+      "domains.publicAddress.column.hostname": "Address",
+      "domains.publicAddress.column.provider": "Provider",
+      "domains.publicAddress.column.purpose": "Use",
+      "domains.publicAddress.purposeDefault": "Normal",
+      "domains.publicAddress.column.validUntil": "Valid until",
+      "domains.publicAddress.usedByPreview": "Used by Preview",
+      "domains.publicAddress.add": "Add a public address",
+      "domains.publicAddress.provider.panelalpha": "PanelAlpha Online",
+      "domains.publicAddress.provider.cloudflare": "Cloudflare",
+      "domains.publicAddress.form.provider": "Provider",
+      "domains.publicAddress.form.hostname": "Address name",
+      "domains.publicAddress.form.hostnamePlaceholder.panelalpha": "Leave empty to get a free name",
+      "domains.publicAddress.form.hostnamePlaceholder.cloudflare": "shop.example.com",
+      "domains.publicAddress.form.ttl": "Keep the address for",
+      "domains.publicAddress.ttl.hour": "1 hour",
+      "domains.publicAddress.ttl.day": "1 day",
+      "domains.publicAddress.ttl.week": "7 days",
+      "domains.publicAddress.ttl.month": "30 days",
+      "domains.publicAddress.tokenMissing": "Cloudflare needs an API token for this project. Set it first on the {link} page.",
+      "domains.publicAddress.meta.expires": "{{provider}} · Expires {{time}}",
+      "domains.publicAddress.meta.never": "{{provider}} · Never expires",
+      "domains.publicAddress.providerHint.panelalpha": "A free name on panelalpha.online",
+      "domains.publicAddress.providerHint.cloudflare": "Your own hostname, through your Cloudflare account",
+      "domains.publicAddress.securityPage": "Security",
+      "domains.mailDns.title": "Mail DNS records",
+      "domains.mailDns.info": "These records let other servers trust mail sent from <b>{{domain}}</b>. Add the missing or wrong ones at your DNS provider.",
+      "domains.mailDns.description.dmarc": "Tells receivers what to do with mail that fails the SPF and DKIM checks.",
+      "domains.mailDns.description.mx": "Tells other servers where to send mail for this domain.",
       "ftp.title": "FTP Accounts",
       "ftp.modal.add.title": "Add New FTP Account",
       "ftp.modal.show.title": "FTP Account Login Details: {{- user}}",
       "ftp.modal.show.info.username": "FTP Username",
       "ftp.modal.show.info.host": "FTP Host",
       "ftp.modal.show.info.port": "FTP Port",
+      "ftp.modal.loginDetails.title": "FTP login details",
       "ftp.modal.update.title": "Edit FTP Account",
       "ftp.modal.update.info": "User",
       "ftp.modal.delete.title": "Delete FTP Account",
@@ -1026,11 +1172,14 @@
       "sftp.modal.show.info.username": "SFTP Username",
       "sftp.modal.show.info.host": "SFTP Host",
       "sftp.modal.show.info.port": "SFTP Port",
+      "sftp.modal.loginDetails.title": "SFTP login details",
       "sftp.modal.update.title": "Edit SFTP Account",
       "sftp.modal.update.info": "User",
       "sftp.modal.delete.title": "Delete SFTP Account",
       "sftp.modal.disconnect.title": "Disconnect All",
       "sftp.modal.disconnect.message": "Are you sure to disconnect all SFTP users?",
+      "sftp.modal.killSessions.title": "Disconnect sessions",
+      "sftp.modal.killSessions.message": "Do you want to end the open sessions of {{user}}? Other accounts stay connected.",
       "sftp.modal.manageSSH.title": "Manage SFTP Access",
       "sftp.modal.manageSSH.message": "Choose remote access type to your instance.",
       "sftp.modal.manageSSH.field": "Access Type",
@@ -1041,6 +1190,14 @@
       "ssh.modal.show.info.password": "SSH Password",
       "ssh.modal.show.info.host": "SSH Host",
       "ssh.modal.show.info.port": "SSH Port",
+      "ssh.modal.loginDetails.title": "SSH login details",
+      "loginDetails.lead": "Use these details in your {{protocol}} client to connect as <b>{{user}}</b>.",
+      "loginDetails.host": "Host",
+      "loginDetails.port": "Port",
+      "loginDetails.username": "Username",
+      "loginDetails.command": "Command",
+      "loginDetails.passwordNote.ftp": "Use the password you set for this account. You can change it with Edit.",
+      "loginDetails.passwordNote.sftp": "Use the password or SSH key you set for this account. You can change it with Edit.",
       "ssh.modal.update.title": "Edit SSH Account",
       "ssh.modal.update.info": "User",
       "ssh.modal.delete.title": "Delete SSH Account",
@@ -1052,9 +1209,10 @@
       "databases.title": "MySQL Databases",
       "databases.databases.title": "Databases",
       "databases.users.title": "Users",
-      "databases.phpmyadmin.title": "PHPMyAdmin",
-      "databases.phpmyadmin.subtitle": "It is a simple control panel allowing you to directly manage database records. Use the button to log in directly to PHPMyAdmin.",
-      "databases.phpmyadmin.alert": "This feature should be used by advanced users only.",
+      "databases.import.title": "Import SQL file",
+      "databases.import.info": "The import overwrites the database of this WordPress site, named below. Tables in the file replace the tables with the same name, and this cannot be undone. Make a backup first.",
+      "databases.import.target": "Database to overwrite:",
+      "databases.import.targetUnknown": "Database to overwrite: the database of this WordPress site",
       "databases.modal.database.add.title": "Add New Database",
       "databases.modal.database.rename.title": "Edit Database",
       "databases.modal.database.delete.title": "Delete Database",
@@ -1088,6 +1246,9 @@
       "emailAddress.emailDomain.record.dkim": "DKIM Record",
       "emailAddress.emailDomain.record.configured": "configured",
       "emailAddress.emailDomain.record.failed": "failed",
+      "emailAddress.emailDomain.record.wrong": "wrong",
+      "emailAddress.emailDomain.record.dmarc": "DMARC Record",
+      "emailAddress.emailDomain.record.mx": "MX Record",
       "emailAddress.modal.add.title": "Add Email Account",
       "emailAddress.modal.update.title": "Edit Email Account: {{- email}}",
       "emailAddress.modal.delete.title": "Delete Email Account",
@@ -1121,6 +1282,8 @@
       "fileManager.unzip.title": "Unpack archive",
       "fileManager.upload.title": "Upload files",
       "fileManager.properties.title": "Properties",
+      "fileManager.permissions.title": "Change permissions",
+      "fileManager.fetchUrl.title": "Upload from URL",
       "fileManager.preview.title": "Preview",
       "fileManager.status.title": "Status",
       "fileManager.clipboard.title": "Clipboard",
@@ -1214,6 +1377,8 @@
       "limit.info.order.service": "Please order a new plan to proceed.",
       "noPlan.title": "No Active Plans",
       "noPlan.info": "You have no active plans on your account so you cannot add any new instances.",
+      "serviceSuspended.title": "This service is suspended.",
+      "serviceCancelled.title": "This service is cancelled.",
       "noInstallationType.title": "Installation unavailable",
       "noInstallationType.info": "You cannot install an instance at this time. Please contact support for more details.",
       "newSite": "New Site",
@@ -1250,7 +1415,7 @@
         "adminLoginDetails": {
           "title": "Use WordPress admin login credentials",
           "description": "This is the easiest way to start the migration. Simply provide your admin credentials and our system will automate the entire process for you.",
-          "please_note": "Please note",
+          "please_note": "Please Note",
           "note": "This method may not always work depending on your site's security settings and your current hosting provider."
         },
         "installPluginManually": {
@@ -1266,7 +1431,8 @@
             "third": "Click the 'Continue' button below to start the migration.",
             "button": "Download Plugin"
           }
-        }
+        },
+        "pluginOutdated": "The old site still has the outdated 'wordpress-migrator' plugin, which the import cannot work with. Delete it in the WordPress admin panel of the old site (Plugins) and try again. The import installs PanelAlpha Migrator itself."
       },
       "instanceSource": {
         "title": "Choose how to create your instance",
@@ -1283,8 +1449,23 @@
           "subtitle": "Upload files or ZIP archive and deploy it to your server."
         },
         "go": {
-          "title": "Panelalpha GO"
+          "title": "Panelalpha GO",
+          "lockedSubtitle": "Connect PanelAlpha Hub to install apps from the catalog."
+        },
+        "backup": {
+          "title": "From a Backup",
+          "subtitle": "Create a new project from a backup of one of your projects."
         }
+      },
+      "chooseBackup": {
+        "title": "Choose Backup",
+        "subtitle": "Select the backup you want to use for the new project.",
+        "empty": "You have no backups that can be used to create a project. For now only completed backups of the files and databases of container projects can be used.",
+        "type": {
+          "manual": "Manual",
+          "automatic": "Automatic"
+        },
+        "noServiceOnServer": "None of your services is on a server this backup can be restored on."
       },
       "gitDeploy": {
         "title": "Deploy from Git",
@@ -1299,12 +1480,12 @@
           "title": "Access method",
           "pat": {
             "label": "Personal access token (PAT)",
-            "tokenLabel": "Access token",
+            "tokenLabel": "Access Token",
             "placeholder": "Paste token"
           },
           "deployKey": {
             "label": "Deploy key (SSH)",
-            "publicKeyLabel": "Public key",
+            "publicKeyLabel": "Public Key",
             "addedCheckbox": "I added the deploy key to the repository"
           }
         }
@@ -1325,7 +1506,7 @@
           "hint": "Click to browse, or add a database dump as a separate file"
         },
         "supportedFormats": {
-          "title": "What you can upload:",
+          "title": "What You Can Upload",
           "webApp": "Folder or archive (.zip) with your web application",
           "database": "Database dump: .sql, .sql.gz, or SQLite (.sqlite, .db)",
           "backup": "Full backup archive from your previous hosting",
@@ -1339,8 +1520,8 @@
       "gitZipDeployProgress": {
         "title": "Setting up your instance",
         "subtitle": {
-          "inProgress": "This may take a few minutes",
-          "failed": "Something went wrong"
+          "inProgress": "This may take a few minutes.",
+          "failed": "Something went wrong."
         },
         "info": "We’re deploying your instance. You can close this window and come back later.",
         "error": {
@@ -1352,7 +1533,22 @@
       "tab.myInstances": "My Instances",
       "tab.myHosting": "My Hosting",
       "tab.myServer": "My Server",
-      "tab.resellerArea": "Reseller Area"
+      "tab.resellerArea": "Reseller Area",
+      "hub.label": "Hub",
+      "hub.checking": "Checking",
+      "hub.unknown": "Not checked",
+      "hub.connectedText": "This server is connected to your Hub account. You sign in to this panel with Hub.",
+      "hub.open": "Open Hub",
+      "hub.manage": "Manage in Settings",
+      "hub.offText": "Connect this server to your PanelAlpha Hub account to get:",
+      "hub.errorText": "The connection to Hub could not be checked. Check your internet connection and try again.",
+      "license.title": "License",
+      "license.freeText": "Community is free. Pro and Business add:",
+      "license.points.users": "Unlimited users and admins",
+      "license.points.sharing": "Project sharing and custom privileges",
+      "license.points.dns": "DNS management with 5 integrations",
+      "license.points.branding": "White-label branding",
+      "license.points.stripe": "Stripe integration"
     },
     "styleManager": {
       "title": "Style Manager",
@@ -1377,13 +1573,24 @@
     "falseAlert": "False alert?",
     "instance.hasSubinstance": "This instance contains a {{label}} instance.",
     "instance.notFound": "{{searchField}} instance has not been found. Please try different phrase",
+    "instance.searchReplace.dryRun_one": "Dry run finished. {{count}} place would change. Nothing was changed.",
+    "instance.searchReplace.dryRun_other": "Dry run finished. {{count}} places would change. Nothing was changed.",
+    "instance.searchReplace.done_one": "Done. {{count}} place was changed.",
+    "instance.searchReplace.done_other": "Done. {{count}} places were changed.",
+    "instance.searchReplace.done": "Done.",
+    "instance.databaseTransfer.downloaded": "The database file has been downloaded.",
+    "instance.databaseTransfer.imported": "The SQL file has been imported.",
+    "instance.databaseTransfer.leftover": "The temporary file {{path}} could not be deleted. Please delete it in the file manager.",
+    "instance.databaseTransfer.leftoverInUse": "The server may still be writing or reading the temporary file {{path}}. When it is done, please delete the file in the file manager.",
+    "instance.databaseTransfer.noFile": "No file chosen.",
     "loading": "Loading...",
     "managementNotAvailable": "Management is not available yet.",
     "noRecentBackups": "No recent backups",
     "noUpdates": "No updates available.",
     "updateAvailable": "{{version}} is available",
     "serviceSuspended": "Your service is suspended",
-    "instanceInDiagnosticMode": "Managing the site is currently not possible (Diagnostic Mode). Please contact support for more details.",
+    "serviceCancelled": "This service is cancelled.",
+    "instanceInDiagnosticMode": "This project is in Diagnostic Mode and cannot be managed now. Please contact support for more details.",
     "hostingAccountInDiagnosticMode": "Managing the hosting is currently not possible (Diagnostic Mode). Please contact support for more details",
     "tag.noAssigned": "No tags assigned",
     "tag.noTags": "No tags available to assign. {link}, to assign more tags.",
@@ -1486,6 +1693,7 @@
       "failed": "Failed",
       "inProgress": "In Progress",
       "pending": "Pending",
+      "runningWithErrors": "Running with Errors",
       "suspended": "Suspended",
       "unknown": "Unknown",
       "updated": "Updated",
@@ -1538,6 +1746,16 @@
     "fileManager.properties.disk": "Disk",
     "fileManager.properties.modified": "Modified",
     "fileManager.properties.path": "Path",
+    "fileManager.properties.mode": "Permissions",
+    "fileManager.permissions.fieldMode": "Mode (octal)",
+    "fileManager.permissions.hint": "Use 3 or 4 digits from 0 to 7, for example 644 or 0755.",
+    "fileManager.permissions.invalid": "Enter 3 or 4 digits from 0 to 7.",
+    "fileManager.permissions.success": "Permissions changed.",
+    "fileManager.fetchUrl.fieldUrl": "File URL",
+    "fileManager.fetchUrl.fieldFilename": "File name",
+    "fileManager.fetchUrl.hint": "The file is downloaded into the open folder.",
+    "fileManager.fetchUrl.invalidUrl": "Enter a URL that starts with http:// or https://.",
+    "fileManager.fetchUrl.success": "The file was downloaded.",
     "fileManager.properties.access": "Access",
     "fileManager.properties.accessDenied": "Access denied",
     "fileManager.properties.accessRead": "Only Read",
@@ -1587,7 +1805,8 @@
     "fileManager.error.read": "Could not read the file.",
     "fileManager.error.save": "Could not save the file.",
     "fileManager.error.saveImage": "Could not save the image.",
-    "fileManager.error.playback": "Could not play the file."
+    "fileManager.error.playback": "Could not play the file.",
+    "longCallMayStillRun": "This can take a while on a big site. It may still be running. Check again in a few minutes."
   },
   "notification": {
     "account": {
@@ -1604,12 +1823,22 @@
     },
     "instance": {
       "advanced.logs.maxEntries": "100 entries from the log are displayed. To see more, please download.",
+      "advanced.logs.shownLines_one": "{{count}} line of the log is shown. Download the log to see all of it.",
+      "advanced.logs.shownLines_other": "{{count}} lines of the log are shown. Download the log to see all of it.",
       "installation.cancelled": "The instance installation has been cancelled.",
       "label.delete.error": "This label is currently in use.",
       "sharedAccess.invite.success": "Access has been shared.",
       "sharedAccess.resendInvite.success": "The invitation to {{title}} instance has been resent.",
       "sharedAccess.update.success": "Access for {{list}} has been updated.",
       "sharedAccess.delete.success": "Access for {{list}} has been removed.",
+      "sitePassword.set.success": "The site password has been turned on.",
+      "sitePassword.unset.success": "The site password has been turned off.",
+      "siteLanguage.success": "The site language has been changed.",
+      "appPassword.delete.success": "The application password has been deleted.",
+      "cloudflareToken.set.success": "The Cloudflare API token has been saved.",
+      "cloudflareToken.remove.success": "The Cloudflare API token has been removed.",
+      "sourceSetting.success": "The setting has been saved.",
+      "sourceSetting.workload.success": "The setting has been saved. A redeploy has started.",
       "topBar.subInstance.inProgress.plain": "Cloning is in progress, {highlighted}.",
       "topBar.subInstance.inProgress.highlighted": "management of this instance is not yet available.",
       "topBar.subInstance.error.plain": "There was an unexpected error, {highlighted}.",
@@ -1706,6 +1935,10 @@
       "sftp.update.success": "SFTP Account has been updated.",
       "sftp.delete.success": "SFTP Account has been deleted.",
       "sftp.disconnect.success": "SFTP connections have been disconnected.",
+      "sftp.killSessions.success_one": "{{count}} session has been ended.",
+      "sftp.killSessions.success_other": "{{count}} sessions have been ended.",
+      "publicAddress.add.success": "The public address has been added.",
+      "publicAddress.delete.success": "The public address has been removed.",
       "sftp.setAccessType.success": "New access type to instance has been set.",
       "ssh.add.success": "SSH Account has been added.",
       "ssh.update.success": "SSH Account has been updated.",
@@ -1734,7 +1967,7 @@
     },
     "emptyFields": "Please fill in all the fields.",
     "connectionFailed": "Connection failed.",
-    "noService": "You don't have an active service on your account",
+    "noService": "You don't have an active service on your account.",
     "limitReached": "Instance limit on your service has been reached.",
     "wordpress.notDetected": "WordPress could not be detected on this URL.",
     "style.update.success": "Your styles have been customized.",
@@ -1844,13 +2077,13 @@
     "enable.defensiveMode": "Enable Defensive Mode",
     "filters": "Filters",
     "forget": "Forget",
-    "forgotPassword": "Forgot password?",
+    "forgotPassword": "Forgot Password?",
     "ftp.add": "Add Account",
     "ftp.edit": "Edit FTP Account",
     "ftp.delete": "Delete FTP Account",
     "ftp.show": "Show Access Details",
     "generateSsoLink": "Generate Login Link",
-    "loginWithTempUrl": "Log in with Temporary URL",
+    "loginWithTempUrl": "Log In with Temporary URL",
     "loginDirectly": "Log in directly",
     "getStarted": "Get Started",
     "git": {
@@ -1908,8 +2141,8 @@
     "previewSite": "Preview Site",
     "purge": "Purge",
     "purgeEverything": "Purge Everything",
-    "pushToLive": "Push To Live",
-    "pushToStaging": "Push To Staging",
+    "pushToLive": "Push to Live",
+    "pushToStaging": "Push to Staging",
     "readMore": "Read More",
     "refresh.thumbnail": "Refresh Thumbnail",
     "register": "Register",
@@ -1922,7 +2155,7 @@
     "resetPasswordSend": "Send Password Reset Link",
     "restoreDefault": "Restore Default",
     "restoreBackup": "Restore Backup",
-    "returnToDashboard": "Return To Dashboard",
+    "returnToDashboard": "Return to Dashboard",
     "retry.default": "Retry",
     "retry.ssl": "Retry SSL Certificate Provisioning",
     "save": "Save",
@@ -1943,6 +2176,26 @@
     "sftp.edit": "Edit SFTP Account",
     "sftp.delete": "Delete SFTP Account",
     "sftp.show": "Show Access Details",
+    "sftp.killSessions": "Disconnect sessions",
+    "sslCheck": "Check what visitors see",
+    "sitePassword.turnOn": "Turn on",
+    "sitePassword.turnOff": "Turn off",
+    "searchReplace.dryRun": "Start dry run",
+    "searchReplace.run": "Replace text",
+    "databaseDownload": "Download database",
+    "databaseImport": "Import SQL",
+    "databaseImportChoose": "Choose SQL file",
+    "appPasswords": "Application passwords",
+    "appPassword.delete": "Delete application password",
+    "domain.publicAddress": "Public address",
+    "domain.mailDns": "Mail DNS records",
+    "publicAddress.add": "Add address",
+    "publicAddress.copy": "Copy address",
+    "publicAddress.delete": "Remove public address",
+    "cloudflareToken.set": "Set token",
+    "cloudflareToken.save": "Save token",
+    "cloudflareToken.remove": "Remove",
+    "cloudflareToken.removeAll": "Remove token and addresses",
     "ssh.add": "Add Account",
     "ssh.edit": "Edit SSH Account",
     "ssh.delete": "Delete SSH Account",
@@ -1951,7 +2204,7 @@
     "signUp": "Sign Up",
     "site.manage": "Manage Site",
     "skip": "Skip",
-    "ssoLogin": "Log in to WordPress",
+    "ssoLogin": "Log In to WordPress",
     "ssl.edit": "Edit SSL",
     "staging": "Staging",
     "startCreating": "Start Creating",
@@ -2019,8 +2272,15 @@
     "fileManager.zip": "Zip",
     "fileManager.unzip": "Unzip",
     "fileManager.properties": "Properties",
+    "fileManager.permissions": "Permissions",
+    "fileManager.fetchUrl": "Upload from URL",
     "fileManager.play": "Play",
-    "fileManager.reset": "Reset"
+    "fileManager.reset": "Reset",
+    "openProject": "Open Project",
+    "secret": {
+      "show": "Show",
+      "hide": "Hide"
+    }
   },
   "tooltip": {
     "copy": "Copy",
@@ -2189,25 +2449,26 @@
       "sharedAccess.role.custom": "Customize access on features level.",
       "collaborate.start": "<strong>Invite your team</strong> to collaborate visually on every part of your website. Leave comments, track tasks, and stay in sync, without endless emails, pointless video calls or messy bugtrackers. <strong>Try for free!</strong>",
       "phpSetting": {
-        "allow_url_fopen": "This option enables the URL-aware fopen wrappers that enable accessing URL objects like files. Default wrappers are provided for the access of remote files using the ftp or http protocol; some extensions like zlib may register additional wrappers.",
-        "display_errors": "This determines whether errors should be printed to the screen as part of the output or if they should be hidden from the user.",
-        "enable_dl": "This directive is really only useful in the Apache module version of PHP. You can turn dynamic loading of PHP extensions with dl() on and off per virtual server or per directory. The main reason for turning dynamic loading off is security. With dynamic loading, it is possible to ignore all open_basedir restrictions. The default is to allow dynamic loading, except when using safe mode. This feature is deprecated and will be removed at a future time.",
+        "allow_url_fopen": "Lets PHP open files from other websites by their address, using the ftp or http protocol.",
+        "display_errors": "Shows errors on the page. Turn it off to hide them from visitors.",
+        "enable_dl": "Lets PHP load extensions while a script runs, using dl(). Turning it off is safer, because loaded extensions can ignore the open_basedir restrictions. This feature is deprecated and will be removed.",
         "file_uploads": "Whether or not to allow HTTP file uploads.",
-        "max_execution_time": "This sets the maximum time in seconds a script is allowed to run before it is terminated by the parser. This helps prevent poorly written scripts from tying up the server.",
-        "max_input_time": "This sets the maximum time in seconds a script is allowed to parse input data, like POST, GET, and file uploads.",
-        "max_input_vars": "This sets the maximum number of input variables allowed per request and can be used to deter denial of service attacks involving hash collisions on the input variable names.",
-        "memory_limit": "This sets the maximum amount of memory in bytes that a script is allowed to allocate. This helps prevent poorly written scripts from consuming all available memory on a server. Note that to have no memory limit, set this directive to -1.",
-        "post_max_size": "Sets the maximum size of post data allowed. This setting also affects file uploads. To upload large files, this value must be larger than upload_max_filesize. Generally speaking, memory_limit should be larger than post_max_size.",
+        "max_execution_time": "The longest time in seconds a script may run before it is stopped. This stops badly written scripts from tying up the server.",
+        "max_input_time": "The longest time in seconds a script may spend reading input data, such as POST, GET and file uploads.",
+        "max_input_vars": "The maximum number of input variables allowed in one request. It helps protect against denial of service attacks.",
+        "memory_limit": "The maximum amount of memory in bytes that a script may use. This stops badly written scripts from using all the memory of the server. Set it to -1 for no limit.",
+        "post_max_size": "The maximum size of the data sent with a request (POST). It also limits file uploads. To upload large files, set it higher than upload_max_filesize. Set memory_limit higher than post_max_size.",
         "session.gc_maxlifetime": "This specifies the number of seconds after which data will be seen as 'garbage' and potentially cleaned up.",
         "session.save_path": "session.save_path defines the argument which is passed to the save handler. If you choose the default files handler, this is the path where the files are created.",
         "upload_max_filesize": "The maximum size of an uploaded file.",
         "zlib.output_compression": "Whether to transparently compress pages. If this option is set to 'On' in php.ini or the Apache configuration, pages are compressed if the browser sends an 'Accept-Encoding: gzip' or 'deflate' header.",
-        "error_reporting": "This setting determines which PHP errors are reported. It can be set to a specific level of error reporting, such as E_ALL, which reports all errors, or it can be set to 0 to disable error reporting.",
-        "log_errors": "This directive enables or disables the logging of errors to a specified file. When enabled, errors are logged instead of being displayed on the screen, which is useful for production environments.",
-        "max_file_uploads": "This sets the maximum number of files that can be uploaded via a single request. This helps prevent abuse by limiting the number of files that can be uploaded at once.",
-        "register_globals": "This directive, when enabled, automatically imports variables from the request into the global scope. It is deprecated and should be disabled for security reasons, as it can lead to variable overwriting and other security issues.",
-        "short_open_tag": "This setting allows the use of short opening tags (<?) for PHP code. If disabled, only the full opening tag (<?php) can be used. It is recommended to use the full opening tag for better compatibility."
-      }
+        "error_reporting": "Which PHP errors are reported. Use a level such as E_ALL to report all errors, or 0 to turn error reporting off.",
+        "log_errors": "Whether errors are written to a log file. When on, errors are logged instead of shown on the screen, which suits live sites.",
+        "max_file_uploads": "The maximum number of files that can be uploaded in one request.",
+        "register_globals": "Automatically turns request values into global variables. It is deprecated and should stay off, because it can cause security problems.",
+        "short_open_tag": "Allows the short opening tag (<?) for PHP code. If turned off, only the full tag (<?php) works. The full tag is recommended for better compatibility."
+      },
+      "runningWithErrors": "The application is running, but it did not start cleanly after its last deploy. The server reported:"
     },
     "hosting": {
       "service.suspended": "Your service has been suspended.",
@@ -2244,6 +2505,7 @@
       "administratorPassword": "Administrator Password",
       "address": "Address",
       "alias": "Alias",
+      "noSsl": "Do Not Order an SSL Certificate",
       "authenticationMethod": "Authentication Method",
       "backupDownloadItem": "Backup Type",
       "backupDirectory": "Backup Directory",
@@ -2264,7 +2526,7 @@
       "database": "Database",
       "databaseName": "Database Name",
       "databasePrefix": "Database Prefix",
-      "dataChangeTables": "Push tables with changed data",
+      "dataChangeTables": "Push Tables with Changed Data",
       "deleteExistingFiles": "Delete Existing Files",
       "destination": "Destination",
       "deviceDetection": "New Device Detection Notification",
@@ -2301,8 +2563,8 @@
       "loginAs": "Log In As",
       "name": "Name",
       "nameserver": "Nameserver",
-      "newName": "New name",
-      "overwriteFiles": "Overwrite files",
+      "newName": "New Name",
+      "overwriteFiles": "Overwrite Files",
       "passphrase": "Passphrase",
       "password": "Password",
       "passwordConfirm": "Confirm Password",
@@ -2315,8 +2577,8 @@
       "protocol": "Protocol",
       "priority": "Priority",
       "proxy": "Proxy Status",
-      "pushDatabase": "Push full database",
-      "public_key": "Public key",
+      "pushDatabase": "Push Full Database",
+      "public_key": "Public Key",
       "quota": "Quota (MB)",
       "privileges": "Privileges",
       "redirectDomain": "Redirect Domain",
@@ -2336,7 +2598,7 @@
       "ssh.password": "SSH Password",
       "siteName": "Site Name",
       "sslCertificate": "SSL Certificate",
-      "structuralChangeTables": "Push structure changes in tables",
+      "structuralChangeTables": "Push Structure Changes in Tables",
       "subdomain": "Subdomain",
       "target": "Target",
       "txt": "Text Record",
@@ -2494,10 +2756,10 @@
         "featured": "Featured",
         "recentlyUpdated": "Recently Updated",
         "latest": "Latest",
-        "goTried": "Most tried",
+        "goTried": "Most Tried",
         "goName": "Name A-Z",
-        "goVerified": "Recently verified",
-        "goStars": "Most stars"
+        "goVerified": "Recently Verified",
+        "goStars": "Most Stars"
       },
       "languages": {
         "ar": "Arabic",
@@ -2552,8 +2814,8 @@
       "tags": "Tags",
       "version": "Version",
       "visitors": "Visitors",
-      "only_me": "Only me",
-      "me_and_delegated_user": "Me and delegated user"
+      "only_me": "Only Me",
+      "me_and_delegated_user": "Me and Delegated User"
     },
     "value": {
       "unlimited": "Unlimited",
@@ -2581,6 +2843,8 @@
         "blacklisted": "The domain name is not available"
       }
     },
+    "confirmSearchReplace": "Yes, I understand that this changes the database and cannot be undone.",
+    "confirmDatabaseImport": "Yes, I understand that this overwrites the database of this WordPress site.",
     "confirmDelete": {
       "domain": "Yes, I understand and want to remove this domain.",
       "ftp": "Yes, I understand and want to remove this FTP account.",
@@ -2590,6 +2854,7 @@
       "databases.user": "Yes, I understand and want to remove this database's user.",
       "dns": "Yes, I understand and want to remove this DNS record.",
       "cron": "Yes, I understand and want to remove this cron job.",
+      "appPassword": "Yes, I understand and want to delete this application password.",
       "emailAddress": "Yes, I understand and want to remove this email address.",
       "emailForwarder": "Yes, I understand and want to remove this email forwarder.",
       "forgetDevice_one": "Yes, I understand and want to remove the associated device.",
@@ -2836,7 +3101,9 @@
       "user.two_factor.confirm": "Enabled Two-Factor Authentication",
       "user.two_factor.disable": "Disabled Two-Factor Authentication",
       "user.two_factor.create_recovery_codes": "Created Two-Factor Recovery Code",
-      "user.instance.update_limits": "Updated Project Limits"
+      "user.instance.update_limits": "Updated Project Limits",
+      "user.instance.app_credentials.reveal": "Revealed the App Login",
+      "user.instance.app_credentials.dismiss": "Turned Off the Access Details Popup"
     },
     "suffix": {
       "toStatus": "to {{status}}",
@@ -2968,5 +3235,123 @@
     "zh_CN": "Chinese(Simplified)",
     "zh_HK": "Chinese (Hong Kong)",
     "zh_TW": "Chinese (Traditional)"
+  },
+  "proFeature": {
+    "adminArea": {
+      "title": "Admin Area",
+      "text": "Manage the whole panel from one place. This includes the people who use it, their access and the panel settings.",
+      "lockedLabel": "Admin Area, Pro Feature",
+      "points": {
+        "users": "Unlimited users and admins",
+        "logs": "Advanced activity logs",
+        "business": "Business: hosting plans, white-label branding and Stripe integration"
+      },
+      "highlights": {
+        "title": "What You Get in the Admin Area",
+        "previewAlt": "The dashboard of the PanelAlpha Admin Area with the number of projects, users and services",
+        "users": {
+          "name": "Users and Admins",
+          "text": "Add the people who use the panel. Pro has no limit on users."
+        },
+        "projects": {
+          "name": "Projects and Services",
+          "text": "See and manage the projects and services of every user."
+        },
+        "logs": {
+          "name": "Activity Logs",
+          "text": "Follow what happens in the panel. Pro adds advanced logs."
+        },
+        "integrations": {
+          "name": "Integrations",
+          "text": "Connect the outside services the panel works with."
+        },
+        "api": {
+          "name": "API and MCP Access",
+          "text": "Manage how scripts and tools reach the panel."
+        },
+        "plans": {
+          "name": "Hosting Plans",
+          "text": "Create as many hosting plans as you need."
+        },
+        "branding": {
+          "name": "White-label Branding",
+          "text": "Show your own logo and colors to your clients."
+        },
+        "stripe": {
+          "name": "Stripe Integration",
+          "text": "Charge your clients for hosting plans with Stripe."
+        }
+      }
+    },
+    "includedIn": {
+      "pro": "Included in Pro and Business",
+      "business": "Included in Business"
+    },
+    "keepsWorking": "Everything you use in Community keeps working.",
+    "comparePlans": "Compare Plans",
+    "upgradeTo": "Upgrade to {{plan}}",
+    "notNow": "Not Now",
+    "projectSharing": {
+      "title": "Share This Project",
+      "text": "Invite a teammate or a client to this project and choose what they can do in it.",
+      "lockedLabel": "Share, Pro Feature",
+      "points": {
+        "users": "Unlimited users",
+        "privileges": "Project sharing and custom privileges"
+      }
+    },
+    "dns": {
+      "title": "DNS Zone",
+      "text": "Edit the DNS records of your domains here, without going to your DNS provider.",
+      "points": {
+        "integrations": "DNS management with 5 integrations",
+        "emailDns": "Email DNS records"
+      }
+    },
+    "email": {
+      "title": "Email Accounts",
+      "text": "Create mailboxes for your domains. Community sends outgoing mail only.",
+      "points": {
+        "integrations": "Email management with 2 integrations",
+        "emailDns": "Email DNS records"
+      }
+    },
+    "lockedPage": {
+      "title": "{{feature}} is available in Pro and Business"
+    }
+  },
+  "upgrade": {
+    "compare": "Compare All Plans",
+    "plans": {
+      "pro": {
+        "for": "For real online projects that need more control and support.",
+        "points": {
+          "users": "Unlimited users",
+          "sharing": "Project sharing and custom privileges",
+          "dns": "DNS management with 5 integrations",
+          "logs": "Advanced activity logs",
+          "support": "Email support (tickets)"
+        }
+      },
+      "business": {
+        "for": "For professionals managing paid client projects. All Pro features and:",
+        "points": {
+          "branding": "White-label branding",
+          "stripe": "Stripe integration",
+          "plans": "Unlimited hosting plans",
+          "migrations": "Mass migrations (WordPress only)",
+          "support": "Priority support"
+        }
+      }
+    }
+  },
+  "setup": {
+    "wizard.summary.hub": "PanelAlpha Hub",
+    "wizard.summary.hubAccount": "Hub account",
+    "wizard.summary.hubConnected": "Connected",
+    "wizard.summary.hubNotConnected": "Not connected",
+    "wizard.summary.editionCommunity": "Community",
+    "wizard.connect.card.button": "Connect with Hub",
+    "wizard.connect.checkAgain": "Check again"
   }
 }

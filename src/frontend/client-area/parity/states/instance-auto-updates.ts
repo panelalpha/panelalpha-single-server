@@ -9,7 +9,7 @@ import { shellHandlers } from './shell'
 
 // S-99 ui-instance-auto-updates: the Auto Updates page of a project on app-lite (`/projects/:id/advanced/auto-updates`, `target: 'lite'`),
 // plus the two branches only app has (the blocked-by alert and the "partial" text, `target: 'app'`, `/instances/:id/…`). Not a spec file
-// (testMatch is `*.parity.ts`). States: `instance-auto-updates.parity.ts`. Plan: context/changes/ui-instance-auto-updates/plan.md.
+// (testMatch is `*.parity.ts`). States: `instance-auto-updates.parity.ts`.
 
 export const AU_PROJECT_ID = 41
 
@@ -64,9 +64,7 @@ export function autoUpdatesAppHandlers (fixtures: AutoUpdatesFixtures = {}, over
   return routed
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor. A card is found by the heading of its `h6` (the same markup on both apps).
-// ---------------------------------------------------------------------------------------------
 
 type CardKey = 'wordpress' | 'plugins' | 'themes'
 

@@ -8,11 +8,9 @@ import { isDesktop } from './shell'
 // S-41 hosting-containers / S-110 ui-containers: the probes, fixtures, builders and the shared steps of the Containers page, measured on
 // app-lite (`target: 'lite'`) in two frames: `/hosting/containers` (My server, `hosting-containers.parity.ts`) and the Advanced tab of a
 // project (`/projects/:id/advanced/containers`, `instance-advanced-containers.parity.ts`). The module is not a spec (`testMatch` is
-// `*.parity.ts`), so both specs import it. Plan: context/changes/ui-containers/plan.md ("Phase 10").
+// `*.parity.ts`), so both specs import it.
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/Containers.vue, next views/hosting/containers/ContainersView.vue)
-// ---------------------------------------------------------------------------------------------
 
 export const containersTitleProbe: Probe = {
   key: 'containers-title',
@@ -208,9 +206,7 @@ export const containersProjectEmptyProbe: Probe = {
   next: page => page.getByTestId('containers-table').locator('.text-center'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Fixtures (the contract of `LAPI/app/Http/Controllers/User/ServiceContainerController.php`)
-// ---------------------------------------------------------------------------------------------
 
 export const exampleAccount = { id: 11, username: 'example', domain: 'example.com' }
 
@@ -285,10 +281,8 @@ export const containersLogsPath = 'GET /services/1/containers/11/web/logs'
 
 export const domainsHandler = { json: { data: [{ domain: 'example.com' }, { domain: null }, { domain: 'shop.example.com' }] } }
 
-// ---------------------------------------------------------------------------------------------
 // Project frame: the Advanced tab of a project (S-110). The instance is the one of `ADVANCED_PROJECT_ID`; its group is the first group of
 // the service's list (`projectGroup`), so `server_account_id` names the group's account.
-// ---------------------------------------------------------------------------------------------
 
 /** The project's Advanced frame privileges plus the containers and proxy routing privileges (the Actions and the Manage URLs dialog). */
 export const CONTAINERS_PROJECT_PRIVILEGES = [...ADVANCED_PRIVILEGES, 'hosting.manage_containers', 'hosting.manage_proxy_routing']
@@ -346,9 +340,7 @@ export const containersProjectDefaultProbes: Probe[] = [
   advancedActiveItemProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Shared steps
-// ---------------------------------------------------------------------------------------------
 
 /**
  * A group header button by its position: 0 Start All, 1 Restart, 2 Stop All, 3 Pull & Redeploy, 4 Down. On mobile the buttons are
@@ -369,14 +361,24 @@ export function rowAction (index: number, app: 'legacy' | 'next'): StateAction {
 }
 
 /**
- * The first Ports chip of the first row. The chip ignores pointer events on external ports, so the click lands on its clickable
- * wrapper (`force` keeps the hit test on the chip's box; the wrapper receives the click, as in the app).
+ * Opens the Manage Public URLs dialog. Legacy: the chip of the published port 8080 in the first row (the chip ignores pointer events
+ * on external ports, so the click lands on its clickable wrapper; `force` keeps the hit test on the chip's box). Next has no port chip:
+ * on the project page the globe of the first row opens the dialog of that container; on the hosting page the globe of the group
+ * header opens it without a container, and the quick pick 8080 fills the container port.
  */
-export function portChip (app: 'legacy' | 'next'): StateAction {
+export function openUrlsDialog (app: 'legacy' | 'next', where: 'hosting' | 'project'): StateAction {
   return async page => {
-    const table = app === 'legacy' ? page.locator('.v-main .v-data-table').first() : page.getByTestId('containers-table').first()
-    // The chip of the published port 8080: the Ports cell is the only one with that text on desktop and on mobile.
-    await table.locator('.v-chip').filter({ hasText: '8080' }).first().click({ force: true })
+    if (app === 'legacy') {
+      // The Ports cell is the only one with the text 8080 on desktop and on mobile.
+      await page.locator('.v-main .v-data-table').first().locator('.v-chip').filter({ hasText: '8080' }).first().click({ force: true })
+      return
+    }
+    if (where === 'project') {
+      await page.getByTestId('containers-row-public-urls').first().click()
+      return
+    }
+    await page.getByTestId('containers-public-urls').first().click()
+    await page.getByTestId('containers-urls-quick-ports').getByRole('button', { name: '8080' }).click()
   }
 }
 
@@ -434,29 +436,35 @@ export const containersDialogTextProbe: Probe = {
   next: page => page.locator('.v-dialog .v-card-text'),
 }
 
-/** The existing-URL list of the Manage URLs dialog: item, link, subtitle and the remove button. */
+/**
+ * The existing-URL list of the Manage URLs dialog: row, link, meta line and the remove button.
+ *
+ * Intended differences from legacy: a globe icon in the header, an intro line, a copy button
+ * after each link, the rule line `HTTPS · container port 3000 → port 443`, a gray delete button, a bold section heading with a top
+ * border, labels above the fields, a 640 px card and a Cancel button in the footer. The probes are not run in this change.
+ */
 export const containersUrlsItemProbe: Probe = {
   key: 'containers-urls-item',
   legacy: page => page.locator('.v-dialog .v-list-item').first(),
-  next: page => page.locator('.v-dialog .v-list-item').first(),
+  next: page => page.locator('.v-dialog [data-testid=containers-urls-rule]').first(),
 }
 
 export const containersUrlsLinkProbe: Probe = {
   key: 'containers-urls-link',
   legacy: page => page.locator('.v-dialog .v-list-item a').first(),
-  next: page => page.locator('.v-dialog .v-list-item a').first(),
+  next: page => page.locator('.v-dialog [data-testid=containers-urls-rule] a').first(),
 }
 
 export const containersUrlsSubtitleProbe: Probe = {
   key: 'containers-urls-subtitle',
   legacy: page => page.locator('.v-dialog .v-list-item__subtitle').first(),
-  next: page => page.locator('.v-dialog .v-list-item-subtitle').first(),
+  next: page => page.locator('.v-dialog .address-list__meta').first(),
 }
 
 export const containersUrlsRemoveProbe: Probe = {
   key: 'containers-urls-remove',
   legacy: page => page.locator('.v-dialog .v-list-item .v-btn').first(),
-  next: page => page.locator('.v-dialog .v-list-item .v-btn').first(),
+  next: page => page.locator('.v-dialog [data-testid=containers-urls-remove]').first(),
 }
 
 export const containersDialogCancelProbe: Probe = {
@@ -484,9 +492,7 @@ export function openContainersDownDialog (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Logs dialog (Phase 19): the card of the service's log, its refresh button and the console block (`pre.logs-pre`) or the spinner.
-// ---------------------------------------------------------------------------------------------
 
 /** The console block of the Logs dialog (the text of the log, or the empty text when the log is empty). */
 export const containersLogsPreProbe: Probe = {
@@ -509,36 +515,36 @@ export const containersLogsSpinnerProbe: Probe = {
   next: page => page.locator('.v-dialog .v-card-text .v-progress-circular'),
 }
 
-// ---------------------------------------------------------------------------------------------
-// Manage Public URLs dialog (Phase 20): the card (540 px), the domain select, the listen port field and the preview line under the form.
-// ---------------------------------------------------------------------------------------------
+// Manage Public URLs dialog (Phase 20): the card (640 px in next), the domain select, the listen port field and the preview line under the form.
 
 /** The domain select of the add form (the item of the account domains; disabled without domains). */
 export const containersUrlsSelectProbe: Probe = {
   key: 'containers-urls-select',
   legacy: page => page.locator('.v-dialog .v-select'),
-  next: page => page.locator('.v-dialog .v-select'),
+  // Next has a second select (the protocol), so the probe names the domain select.
+  next: page => page.locator('.v-dialog [data-testid=containers-urls-domain]'),
 }
 
 /** The listen port field of the add form (the number input, the `aria-label` of next names it for assistive technology). */
 export const containersUrlsPortProbe: Probe = {
   key: 'containers-urls-port',
   legacy: page => page.locator('.v-dialog input[type="number"]'),
-  next: page => page.locator('.v-dialog input[type="number"]'),
+  // Next shows a number input for the container port too (without a container), so the probe names the listen port.
+  next: page => page.locator('.v-dialog [data-testid=containers-urls-listen-port] input'),
 }
 
-/** The preview line `→ url` under the form: the last block of the card text in both apps. */
+/** The preview line `→ url` under the form: the last block of the card text in legacy, a test id in the form grid of next. */
 export const containersUrlsPreviewProbe: Probe = {
   key: 'containers-urls-preview',
   legacy: page => page.locator('.v-dialog .v-card__text > div').last(),
-  next: page => page.locator('.v-dialog .v-card-text > div').last(),
+  next: page => page.locator('.v-dialog [data-testid=containers-urls-preview]'),
 }
 
-/** The form's add button (the second action of the card's actions row, after Close). */
+/** The form's add button (legacy: the second action, after Close; next: the first one, before Cancel, found by its text). */
 export const containersUrlsAddProbe: Probe = {
   key: 'containers-urls-add',
   legacy: page => page.locator('.v-dialog .v-card__actions .v-btn').nth(1),
-  next: page => page.locator('.v-dialog .v-card-actions .v-btn').nth(1),
+  next: page => page.locator('.v-dialog .v-card-actions .v-btn').filter({ hasText: /^\s*Add URL\s*$/ }),
 }
 
 /** The 422 answer of `POST /services/1/proxy-rules` (a rule the proxy refuses). */

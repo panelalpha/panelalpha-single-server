@@ -9,7 +9,7 @@ import { liteShellHome } from './instances'
 // `LITE/views/instance/advanced/Domains.vue`), measured on app-lite. The list, the rows and the modals are the ones of `/hosting/domains`
 // (`hosting-domains.ts`); only the header differs (`.advanced-hosting-page .page-title--advanced`, no title row, no account selector).
 // Next keeps the `domains-*` test ids of `DomainsView.vue`, so only the legacy selectors of the header differ. The project's server account
-// is 1 and its service 1 (`instancePageRaw`). Plan: context/changes/ui-domains/plan.md.
+// is 1 and its service 1 (`instancePageRaw`).
 
 const projectHeader = '.advanced-hosting-page .page-title--advanced'
 

@@ -9,18 +9,16 @@ import { hovered } from './sftp'
 import { isDesktop } from './shell'
 
 // S-116 ui-email-addresses (My server, `/hosting/email-addresses`): target `lite` (M-2 default). The page is identical in app and app-lite
-// (roadmap OQ10), so the legacy side of each state is the same code; plan: context/changes/ui-email-addresses/plan.md.
+// (roadmap OQ10), so the legacy side of each state is the same code.
 // S-39 hosting-email-addresses: `/hosting/email-addresses`, target `app` in M-1 (ported page, roadmap OQ10).
 // Builder and fixtures: `hosting.ts` (`emailDomain`, `emailAccount`, `emailAccountsBody`, `emailAccountDetails`). Each state id is a
-// literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Plan: context/changes/hosting-email-addresses/plan.md.
+// literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
 // Phase 1 covers the list, loading, empty, no-domains, no-results, paged and error states. Phase 2 adds the SPF/DKIM chip, the records
 // dot, the domain menu and the records modal (`hosting-email-addresses-records-*`, `-domain-menu`). Phase 3 adds the Add and Edit
 // modals (`hosting-email-addresses-add-modal*`, `-edit-modal*`). Phase 4 adds the Delete and Details modals (`-delete-modal`, `-details-modal`).
 // Every state runs in all variants (light and dark desktop, light mobile).
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/EmailAddresses.vue, components/dataIterator/tables/HostingTable.vue)
-// ---------------------------------------------------------------------------------------------
 
 export const emailTitleProbe: Probe = {
   key: 'email-title',
@@ -177,9 +175,7 @@ export const emailFooterProbe: Probe = {
   next: page => page.getByTestId('email-addresses-table').locator('.data-iterator-footer'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Fixtures
-// ---------------------------------------------------------------------------------------------
 
 const accountsPath = (domainId: number) => `GET /services/1/email/domains/${domainId}/accounts`
 
@@ -219,9 +215,7 @@ const base = {
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 1: list, loading, empty, no domains, no results, paged and error
-// ---------------------------------------------------------------------------------------------
 
 export const hostingEmailAddressesList: ParityState = {
   id: 'hosting-email-addresses-list',
@@ -309,9 +303,7 @@ export const hostingEmailAddressesError: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 2: SPF/DKIM chip, records dot, domain menu, records modal
-// ---------------------------------------------------------------------------------------------
 
 /** Domain 1 with a DKIM and an SPF record; domain 2 (`shop.example.com`) with its own records. */
 const recordDomain = emailDomain({
@@ -423,9 +415,7 @@ export const hostingEmailAddressesRecordsModal: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 3: the Add and Edit modals (legacy mixins/EmailAddressActionsMixin.js:5-190; next BasicModal `data-testid="email-addresses-modal"`)
-// ---------------------------------------------------------------------------------------------
 
 const modalBox = (page: Page) => page.locator('.basic-modal')
 
@@ -564,7 +554,7 @@ export const hostingEmailAddressesAddError: ParityState = {
 /**
  * Phase 12: the Add form submitted while the POST is held, so the submit button shows its loader (legacy `EmailAddressActionsMixin.js:76`,
  * `submitting` on; next `modalSubmitting`). The POST never answers, so the state waits on the loading button, not on an alert.
- * Loading in the button is an accepted delta per the 2026-10-04 decision (no attempts), see `view-review.md` and `plan.md` Phase 12.
+ * Loading in the button is an accepted delta (no attempts).
  */
 export const hostingEmailAddressesAddLoading: ParityState = {
   id: 'hosting-email-addresses-add-loading',
@@ -600,9 +590,7 @@ export const hostingEmailAddressesEditModalPassword: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 4: the Delete and Details modals (legacy mixins/EmailAddressActionsMixin.js:228-315; components/modal/AccountConfigurationDetails.vue)
-// ---------------------------------------------------------------------------------------------
 
 /** Opens an action of the first row by its place in the action group (0 Edit, 1 Details, 2 Delete, 3 Webmail); desktop and mobile share it. */
 function clickRowAction (next: boolean, index: number): StateAction {
@@ -702,9 +690,7 @@ export const hostingEmailAddressesDetailsModal: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: hover of the header's Add button and of the first row's Edit icon (desktop waits for its tooltip, mobile is a plain hover)
-// ---------------------------------------------------------------------------------------------
 
 type Target = (page: Page) => Locator
 
@@ -784,11 +770,9 @@ export const hostingEmailAddressesRowHover: ParityState = {
   id: 'hosting-email-addresses-row-hover',
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: keyboard focus of the header's Add button (`focus-visible`). Located by the test id like the other probes: on mobile the
 // button is icon-only, so it has no accessible name for `buttonFocusState`. Same steps as `buttonFocusState` (Shift, `focus()`,
 // `:focus-visible` asserted; V4 ring hidden in next), no Tab (lesson "buttonFocusState nie używa Tab").
-// ---------------------------------------------------------------------------------------------
 
 function focusAdd (locate: Target): StateAction {
   return async page => {

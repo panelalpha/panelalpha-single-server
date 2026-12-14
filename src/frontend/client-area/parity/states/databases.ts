@@ -7,13 +7,10 @@ import { mysqlHandlers } from './hosting-databases'
 import { ADVANCED_PRIVILEGES, ADVANCED_PROJECT_ID, advancedFrameHandlers, advancedInstance } from './instance-advanced-frame'
 import { isDesktop } from './shell'
 
-// S-35 hosting-databases / S-107 ui-databases: the probes and actions of the Databases screen, shared by the `/hosting/databases` states
-// (`hosting-databases.parity.ts`) and the Advanced tab of a project (`instance-advanced-databases.parity.ts`). Not a spec file (testMatch
-// is `*.parity.ts`). The list, tabs and modals have the same classes in both frames; only the header of the project differs (below).
+// S-35 hosting-databases / S-107 ui-databases: the probes and actions of the Databases screen, used by the Advanced tab of a project
+// (`instance-advanced-databases.parity.ts`), the one place Databases live in every edition. Not a spec file (testMatch is `*.parity.ts`).
 
-// ---------------------------------------------------------------------------------------------
 // Probes (legacy views/hosting/Databases.vue; the kit classes are the same in both apps)
-// ---------------------------------------------------------------------------------------------
 
 export const databasesTabsProbe: Probe = {
   key: 'databases-tabs',
@@ -77,7 +74,13 @@ export const databasesSelectorProbe: Probe = {
   next: page => page.locator('.v-main .acc-select-group'),
 }
 
-/** The n-th tab of the header (1-based): Databases, Users or PHPMyAdmin. */
+// Intended differences from legacy. A parity run must read these diffs as intended, not as a regression:
+// - Tab strip (`databasesProjectTabsProbe`, `databasesTabsProbe`): legacy has 3 tabs, next has 2. The PHPMyAdmin tab is gone.
+// - Project title on a WordPress project (`databasesProjectTitleProbe`): next shows the Import button.
+// - Users row (`usersRowProbe`): next has five actions, with the phpMyAdmin login button added.
+// The SSO modal is the same in both apps, so `databases-sso-modal` stays compared.
+
+/** The n-th tab of the header (1-based): Databases and Users in next, plus PHPMyAdmin in legacy. */
 export function databasesTabProbe (number: number): Probe {
   return {
     key: `databases-tab-${number}`,
@@ -122,9 +125,7 @@ export const tableProbes: Probe[] = [
   databasesRowProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Actions
-// ---------------------------------------------------------------------------------------------
 
 /** Clicks the `size` header (legacy `item--size`, the kit's sort row). Mobile has no sort row, so the click is skipped there. */
 export const clickSizeHeader: StateAction = async page => {
@@ -250,13 +251,6 @@ async function hoverUntilTooltip (page: Page, tooltip: (page: Page) => Locator) 
   }).toPass({ timeout: 15_000 })
 }
 
-/** The PHPMyAdmin card (legacy and next both give the card body the `v-card--mobile` class). */
-export const phpmyadminCardProbe: Probe = {
-  key: 'phpmyadmin-card',
-  legacy: page => page.locator('.v-main .v-window-item--active .v-card--mobile'),
-  next: page => page.locator('.v-main .v-window-item--active .v-card--mobile'),
-}
-
 /** The DNS warning of the SSO modal (`.warning-box` in both apps). */
 export const ssoDnsWarningProbe: Probe = {
   key: 'sso-dns-warning',
@@ -264,15 +258,15 @@ export const ssoDnsWarningProbe: Probe = {
   next: page => page.locator('.basic-modal .warning-box'),
 }
 
-/** Clicks tab 3 (PHPMyAdmin) and waits for its card. */
-export const openPhpmyadminTab: StateAction = async page => {
+/** Legacy only: clicks tab 3 (PHPMyAdmin) and waits for its card. Next has no such tab. */
+const openPhpmyadminTab: StateAction = async page => {
   await page.locator('.v-main .page-title__tabs .v-tab').nth(2).click()
   await waitFor(current => current.locator('.v-main .v-window-item--active .v-card--mobile'))(page)
 }
 
 /**
- * Opens the PHPMyAdmin tab and clicks "Log In to PHPMyAdmin". The DNS lookup of the host answers first (no record), then the SSO modal
- * opens, because the preview site provider is on. Server type cPanel, so no database list is loaded.
+ * Legacy: opens the PHPMyAdmin tab and clicks "Log In to PHPMyAdmin". The DNS lookup of the host answers first (no record), then the SSO
+ * modal opens, because the preview site provider is on. Server type cPanel, so no database list is loaded.
  */
 export const openSsoModal: StateAction = async page => {
   await openPhpmyadminTab(page)
@@ -280,11 +274,16 @@ export const openSsoModal: StateAction = async page => {
   await settled(page.locator('.basic-modal'))
 }
 
-// ---------------------------------------------------------------------------------------------
+/** Next: opens the Users tab and clicks the phpMyAdmin button of the first user row. The same DNS lookup and modal follow. */
+export const openSsoModalFromUsersRow: StateAction = async page => {
+  await openUsersTab()(page)
+  await page.getByTestId('users-row-phpmyadmin').first().click()
+  await settled(page.locator('.basic-modal'))
+}
+
 // Project frame (S-107, `LITE/views/instance/advanced/Databases.vue`): the Advanced tab of a project. The header is `.page-title--advanced`
 // (h4 + filters in the first row, the tabs in the second; no account selector). Next keeps the test ids of the list header
 // (`DatabasesView.vue`), so only the legacy selectors differ from the My server frame.
-// ---------------------------------------------------------------------------------------------
 
 const projectHeader = '.advanced-hosting-page .page-title--advanced'
 

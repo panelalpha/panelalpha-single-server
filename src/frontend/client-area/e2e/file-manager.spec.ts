@@ -1,13 +1,15 @@
 import type { Page } from '@playwright/test'
-import { hostingService, serverAccount } from '../parity/states/hosting'
+import { FTP_PROJECT_HOME } from '../parity/states/ftp'
+import { hostingService } from '../parity/states/hosting'
+import { ADVANCED_PRIVILEGES, ADVANCED_PROJECT_ID, advancedFrameHandlers, advancedInstance } from '../parity/states/instance-advanced-frame'
+import { FM_PATH } from './support/fake-file-manager-api'
 import { expect, test } from './support/fixtures'
+import { holdRoute } from './support/hold-route'
 
-// Browser-level flows of the native File Manager (`/hosting/file-manager`), one risk per test. Every test gets its own fake
+// Browser-level flows of the native File Manager (the Advanced tab of a project, `FM_PATH`), one risk per test. Every test gets its own fake
 // backend (`backend` fixture, see `support/fake-file-manager-api.ts`), so tests stay independent and run in any order. Names
 // carry a timestamp suffix, so a re-run never collides with a file a previous run left behind (the fake is in memory anyway).
 // Locators follow the translations in `parity/fixtures/translation.en.json`.
-
-const FM_PATH = '/hosting/file-manager'
 
 /** A name unique to this test run. */
 const unique = (prefix: string): string => `${prefix}-${Date.now()}`
@@ -16,6 +18,14 @@ async function openFileManager (page: Page): Promise<void> {
   await page.goto(FM_PATH)
   await expect(page.getByRole('heading', { name: 'File Manager' })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'readme.txt', exact: true })).toBeVisible()
+}
+
+/** The project of the page (`GET /projects/41`) with `overrides`; its server account is the fake's default one. */
+function setProject (backend: { frameHandlers?: Record<string, unknown> }, overrides: Record<string, unknown>): void {
+  backend.frameHandlers = {
+    ...backend.frameHandlers,
+    [`GET /projects/${ADVANCED_PROJECT_ID}`]: { json: { data: advancedInstance(ADVANCED_PRIVILEGES, { server_account_id: 11, ...overrides }) } },
+  }
 }
 
 /** Replaces the services of the fake (the first one is the one the page shows). */
@@ -79,6 +89,44 @@ test.describe('search', () => {
     await page.getByRole('cell', { name: folder, exact: true }).dblclick()
     await expect(page.getByRole('cell', { name: 'inside.txt', exact: true })).toBeVisible()
     await expect(search).toHaveValue('')
+  })
+})
+
+test.describe('views and selection', () => {
+  test('the Grid view shows tiles instead of rows, and a click selects one tile', async ({ page }) => {
+    await openFileManager(page)
+
+    await page.getByRole('button', { name: 'Grid', exact: true }).click()
+    await expect(page.getByRole('cell', { name: 'readme.txt', exact: true })).toHaveCount(0)
+    await expect(page.getByText('readme.txt', { exact: true }).first()).toBeVisible()
+
+    await page.getByText('readme.txt', { exact: true }).first().click()
+    await expect(page.locator('.fm-grid-item.active')).toHaveCount(1)
+  })
+
+  test('a selected row is counted in the footer', async ({ page }) => {
+    await openFileManager(page)
+
+    await page.getByRole('cell', { name: 'readme.txt', exact: true }).click()
+    await expect(page.getByTestId('fm-info').locator('.fm-info__value').first()).toHaveText('1')
+  })
+
+  test('Back and Copy are disabled in the home folder without a selection', async ({ page }) => {
+    await openFileManager(page)
+
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeDisabled()
+    // The file manager's own Copy: the project's top bar has a Copy Project button too.
+    await expect(page.getByTestId('fm-navbar').getByRole('button', { name: 'Copy', exact: true })).toBeDisabled()
+  })
+
+  test('an empty folder shows the empty state', async ({ page }) => {
+    // `logs` is an empty folder of the default tree.
+    await openFileManager(page)
+
+    await page.getByRole('cell', { name: 'logs', exact: true }).dblclick()
+    await expect(page.getByRole('button', { name: 'Up', exact: true })).toBeEnabled()
+    await expect(page.getByTestId('fm-empty')).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'readme.txt', exact: true })).toHaveCount(0)
   })
 })
 
@@ -180,7 +228,7 @@ test('copy and paste put a copy into another folder and keep the source', async 
   await openFileManager(page)
 
   await page.getByRole('cell', { name: file, exact: true }).click()
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByTestId('fm-navbar').getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(page.getByText('Copied to clipboard!', { exact: true })).toBeVisible()
 
   await page.getByRole('cell', { name: target, exact: true }).dblclick()
@@ -210,6 +258,7 @@ test('zip creates an archive on a cPanel account', async ({ page, backend }) => 
 test('a wp-cloud account has no Zip in the context menu', async ({ page, backend }) => {
   const file = unique('wp-file') + '.txt'
   setServices(backend, [hostingService({ hosting_server_type: 'wp-cloud' })])
+  setProject(backend, { hosting_server_type: 'wp-cloud' })
   backend.addFile(file)
   await openFileManager(page)
 
@@ -220,35 +269,13 @@ test('a wp-cloud account has no Zip in the context menu', async ({ page, backend
   await expect(page.getByRole('menuitem', { name: 'Zip', exact: true })).toHaveCount(0)
 })
 
-test('a diagnostic account shows an alert and no File Manager card', async ({ page, backend }) => {
-  setServices(backend, [hostingService({ server_accounts: [serverAccount({ diagnostic_mode: true })] })])
+test('a project in diagnostic mode shows the alert and no File Manager card', async ({ page, backend }) => {
+  setProject(backend, { diagnostic_mode: true })
   await page.goto(FM_PATH)
 
-  await expect(page.getByText('Managing the hosting is currently not possible (Diagnostic Mode)', { exact: false })).toBeVisible()
+  // The project page itself refuses a project in diagnostic mode: the alert, and the list instead of the page.
+  await expect(page.getByText('currently not possible (Diagnostic Mode)', { exact: false })).toBeVisible()
   await expect(page.getByTestId('file-manager')).toHaveCount(0)
-})
-
-test('switching the account in the selector lists the other account', async ({ page, backend }) => {
-  const first = unique('first-account')
-  const second = unique('second-account')
-  setServices(backend, [
-    hostingService({
-      server_accounts: [serverAccount(), serverAccount({ id: 12, domain: 'second.example.com', username: 'second' })],
-    }),
-  ])
-  backend.addDirectory(first, 11)
-  backend.addDirectory(second, 12)
-  await openFileManager(page)
-
-  await expect(page.getByRole('cell', { name: first, exact: true })).toBeVisible()
-  await expect(page.getByRole('cell', { name: second, exact: true })).toHaveCount(0)
-
-  // The selector shows the domain of the open account; it is the only combobox that shows `example.com` in the test data.
-  await page.getByTestId('file-manager-account-selector').getByRole('combobox').filter({ hasText: 'example.com' }).click()
-  await page.getByRole('option', { name: 'second.example.com', exact: true }).click()
-
-  await expect(page.getByRole('cell', { name: second, exact: true })).toBeVisible()
-  await expect(page.getByRole('cell', { name: first, exact: true })).toHaveCount(0)
 })
 
 test('a folder changed while the page was elsewhere is listed fresh on the next visit', async ({ page, backend }) => {
@@ -267,4 +294,56 @@ test('a folder changed while the page was elsewhere is listed fresh on the next 
 
   await page.getByRole('cell', { name: folder, exact: true }).dblclick()
   await expect(page.getByRole('cell', { name: late, exact: true })).toBeVisible()
+})
+
+test.describe('loading and errors', () => {
+  test('a failed folder request shows the server message in the alert and keeps the page', async ({ page }) => {
+    // Registered before the navigation, so it answers the folder request ahead of the fake backend.
+    await page.route('**/api/file-manager/content/**', route => route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'Server Error' }),
+    }))
+    await page.goto(FM_PATH)
+
+    await expect(page.getByRole('heading', { name: 'File Manager' })).toBeVisible()
+    await expect(page.getByTestId('shell-alert-manager')).toContainText('Server Error')
+  })
+
+  test('the footer spinner shows while the folder request is pending, and the list follows', async ({ page }) => {
+    const release = await holdRoute(page, '**/api/file-manager/content/**')
+    await page.goto(FM_PATH)
+
+    await expect(page.getByRole('heading', { name: 'File Manager' })).toBeVisible()
+    await expect(page.locator('.fm-info__icons .v-progress-circular').first()).toBeVisible()
+
+    release()
+    await expect(page.getByRole('cell', { name: 'readme.txt', exact: true })).toBeVisible()
+  })
+})
+
+// On a phone (375 px) the folder tree is behind the "Folders" toggle, closed by default.
+test.describe('mobile', () => {
+  test.use({ viewport: { width: 375, height: 812 } })
+
+  test('the folder tree is closed by default and the toggle opens it', async ({ page }) => {
+    await openFileManager(page)
+    const toggle = page.getByTestId('fm-tree-toggle')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('treeitem', { name: 'logs', exact: true })).toBeVisible()
+  })
+})
+
+test.describe('project frame', () => {
+  test('the File Manager opens in the Advanced tab of a project and lists the home folder', async ({ page, backend }) => {
+    backend.home = FTP_PROJECT_HOME
+    backend.frameHandlers = advancedFrameHandlers()
+    await page.goto(`/projects/${ADVANCED_PROJECT_ID}/advanced/file-manager`)
+
+    await expect(page.getByTestId('advanced-sidebar')).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'readme.txt', exact: true })).toBeVisible()
+  })
 })

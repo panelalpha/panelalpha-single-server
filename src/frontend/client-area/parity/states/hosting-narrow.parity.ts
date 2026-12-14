@@ -46,11 +46,9 @@ test(`${hostingSummaryNarrowDesktop.id} legacy vs next`, async ({ browser }, tes
   await runState(browser, testInfo, hostingSummaryNarrowDesktop)
 })
 
-// ---------------------------------------------------------------------------------------------
 // S-113 (phase 14): the Usage page on app-lite in the same band. The sidebar list is capped at 163px (`sticky-sidebar__item--narrow`
 // in the next kit, `:style` `max-width: 163px` below 1400 px in legacy). Own helpers: `hosting-usage.parity.ts` registers its tests
 // on import, which this project would then run too.
-// ---------------------------------------------------------------------------------------------
 
 const narrowSidebarItemProbe: Probe = {
   key: 'sidebar-item-narrow',

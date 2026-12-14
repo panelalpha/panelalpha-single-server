@@ -1,8 +1,8 @@
-import type { ParityState, Probe, StateAction } from './state'
+import type { Handler, ParityState, Probe, StateAction } from './state'
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { runState } from '../driver/run-state'
-import { alertProbes, buttonFocusState, buttonHoverState, tr } from './auth'
+import { alertProbes, buttonFocusState, buttonHoverState, settled, tr } from './auth'
 import {
   activeToken,
   claudeCodeInsteadProbe,
@@ -21,11 +21,8 @@ import {
   errorAlert,
   modalBox,
   modalCheckboxProbe,
-  modalInputProbe,
   modalProbes,
   modalSubmitLabelProbe,
-  modalTokenProbe,
-  modalWarningProbe,
   openCreateModal,
   openCreateModalWithName,
   openDeleteModal,
@@ -194,18 +191,109 @@ export const connectAiTokensPopulated: ParityState = {
 
 const createdToken = tokenFixture(4, { name: 'Laptop', created_at: '2026-10-05T12:00:00.000Z' })
 
+// The create dialog: next creates Connect AI tokens with the one shared token dialog
+// (`ApiTokenModal`: name, expiry, projects and commands, then the token once with the address and an example), so the dialog is no
+// longer measured against legacy's name-only `McpTokenCreateModal`. Each state still opens it the legacy way in legacy and the new way
+// in next, and its next actions assert the new dialog as designed (a failed assertion is a harness error, never a silent baseline).
+// What both apps still share is measured: the page behind the dialog. The dialog is masked in both apps (the whole dialog layer, so
+// the two cards' different sizes are no pixel delta) and the capture is the viewport.
+/** `GET /connect-ai/api-access` (`ApiAccess`) of a Community panel with MCP on and three commands to choose from. */
+const CONNECT_AI_ACCESS = {
+  mcp: { enabled: true, active_tokens: 2 },
+  rest: { catalog_available: false, enabled: false, active_tokens: 0 },
+  catalog: {
+    mcp: [
+      { name: 'project_list', toolset: 'projects', access: 'read', deletes: false, project_scoped: true },
+      { name: 'project_delete', toolset: 'projects', access: 'write', deletes: true, project_scoped: true },
+      { name: 'server_info', toolset: 'system', access: 'read', deletes: false, project_scoped: false },
+    ],
+    rest: [],
+  },
+  rest_base_url: '',
+}
+
+const createModalHandlers: Record<string, Handler> = {
+  // The commands the dialog offers on the Community panel (`connect_ai.commands`) and the projects of "Only these projects".
+  'GET /connect-ai/api-access': { json: CONNECT_AI_ACCESS },
+  'GET /user-api/projects': { json: { data: [] } },
+}
+
+const createModalProbes = [titleProbe, ...sidebarActiveProbes, tokensTitleProbe, tokensCardProbe]
+
+const createModalMasks: NonNullable<ParityState['masks']> = {
+  legacy: [page => page.locator('.v-dialog__content--active')],
+  next: [page => page.locator('.v-dialog.v-overlay--active')],
+}
+
+const createModal = {
+  ...populated,
+  handlers: createModalHandlers,
+  probes: createModalProbes,
+}
+
+const nextCreateButton = (page: Page) => modalBox(page).getByTestId('api-token-submit')
+
+/** Opens the shared dialog and waits for the commands read: before it ends, Create stays disabled (`accessLoading`). */
+const openTokenDialog: StateAction = async page => {
+  await openCreateModal(page)
+  const dialog = modalBox(page)
+  await expect(dialog.getByTestId('api-token-name'), 'the name field').toBeVisible()
+  await expect(dialog.getByTestId('api-token-expiry'), 'the expiry choice').toBeVisible()
+  await expect(dialog.getByTestId('api-token-projects-all').locator('input'), 'all projects by default').toBeChecked()
+  await expect(dialog.getByTestId('api-token-access-all').locator('input'), 'every command by default').toBeChecked()
+  await settled(dialog)
+}
+
+const openTokenDialogWithName: StateAction = async page => {
+  await openTokenDialog(page)
+  await modalBox(page).getByTestId('api-token-name').locator('input').fill('Laptop')
+  await expect(nextCreateButton(page), 'Create enabled with a name').toBeEnabled()
+}
+
+const expectTokenDialogCreateDisabled: StateAction = async page => {
+  await expect(nextCreateButton(page), 'Create disabled with an empty name').toBeDisabled()
+}
+
+/** A name the API refuses (422 on `name`) shows under the name field; the dialog stays on its form. */
+const submitTokenDialogFailing: StateAction = async page => {
+  await nextCreateButton(page).click()
+  await expect(modalBox(page).getByTestId('api-token-name'), 'the refusal under the name').toContainText('The name has already been taken.')
+  await settled(modalBox(page))
+}
+
+/** `POST /mcp-tokens` held: Create shows its spinner, Cancel is disabled and the close button is gone. */
+const submitTokenDialogHeld: StateAction = async page => {
+  await nextCreateButton(page).click()
+  const dialog = modalBox(page)
+  await dialog.locator('.v-progress-circular').first().waitFor({ state: 'visible' })
+  await expect(dialog.getByRole('button', { name: tr('button.cancel', 'lite'), exact: true }), 'Cancel disabled while creating').toBeDisabled()
+  await expect(dialog.getByTestId('api-token-modal-close'), 'no close button while creating').toHaveCount(0)
+  await settled(dialog)
+}
+
+/** The token once, with the confirmation the user ticks before Continue. */
+const submitTokenDialog: StateAction = async page => {
+  await nextCreateButton(page).click()
+  const dialog = modalBox(page)
+  await expect(dialog.getByTestId('api-token-plain'), 'the one-time token').toContainText(PLAIN_TEXT_TOKEN)
+  await expect(dialog.getByTestId('api-token-confirm'), 'the saved-it confirmation').toBeVisible()
+  await expect(dialog.getByTestId('api-token-continue'), 'Continue disabled until confirmed').toBeDisabled()
+  await settled(dialog)
+}
+
 export const connectAiModalCreate: ParityState = {
   id: 'connect-ai-modal-create',
   ...connectAiState({
-    ...populated,
+    ...createModal,
     legacy: [...populated.legacy, openCreateModalWithName],
-    next: [...populated.next, openCreateModalWithName],
-    probes: [...modalProbes, modalInputProbe],
+    next: [...populated.next, openTokenDialogWithName],
   }),
+  masks: createModalMasks,
+  viewportOnly: true,
 }
 
-// Disabled Create (phase 11): the name is empty, so the step-1 Create button is disabled (`McpTokenCreateModal` `:disabled="!name.trim()"`,
-// legacy `:disabled="!name.trim()"`). The assertion runs before the probes measure the button (`modal-submit`).
+// Disabled Create (phase 11): the name is empty, so Create is disabled (legacy `:disabled="!name.trim()"`, next `ApiTokenModal`
+// `disabled: !name.value.trim() || !valid.value`).
 const expectCreateDisabled: StateAction = async page => {
   await expect(modalBox(page).getByRole('button', { name: tr('button.create', 'lite'), exact: true }), 'Create disabled with an empty name').toBeDisabled()
 }
@@ -213,62 +301,52 @@ const expectCreateDisabled: StateAction = async page => {
 export const connectAiModalCreateEmpty: ParityState = {
   id: 'connect-ai-modal-create-empty',
   ...connectAiState({
-    ...populated,
+    ...createModal,
     legacy: [...populated.legacy, openCreateModal, expectCreateDisabled],
-    next: [...populated.next, openCreateModal, expectCreateDisabled],
-    probes: [...modalProbes, modalInputProbe],
+    next: [...populated.next, openTokenDialog, expectTokenDialogCreateDisabled],
   }),
+  masks: createModalMasks,
+  viewportOnly: true,
 }
 
-// Error of the create (phase 12): `POST /mcp-tokens` answers 422 on the name; the alert stack shows the message and the modal stays on step 1.
+// Error of the create (phase 12): `POST /mcp-tokens` answers 422 on the name. Legacy shows it in the alert stack; next under the name
+// field (`splitSaveError`). Both stay on the form.
 export const connectAiModalCreateError: ParityState = {
   id: 'connect-ai-modal-create-error',
   ...connectAiState({
-    ...populated,
-    handlers: { 'POST /mcp-tokens': createTokenNameTaken },
+    ...createModal,
+    handlers: { ...createModalHandlers, 'POST /mcp-tokens': createTokenNameTaken },
     legacy: [...populated.legacy, openCreateModalWithName, submitCreateModalFailing],
-    next: [...populated.next, openCreateModalWithName, submitCreateModalFailing],
-    probes: [...modalProbes, modalInputProbe, ...alertProbes(page => page.locator('.alert-manager .alert--error'))],
+    next: [...populated.next, openTokenDialogWithName, submitTokenDialogFailing],
   }),
+  masks: createModalMasks,
+  viewportOnly: true,
 }
 
-// Loading of the create (phase 14): `POST /mcp-tokens` is held, so Create shows its spinner (`McpTokenCreateModal` `:loading="submitting"`),
-// the header loses the close button (`v-if="!submitting"`) and Cancel is disabled (`:disabled="submitting"`). The spinner is masked.
-const modalHeaderProbe: Probe = {
-  key: 'modal-header',
-  legacy: page => modalBox(page).locator('.v-card__title'),
-  next: page => modalBox(page).locator('.v-card-title'),
-}
-
-const modalCancelProbe: Probe = {
-  key: 'modal-cancel',
-  legacy: page => modalBox(page).getByRole('button', { name: tr('button.cancel', 'lite'), exact: true }),
-  next: page => modalBox(page).getByRole('button', { name: tr('button.cancel', 'lite'), exact: true }),
-}
-
-const createSpinnerMask = (page: Page) => modalBox(page).locator('.v-progress-circular')
-
+// Loading of the create (phase 14): `POST /mcp-tokens` is held, so Create shows its spinner, the close button is gone and Cancel is
+// disabled, in both apps.
 export const connectAiModalCreateSubmitting: ParityState = {
   id: 'connect-ai-modal-create-submitting',
   ...connectAiState({
-    ...populated,
-    handlers: { 'POST /mcp-tokens': 'hold' },
+    ...createModal,
+    handlers: { ...createModalHandlers, 'POST /mcp-tokens': 'hold' },
     legacy: [...populated.legacy, openCreateModalWithName, submitCreateModalHeld],
-    next: [...populated.next, openCreateModalWithName, submitCreateModalHeld],
-    probes: [...modalProbes, modalInputProbe, modalHeaderProbe, modalCancelProbe],
+    next: [...populated.next, openTokenDialogWithName, submitTokenDialogHeld],
   }),
-  masks: { legacy: [createSpinnerMask], next: [createSpinnerMask] },
+  masks: createModalMasks,
+  viewportOnly: true,
 }
 
 export const connectAiModalCreateToken: ParityState = {
   id: 'connect-ai-modal-create-token',
   ...connectAiState({
-    ...populated,
-    handlers: { 'POST /mcp-tokens': { status: 201, json: { data: { ...createdToken, plain_text_token: PLAIN_TEXT_TOKEN } } } },
+    ...createModal,
+    handlers: { ...createModalHandlers, 'POST /mcp-tokens': { status: 201, json: { data: { ...createdToken, plain_text_token: PLAIN_TEXT_TOKEN } } } },
     legacy: [...populated.legacy, openCreateModalWithName, submitCreateModal],
-    next: [...populated.next, openCreateModalWithName, submitCreateModal],
-    probes: [...modalProbes, modalInputProbe, modalTokenProbe, modalWarningProbe, modalCheckboxProbe],
+    next: [...populated.next, openTokenDialogWithName, submitTokenDialog],
   }),
+  masks: createModalMasks,
+  viewportOnly: true,
 }
 
 export const connectAiModalRevoke: ParityState = {

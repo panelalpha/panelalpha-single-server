@@ -314,14 +314,15 @@ export const onboardingViaFabMobile: ParityState = {
 }
 
 // Hover and focus (Phase 7). The creation-type card is a `div` with a click handler and no tabindex in the legacy app (app-lite
-// `CheckboxBig.vue`), so keyboard focus never reaches it there and this probe compares hover only. Hover paints the `::after` border primary; the
-// pixel gate sees that overlay only near its threshold, so the probe reads the pseudo-element. The second card (Import) is hovered:
+// `CheckboxBig.vue`), so keyboard focus never reaches it there and this probe compares hover only. Hover paints the border primary; the legacy app
+// draws it as an `::after` overlay (the pixel gate sees that only near its threshold, so the probe reads the pseudo-element), the next side
+// draws it as a 2px border with 1px less padding on the card itself (no pseudo). The second card (Import) is hovered:
 // the first one is already checked, so its hover looks the same as its default.
 const creationTypeImportCard: Probe = {
   key: 'creation-type-card-import',
   legacy: page => page.locator('.v-dialog--active .checkbox-big').nth(1),
   next: page => page.getByTestId('onboarding-creation-type-modal').locator('.checkbox-big').nth(1),
-  pseudo: { legacy: '::after', next: '::after' },
+  pseudo: { legacy: '::after' },
 }
 
 /** `base` with the pointer resting on the probed element and the probe added (the element hover of `buttonHoverState`). */

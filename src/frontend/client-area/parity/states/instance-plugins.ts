@@ -8,7 +8,7 @@ import { liteShellHome } from './instances'
 import { isDesktop, isMobile, shellHandlers } from './shell'
 
 // S-88 ui-instance-plugins: the Plugins screen of a project on app-lite (`/projects/:id/plugins`, `target: 'lite'`). Not a spec file (testMatch is
-// `*.parity.ts`). States: `instance-plugins.parity.ts`. Plan: context/changes/ui-instance-plugins/plan.md.
+// `*.parity.ts`). States: `instance-plugins.parity.ts`.
 // `toProjectRoutes` is a local copy (as in `instance-backups.parity.ts`): nothing is exported from that file.
 
 /** The single-server `/home` without the `admin` key: the style manager drawer would widen the full-page shot (as the Backups states do). */
@@ -119,10 +119,8 @@ export function pluginsHandlers (overrides: Record<string, Handler> = {}): Recor
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes (plan "Overview"): the title is the readiness anchor, then the "Add New" button, the active card (green band), the card with an update
 // (red band), the inactive card and the footer of the pagination. Legacy and next keep the same classes (`data-iterator-card--green|red`).
-// ---------------------------------------------------------------------------------------------
 
 export const pluginsTitleProbe: Probe = {
   key: 'plugins-title',
@@ -896,10 +894,8 @@ export const installingActionsProbe: Probe = {
   next: page => page.locator('.data-iterator-card', { hasText: 'Cache Boost' }).first().locator(':is(.v-card-actions, .v-card__actions)'),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 19: the action dialogs (`PluginsActionsMixin.js:108-509`). The lite copy of `heading.instance.plugin.delete.title_one` is "Deactivate Plugin",
 // so the deactivate and the delete dialogs share a title: they are told apart by their message. The mass update message is the raw key in both apps.
-// ---------------------------------------------------------------------------------------------
 
 export const DEACTIVATE_MESSAGE = 'Are you sure that you want to deactivate this plugin?'
 export const DELETE_MESSAGE = 'Are you sure that you want to delete this plugin?'
@@ -959,11 +955,9 @@ export function actionDialogProbes (text: string, submit: string): Probe[] {
   ]
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 20: the "Read more" dialog (`PluginReadMoreModal.vue`, lite `components/plugins/PluginReadMoreModal.vue`). The link is `<a @click>` without
 // href, so it is clicked with `evaluate`. The installed states use "Classic Editor" (the plugin with an update: red band), the catalogue state
 // "Featured Plugin 1" (Add New: Install instead of the chip and the actions).
-// ---------------------------------------------------------------------------------------------
 
 const READ_MORE_TEXT = 'Creates scheduled backups of the database and the uploads folder, keeps a rolling history of the snapshots and lets you restore a single file without touching the rest of the site.'
 

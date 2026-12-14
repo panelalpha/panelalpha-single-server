@@ -2,17 +2,16 @@ import type { ParityState, Probe, StateAction } from './state'
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { runState } from '../driver/run-state'
-import { clickSizeHeader, DATABASES_PROJECT_HOME, databasesEmptyProbe, databasesNoResultsProbe, databasesProjectAddIconProbe, databasesProjectAddOverlayProbe, databasesProjectAddProbe, databasesProjectFilterProbe, databasesProjectHandlers, databasesProjectInstance, databasesProjectSearchProbe, databasesProjectTabsProbe, databasesProjectTitleProbe, databasesRowDeleteOverlayProbe, databasesRowProbe, databasesSortRowProbe, databasesTableProbe, databasesTabProbe, databaseTooltip, fillFirstInputAndSubmit, hoverUserDatabase, modalProbe, modalSubmitProbe, modalTitleProbe, openPhpmyadminTab, openProjectAddModal, openRowDeleteModal, openRowModal, openSsoModal, openUserDatabaseModal, openUserRowModal, openUsersTab, phpmyadminCardProbe, rowDeleteHoverTarget, searchForNothing, ssoDnsWarningProbe, tickDeleteConfirm, usersEmptyProbe, usersRowProbe, usersTableProbe } from './databases'
+import { clickSizeHeader, DATABASES_PROJECT_HOME, databasesEmptyProbe, databasesNoResultsProbe, databasesProjectAddIconProbe, databasesProjectAddOverlayProbe, databasesProjectAddProbe, databasesProjectFilterProbe, databasesProjectHandlers, databasesProjectSearchProbe, databasesProjectTabsProbe, databasesProjectTitleProbe, databasesRowDeleteOverlayProbe, databasesRowProbe, databasesSortRowProbe, databasesTableProbe, databasesTabProbe, databaseTooltip, fillFirstInputAndSubmit, hoverUserDatabase, modalProbe, modalSubmitProbe, modalTitleProbe, openProjectAddModal, openRowDeleteModal, openRowModal, openSsoModal, openSsoModalFromUsersRow, openUserDatabaseModal, openUserRowModal, openUsersTab, rowDeleteHoverTarget, searchForNothing, ssoDnsWarningProbe, tickDeleteConfirm, usersEmptyProbe, usersRowProbe, usersTableProbe } from './databases'
 import { alertManagerProbe, waitFor } from './hosting'
 import { mysqlPrivilegesHandlers, mysqlUsersBody } from './hosting-databases'
 import { INSTANCE_PAGE_DNS } from './instance'
-import { ADVANCED_PRIVILEGES, ADVANCED_PROJECT_ID, advancedActiveItemProbe } from './instance-advanced-frame'
+import { ADVANCED_PROJECT_ID, advancedActiveItemProbe } from './instance-advanced-frame'
 import { isDesktop, NOW } from './shell'
 
 // S-107 ui-databases: the Databases page in the Advanced tab of a project (`/projects/:id/advanced/databases`), measured on app-lite
 // (`target: 'lite'`, M-2 default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as
-// text. Probes, handlers and the project header: `databases.ts`; the frame: `instance-advanced-frame.ts`. The My server frame has its own
-// states (`hosting-databases.parity.ts`). Plan: context/changes/ui-databases/plan.md ("Phase 7").
+// text. Probes, handlers and the project header: `databases.ts`; the frame: `instance-advanced-frame.ts`.
 
 /** Ready when the Advanced sidebar and the first database row are both on the page. Each app has its own hook for the sidebar. */
 const waitForDatabases = {
@@ -285,39 +284,7 @@ export const instanceAdvancedDatabasesSorted: ParityState = {
   probes: [databasesProjectTitleProbe, databasesProjectSearchProbe, databasesTableProbe, databasesSortRowProbe, databasesRowProbe, advancedActiveItemProbe],
 }
 
-// Phase 15: the PHPMyAdmin tab (card, `AlertSm`, `outlined-button`), and a project with only `hosting.phpmyadmin_sso` (one tab, no filters, no Add).
-export const instanceAdvancedDatabasesPhpmyadmin: ParityState = {
-  ...instanceAdvancedDatabasesDefault,
-  id: 'databases-phpmyadmin',
-  actions: {
-    legacy: [...waitForDatabases.legacy, openPhpmyadminTab],
-    next: [...waitForDatabases.next, openPhpmyadminTab],
-  },
-  probes: [databasesProjectTitleProbe, databasesProjectTabsProbe, databasesTabProbe(3), phpmyadminCardProbe, advancedActiveItemProbe],
-}
-
-const waitForPhpmyadminOnly = {
-  legacy: [
-    waitFor(page => page.locator('.sticky-sidebar').first()),
-    waitFor(databasesProjectTabsProbe.legacy),
-    waitFor(phpmyadminCardProbe.legacy),
-  ],
-  next: [
-    waitFor(page => page.getByTestId('advanced-sidebar')),
-    waitFor(databasesProjectTabsProbe.next),
-    waitFor(phpmyadminCardProbe.next),
-  ],
-}
-
-export const instanceAdvancedDatabasesSsoOnly: ParityState = {
-  ...instanceAdvancedDatabasesDefault,
-  id: 'databases-sso-only',
-  handlers: databasesProjectHandlers({
-    [`GET /projects/${ADVANCED_PROJECT_ID}`]: databasesProjectInstance(ADVANCED_PRIVILEGES.filter(privilege => privilege !== 'hosting.manage_mysql')),
-  }),
-  actions: waitForPhpmyadminOnly,
-  probes: [databasesProjectTitleProbe, databasesProjectFilterProbe, databasesProjectTabsProbe, databasesTabProbe(1), phpmyadminCardProbe, advancedActiveItemProbe],
-}
+// No PHPMyAdmin tab states: next removed the tab (intended difference), so there is nothing to compare.
 
 // Phase 16: the database modals (Add and Rename open from the header and the row; Delete is `databases-disabled` and `databases-modal-delete-db`)
 // and the Add form answered with 422 (the name is taken). The 422 is shown in the shell's alert, so it is awaited last.
@@ -431,7 +398,7 @@ export const instanceAdvancedDatabasesUsersPrivilegesTooltip: ParityState = {
   ],
 }
 
-// Phase 19: "Log In to PHPMyAdmin" with a host that has no DNS record: the SSO modal opens with the DNS warning (the preview site provider is on).
+// Phase 19: "Log In to PHPMyAdmin" (legacy: the tab button, next: the Users row button) with a host that has no DNS record: the SSO modal opens with the DNS warning (the preview site provider is on).
 export const instanceAdvancedDatabasesSsoModal: ParityState = {
   ...instanceAdvancedDatabasesDefault,
   id: 'databases-sso-modal',
@@ -443,7 +410,7 @@ export const instanceAdvancedDatabasesSsoModal: ParityState = {
   external: { 'dns.google': { json: { Status: 3 } } },
   actions: {
     legacy: [...waitForDatabases.legacy, openSsoModal],
-    next: [...waitForDatabases.next, openSsoModal],
+    next: [...waitForDatabases.next, openSsoModalFromUsersRow],
   },
   probes: [modalProbe, modalTitleProbe, ssoDnsWarningProbe],
 }
@@ -461,8 +428,6 @@ const states: ParityState[] = [
   instanceAdvancedDatabasesLoading,
   instanceAdvancedDatabasesUsers,
   instanceAdvancedDatabasesSorted,
-  instanceAdvancedDatabasesPhpmyadmin,
-  instanceAdvancedDatabasesSsoOnly,
   instanceAdvancedDatabasesModalAddDb,
   instanceAdvancedDatabasesModalRenameDb,
   instanceAdvancedDatabasesModalDeleteDb,

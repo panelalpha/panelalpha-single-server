@@ -1,18 +1,15 @@
 import type { ParityState } from './state'
 import { test } from '@playwright/test'
 import { runState } from '../driver/run-state'
-import { baseContainers, cardProbes, containerGroup, containersBase, containersBody, containersDialogProbe, containersLogsPath, containersSpinnerProbe, containersTitleProbe, containersUrlsAddProbe, containersUrlsItemProbe, containersUrlsLinkProbe, containersUrlsRemoveProbe, containersUrlsSubtitleProbe, domainsHandler, domainsLoaded, exampleAccount, groupButton, portChip, previewShown, proxiedContainers, proxiedRules, rowAction } from './containers'
+import { baseContainers, cardProbes, containerGroup, containersBase, containersBody, containersDialogProbe, containersLogsPath, containersSpinnerProbe, containersTitleProbe, containersUrlsAddProbe, containersUrlsItemProbe, containersUrlsLinkProbe, containersUrlsRemoveProbe, containersUrlsSubtitleProbe, domainsHandler, domainsLoaded, exampleAccount, groupButton, openUrlsDialog, previewShown, proxiedContainers, proxiedRules, rowAction } from './containers'
 import { alertManagerProbe, allHostingPrivileges, hostingService, hostingState, serverAccount } from './hosting'
 
 // S-41 hosting-containers (list, empty, loading, error, two groups, proxy rules, actions, dialogs): `/hosting/containers`, measured on the
 // app-lite (`target: 'lite'`, S-110 default). The page exists only in app-lite (`LITE/views/hosting/Containers.vue`). Builder and fixtures:
 // `containers.ts` (shared with the project frame, `instance-advanced-containers.parity.ts`); `hosting.ts` for the service.
 // Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
-// Plan: context/changes/hosting-containers/plan.md ("Stany parity").
 
-// ---------------------------------------------------------------------------------------------
 // Phase 1: the list, the empty and loading states, the error, two groups
-// ---------------------------------------------------------------------------------------------
 
 export const hostingContainers: ParityState = {
   id: 'hosting-containers',
@@ -86,9 +83,7 @@ export const hostingContainersTwoGroups: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 2: proxy rules in the Ports column, and the service without the proxy routing privilege
-// ---------------------------------------------------------------------------------------------
 
 export const hostingContainersProxied: ParityState = {
   id: 'hosting-containers-proxied',
@@ -116,9 +111,7 @@ export const hostingContainersNoProxy: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phases 3–5: the project action in flight, the Down dialog, the Logs dialog, the Manage Public URLs dialog
-// ---------------------------------------------------------------------------------------------
 
 export const hostingContainersActionLoading: ParityState = {
   id: 'hosting-containers-action-loading',
@@ -194,7 +187,7 @@ export const hostingContainersLogsEmpty: ParityState = {
   }),
 }
 
-// The external chip 8080 of `web`: no rule yet, the dialog lists the account domains and the form.
+// The group header globe and the quick pick 8080 (legacy: the external chip 8080) of `web`: no rule yet, the dialog lists the account domains and the form.
 export const hostingContainersUrlsModal: ParityState = {
   id: 'hosting-containers-urls-modal',
   ...hostingState({
@@ -204,13 +197,13 @@ export const hostingContainersUrlsModal: ParityState = {
       'GET /services/1/containers': { json: containersBody([containerGroup(baseContainers)]) },
       [`GET /server-accounts/${exampleAccount.id}/domains`]: domainsHandler,
     },
-    legacy: [portChip('legacy'), previewShown],
-    next: [portChip('next'), domainsLoaded],
+    legacy: [openUrlsDialog('legacy', 'hosting'), previewShown],
+    next: [openUrlsDialog('next', 'hosting'), domainsLoaded],
     probes: [containersDialogProbe, ...cardProbes, alertManagerProbe],
   }),
 }
 
-// The proxied chip 8080 of `web`: the dialog lists the existing HTTP rule of the port.
+// The proxied 8080 of `web` (next: the group header globe and the quick pick): the dialog lists the existing HTTP rule of the port.
 export const hostingContainersUrlsExisting: ParityState = {
   id: 'hosting-containers-urls-existing',
   ...hostingState({
@@ -221,8 +214,8 @@ export const hostingContainersUrlsExisting: ParityState = {
       'GET /services/1/containers': { json: containersBody([containerGroup(proxiedContainers)]) },
       [`GET /server-accounts/${exampleAccount.id}/domains`]: domainsHandler,
     },
-    legacy: [portChip('legacy'), previewShown],
-    next: [portChip('next'), domainsLoaded],
+    legacy: [openUrlsDialog('legacy', 'hosting'), previewShown],
+    next: [openUrlsDialog('next', 'hosting'), domainsLoaded],
     probes: [containersDialogProbe, containersUrlsItemProbe, containersUrlsLinkProbe, containersUrlsSubtitleProbe, containersUrlsRemoveProbe, containersUrlsAddProbe, ...cardProbes, alertManagerProbe],
   }),
 }

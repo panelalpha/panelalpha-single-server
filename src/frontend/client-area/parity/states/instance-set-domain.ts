@@ -8,7 +8,7 @@ import { shellHandlers } from './shell'
 
 // ui-instance-set-domain, phase 3: the SetYourDomain modal opened from the top bar of a project (lite, `/projects/1/general`).
 // Shared building blocks of `instance-set-domain.parity.ts`: the home and the handlers (lite routes), the options fixture, the DNS answer
-// that fails the check, the probes of the modal and the open action. Plan: context/changes/ui-instance-set-domain/plan.md ("Faza 3").
+// that fails the check, the probes of the modal and the open action.
 
 // The lite home without the Style Manager admin block, as `instance-git.ts` (`GIT_HOME`).
 const { admin: _styleManagerAdmin, ...liteHomeWithoutAdmin } = liteShellHome()

@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { runState } from '../driver/run-state'
 import { settled } from './auth'
-import { blurUsernameAndSubmit, clickProjectAdd, fillAndSubmitFtpAdd, FTP_ADD_422, FTP_PROJECT_ACCOUNTS, FTP_PROJECT_HOME, ftpActionsProbe, ftpAddFieldProbes, ftpEmptyAddProbe, ftpEmptyProbe, ftpFooterProbe, ftpManyAccounts, ftpModalFieldProbe, ftpModalInfoPartProbes, ftpModalInfoTitleNameProbe, ftpModalProbe, ftpModalSubmitProbe, ftpModalTitleProbe, ftpNoResultsProbe, ftpPageActiveProbe, ftpProjectAddIconProbe, ftpProjectAddOverlayProbe, ftpProjectAddProbe, ftpProjectHandlers, ftpProjectSearchProbe, ftpProjectTitleProbe, ftpRowDeleteOverlayProbe, ftpRowProbe, ftpRows, ftpRowUserProbe, ftpTableProbe, ftpUnsupportedProbe, ftpUsageChartProbe, ftpUsageMenuProbe, ftpUsageTextProbe, hoverUnsupported, modalBox, openRowDeleteModal, rowDeleteButton } from './ftp'
+import { blurUsernameAndSubmit, clickProjectAdd, fillAndSubmitFtpAdd, FTP_ADD_422, FTP_PROJECT_ACCOUNTS, FTP_PROJECT_HOME, ftpActionsProbe, ftpAddFieldProbes, ftpEmptyAddProbe, ftpEmptyProbe, ftpFooterProbe, ftpManyAccounts, ftpModalFieldProbe, ftpModalLoginDetailsHostProbe, ftpModalLoginDetailsProbe, ftpModalProbe, ftpModalSubmitProbe, ftpModalTitleProbe, ftpNoResultsProbe, ftpPageActiveProbe, ftpProjectAddIconProbe, ftpProjectAddOverlayProbe, ftpProjectAddProbe, ftpProjectHandlers, ftpProjectSearchProbe, ftpProjectTitleProbe, ftpRowDeleteOverlayProbe, ftpRowProbe, ftpRows, ftpRowUserProbe, ftpTableProbe, ftpUnsupportedProbe, ftpUsageChartProbe, ftpUsageMenuProbe, ftpUsageTextProbe, hoverUnsupported, modalBox, openRowDeleteModal, rowDeleteButton } from './ftp'
 import { alertManagerProbe, ftpAccountsBody, listSearch, waitFor } from './hosting'
 import { INSTANCE_PAGE_DNS } from './instance'
 import { ADVANCED_PROJECT_ID, advancedActiveItemProbe } from './instance-advanced-frame'
@@ -11,7 +11,7 @@ import { isMobile, NOW } from './shell'
 
 // S-105 ui-ftp: the FTP list in the Advanced tab of a project (`/projects/:id/advanced/ftp`), measured on app-lite (`target: 'lite'`, M-2
 // default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Probes, handlers and
-// the project header: `ftp.ts`; the frame: `instance-advanced-frame.ts`. Plan: context/changes/ui-ftp/plan.md ("Phase 7").
+// the project header: `ftp.ts`; the frame: `instance-advanced-frame.ts`.
 
 /** Ready when the Advanced sidebar and the first account row are both on the page (the title is the first probe). Each app has its own hook. */
 const waitForFtp = {
@@ -328,8 +328,8 @@ export const instanceAdvancedFtpAddLoading: ParityState = {
 }
 
 // Phase 16: the Info modal of the first row, opened by a DOM click on its Info icon (index 0; `openRowDeleteModal` does the same for Delete).
-// The modal lists the username, host and port, and has only the Cancel button. The probes read the card, the title with its username, the
-// label and value of each row (`display`, moved to classes in phase 5) and Cancel; the modal opens once the server-info answer comes back.
+// The modal shows the login details (next: `LoginDetails`, legacy: the list of rows) and one Close button. The probes read the card, the title,
+// the details body, the host row and the button; the modal opens once the server-info answer comes back.
 function openRowInfoModal (next: boolean): StateAction {
   return async page => {
     await ftpRows(page, next).first().locator('.actions-row .v-btn, .mobile-table-item__row:last-child .v-btn').nth(0).evaluate(node => (node as HTMLElement).click())
@@ -344,7 +344,7 @@ export const instanceAdvancedFtpInfoModal: ParityState = {
     legacy: [...waitForFtp.legacy, openRowInfoModal(false)],
     next: [...waitForFtp.next, openRowInfoModal(true)],
   },
-  probes: [ftpModalProbe, ftpModalTitleProbe, ftpModalInfoTitleNameProbe, ...ftpModalInfoPartProbes, ftpModalSubmitProbe],
+  probes: [ftpModalProbe, ftpModalTitleProbe, ftpModalLoginDetailsProbe, ftpModalLoginDetailsHostProbe, ftpModalSubmitProbe],
 }
 
 // Phase 18: the account's usage is not supported (`usage: false`, as on a server without quota reporting): the usage cell shows the "not

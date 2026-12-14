@@ -9,21 +9,17 @@ import { hovered } from './sftp'
 
 // S-117 ui-email-forwarders (measured on app-lite, `target: 'lite'`, My server tab): `/hosting/email-forwarders`. Builder and fixtures:
 // `email-forwarders.ts` (`forwardersBase`, `emailForwarder`, `emailForwardersBody`, `emailDomainsBody`). Each state id is a literal
-// `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Plan: context/changes/ui-email-forwarders/plan.md.
+// `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text.
 // Phase 5 covers the default state (`email-forwarders-default`, the parity safety net for the frame and the list); Phase 6 the hover states.
 
-// ---------------------------------------------------------------------------------------------
 // Phase 5: default state
-// ---------------------------------------------------------------------------------------------
 
 export const hostingEmailForwardersDefault: ParityState = {
   id: 'email-forwarders-default',
   ...forwardersBase(),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 6: hover states
-// ---------------------------------------------------------------------------------------------
 
 /** Hover of the header's Add button (icon-only on mobile, located by its class). The overlay is the probe; the pointer rests on Add. */
 export const hostingEmailForwardersHover: ParityState = {
@@ -79,9 +75,7 @@ export const hostingEmailForwardersRowHover: ParityState = {
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 7: focus-visible
-// ---------------------------------------------------------------------------------------------
 
 /**
  * Keyboard focus of the header's Add button, as `buttonFocusState` in auth.ts (Shift, `focus()`, `:focus-visible` asserted; V4 ring hidden
@@ -120,9 +114,7 @@ export const hostingEmailForwardersFocus: ParityState = {
   },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: the Add modal and its validation
-// ---------------------------------------------------------------------------------------------
 
 const addModalProbes = [forwardersModalProbe, forwardersModalTitleProbe, ...forwardersAddFieldProbes, forwardersModalSubmitProbe]
 
@@ -148,9 +140,7 @@ export const hostingEmailForwardersAddModalErrors: ParityState = {
   probes: addModalProbes,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: error states (the alert of the failed request; the probes of `email-forwarders.ts`, `alertManagerProbe` from hosting.ts)
-// ---------------------------------------------------------------------------------------------
 
 /** The forwarders list answers 500: the alert shows and the table is gone (`isError`). Ready on the alert. */
 export const hostingEmailForwardersError: ParityState = {
@@ -173,9 +163,7 @@ export const hostingEmailForwardersAddError: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: the Delete modal, the checkbox not ticked (Delete disabled). Legacy `showDeleteForwarderModal`, opened from the row's icon.
-// ---------------------------------------------------------------------------------------------
 
 /** Opens the Delete modal from the first row's icon; the `confirm` checkbox stays unticked, so the Delete button is disabled. */
 export const hostingEmailForwardersDeleteModal: ParityState = {
@@ -188,11 +176,9 @@ export const hostingEmailForwardersDeleteModal: ParityState = {
   probes: [forwardersModalProbe, forwardersModalTitleProbe, forwardersDeleteConfirmProbe, forwardersModalSubmitProbe],
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: empty states. Without forwarders the header's search and Add are hidden; the table shows its no-data message (`HostingTable`).
 // `-no-domains`: no domain, so no forwarders request is sent (`EmailForwardersView.vue`, `loadEmailDomains` else-branch).
 // `-no-results`: a search without a match, the debounce runs on the frozen clock (`listSearch`).
-// ---------------------------------------------------------------------------------------------
 
 export const hostingEmailForwardersEmpty: ParityState = {
   id: 'email-forwarders-empty',
@@ -219,12 +205,10 @@ export const hostingEmailForwardersNoResults: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 12: loading states. The list hangs (`'hold'`): the table keeps its skeleton, the header has no search and no Add while it loads
 // (`v-if="!emailForwarders.loading"`). The skeleton bones are masked. `-domains-loading`: the domains hang, so the selector shows its
 // loading bar and the table shows the empty state (`emailForwarders.loading` starts `false`, as in legacy). `-add-loading`: the POST hangs,
 // so the Add button keeps its spinner (`BasicModal` `submitting`); the spinner is masked.
-// ---------------------------------------------------------------------------------------------
 
 const forwardersSkeletonMasks = {
   legacy: [(page: Page) => page.locator('.v-main .data-table .v-skeleton-loader')],
@@ -268,9 +252,7 @@ export const hostingEmailForwardersAddLoading: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: SPF/DKIM chip, records dot, domain menu, records modal (the probes and fixtures of `email-forwarders.ts`)
-// ---------------------------------------------------------------------------------------------
 
 /** The records chip: the records are published for both domains, so both verdicts are configured. */
 export const hostingEmailForwardersRecordsOk: ParityState = {
@@ -336,9 +318,7 @@ export const hostingEmailForwardersDomainMenu: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 14: pagination. Twelve forwarders: the first page of eight, the footer shows two pages and page 1 is active.
-// ---------------------------------------------------------------------------------------------
 
 export const hostingEmailForwardersPaged: ParityState = {
   id: 'email-forwarders-paged',

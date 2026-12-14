@@ -8,7 +8,7 @@ import { focusButton, hovered, noFocusRing } from './sftp'
 import { isDesktop, isoFromNow, liteTabs, NOW, shellHandlers, shellState } from './shell'
 
 // S-126 ui-reseller-api: the Reseller Area frame and the API tokens page on app-lite (`/reseller-area/api`, `target: 'lite'`, M-2 default).
-// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-api.parity.ts`. Plan: context/changes/ui-reseller-api/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-api.parity.ts`.
 // Source of the LITE copy: `views/reseller-area/ApiTokensTable.vue`. Frame helpers and `RESELLER_HOME` come from `reseller-users.ts` (S-122).
 
 /** The page path of the states. */
@@ -68,10 +68,8 @@ export const createdToken: Handler = {
 /** `DELETE /reseller/api-tokens/<id>`: `{ data: { id } }`. */
 export const deletedToken = (id: number): Handler => ({ json: { data: { id } } })
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The frame probes come from `reseller-users.ts`. The API page probes use the same classes in both apps (the mapping keeps the V2
 // class names where V4 has one), so each probe is one pair of the same locator.
-// ---------------------------------------------------------------------------------------------
 
 export const resellerApiTitleProbe: Probe = {
   key: 'reseller-api-title',
@@ -162,9 +160,7 @@ export function withoutApiProbes (probes: Probe[], keys: string[]): Probe[] {
   return probes.filter(probe => !keys.includes(probe.key))
 }
 
-// ---------------------------------------------------------------------------------------------
 // State skeleton
-// ---------------------------------------------------------------------------------------------
 
 export interface ResellerApiStateOptions {
   /** The rows of `GET /reseller/api-tokens`. Default `resellerApiTokens`. */
@@ -216,10 +212,8 @@ export const resellerApiDefault: ParityState = {
   ...resellerApiState(),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 7: hover of the first row's Delete icon (desktop: the row background, the icon overlay and the Delete tooltip) and hover of the
 // created date (desktop: the full date tooltip). Mobile cards have neither (`UsersTableCell`), so both states skip `light-mobile`.
-// ---------------------------------------------------------------------------------------------
 
 /** The first data row on desktop: the hover state reads its background (`tr.highlight`). */
 export const resellerApiRowHoverProbe: Probe = {
@@ -322,9 +316,7 @@ export const resellerApiDateTooltip: ParityState = {
   pointer: 'keep',
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: keyboard focus. Desktop: the first row's Delete icon. Below 976 px: the Create button of the page title (icon only on mobile).
-// ---------------------------------------------------------------------------------------------
 
 /** The focus target on one side: the first row's Delete icon from 976 px, the page-title Create button below. */
 export function resellerApiFocusTarget (next: boolean): (page: Page) => Locator {
@@ -359,10 +351,8 @@ export const resellerApiFocus: ParityState = {
   afterCapture: { legacy: [], next: [noFocusRing(resellerApiFocusTarget(true))] },
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 9: the create modal, step 1 (`reseller-api-create-form`). Legacy `ApiTokensTable.vue` and the next `ApiTokenCreateModal.vue` share the
 // `basic-modal` markup. The X is `opacity: 0` until step 2 (legacy `:9`, next `reseller-api-close--hidden`) and stays clickable.
-// ---------------------------------------------------------------------------------------------
 
 /** The open modal card: legacy `.basic-modal` in the active dialog, next the card with its test id. `.first()`: lesson on nested dialogs. */
 export function apiModalCard (next: boolean, which: 'create' | 'delete'): (page: Page) => Locator {
@@ -450,11 +440,9 @@ export const resellerApiCreateForm: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: the create modal, step 2 (`reseller-api-token-step`, `reseller-api-token-confirmed`, `reseller-api-token-copy-hover`). Step 2 replaces
 // the form with the one-time token: the readonly name, the `.well` with the copy row, the warning alert, the confirmation checkbox and the
 // Continue button (`disabled-gray` until the box is ticked). The X is still hidden until the box is ticked.
-// ---------------------------------------------------------------------------------------------
 
 /** The readonly name field of step 2 (legacy: the first text field of the card; next: its test id). */
 export const apiTokenNameProbe: Probe = {
@@ -599,12 +587,10 @@ export const resellerApiTokenCopyHover: ParityState = {
   pointer: 'keep',
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: the delete modal of the first row (`reseller-api-delete-modal`, `reseller-api-delete-checked`). Legacy and next
 // `ApiTokenDeleteModal.vue` share the markup. Delete is `disabled-gray` until the confirmation is ticked (no `disabled` attribute, as the
 // lite deploy). The X is visible from the start and the modal has no name field, so there is no input probe. Not reachable on the mobile
 // card (legacy does not open the modal from it, D1), so the states skip `light-mobile`.
-// ---------------------------------------------------------------------------------------------
 
 /** The delete modal probes, after the page probes. Same keys as the create modal, scoped to the delete card. */
 export const apiDeleteModalProbes: Probe[] = [
@@ -677,10 +663,8 @@ export const resellerApiDeleteChecked: ParityState = {
   }),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: the empty states. With no token the card shows the no-data copy (`reseller.apiTokens.noTokens` / `noTokensDesc`, the
 // illustration and a Create button) and no table header. A search with no match keeps the header and shows the no-results container.
-// ---------------------------------------------------------------------------------------------
 
 const apiTokensNoTokensCopy = tr('reseller.apiTokens.noTokens', 'lite')
 const apiTokensNoTokensDescCopy = tr('reseller.apiTokens.noTokensDesc', 'lite')
@@ -761,10 +745,8 @@ export const resellerApiSearchEmpty: ParityState = {
   probes: withoutApiProbes(resellerApiSearchEmptyBase.probes, API_ROW_KEYS),
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 12: error states (`reseller-api-error`, `reseller-api-create-fail`, `reseller-api-delete-fail`). Both apps raise the error alert
 // with `addAlert` and close it 5 s later unless the pointer is over it, so each state hovers the alert before the capture (`pointer: 'keep'`).
-// ---------------------------------------------------------------------------------------------
 
 /** Clicks the create modal's Create (step 1) without waiting for a token. After a failed request the card stays on step 1. */
 export function clickCreateSubmit (next: boolean): StateAction {
@@ -826,11 +808,9 @@ export const resellerApiDeleteFail: ParityState = {
   pointer: 'keep',
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 14: the loading states (`reseller-api-loading`, `reseller-api-create-held`, `reseller-api-delete-held`). Legacy `ApiTokensTable.vue`
 // has the skeleton branch (`fetching`) and `:loading="submitting"` on Create and Delete, so all three states are measured. The request
 // hangs (`'hold'`); the skeleton bones are animated and masked, the spinner of the submit button is masked.
-// ---------------------------------------------------------------------------------------------
 
 /** The skeleton of the table while `GET /reseller/api-tokens` is pending (the card holds the skeleton bones, no rows). */
 export const resellerApiSkeletonProbe: Probe = {

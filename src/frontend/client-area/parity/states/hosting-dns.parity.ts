@@ -7,11 +7,9 @@ import { DNS_POST_KEY, DNS_RECORDS_KEY, DNS_TYPES_KEY, DNS_ZONES_KEY, dnsAddOver
 
 // S-38 hosting-dns, S-115 ui-hosting-dns (measured on app-lite, `target: 'lite'`, My server tab): `/hosting/dns` (default and proxy).
 // Builder: `hosting.ts`; probes, fixtures and handlers: `hosting-dns.ts`. Each state id is a literal `id: '…',` line, which
-// `registeredStates` in report/write-report.ts reads as text. Plan: context/changes/ui-hosting-dns/plan.md.
+// `registeredStates` in report/write-report.ts reads as text.
 
-// ---------------------------------------------------------------------------------------------
 // States
-// ---------------------------------------------------------------------------------------------
 
 export const hostingDns: ParityState = {
   id: 'hosting-dns',

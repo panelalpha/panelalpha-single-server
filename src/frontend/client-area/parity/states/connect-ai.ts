@@ -53,9 +53,7 @@ export function emptyLogsHandler (): Handler {
 
 export { DAY, HOUR }
 
-// ---------------------------------------------------------------------------------------------
 // Sidebar views
-// ---------------------------------------------------------------------------------------------
 
 /** Copy key of the sidebar entry of each view (what legacy shows in the list and in the tab strip). */
 export const viewCopy = {
@@ -87,9 +85,7 @@ export function selectView (view: ConnectAiView): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // MCP URL normalisation
-// ---------------------------------------------------------------------------------------------
 
 /**
  * The MCP URL is derived from the API origin, which differs by design in the harness (legacy `//157.180.19.206:8444/mcp`,
@@ -103,7 +99,7 @@ export function normaliseMcpOrigin (options: { waitForUrl?: boolean } = {}): Sta
     if (options.waitForUrl ?? true) {
       await page.locator('.mcp-code').first().waitFor({ state: 'visible' })
     }
-    // Legacy shows `//host/mcp`, next `https://host/mcp` (impl-review F5): the optional scheme is part of the match, so both
+    // Legacy shows `//host/mcp`, next `https://host/mcp`: the optional scheme is part of the match, so both
     // collapse to the same placeholder.
     await page.evaluate(placeholder => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
@@ -120,9 +116,7 @@ export function normaliseMcpOrigin (options: { waitForUrl?: boolean } = {}): Sta
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // State skeleton
-// ---------------------------------------------------------------------------------------------
 
 export interface ConnectAiStateOptions {
   /** The sidebar entry to open; Claude Code (the default view) when absent. */
@@ -169,9 +163,7 @@ export function connectAiState (options: ConnectAiStateOptions = {}): Omit<Parit
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes
-// ---------------------------------------------------------------------------------------------
 
 export const titleProbe: Probe = {
   key: 'title',
@@ -331,9 +323,7 @@ export const claudeNoticeAltProbe: Probe = {
   internal: true,
 }
 
-// ---------------------------------------------------------------------------------------------
 // Tokens view and modals
-// ---------------------------------------------------------------------------------------------
 
 /** The tokens the table states start from. */
 export const POPULATED_TOKENS = [activeToken, neverUsedToken, revokedToken]

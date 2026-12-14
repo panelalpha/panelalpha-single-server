@@ -7,7 +7,6 @@ import { NOW } from './shell'
 
 // S-101 ui-instance-wordpress-mcp: the WordPress MCP page of a project, measured on app-lite (`/projects/:id/advanced/wordpress-mcp`,
 // `target: 'lite'`). Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-wordpress-mcp.parity.ts`.
-// Plan: context/changes/ui-instance-wordpress-mcp/plan.md ("Phase 3"). The page sits in the Advanced frame, whose handlers it reuses.
 
 /** The page path of the states (the project of the Advanced frame states). */
 export const MCP_PATH = `/projects/${ADVANCED_PROJECT_ID}/advanced/wordpress-mcp`
@@ -50,10 +49,8 @@ export const MCP_GET_ERROR: Handler = { status: 500, json: { message: 'The MCP s
 /** The home of the docs state: the link the "How to connect" card shows (`home.app.documentation_link`, null in the lite fixture). */
 export const MCP_DOCS_HOME = { app: { documentation_link: 'https://docs.example.com/wordpress-mcp' } }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The title is the readiness anchor; both apps share the classes below (`.step`, `.mcp-code`, `.well`, `.alert-sm`), only the
 // switch and the skeleton differ in the Vuetify class.
-// ---------------------------------------------------------------------------------------------
 
 export const mcpTitleProbe: Probe = {
   key: 'mcp-title',
@@ -183,9 +180,7 @@ export const mcpActiveProbes: Probe[] = [
   mcpCopyProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Actions
-// ---------------------------------------------------------------------------------------------
 
 /** Readiness: the card heading (after the skeleton) is on the page. */
 export const mcpCardReady = {

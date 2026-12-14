@@ -184,7 +184,7 @@ export const loginPassword: ParityState = {
       legacy: page => page.locator('.checkbox'),
       next: page => page.getByTestId('auth-remember'),
     },
-    // Kit `Checkbox` duty (F-06): the 22 px control and its label, below the `auth-remember` anchor.
+    // Kit `Checkbox` duty: the 22 px control and its label, below the `auth-remember` anchor.
     {
       key: 'remember-control',
       legacy: page => page.locator('.checkbox .v-input--selection-controls__input'),
@@ -599,7 +599,7 @@ export const loginRecovery: ParityState = {
       legacy: page => page.locator('.recovery-code-box'),
       next: page => page.getByTestId('auth-recovery-code'),
     },
-    // Kit `CopyTextButton` idle (F-06).
+    // Kit `CopyTextButton` idle.
     copyButtonProbe,
     {
       key: 'confirm-label',

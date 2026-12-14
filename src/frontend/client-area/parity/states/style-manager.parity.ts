@@ -10,8 +10,8 @@ import { errorAlertProbe, errorTextStillHovered, logoProbes, openDrawer, openFro
 // with an uploaded light logo, dark logo and favicon (phase 8). Target lite (default).
 // Each state id is a literal `id: '…',` line, which `registeredStateIds` in report/write-report.ts reads as text.
 
-// Small PNGs from `public/` as `data:` URIs. PNG, not SVG: legacy renders SVG through `v-html`, next through `img` (D4).
-const pngDataUri = (file: string) => `data:image/png;base64,${readFileSync(new URL(`../../public/${file}`, import.meta.url)).toString('base64')}`
+// Small PNGs from `parity/fixtures/lite/style-manager/` as `data:` URIs (fixed copies, so new browser icons in `public/` do not move this state). PNG, not SVG: legacy renders SVG through `v-html`, next through `img` (D4).
+const pngDataUri = (file: string) => `data:image/png;base64,${readFileSync(new URL(`../fixtures/lite/style-manager/${file}`, import.meta.url)).toString('base64')}`
 
 export const styleManagerDefault: ParityState = {
   id: 'style-manager-default',

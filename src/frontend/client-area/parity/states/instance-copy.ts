@@ -5,8 +5,7 @@ import { copyServices } from './instances'
 import { liteCopyHome } from './project-actions'
 
 // S-104 ui-instance-copy: the Copy Instance page of a project, measured on app-lite (`/projects/41/advanced/copy-instance`, `target: 'lite'`).
-// Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-copy.parity.ts`. Plan:
-// context/changes/ui-instance-copy/plan.md ("Stany parity").
+// Not a spec file (testMatch is `*.parity.ts`). States and their registration: `instance-copy.parity.ts`.
 
 export const COPY_PATH = `/projects/${ADVANCED_PROJECT_ID}/advanced/copy-instance`
 

@@ -287,7 +287,7 @@ export const onboardingDeployGit: ParityState = {
   }),
 }
 
-// --- Phase 12: default states of the install path (form, progress, super-quick, sync, demo, forced install) ----------------
+// Phase 12: default states of the install path (form, progress, super-quick, sync, demo, forced install)
 
 const DEMO_EMAIL = 'demo@panelalpha.com'
 
@@ -534,7 +534,7 @@ export const onboardingForceInstall: ParityState = {
   ...afterLoginEntry,
 }
 
-// --- Phase 13: default states of the import path (URL, method, plugin form, advanced form, setup complete) ---------------
+// Phase 13: default states of the import path (URL, method, plugin form, advanced form, setup complete)
 
 // The import path opens from the `new-import` `-redirect` key (after login, LITE `App.vue`; next `after-login.ts:59`), the same
 // entry the sync state uses, instead of the Create cascade. The key is read on load, so the state depends on this key only (no
@@ -722,7 +722,7 @@ export const onboardingImportComplete: ParityState = {
   localStorage: importRedirect,
 }
 
-// --- Phase 14: default states of the deploy lite path (git, env vars, zip, custom progress, files drop) ---------------------
+// Phase 14: default states of the deploy lite path (git, env vars, zip, custom progress, files drop)
 
 const REPO_URL = 'https://github.com/example/site.git'
 const GIT_MODAL = 'onboarding-deploy-git-modal'
@@ -994,7 +994,7 @@ const gitTyped: ParityState = {
 export const onboardingDeployGitHover = buttonHoverState(gitTyped, 'onboarding-deploy-git-hover', 'button.continue', 'lite')
 export const onboardingDeployGitFocus = buttonFocusState(gitTyped, 'onboarding-deploy-git-focus', 'button.continue', 'lite')
 
-// --- Phase 16: disabled states (the primary action is off: an empty field, a step still answering, a missing list) ---------------
+// Phase 16: disabled states (the primary action is off: an empty field, a step still answering, a missing list)
 // Disabled buttons follow the app, read from tokens (AGENTS.md rule 3): the lite
 // mint chip is not the target. The disabled delta vs lite is an accepted exception (`view-review.md`), not a fix towards lite.
 // Each state keeps the base's steps and adds a probe of the disabled control; `afterCapture` checks it is disabled in both apps.
@@ -1118,7 +1118,7 @@ export const onboardingSuperQuickDisabled: ParityState = {
   afterCapture: disabledButtonCheck('onboarding-super-quick-progress-modal', 'button.startCreating'),
 }
 
-// --- Phase 17: error states of the install step (domain 422 on validate, install 422 as an alert on the progress) -------------
+// Phase 17: error states of the install step (domain 422 on validate, install 422 as an alert on the progress)
 
 const DOMAIN_ERROR = 'The domain is not available.'
 const INSTALL_ERROR = 'The installation could not be started.'
@@ -1197,7 +1197,7 @@ export const onboardingInstallError: ParityState = {
   }),
 }
 
-// --- Phase 18: error states of the import path (URL test, plugin and FTP forms, setup-complete failure) -----------------------
+// Phase 18: error states of the import path (URL test, plugin and FTP forms, setup-complete failure)
 
 const URL_ERROR = 'The WordPress URL could not be reached.'
 const PLUGIN_ERROR = 'The WordPress login was rejected.'
@@ -1409,7 +1409,7 @@ export const onboardingImportFailed: ParityState = {
   localStorage: importRedirect,
 }
 
-// --- Phase 19: error states of the deploy lite path (git connect, zip picker, custom deploy request) -----------------------
+// Phase 19: error states of the deploy lite path (git connect, zip picker, custom deploy request)
 
 const GIT_ERROR = 'The repository could not be cloned.'
 const DEPLOY_ERROR = 'The deploy could not be started.'
@@ -1492,7 +1492,7 @@ export const onboardingDeployProgressFailed: ParityState = {
   }),
 }
 
-// --- Phase 20: loading states of the install path (domain validation held, install POST held) ---------------------------
+// Phase 20: loading states of the install path (domain validation held, install POST held)
 
 /**
  * The modal's continue button while it is loading: `v-btn--loading` (its text is hidden, so no role/name locator) and the
@@ -1569,7 +1569,7 @@ export const onboardingInstallProgressLoading: ParityState = {
   }),
 }
 
-// --- Phase 21: loading states of the import and deploy lite paths (URL check, import POST, env preview, git test held) ----
+// Phase 21: loading states of the import and deploy lite paths (URL check, import POST, env preview, git test held)
 
 // Import URL checking: the append `Loader` shows as soon as the field changes (legacy `handleInput`, next `handleInput`), before
 // the debounced `test-wordpress-url` request. That request is held as well, so the loader stays until the snapshot.
@@ -1696,7 +1696,7 @@ export const onboardingDeployGitConnecting: ParityState = {
   }),
 }
 
-// --- S-130 (ui-onboarding-git-deploy-key): SSH address, deploy key form (`-ssh`, `-ssh-generating`, `-ssh-error`) ----------------
+// S-130 (ui-onboarding-git-deploy-key): SSH address, deploy key form (`-ssh`, `-ssh-generating`, `-ssh-error`)
 
 const SSH_URL = 'git@github.com:example/site.git'
 const SSH_ERROR = 'The repository address is invalid.'
@@ -1913,7 +1913,7 @@ export const onboardingDeployGitSshKeyFocus: ParityState = {
   }),
 }
 
-// --- S-130 (ui-onboarding-git-deploy-key): SSH connect (`-ssh-connecting`, `-ssh-connect-error`) -----------------------------------
+// S-130 (ui-onboarding-git-deploy-key): SSH connect (`-ssh-connecting`, `-ssh-connect-error`)
 
 const SSH_CONNECT_ERROR = 'The repository could not be connected.'
 
@@ -1979,7 +1979,7 @@ export const onboardingDeployGitSshConnectError: ParityState = {
   }),
 }
 
-// --- S-130 (ui-onboarding-git-deploy-key): SSH env step with a missing branch (`-ssh-env-branch-missing`) ------------------------------
+// S-130 (ui-onboarding-git-deploy-key): SSH env step with a missing branch (`-ssh-env-branch-missing`)
 
 // Connect reports the typed branch (`main`, the form default) missing on the remote: the env step opens with no branch picked, the copy
 // names the branch above the select, and Skip and Continue wait for another pick (`mustChooseBranch`). The remote has two branches.
@@ -2018,7 +2018,7 @@ export const onboardingDeployGitSshEnvBranchMissing: ParityState = {
   afterCapture: disabledButtonCheck(ENV_MODAL, 'button.continue'),
 }
 
-// --- S-130 (ui-onboarding-git-deploy-key): closing window and SSH deploy retry (`-ssh-closing`, `-ssh-progress-failed`) ---------
+// S-130 (ui-onboarding-git-deploy-key): closing window and SSH deploy retry (`-ssh-closing`, `-ssh-progress-failed`)
 
 const CLOSING_MODAL = 'onboarding-ssh-closing-modal'
 const CLOSING_MESSAGE = 'heading.onboarding.gitDeploy.closing.message'

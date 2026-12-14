@@ -48,7 +48,7 @@ import {
 import { NOW } from './shell'
 
 // ui-instance-set-domain, phase 3: the modal in its first states, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a
-// literal `id: '…',` line. Builders and probes: `instance-set-domain.ts`. Plan: context/changes/ui-instance-set-domain/plan.md.
+// literal `id: '…',` line. Builders and probes: `instance-set-domain.ts`.
 
 /** The DNS step of the modal (the check passed, the domain points at the IP): the default lite panel, which is single-server. */
 const dnsProbes = [

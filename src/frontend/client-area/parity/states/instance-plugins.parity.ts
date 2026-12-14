@@ -9,7 +9,6 @@ import { NOW } from './shell'
 
 // S-88 ui-instance-plugins: the Plugins screen of a project, measured on app-lite (`target: 'lite'`, M-2 default). Each state id is a literal
 // `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Builder and probes: `instance-plugins.ts`.
-// Plan: context/changes/ui-instance-plugins/plan.md ("Stany parity").
 
 /** The readiness anchor: the first installed card is on the page (the list comes from `GET …/wordpress/plugins`). */
 const waitForCards = {

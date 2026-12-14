@@ -7,7 +7,7 @@ import { liteProject } from './instances'
 import { isDesktop, liteTabs, NOW, shellHandlers, shellState, singleServerHome } from './shell'
 
 // S-122 ui-reseller-users: the Reseller Area frame and the Users page on app-lite (`/reseller-area/users`, `target: 'lite'`, M-2 default).
-// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-users.parity.ts`. Plan: context/changes/ui-reseller-users/plan.md.
+// Not a spec file (testMatch is `*.parity.ts`). States: `reseller-users.parity.ts`.
 
 /**
  * The single-server `/home` with `reseller_settings` set and without the `admin` key: the style manager drawer would widen the
@@ -70,10 +70,8 @@ export function userInstancesHandlers (users: ResellerUserRow[] = resellerUsers,
   ]))
 }
 
-// ---------------------------------------------------------------------------------------------
 // Probes. The frame first (title, divider, the active sidebar item), then the Users page (title, search, table card, sort row, first row,
 // the not-set copy, the instances chip, the trash icon). Legacy and next keep the same classes, except where the mapping notes a V2 class.
-// ---------------------------------------------------------------------------------------------
 
 export const resellerTitleProbe: Probe = {
   key: 'reseller-title',
@@ -202,9 +200,7 @@ export const resellerUsersProbes: Probe[] = [
   resellerUsersDeleteProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // State skeleton
-// ---------------------------------------------------------------------------------------------
 
 export interface ResellerUsersStateOptions {
   /** The rows of `GET /reseller/users`. Default `resellerUsers`. */
@@ -271,10 +267,8 @@ export function hoverDeleteIcon (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 8: the instances tooltip of a user (`UserInstancesTooltip.vue`, lite `content-class` `user-instances-tooltip`). The menu is teleported,
 // and `eager` in next keeps every row's menu in the DOM, so the probes read the open card only.
-// ---------------------------------------------------------------------------------------------
 
 /** The instances chip of the first row (the menu activator; the chip is the hover target). */
 export function resellerUsersChipButton (next: boolean): (page: Page) => Locator {
@@ -346,10 +340,8 @@ export function hoverInstancesChip (next: boolean, loading = false): StateAction
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 10: the delete modal of the first row (`UserDeleteModal.vue`; legacy `views/reseller-area/UserDeleteModal.vue`, same markup in lite).
 // Delete stays disabled until the confirmation is ticked. The modal is one dialog on this page, but every probe is scoped to its card.
-// ---------------------------------------------------------------------------------------------
 
 /** The open modal card: legacy `.basic-modal` in the active dialog, next the card with the `reseller-user-delete-modal` test id. `.first()`: lesson on nested dialogs. */
 export function resellerUsersModalCard (next: boolean): (page: Page) => Locator {
@@ -445,11 +437,9 @@ export function confirmDeleteModal (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 11: the error states. Both apps raise the error alert with `addAlert` and close it 5 s later unless the pointer is over it (legacy
 // AlertMixin, next useAlertTimeout). The state waits for the alert, hovers its text box and keeps the pointer there (lesson "Toast z
 // timerem"). The probe takes `.first()` and the hover waits for one alert left (lesson "Sonda alertu").
-// ---------------------------------------------------------------------------------------------
 
 /** The alert stack (fixed, top right). `.first()`: the probe reads the first container. */
 export const resellerAlertProbe: Probe = {
@@ -488,10 +478,8 @@ export function submitDeleteModal (next: boolean): StateAction {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Phase 12: the empty states. With no user rows the table shows the no-data copy (`reseller.logs.noLogs` / `noLogsDesc`, the copy of the
 // logs page) and no sort row. A search with no match keeps the header and shows the no-results container with "Clear filter".
-// ---------------------------------------------------------------------------------------------
 
 /** The illustration of the no-data copy (`NoDataTableUsers`, one `svg` in `.no-data-container`). */
 export const resellerUsersEmptyIllustrationProbe: Probe = {
@@ -527,11 +515,9 @@ export const resellerUsersBodyProbes: Probe[] = [
   resellerUsersDeleteProbe,
 ]
 
-// ---------------------------------------------------------------------------------------------
 // Phase 13: the loading states. Legacy `UsersTable.vue:81-89` (`fetchingUsers`) and `UserDeleteModal.vue:11,60` (`submitting`: X hidden,
 // Delete with `loading`) have their own branches, so both states are measured (no N/A). The request hangs (`'hold'`); the skeleton bones
 // are animated and masked, and the header row is gone (it shows only with rows).
-// ---------------------------------------------------------------------------------------------
 
 /** The skeleton of the Users table while `GET /reseller/users` is pending: five text rows (desktop) or five cards (below `lg`). */
 export const resellerUsersSkeletonProbe: Probe = {

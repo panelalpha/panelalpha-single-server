@@ -10,7 +10,7 @@ import { ADVANCED_PROJECT_ID, advancedActiveItemProbe, advancedFrameInstance } f
 
 // S-108 ui-cron: the Cron list in the Advanced tab of a project (`/projects/:id/advanced/cron`), measured on app-lite (`target: 'lite'`, M-2
 // default). Each state id is a literal `id: '…',` line, which `registeredStates` in report/write-report.ts reads as text. Probes, handlers and
-// the project header: `cron.ts`; the frame: `instance-advanced-frame.ts`. Plan: context/changes/ui-cron/plan.md ("Phase 4").
+// the project header: `cron.ts`; the frame: `instance-advanced-frame.ts`.
 
 /** Ready when the Advanced sidebar and the first job row are both on the page (the title is the first probe). Each app has its own hook. */
 const waitForCron = {
@@ -345,7 +345,7 @@ export const instanceAdvancedCronSaveLoading: ParityState = {
   probes: [cronModalProbe, cronModalTitleProbe, cronModalSubmitProbe],
 }
 
-// Phase 15 (impl-review F3): the Add modal with the frequency select open on a standard host: eleven options, more than the menu shows at once
+// Phase 15: the Add modal with the frequency select open on a standard host: eleven options, more than the menu shows at once
 // (V2 `maxHeight` 304, V4 310), so the list scrolls. The `dense` menu rule of `BasicModalField` (`_inputs.scss` `.basic-modal-select-menu`)
 // was first measured on the seven WP Cloud options only.
 export const instanceAdvancedCronAddFrequencyMenu: ParityState = {
