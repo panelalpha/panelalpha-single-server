@@ -96,7 +96,7 @@ export function useWordpressMcp (instanceId: () => number) {
       return
     }
 
-    // Departure from legacy: legacy allowed overlapping GETs and polled a hidden tab; a tick now waits for
+    // Departure from legacy: legacy allowed overlapping GETs and polled a hidden tab; a tick waits for
     // the GET in flight and skips a hidden tab.
     let inFlight = false
     pollTimer = setInterval(async () => {

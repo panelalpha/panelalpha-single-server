@@ -28,7 +28,7 @@ export interface SsoStateInput {
   userCount: number
   /** `instance.getDnsResolveStatus() === false`. */
   dnsMismatch: boolean
-  singleServer: boolean
+  previewOffered: boolean
   previewProviderEnabled: boolean
   submitting: boolean
   checkingDns: boolean
@@ -53,7 +53,7 @@ export function ssoView (input: SsoStateInput): SsoView {
   const hasUsers = input.userCount > 0
   const showPreview = hasUsers
     && input.dnsMismatch
-    && (input.singleServer || input.previewProviderEnabled)
+    && (input.previewOffered || input.previewProviderEnabled)
   const showGenerate = hasUsers
     && !showPreview
     && (input.userCount > 1 || input.dnsMismatch)

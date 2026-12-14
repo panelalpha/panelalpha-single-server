@@ -49,6 +49,10 @@ export function useThemeActions ({ instance, page, selection }: ThemeActionsOpti
   const succeed = (message: string) => alerts.addAlert({ success: true, successMessage: message })
   const fail = (error: unknown) => alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
   const instanceId = () => instance.value.id
+  // The deleted themes leave the list before the reload answers.
+  const dropThemes = (names: string[]) => {
+    page.allItems.value = page.allItems.value.filter(item => !names.includes(item.name))
+  }
 
   const dialog = useActionModal<ThemeTarget>({
     'theme-install': {
@@ -114,8 +118,10 @@ export function useThemeActions ({ instance, page, selection }: ThemeActionsOpti
           return
         }
         try {
-          // The answer is ignored and the list is reloaded, unlike plugins.
+          // The answer is ignored. The card leaves at once, as a plugin's does from the answer of its DELETE; the reload (a slow
+          // `wp theme list` on some hosts) only confirms the list.
           await deleteTheme(instanceId(), theme.name)
+          dropThemes([theme.name])
           succeed(t('notification.instance.theme.delete.success', { count: 1 }))
           void page.loadData()
         } catch (error) {
@@ -155,6 +161,7 @@ export function useThemeActions ({ instance, page, selection }: ThemeActionsOpti
         }
         try {
           await Promise.all(toDelete.map(theme => deleteTheme(instanceId(), theme.name)))
+          dropThemes(toDelete.map(theme => theme.name))
           succeed(t('notification.instance.theme.delete.success', { count: toDelete.length }))
           selection.clear()
         } catch (error) {

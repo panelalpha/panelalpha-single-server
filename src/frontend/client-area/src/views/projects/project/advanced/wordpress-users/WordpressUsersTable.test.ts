@@ -57,6 +57,13 @@ describe('WordpressUsersTable row actions', () => {
           "tooltip": null,
         },
         {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.appPasswords" data-testid="wordpress-users-app-passwords"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.appPasswords</span>",
+          },
+        },
+        {
           "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.edit" data-testid="wordpress-users-edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
           "tooltip": {
             "className": "v-overlay__content",
@@ -75,6 +82,13 @@ describe('WordpressUsersTable row actions', () => {
           "tooltip": {
             "className": "v-overlay__content",
             "html": "<span>button.user.delete</span>",
+          },
+        },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.appPasswords" data-testid="wordpress-users-app-passwords"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.appPasswords</span>",
           },
         },
       ]
@@ -106,6 +120,13 @@ describe('WordpressUsersTable row actions', () => {
           "tooltip": null,
         },
         {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.appPasswords" data-testid="wordpress-users-app-passwords"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.appPasswords</span>",
+          },
+        },
+        {
           "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.user.edit" data-testid="wordpress-users-edit"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
           "tooltip": {
             "className": "v-overlay__content",
@@ -126,6 +147,13 @@ describe('WordpressUsersTable row actions', () => {
             "html": "<span>button.user.delete</span>",
           },
         },
+        {
+          "html": "<button type="button" class="v-btn v-btn--icon v-theme--light v-btn--density-default v-btn--size-small v-btn--variant-text" aria-label="button.appPasswords" data-testid="wordpress-users-app-passwords"><span class="v-btn__overlay"></span><span class="v-btn__underlay"></span><span class="v-btn__content" data-no-activator=""><i class="v-icon notranslate v-theme--light v-icon--size-default" aria-hidden="true"><div><svg></svg></div></i></span></button>",
+          "tooltip": {
+            "className": "v-overlay__content",
+            "html": "<span>button.appPasswords</span>",
+          },
+        },
       ]
     `)
     wrapper.unmount()
@@ -142,6 +170,15 @@ describe('WordpressUsersTable row actions', () => {
     expect(wrapper.emitted('action-button-edit')).toEqual([[items[1]]])
     expect(wrapper.emitted('action-button-reset-password')).toEqual([[items[1]]])
     expect(wrapper.emitted('action-button-delete')).toEqual([[items[1]]])
+    wrapper.unmount()
+  })
+
+  it('emits the row from the Application passwords button', async () => {
+    const wrapper = await mountTable(1600)
+
+    await wrapper.findAll('tbody tr')[1]!.get('[data-testid="wordpress-users-app-passwords"]').trigger('click')
+
+    expect(wrapper.emitted('action-button-app-passwords')).toEqual([[items[1]]])
     wrapper.unmount()
   })
 })

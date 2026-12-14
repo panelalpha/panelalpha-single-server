@@ -1,9 +1,8 @@
 import type { WordpressConfigItem } from './wordpress-config.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
 
 // Shared by the desktop table, the mobile card, the sort header and the view, so the keys live in one place.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Columns in legacy order. `text` is the legacy header name, `label` the translated title that `TableCustomSort` shows. */
 export function configsHeaders (t: Translate): LegacySortHeader[] {

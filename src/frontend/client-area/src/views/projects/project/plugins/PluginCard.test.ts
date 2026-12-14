@@ -127,4 +127,20 @@ describe('PluginCard', () => {
     const withUpdate = await mountCard(plugin({ status: 'active', update: 'available' }))
     expect(buttonWithText(withUpdate, 'button.update')).toBeDefined()
   })
+
+  it('disables the selection checkbox of a must-use plugin only', async () => {
+    const mustUse = await mountCard(plugin({ name: 'controlpanel-connector', status: 'must-use' }))
+    const regular = await mountCard(plugin())
+
+    expect((mustUse.find('input[type="checkbox"]').element as HTMLInputElement).disabled).toBe(true)
+    expect((regular.find('input[type="checkbox"]').element as HTMLInputElement).disabled).toBe(false)
+  })
+
+  it('offers neither Disable nor Remove for a must-use plugin', async () => {
+    const wrapper = await mountCard(plugin({ name: 'controlpanel-connector', status: 'must-use' }))
+
+    expect(buttonWithText(wrapper, 'button.disable')).toBeUndefined()
+    expect(buttonWithText(wrapper, 'button.remove')).toBeUndefined()
+    expect(buttonWithText(wrapper, 'button.activate')).toBeUndefined()
+  })
 })

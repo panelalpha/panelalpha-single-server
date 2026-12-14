@@ -200,3 +200,47 @@ describe('tabela (kit-data-table-advanced)', () => {
     wrapper.unmount()
   })
 })
+
+describe('PluginTable must-use plugins', () => {
+  const width = window.innerWidth
+
+  beforeEach(() => {
+    window.innerWidth = 1600
+  })
+
+  afterEach(() => {
+    window.innerWidth = width
+  })
+
+  it('offers neither Deactivate nor Delete for a must-use plugin', async () => {
+    const mustUse: InstalledPlugin = { name: 'controlpanel-connector', title: 'Control Panel Connection', description: '', version: '1.0', status: 'must-use', update: null }
+    const wrapper = await mountKit(PluginTable, { props: { items: [mustUse] } })
+
+    expect(wrapper.find('tbody [aria-label="button.plugin.deactivate"]').exists()).toBe(false)
+    expect(wrapper.find('tbody [aria-label="button.plugin.delete"]').exists()).toBe(false)
+    expect(wrapper.find('tbody [aria-label="button.plugin.update"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('disables the checkbox of a must-use plugin, so it never joins the selection', async () => {
+    const regular: InstalledPlugin = { name: 'akismet', title: 'Akismet', description: '', version: '1.0', status: 'inactive', update: null }
+    const mustUse: InstalledPlugin = { name: 'controlpanel-connector', title: 'Control Panel Connection', description: '', version: '1.0', status: 'must-use', update: null }
+    const wrapper = await mountKit(PluginTable, { props: { items: [regular, mustUse] } })
+
+    const boxes = wrapper.findAll('tbody input[type="checkbox"]')
+    expect(boxes).toHaveLength(2)
+    expect((boxes[0]!.element as HTMLInputElement).disabled).toBe(false)
+    expect((boxes[1]!.element as HTMLInputElement).disabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('labels a must-use plugin as activated, not disabled', async () => {
+    const mustUse: InstalledPlugin = { name: 'controlpanel-connector', title: 'Control Panel Connection', description: '', version: '1.0', status: 'must-use', update: null }
+    const wrapper = await mountKit(PluginTable, { props: { items: [mustUse] } })
+
+    const label = wrapper.find('tbody .status-label')
+    expect(label.text()).toBe('message.status.activated')
+    expect(label.classes()).toContain('status-label--primary')
+    wrapper.unmount()
+  })
+})

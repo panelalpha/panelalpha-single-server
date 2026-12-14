@@ -1,6 +1,8 @@
 import type { InstalledPlugin } from '@/entities/project/instance-plugins.api'
 import { describe, expect, it } from 'vitest'
-import { fillInstallingInfo, pagePlugins, pluginDefaultSort, showTable } from './installed-plugins'
+import { ref } from 'vue'
+import { useSelection } from '@/shared/ui/selection/use-selection'
+import { fillInstallingInfo, pagePlugins, pluginDefaultSort, selectablePlugin, showTable } from './installed-plugins'
 
 function plugin (name: string, overrides: Partial<InstalledPlugin> = {}): InstalledPlugin {
   return {
@@ -113,5 +115,26 @@ describe('fillInstallingInfo', () => {
     const result = fillInstallingInfo([done, other], info)
     expect(result[0]).toBe(done)
     expect(result[1]).toBe(other)
+  })
+})
+
+describe('selectablePlugin', () => {
+  it('keeps must-use plugins out of the selection: select all and a click count only the plugins a mass action can change', () => {
+    const items = ref([
+      plugin('akismet'),
+      plugin('controlpanel-connector', { status: 'must-use' }),
+      plugin('hello', { status: 'active' }),
+      plugin('panelalpha-app', { status: 'must-use' }),
+    ])
+    const selection = useSelection(items, item => item.name, selectablePlugin)
+
+    selection.handleSelectAll(true)
+    expect(selection.checkedItems.value).toEqual(['akismet', 'hello'])
+    expect(selection.checkedEntries.value.map(item => item.name)).toEqual(['akismet', 'hello'])
+    expect(selection.selectableItems.value).toHaveLength(2)
+
+    selection.clear()
+    selection.handleItemCheck(items.value[1]!)
+    expect(selection.checkedItems.value).toEqual([])
   })
 })

@@ -16,9 +16,9 @@ describe('instance-woocommerce.api', () => {
     expect(api.put).toHaveBeenCalledWith('/instances/5/wordpress/plugins/woocommerce/update')
   })
 
-  it('posts the WooCommerce install of the instance with no body', async () => {
+  it('posts the WooCommerce install of the instance with the activation', async () => {
     await installWoocommerce(5)
-    expect(api.post).toHaveBeenCalledWith('/instances/5/wordpress/plugins/new/woocommerce/install')
+    expect(api.post).toHaveBeenCalledWith('/instances/5/wordpress/plugins/new/woocommerce/install', { activate: true })
   })
 
   it('does not read a plugin list from the install answer, which carries only success', async () => {

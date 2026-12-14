@@ -10,7 +10,7 @@ import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
 import { useAppEvent } from '@/shared/events/app-events'
 import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
-import { fillInstallingInfo, pagePlugins, pluginDefaultSort } from './installed-plugins'
+import { failedInstallLeftNothing, fillInstallingInfo, pagePlugins, pluginDefaultSort } from './installed-plugins'
 import { newPluginDefaultSort } from './new-plugins'
 
 // The installed list, the paging and sort handlers. The page is computed from the full list, so no handler reloads anything (legacy did the same, no GET).
@@ -117,6 +117,8 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
   /** `featured = true` on every entry of the featured list (the ribbon). Set for the featured list only. */
   const newFeatured = ref(false)
   const newSearchTerm = ref('')
+  /** The term of the list shown (empty for the featured list): a search that found nothing is a no-results, not a start. */
+  const newListTerm = ref('')
 
   const newState = useDataIteratorPageState({
     load: () => undefined,
@@ -146,8 +148,8 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
   const newItems = computed(() => newGridPage.value.items)
   const newTableItems = computed(() => newTablePage.value.items)
   const newItemsTotal = computed(() => newGridPage.value.itemsTotal)
-  // Nothing to show: the empty state with "Start Searching" and Back.
-  const newEmpty = computed(() => visibleCatalogue(newAll.value, allItems.value).length === 0)
+  // Nothing to show and nothing searched: the empty state with "Start Searching" and Back.
+  const newEmpty = computed(() => !newListTerm.value && visibleCatalogue(newAll.value, allItems.value).length === 0)
 
   const newPageCount = computed(() => Math.max(1, Math.ceil(newItemsTotal.value / Number(newState.itemsPerPage.value))))
   watch(newPageCount, count => {
@@ -165,8 +167,17 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
     if (!plugin) {
       return
     }
-    allItems.value = replaceByName(allItems.value, plugin)
     newAll.value = [...patchCatalogueStatus(newAll.value, plugin)]
+    if (failedInstallLeftNothing(plugin)) {
+      const ownProject = plugin.application_id === undefined || plugin.application_id === instance.value.id
+      if (ownProject && allItems.value.some(item => item.name === plugin.name)) {
+        // The row of the install goes at once; the reload brings back a plugin that was on disk before the failed install.
+        setItems(allItems.value.filter(item => item.name !== plugin.name))
+        void loadData()
+      }
+      return
+    }
+    allItems.value = replaceByName(allItems.value, plugin)
     instance.value.setPluginItem(plugin)
   })
 
@@ -189,6 +200,7 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
         return
       }
       newAll.value = list
+      newListTerm.value = term
       newFeatured.value = !term
     } catch {
       // Returns on `response.error` with no message, as legacy.
@@ -209,6 +221,7 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
   function openAddNew (): void {
     addPlugins.value = true
     newSearchTerm.value = ''
+    newListTerm.value = ''
     void loadNewPlugins()
   }
 

@@ -2,7 +2,7 @@ import type { AutoUpdatesBody, AutoUpdatesSettings } from './auto-updates.api'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 
 // The pure parts of `data`, `computed` and `methods`: the options, the `v-if` of the WordPress card, the body of each
-// save, the blocked-by list and the partial text. Lite sends neither `updater_blocked_by` nor `plugins`.
+// save, the blocked-by list and the partial texts. Lite sends none of `updater_blocked_by`, `plugins` and `themes`.
 
 export interface AutoUpdateOption {
   value: number
@@ -49,6 +49,11 @@ export function updaterBlockedBy (settings: AutoUpdatesSettings): string[] {
 /** App only (`plugins`): `'partial'` means only some plugins have auto-updates enabled. */
 export function isPluginsPartial (settings: AutoUpdatesSettings): boolean {
   return settings.plugins === 'partial'
+}
+
+/** App only (`themes`): `'partial'` means only some themes have auto-updates enabled. */
+export function isThemesPartial (settings: AutoUpdatesSettings): boolean {
+  return settings.themes === 'partial'
 }
 
 function baseBody (settings: AutoUpdatesSettings): AutoUpdatesBody {

@@ -4,7 +4,7 @@ import { popupBlocked, shouldAutoSubmit, type SsoStateInput, ssoView, toAppSsoOp
 const base: SsoStateInput = {
   userCount: 2,
   dnsMismatch: false,
-  singleServer: false,
+  previewOffered: false,
   previewProviderEnabled: false,
   submitting: false,
   checkingDns: false,
@@ -70,11 +70,11 @@ describe('ssoView', () => {
   })
 
   it('offers the temporary URL on a mismatch under single server', () => {
-    expect(ssoView({ ...base, dnsMismatch: true, singleServer: true }).showPreviewButtons).toBe(true)
+    expect(ssoView({ ...base, dnsMismatch: true, previewOffered: true }).showPreviewButtons).toBe(true)
   })
 
   it('does not offer the temporary URL without a mismatch', () => {
-    expect(ssoView({ ...base, previewProviderEnabled: true, singleServer: true }).showPreviewButtons).toBe(false)
+    expect(ssoView({ ...base, previewProviderEnabled: true, previewOffered: true }).showPreviewButtons).toBe(false)
   })
 
   it('shows the lite noUsers warning and no button without users (E9)', () => {

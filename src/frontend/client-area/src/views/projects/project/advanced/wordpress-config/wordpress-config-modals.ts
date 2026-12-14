@@ -1,5 +1,5 @@
-import type { Translate } from './configs-table'
 import type { WordpressConfigItem } from './wordpress-config.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type {

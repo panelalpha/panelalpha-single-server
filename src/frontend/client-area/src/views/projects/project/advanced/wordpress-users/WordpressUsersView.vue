@@ -34,6 +34,7 @@
             :search-term="searchTerm"
             :sort-by="sortBy"
             :sort-desc="sortDesc"
+            @action-button-app-passwords="showAppPasswords"
             @action-button-delete="showDeleteModal"
             @action-button-edit="showEditModal"
             @action-button-reset-password="showResetModal"
@@ -95,6 +96,12 @@
         </template>
       </basic-modal>
     </AppDialog>
+
+    <AppPasswordsModal
+      v-model:open="appPasswordsOpen"
+      :instance="instance"
+      :user="appPasswordsUser"
+    />
   </div>
 </template>
 
@@ -116,6 +123,7 @@
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'
   import { initialFormValues } from '@/shared/ui/modal/initial-form-values'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
+  import AppPasswordsModal from './AppPasswordsModal.vue'
   import {
     createWordpressUserModal,
     deleteWordpressUserModal,
@@ -364,6 +372,15 @@
       modalOpen.value = false
       submitting.value = false
     }
+  }
+
+  // The application passwords dialog is its own component; the page keeps only the row it opens on.
+  const appPasswordsOpen = ref(false)
+  const appPasswordsUser = ref<WordpressUserRow | null>(null)
+
+  function showAppPasswords (item: WordpressUserRow): void {
+    appPasswordsUser.value = item
+    appPasswordsOpen.value = true
   }
 
   // The warning opens on the row, no fields.

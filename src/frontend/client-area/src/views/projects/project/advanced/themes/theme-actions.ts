@@ -1,4 +1,4 @@
-import type { Translate } from '@/shared/ui/modal/action-modal'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ActionModal } from '@/entities/project/action-modal'
 import type { InstalledTheme, RepositoryTheme } from '@/entities/project/instance-themes.api'
 import { targetItemBox, targetItemRatingBox, targetListBox } from '@/entities/project/target-item-box'
@@ -18,18 +18,18 @@ function themeLabels (themes: InstalledTheme[]): string[] {
 }
 
 /**
- * No icon. The message is `install.info`, with the catalogue description in its `{{theme}}`
- * (or the no-description text), and the theme name in the grey box. Legacy put the description in raw; here it is decoded and escaped.
+ * No icon. The message is `install.info`, with the theme name in its `{{theme}}` ("Are you sure that you want to install {{theme}}?"),
+ * and the name again in the grey box. Legacy's text put the catalogue description before the question; the plainer text asks with the name,
+ * so the description is not in the dialog (base#411). The name is decoded and escaped.
  * The box shows the star and the rating out of five when the theme has one (`targetRatingBox`).
  */
 export function buildInstallModal (t: Translate, theme: RepositoryTheme): ActionModal {
-  const description = escapeHtml(decodeEntities(theme.description || t('message.theme.noDescription')))
   const name = escapeHtml(decodeEntities(theme.name))
   return {
     type: 'theme-install',
     props: {
       title: t('heading.instance.advanced.theme.modal.install.title'),
-      message: t('heading.instance.advanced.theme.modal.install.info', { theme: description }),
+      message: t('heading.instance.advanced.theme.modal.install.info', { theme: name }),
       // With a rating the box carries the star and the number (`BasicModal`).
       ...(theme.rating
         ? { targetRatingBox: targetItemRatingBox(name, theme.rating, 'gray-lighten2', true) }

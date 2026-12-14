@@ -151,7 +151,6 @@
               <v-icon
                 v-if="!itemAsyncState(asCatalogEntry(row))"
                 class="mr-0"
-                color="white"
                 icon="$installIcon"
                 size="18"
               />

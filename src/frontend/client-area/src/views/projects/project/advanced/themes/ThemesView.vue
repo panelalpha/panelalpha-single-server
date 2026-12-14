@@ -55,7 +55,8 @@
         </v-row>
       </v-container>
 
-      <template v-if="newThemes.empty">
+      <!-- A running search or featured request shows the skeletons of the grid below, not the empty card: the card would read as "no results". -->
+      <template v-if="newThemes.empty && !newThemes.loading">
         <v-container class="px-0 add-empty-container">
           <v-row class="mx-0">
             <v-card

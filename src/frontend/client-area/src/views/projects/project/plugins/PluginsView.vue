@@ -154,48 +154,46 @@
     </template>
 
     <template v-else>
+      <PageTitle
+        :title="t('heading.instance.plugin.add.title')"
+        variant="project"
+      >
+        <template #title-prepend>
+          <AppButton
+            :aria-label="t('button.back')"
+            class="mr-2"
+            kind="icon"
+            size="small"
+            @click="closeAddNew"
+          >
+            <v-icon
+              icon="$arrowleft"
+              size="24"
+            />
+          </AppButton>
+        </template>
+
+        <template #title-append>
+          <ListGridSwitch
+            v-if="!mdAndDown"
+            v-model:list-style="listStyle"
+            :grid-label="t('button.grid')"
+            :list-label="t('button.table')"
+          />
+        </template>
+
+        <template #filters>
+          <DataIteratorFilterControls
+            :disabled="!newPlugins.searchTerm"
+            :keys="!listStyle ? newPluginSortKeys : undefined"
+            :show-search-term="false"
+            :sort-by="!listStyle ? newPlugins.sortBy : undefined"
+            @update:sort-by="newPlugins.setSortBy"
+          />
+        </template>
+      </PageTitle>
+
       <template v-if="newPlugins.empty">
-        <!-- An empty featured list keeps the title row and the search above the empty card. The same blocks as the
-          grid branch below (kept as copies, so the `v-if` chain stays as it is). -->
-        <PageTitle
-          :title="t('heading.instance.plugin.add.title')"
-          variant="project"
-        >
-          <template #title-prepend>
-            <AppButton
-              :aria-label="t('button.back')"
-              class="mr-2"
-              kind="icon"
-              size="small"
-              @click="closeAddNew"
-            >
-              <v-icon
-                icon="$arrowleft"
-                size="24"
-              />
-            </AppButton>
-          </template>
-
-          <template #title-append>
-            <ListGridSwitch
-              v-if="!mdAndDown"
-              v-model:list-style="listStyle"
-              :grid-label="t('button.grid')"
-              :list-label="t('button.table')"
-            />
-          </template>
-
-          <template #filters>
-            <DataIteratorFilterControls
-              :disabled="!newPlugins.searchTerm"
-              :keys="!listStyle ? newPluginSortKeys : undefined"
-              :show-search-term="false"
-              :sort-by="!listStyle ? newPlugins.sortBy : undefined"
-              @update:sort-by="newPlugins.setSortBy"
-            />
-          </template>
-        </PageTitle>
-
         <v-container class="px-0 mt-n4 mb-n2">
           <v-row class="mx-0">
             <NewItemSearchCard
@@ -212,7 +210,32 @@
 
         <!-- The top margin collapses with the search container's bottom margin (-8 px). The spacing scale steps by 4 px, so the -18 px that lands on
           legacy's y (588) is set in the scoped style. -->
-        <v-container class="px-0 pb-0 empty-card-container">
+        <!-- A running search or featured request shows the card skeletons instead of "Start Searching", which would read as "no results". The
+          search card above stays mounted, so the typing is not interrupted. -->
+        <v-container
+          v-if="newPlugins.loading"
+          class="px-0 pb-0"
+          data-testid="new-plugins-loading"
+        >
+          <v-row class="mt-0">
+            <v-col
+              v-for="(_, key) in 4"
+              :key="key"
+              class="responsive-card"
+              cols="12"
+              md="6"
+              sm="6"
+              xl="3"
+            >
+              <PluginCardSkeleton />
+            </v-col>
+          </v-row>
+        </v-container>
+
+        <v-container
+          v-else
+          class="px-0 pb-0 empty-card-container"
+        >
           <v-row class="mx-0">
             <v-card
               class="w-100 d-flex align-center"
@@ -245,45 +268,6 @@
       </template>
 
       <template v-else>
-        <PageTitle
-          :title="t('heading.instance.plugin.add.title')"
-          variant="project"
-        >
-          <template #title-prepend>
-            <AppButton
-              :aria-label="t('button.back')"
-              class="mr-2"
-              kind="icon"
-              size="small"
-              @click="closeAddNew"
-            >
-              <v-icon
-                icon="$arrowleft"
-                size="24"
-              />
-            </AppButton>
-          </template>
-
-          <template #title-append>
-            <ListGridSwitch
-              v-if="!mdAndDown"
-              v-model:list-style="listStyle"
-              :grid-label="t('button.grid')"
-              :list-label="t('button.table')"
-            />
-          </template>
-
-          <template #filters>
-            <DataIteratorFilterControls
-              :disabled="!newPlugins.searchTerm"
-              :keys="!listStyle ? newPluginSortKeys : undefined"
-              :show-search-term="false"
-              :sort-by="!listStyle ? newPlugins.sortBy : undefined"
-              @update:sort-by="newPlugins.setSortBy"
-            />
-          </template>
-        </PageTitle>
-
         <!-- V4 `v-container` pads 16 px top and bottom, measured 16 px too low at the top and
           32 px too far at the bottom of the grid: top offset -16 px, bottom margin -8 px. The search card is 2 px
           taller than legacy (chip row, kit), so the grid's bottom margin is -10 px here (the table container compensates, see NewPluginTable). -->
@@ -336,6 +320,15 @@
             @update:items-per-page="newPlugins.changePerPage"
             @update:page="newPlugins.changePage"
           >
+            <!-- The term is not passed to the iterator (a client filter would hide what the server matched), so its no-results is set here. -->
+            <template #no-data>
+              <DataIteratorNoResultsContainer
+                v-if="newPlugins.searchTerm"
+                :search-term="newPlugins.searchTerm"
+                @clear-all-filters="searchNew('')"
+              />
+            </template>
+
             <template #loading>
               <v-row class="mt-0">
                 <v-col
@@ -424,18 +417,18 @@
   import ActionModalHost from '@/entities/project/ui/ActionModalHost.vue'
   import { itemAsyncState } from '@/entities/project/wordpress-items'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
-  import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ListGridSwitch from '@/shared/ui/buttons/ListGridSwitch.vue'
   import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIterator from '@/shared/ui/data-iterator/DataIterator.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
+  import DataIteratorNoResultsContainer from '@/shared/ui/data-iterator/DataIteratorNoResultsContainer.vue'
   import NewItemSearchCard from '@/shared/ui/data-iterator/NewItemSearchCard.vue'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import PluginsIllustration from '@/shared/ui/illustrations/PluginsIllustration.vue'
   import { useSelection } from '@/shared/ui/selection/use-selection'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
-  import { pluginSortKeys, showTable } from './installed-plugins'
+  import { pluginSortKeys, selectablePlugin, showTable } from './installed-plugins'
   import { newPluginSortKeys } from './new-plugins'
   import NewPluginCard from './NewPluginCard.vue'
   import NewPluginTable from './NewPluginTable.vue'
@@ -489,9 +482,9 @@
   } = usePluginsPage(toRef(props, 'instance'))
 
   // Select all works on the current page; the mass actions act on the checked plugins of
-  // the page. The selection is kept to the current page (see the `items` watcher).
-  const { checkedItems, checkedEntries, handleItemCheck, handleSelectAll, retainVisible, clear } = useSelection(items, plugin => plugin.name)
-  const allSelected = computed(() => checkedItems.value.length === items.value.length)
+  // the page. The selection is kept to the current page (see the `items` watcher). Must-use plugins are never selected (`selectablePlugin`).
+  const { checkedItems, checkedEntries, selectableItems, handleItemCheck, handleSelectAll, retainVisible, clear } = useSelection(items, plugin => plugin.name, selectablePlugin)
+  const allSelected = computed(() => selectableItems.value.length > 0 && checkedItems.value.length === selectableItems.value.length)
 
   const actions = usePluginActions({
     instance: toRef(props, 'instance'),
@@ -554,10 +547,9 @@
 
   // Guard of the route: without `wordpress.manage_plugins` the page leaves to General and loads nothing.
   const router = useRouter()
-  const session = useSessionStore()
 
   onMounted(() => {
-    const leaveTo = resolvePluginsEntry(props.instance, preferredSpaBase(session.home))
+    const leaveTo = resolvePluginsEntry(props.instance, preferredSpaBase())
     if (leaveTo) {
       void router.replace(leaveTo)
       return

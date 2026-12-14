@@ -135,6 +135,20 @@ describe('usePluginActions', () => {
     expect(useAlertsStore().activeAlerts[0]?.success).toBe(false)
   })
 
+  it('alerts a delete whose uninstall did not run and reloads the list, since its files are gone', async () => {
+    const message = 'The plugin \'broken\' was deleted, but its uninstall did not run, so settings it keeps may be left behind.'
+    vi.mocked(deletePlugin).mockRejectedValueOnce({ response: { status: 422, data: { message, errors: { plugin: [message] }, data: [] } } })
+    const { actions, setItems, loadData } = setup()
+
+    actions.openDelete(plugin({ name: 'broken' }))
+    await actions.onButton('submit')
+
+    expect(useAlertsStore().activeAlerts[0]).toMatchObject({ success: false, errorMessage: message })
+    expect(setItems).not.toHaveBeenCalled()
+    expect(loadData).toHaveBeenCalledOnce()
+    expect(actions.modalOpen.value).toBe(false)
+  })
+
   it('activates the selected plugins one after another, alerts success once and clears the selection', async () => {
     const order: string[] = []
     vi.mocked(activatePlugin).mockImplementation(async (_id, name) => {
@@ -217,5 +231,35 @@ describe('usePluginActions', () => {
     expect(loadData).toHaveBeenCalledTimes(2)
     expect(clear).not.toHaveBeenCalled()
     expect(useAlertsStore().activeAlerts.every(alert => alert.success === false)).toBe(true)
+  })
+
+  it('leaves a must-use plugin out of a mass delete and a mass deactivate (PA-1135 #4)', async () => {
+    vi.mocked(deletePlugin).mockResolvedValue([])
+    vi.mocked(deactivatePlugin).mockResolvedValue(undefined)
+    const mustUse = plugin({ name: 'controlpanel-connector', title: 'Control Panel Connection', status: 'must-use' })
+    const { actions } = setup()
+
+    actions.openMassDelete([plugin(), mustUse, plugin({ name: 'hello' })])
+    expect(String(actions.modal.value?.props.targetBox)).not.toContain('Control Panel Connection')
+    await actions.onButton('submit')
+
+    expect(deletePlugin).toHaveBeenCalledTimes(2)
+    expect(deletePlugin).not.toHaveBeenCalledWith(7, 'controlpanel-connector')
+
+    actions.openMassDeactivate([plugin({ status: 'active' }), mustUse])
+    expect(String(actions.modal.value?.props.message)).not.toContain('Control Panel Connection')
+    await actions.onButton('submit')
+
+    expect(deactivatePlugin).toHaveBeenCalledTimes(1)
+    expect(deactivatePlugin).toHaveBeenCalledWith(7, 'akismet')
+  })
+
+  it('opens no mass delete for a selection of must-use plugins only', () => {
+    const { actions } = setup()
+
+    actions.openMassDelete([plugin({ name: 'controlpanel-connector', status: 'must-use' })])
+
+    expect(actions.modalOpen.value).toBe(false)
+    expect(deletePlugin).not.toHaveBeenCalled()
   })
 })

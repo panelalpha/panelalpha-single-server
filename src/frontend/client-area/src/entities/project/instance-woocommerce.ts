@@ -1,4 +1,4 @@
-import type { Translate } from '@/shared/ui/modal/action-modal'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ActionModal } from '@/entities/project/action-modal'
 
 // WooCommerce install and update of the General screen (Installation card). The install is a dialog of the instance frame

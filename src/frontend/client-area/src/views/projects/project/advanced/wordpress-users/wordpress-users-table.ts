@@ -1,11 +1,10 @@
 import type { WordpressUser } from './wordpress-users.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
 import { parseWordPressDate } from '@/shared/time/format-date'
 import { fromNow } from '@/shared/time/from-now'
 
 // Shared by the desktop table, the mobile card, the sort header and the view, so the keys live in one place.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** The row as the table shows it: the registration date text is added by the view. */
 export type WordpressUserRow = WordpressUser & { user_registered_text: string }

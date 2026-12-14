@@ -165,7 +165,6 @@
               <v-icon
                 v-if="!itemAsyncState(asCatalogEntry(row))"
                 class="mr-0"
-                color="white"
                 icon="$installIcon"
                 size="18"
               />
@@ -289,7 +288,7 @@
 }
 
 // The table card sits 10 px higher than legacy under the search card (`mt-n4 mb-n2`, kit `NewItemSearchCard`); the grid's search
-// container now has a -10 px bottom margin (PluginsView), which moves the table up 2 px more, so the table takes 12 px here.
+// container has a -10 px bottom margin (PluginsView), which moves the table up 2 px more, so the table takes 12 px here.
 .table-container {
   margin-top: 12px;
 }

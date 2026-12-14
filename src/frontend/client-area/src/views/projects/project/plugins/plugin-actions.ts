@@ -1,4 +1,4 @@
-import type { Translate } from '@/shared/ui/modal/action-modal'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ActionModal } from '@/entities/project/action-modal'
 import type { InstalledPlugin, RepositoryPlugin } from '@/entities/project/instance-plugins.api'
 import { targetItemBox, targetItemRatingBox, targetListBox } from '@/entities/project/target-item-box'

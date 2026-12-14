@@ -136,7 +136,7 @@ describe('createWordpressUserModal', () => {
     const withDefaults = (key: string, options?: Record<string, unknown>) => String(options?.defaultValue ?? key)
 
     expect(createWordpressUserModal(withDefaults).fields[3]).toMatchObject({
-      description: 'To ensure that your password is strong, use at least: 8 characters, 1 uppercase character, 1 lowercase character, 1 number, 1 symbol',
+      description: 'For a strong password, use at least: 8 characters, 1 uppercase character, 1 lowercase character, 1 number, 1 symbol',
     })
   })
 

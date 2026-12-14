@@ -169,10 +169,12 @@ describe('theme-actions install builder', () => {
     expect(modal.persistent).toBe(false)
   })
 
-  it('puts the description into the install text and the name into the grey box', () => {
+  // base#411: the text is "Are you sure that you want to install {{theme}}?", so `{{theme}}` is the name, never the description.
+  it('puts the name into the install text and into the grey box, and leaves the description out', () => {
     const modal = buildInstallModal(t, catalogue())
 
-    expect(modal.props.message).toMatch(/^heading\.instance\.advanced\.theme\.modal\.install\.info:\{"theme":"A fast theme\."\}$/)
+    expect(modal.props.message).toMatch(/^heading\.instance\.advanced\.theme\.modal\.install\.info:\{"theme":"Astra"\}$/)
+    expect(modal.props.message).not.toContain('A fast theme.')
     expect(modal.props.targetRatingBox?.labelHtml).toBe('Astra')
     expect(modal.props.targetRatingBox).toMatchObject({ border: 'gray-lighten2', flat: true })
   })
@@ -186,16 +188,19 @@ describe('theme-actions install builder', () => {
     expect(plain.targetBox).toContain('>Astra</span>')
   })
 
-  it('uses the no-description text when the theme has no description', () => {
+  it('names the theme in the install text when the theme has no description', () => {
     const modal = buildInstallModal(t, catalogue({ description: '' }))
 
-    expect(modal.props.message).toContain('"theme":"message.theme.noDescription"')
+    expect(modal.props.message).toContain('"theme":"Astra"')
+    expect(modal.props.message).not.toContain('message.theme.noDescription')
   })
 
-  it('decodes the entities of the name and the description, drops their markup and escapes the text', () => {
+  it('decodes the entities of the name, drops its markup and escapes the text', () => {
     const modal = buildInstallModal(t, catalogue({ name: 'Ace &#8211; <img src=x>', description: 'Ships &amp; <b>bold</b>' }))
 
-    expect(modal.props.message).toContain('"theme":"Ships &amp; bold"')
+    expect(modal.props.message).toContain('"theme":"Ace – "')
+    expect(modal.props.message).not.toContain('<img')
+    expect(modal.props.message).not.toContain('Ships')
     expect(modal.props.targetRatingBox?.labelHtml).toBe('Ace – ')
     expect(modal.props.targetRatingBox?.labelHtml).not.toContain('<img')
     expect(modal.props.message).not.toContain('<b>')

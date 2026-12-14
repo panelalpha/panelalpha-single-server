@@ -7,6 +7,7 @@
         <DataTable
           :checked-items="checkedItems"
           :headers="headers"
+          :item-selectable="isSelectable"
           :item-slots="['title', 'version', 'status']"
           :items="(items as unknown as Record<string, unknown>[])"
           :items-loading="loading"
@@ -73,8 +74,8 @@
 
           <template #item.status="{ item }">
             <StatusLabel
-              :status="asPlugin(item).status === 'active' ? 'primary' : 'gray'"
-              :value="asPlugin(item).status === 'active' ? t('message.status.activated') : t('message.status.disabled')"
+              :status="isLoaded(item) ? 'primary' : 'gray'"
+              :value="isLoaded(item) ? t('message.status.activated') : t('message.status.disabled')"
             />
           </template>
 
@@ -103,8 +104,9 @@
               <span v-else>{{ t('button.plugin.activate') }}</span>
             </v-tooltip>
 
+            <!-- WordPress always loads a must-use plugin: it cannot be disabled or removed (the API refuses both). -->
             <AppButton
-              v-else
+              v-else-if="asPlugin(row).status !== 'must-use'"
               :aria-label="t('button.plugin.deactivate')"
               kind="row-action"
               :tooltip="t('button.plugin.deactivate')"
@@ -125,6 +127,7 @@
             </AppButton>
 
             <AppButton
+              v-if="asPlugin(row).status !== 'must-use'"
               :aria-label="t('button.plugin.delete')"
               kind="row-action"
               :tooltip="t('button.plugin.delete')"
@@ -150,7 +153,7 @@
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import StatusLabel from '@/shared/ui/status-label/StatusLabel.vue'
-  import { pluginDefaultSort } from './installed-plugins'
+  import { pluginDefaultSort, selectablePlugin } from './installed-plugins'
   import { truncateDescription } from './truncate-description'
 
   withDefaults(defineProps<{
@@ -204,6 +207,12 @@
   ]
 
   const asPlugin = (row: unknown) => row as InstalledPlugin
+
+  // WordPress always loads a must-use plugin, so it is active, never disabled.
+  const isLoaded = (row: unknown) => ['active', 'must-use'].includes(asPlugin(row).status)
+
+  // A must-use plugin's checkbox is disabled: no mass action can change it, so it is never part of the selection.
+  const isSelectable = (row: Record<string, unknown>) => selectablePlugin(asPlugin(row))
 
   // Legacy `item-bordered--green` for an active plugin wins over `--red` (update available), as in the legacy CSS order; others keep the grey bar.
   function pluginMarker (item: Record<string, unknown>): DataTableRowMarker {

@@ -61,6 +61,8 @@ function mountPage (instance: Ref<InstanceResource>) {
 describe('usePluginsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // clearAllMocks keeps queued answers, so a test that stopped early would feed its reload to the next test.
+    vi.mocked(fetchPlugins).mockReset()
     setActivePinia(createPinia())
     resetAppEvents()
   })
@@ -249,6 +251,46 @@ describe('usePluginsPage', () => {
       expect(setPluginItem).not.toHaveBeenCalled()
     })
 
+    it('a failed install that left no plugin (a theme or unknown slug) drops its row at once and reloads the list', async () => {
+      const installing = { ...plugin(2), title: '', version: null, status: null, application_id: 7, async_status: { install: 'in_progress' } } as unknown as InstalledPlugin
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1), installing]).mockResolvedValueOnce([plugin(1)])
+      const { instance, setPluginsData } = makeInstance()
+      const page = mountPage(instance)
+      await page.loadData()
+
+      emit('plugin-item-changed', { name: 'plugin-02', version: null, status: null, application_id: 7, async_status: { install: 'failed' } })
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01'])
+      await flush()
+      expect(fetchPlugins).toHaveBeenCalledTimes(2)
+      expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01'])
+      expect(setPluginsData).toHaveBeenLastCalledWith([plugin(1)])
+    })
+
+    it('a failed install of a plugin WordPress lists keeps its row', async () => {
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1), plugin(2)])
+      const { instance } = makeInstance()
+      const page = mountPage(instance)
+      await page.loadData()
+
+      emit('plugin-item-changed', { ...plugin(2), application_id: 7, async_status: { install: 'failed' } })
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01', 'plugin-02'])
+      expect(fetchPlugins).toHaveBeenCalledTimes(1)
+    })
+
+    it('a failed install on another project leaves the list alone', async () => {
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1), plugin(2)])
+      const { instance } = makeInstance()
+      const page = mountPage(instance)
+      await page.loadData()
+
+      emit('plugin-item-changed', { name: 'plugin-02', version: null, status: null, application_id: 8, async_status: { install: 'failed' } })
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01', 'plugin-02'])
+      expect(fetchPlugins).toHaveBeenCalledTimes(1)
+    })
+
     it('stops listening when the page is disposed', async () => {
       vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1)])
       const { instance, setPluginItem } = makeInstance()
@@ -331,6 +373,33 @@ describe('usePluginsPage', () => {
       expect(page.newPlugins.loading).toBe(false)
     })
 
+    // "Start Searching" after a search read as if nothing had been searched: a term that matches nothing is a no-results.
+    it('a search that matches nothing is not the "Start Searching" state', async () => {
+      vi.mocked(searchPlugins).mockResolvedValueOnce([])
+      const { instance } = makeInstance()
+      const page = mountPage(instance)
+
+      page.searchNew('zzz-nothing')
+      await flush()
+
+      expect(page.newPlugins.items).toEqual([])
+      expect(page.newPlugins.empty).toBe(false)
+    })
+
+    it('an empty featured list on Add New after a search without matches is the "Start Searching" state again', async () => {
+      vi.mocked(searchPlugins).mockResolvedValueOnce([])
+      vi.mocked(fetchFeaturedPlugins).mockResolvedValueOnce([])
+      const { instance } = makeInstance()
+      const page = mountPage(instance)
+      page.searchNew('zzz-nothing')
+      await flush()
+
+      page.openAddNew()
+      await flush()
+
+      expect(page.newPlugins.empty).toBe(true)
+    })
+
     it('hides the installed plugins from the catalogue and reports the total before that filter', async () => {
       vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1)])
       vi.mocked(fetchFeaturedPlugins).mockResolvedValueOnce([repo('plugin-01'), repo('other')])
@@ -347,7 +416,7 @@ describe('usePluginsPage', () => {
     })
   })
 
-  // Legacy swallows a failed GET without UI. The installed list now shows an error
+  // Legacy swallows a failed GET without UI. The installed list shows an error
   // alert; the Add New GETs stay silent. The page shows the empty state in both.
   describe('błędy GET i pusta lista', () => {
     it('an empty list gives items=[] and itemsTotal=0, and stops loading', async () => {

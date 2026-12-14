@@ -140,7 +140,7 @@
                   <BaseIconButton
                     :disabled="isActive"
                     :icon="isActive ? '$xcircle' : '$checkcircle'"
-                    :text="isActive ? t('message.status.activated') : t('message.status.active')"
+                    :text="isActive ? t('message.status.activated') : t('message.status.activate')"
                     @click="emit('action-button-activate', item)"
                   />
                 </div>

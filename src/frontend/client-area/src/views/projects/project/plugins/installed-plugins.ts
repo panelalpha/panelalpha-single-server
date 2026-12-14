@@ -76,6 +76,15 @@ export function showTable (listStyle: number, mdAndDown: boolean): boolean {
   return listStyle === 1 && !mdAndDown
 }
 
+/**
+ * Whether the plugin can be part of the page's selection. WordPress always loads a must-use plugin and no mass action changes it
+ * (Disable and Remove are refused, Activate and Update do not apply), so it has no checkbox: the counter "4 Plugins Selected" counted the
+ * two must-use plugins while Remove listed only the other two.
+ */
+export function selectablePlugin (plugin: InstalledPlugin): boolean {
+  return plugin.status !== 'must-use'
+}
+
 /** What the catalogue entry knew about a plugin at the Install click (the API row of a plugin in install has neither title nor description). */
 export interface InstallingInfo {
   title: string
@@ -100,4 +109,12 @@ export function fillInstallingInfo (all: readonly InstalledPlugin[], info: Reado
       description: item.description || known.description,
     }
   })
+}
+
+/**
+ * A failed install that left no plugin: the failure row carries no `status`, as WordPress does not list the slug (a theme or an unknown
+ * slug). Merged into the list, the row of the install would stay as a plugin with no version that cannot be activated or removed.
+ */
+export function failedInstallLeftNothing (plugin: Pick<InstalledPlugin, 'status' | 'async_status'>): boolean {
+  return plugin.async_status?.install === 'failed' && !plugin.status
 }

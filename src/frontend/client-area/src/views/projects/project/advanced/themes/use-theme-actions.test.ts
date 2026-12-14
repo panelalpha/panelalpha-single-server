@@ -30,7 +30,7 @@ function setup (allItems: InstalledTheme[] = []) {
   const clear = vi.fn()
   const page = { allItems: ref<InstalledTheme[]>(allItems), loadData }
   const actions = effectScope().run(() => useThemeActions({ instance, page, selection: { clear } }))!
-  return { actions, loadData, clear }
+  return { actions, loadData, clear, page }
 }
 
 describe('useThemeActions', () => {
@@ -81,6 +81,45 @@ describe('useThemeActions', () => {
     expect(useAlertsStore().activeAlerts[0]).toMatchObject({ success: true, successMessage: 't:notification.instance.theme.delete.success' })
     expect(loadData).toHaveBeenCalledOnce()
     expect(actions.modalOpen.value).toBe(false)
+  })
+
+  // The reload after a delete waits on a slow `wp theme list`, so the card must not stay until a page reload.
+  it('drops the deleted theme from the list as soon as the DELETE answers, before the reload', async () => {
+    vi.mocked(deleteTheme).mockResolvedValueOnce(undefined)
+    const astra = theme({ name: 'astra', title: 'Astra' })
+    const other = theme()
+    const { actions, loadData, page } = setup([astra, other])
+    loadData.mockImplementation(() => new Promise(() => {}))
+
+    actions.openDelete(astra)
+    await actions.onButton('submit')
+
+    expect(page.allItems.value).toEqual([other])
+    expect(loadData).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the theme in the list when the DELETE fails', async () => {
+    vi.mocked(deleteTheme).mockRejectedValueOnce(new Error('network'))
+    const astra = theme({ name: 'astra', title: 'Astra' })
+    const { actions, page } = setup([astra])
+
+    actions.openDelete(astra)
+    await actions.onButton('submit')
+
+    expect(page.allItems.value).toEqual([astra])
+  })
+
+  it('drops every theme of a mass delete once the DELETEs answer', async () => {
+    vi.mocked(deleteTheme).mockResolvedValue(undefined)
+    const astra = theme({ name: 'astra', title: 'Astra' })
+    const storefront = theme({ name: 'storefront', title: 'Storefront' })
+    const hello = theme({ name: 'hello-elementor', title: 'Hello' })
+    const { actions, page } = setup([astra, storefront, hello])
+
+    actions.openMassDelete([astra, storefront])
+    await actions.onButton('submit')
+
+    expect(page.allItems.value).toEqual([hello])
   })
 
   it('alerts the API message on failure, closes the dialog and does not reload', async () => {

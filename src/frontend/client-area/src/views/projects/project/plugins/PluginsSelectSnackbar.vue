@@ -16,6 +16,7 @@
       </div>
 
       <div
+        v-if="hasChangeable"
         v-ripple
         class="d-flex btn-icon-horizontal p-2 font-weight-600"
         @click="emit('mass-action-deactivate')"
@@ -33,6 +34,7 @@
       </div>
 
       <AppButton
+        v-if="hasChangeable"
         kind="danger"
         @click="emit('mass-action-remove')"
       >
@@ -57,7 +59,10 @@
         <v-list-item-title>{{ t('button.activate') }}</v-list-item-title>
       </v-list-item>
 
-      <v-list-item @click="emit('mass-action-deactivate')">
+      <v-list-item
+        v-if="hasChangeable"
+        @click="emit('mass-action-deactivate')"
+      >
         <v-icon
           class="mr-3"
           icon="$xcircle"
@@ -78,6 +83,7 @@
       </v-list-item>
 
       <v-list-item
+        v-if="hasChangeable"
         class="text-error"
         color="error"
         @click="emit('mass-action-remove')"
@@ -98,6 +104,8 @@
   // The shell is the kit `SelectSnackbar`;
   // the four mass actions and their labels are the plugin part. Update shows in the wide row only when a selected plugin has an update,
   // and always in the menu. The remove button is red in the row and "delete" in the menu (legacy wording).
+  // Disable and Remove leave must-use plugins out (WordPress always loads them), so a selection of must-use plugins only
+  // has nothing they could act on: they are hidden then, as on the plugin's own card, instead of doing nothing on a click.
   import type { InstalledPlugin } from '@/entities/project/instance-plugins.api'
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
@@ -121,4 +129,5 @@
   const { t } = useTranslation()
 
   const hasUpdate = computed(() => props.checkedPlugins.some(plugin => plugin.update === 'available'))
+  const hasChangeable = computed(() => props.checkedPlugins.some(plugin => plugin.status !== 'must-use'))
 </script>

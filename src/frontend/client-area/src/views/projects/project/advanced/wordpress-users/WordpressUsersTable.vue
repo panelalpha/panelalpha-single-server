@@ -144,6 +144,16 @@
       >
         <v-icon icon="$thrash" />
       </AppButton>
+
+      <AppButton
+        :aria-label="t('button.appPasswords')"
+        data-testid="wordpress-users-app-passwords"
+        kind="row-action"
+        :tooltip="t('button.appPasswords')"
+        @click="emit('action-button-app-passwords', asUser(row))"
+      >
+        <v-icon icon="$lockoutline" />
+      </AppButton>
     </template>
   </DataTable>
 </template>
@@ -188,6 +198,7 @@
     'clear-filters': []
     'action-button-edit': [item: WordpressUserRow]
     'action-button-reset-password': [item: WordpressUserRow]
+    'action-button-app-passwords': [item: WordpressUserRow]
     'action-button-delete': [item: WordpressUserRow]
   }>()
 

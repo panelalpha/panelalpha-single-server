@@ -138,7 +138,7 @@
 
 <style lang="scss" scoped>
 // The plugin icon of the Read more card (slot `title-prepend` of the kit `ReadMoreModal`); the card itself is styled by `ReadMoreModal.vue`.
-// `!important` removed: the global styles have no rule for `.v-avatar` (`_general.scss` has none), and this scoped rule (0,2,0)
+// No `!important`: the global styles have no rule for `.v-avatar` (`_general.scss` has none), and this scoped rule (0,2,0)
 // has no rival. Legacy had `!important`; values 1:1.
 .v-avatar {
   border-color: var(--v-gray-lighten2);

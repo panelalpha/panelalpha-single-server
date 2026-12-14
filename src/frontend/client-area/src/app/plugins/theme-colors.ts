@@ -5,6 +5,10 @@
  * CSS custom properties for gradients/shadows live in themes-variables.scss
  * under `.v-theme--light` / `.v-theme--dark` (not theme.variables).
  */
+/** Label colors on a brand background (`on-primary`): white, or the dark app text (`text-darken-2` of the light theme) on a light brand. */
+export const ON_BRAND_LIGHT = '#FFFFFF'
+export const ON_BRAND_DARK = '#21212B'
+
 export const lightColors = {
   'background': '#FFFFFF',
   'surface': '#FFFFFF',
@@ -16,7 +20,7 @@ export const lightColors = {
   'primary-lighten-1': '#1FD895',
   'primary-lighten-2': '#CDF2E5',
   'primary-lighten-4': '#E6F9F2',
-  'primary-darken-1': '#0AAA71',
+  'primary-darken-1': '#117E5B',
   'secondary': '#CBCBDC',
   'success': '#07C07E',
   'warning': '#FF7A2F',
@@ -24,9 +28,9 @@ export const lightColors = {
   'info': '#005EEA',
   'info-lighten-4': '#CCDFFB',
   'gray': '#CBCBDC',
-  'gray-darken-1': '#797997',
+  'gray-darken-1': '#61617E',
   'gray-darken-2': '#49495F',
-  'gray-lighten-1': '#9494AD',
+  'gray-lighten-1': '#6B6B8C',
   'gray-lighten-2': '#E5E5F0',
   'gray-lighten-3': '#E5E5F0',
   'gray-lighten-4': '#E5E5F0',
@@ -35,7 +39,7 @@ export const lightColors = {
   'text': '#49495F',
   'text-darken-1': '#333342',
   'text-darken-2': '#21212B',
-  'text-lighten-1': '#9494AD',
+  'text-lighten-1': '#6B6B8C',
   'sand': '#FFCD51',
   'sand-lighten-5': '#FFF7E5',
   'sand-darken-1': '#FFB600',

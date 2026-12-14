@@ -27,6 +27,7 @@
         >
           <template #action>
             <ButtonSwitch
+              :disabled="loadFailed"
               :loading="submitAutoUpgrades"
               :model-value="!!settings.auto_update"
               @click="onToggleAutoUpgrades"
@@ -69,6 +70,7 @@
 
           <template #action>
             <ButtonSwitch
+              :disabled="loadFailed"
               :loading="submitAutoUpgradePlugins"
               :model-value="!!settings.auto_update_plugins"
               @click="onToggleAutoUpgradePlugins"
@@ -86,8 +88,22 @@
           :loading="fetchingAutoUpdates"
           :title="t('heading.instance.advanced.autoUpdates.upgrade.theme.title')"
         >
+          <template
+            v-if="isThemesPartial(settings)"
+            #alert
+          >
+            <p class="mb-0 text-warning">
+              {{
+                t('heading.instance.advanced.autoUpdates.upgrade.theme.partial', {
+                  defaultValue: 'Only some themes have auto-updates enabled. Turn the switch on to enable auto-updates for all themes.',
+                })
+              }}
+            </p>
+          </template>
+
           <template #action>
             <ButtonSwitch
+              :disabled="loadFailed"
               :loading="submitAutoUpgradeThemes"
               :model-value="!!settings.auto_update_themes"
               @click="onToggleAutoUpgradeThemes"
@@ -101,7 +117,7 @@
 
 <script lang="ts" setup>
   // The blocked-by alert (app only), the title, the WordPress core card (shown only with `can_auto_updates.wordpress`, with the version select while
-  // it is on), the plugins card (with the app-only partial text) and the themes card. The switches and the select save through
+  // it is on), the plugins card and the themes card (each with its app-only partial text). The switches and the select save through
   // one PUT and a re-GET (`saveChanges`). The scoped SCSS is not in legacy (no `<style>`).
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
@@ -116,6 +132,7 @@
     AUTO_UPDATE_OPTIONS,
     hasWordpressAutoUpdates,
     isPluginsPartial,
+    isThemesPartial,
     selectBody,
     toggleBody,
     updaterBlockedBy,
@@ -131,6 +148,11 @@
 
   const settings = ref<AutoUpdatesSettings>({})
   const fetchingAutoUpdates = ref(true)
+  /**
+   * The first GET failed: the page does not know the saved values, so the switches stay disabled. Each save sends the full body built
+   * from the shown values, so a click on a switch that only looks off would write "off" over the other two settings.
+   */
+  const loadFailed = ref(false)
   const submitAutoUpgrades = ref(false)
   const submitAutoUpgradePlugins = ref(false)
   const submitAutoUpgradeThemes = ref(false)
@@ -143,12 +165,14 @@
   /** App only: the WordPress constants that block the updater. Lite sends no field, so the alert stays hidden. */
   const blockedBy = computed(() => updaterBlockedBy(settings.value))
 
-  /** A failure alerts and leaves `settings` empty, so every switch stays off. */
+  /** A failure alerts and leaves `settings` empty, with every switch disabled (`loadFailed`): nothing is saved over values not read. */
   async function fetchAutoUpdates (): Promise<void> {
     fetchingAutoUpdates.value = true
+    loadFailed.value = false
     try {
       settings.value = await getAutoUpdates(props.instance.id)
     } catch (error) {
+      loadFailed.value = true
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
       fetchingAutoUpdates.value = false
@@ -190,10 +214,11 @@
 
   /**
    * Deviation: while any save is in flight, a click on any card or the select is ignored. Legacy let the clicks through, so a second
-   * PUT could race the first one. The per-card flags stay only to show the loader on the right switch.
+   * PUT could race the first one. The per-card flags stay only to show the loader on the right switch. After a failed first GET every
+   * click is ignored as well (`loadFailed`).
    */
   function isSaving (): boolean {
-    return submitAutoUpgrades.value || submitAutoUpgradePlugins.value || submitAutoUpgradeThemes.value
+    return loadFailed.value || submitAutoUpgrades.value || submitAutoUpgradePlugins.value || submitAutoUpgradeThemes.value
   }
 
   /** The switch sends `!current ? 1 : 0` for `auto_update`, with the other two fields kept. */

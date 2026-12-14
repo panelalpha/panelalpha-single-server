@@ -49,7 +49,7 @@ describe('ThemeCard', () => {
     const wrapper = await mountCard(item)
 
     expect(buttonWithText(wrapper, 'message.status.activated')).toBeUndefined()
-    await buttonWithText(wrapper, 'message.status.active')!.trigger('click')
+    await buttonWithText(wrapper, 'message.status.activate')!.trigger('click')
     expect(wrapper.emitted('action-button-activate')?.[0]).toEqual([item])
   })
 
@@ -78,7 +78,7 @@ describe('ThemeCard', () => {
     const wrapper = await mountCard(theme({ async_status: { install: 'pending' } }))
 
     expect(wrapper.text()).toContain('button.installing')
-    expect(buttonWithText(wrapper, 'message.status.active')).toBeUndefined()
+    expect(buttonWithText(wrapper, 'message.status.activate')).toBeUndefined()
     expect(buttonWithText(wrapper, 'button.remove')).toBeUndefined()
   })
 

@@ -5,6 +5,7 @@ import {
   AUTO_UPDATE_OPTIONS,
   hasWordpressAutoUpdates,
   isPluginsPartial,
+  isThemesPartial,
   selectBody,
   toggleBody,
   updaterBlockedBy,
@@ -95,6 +96,16 @@ describe('updaterBlockedBy', () => {
 
   it('returns an empty list when the field is a string', () => {
     expect(updaterBlockedBy({ updater_blocked_by: 'WP_AUTO_UPDATE_CORE_MINOR' })).toEqual([])
+  })
+})
+
+describe('isThemesPartial', () => {
+  it('is true only for themes === "partial"', () => {
+    expect(isThemesPartial({ themes: 'partial' })).toBe(true)
+    expect(isThemesPartial({ themes: 'all' })).toBe(false)
+    expect(isThemesPartial({ themes: 'none' })).toBe(false)
+    expect(isThemesPartial({ plugins: 'partial' })).toBe(false)
+    expect(isThemesPartial({})).toBe(false)
   })
 })
 

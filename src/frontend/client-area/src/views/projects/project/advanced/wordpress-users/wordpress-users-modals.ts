@@ -1,5 +1,5 @@
-import type { Translate } from './wordpress-users-table'
 import type { WordpressUser } from './wordpress-users.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type {
@@ -108,7 +108,7 @@ function passwordRulesHint (t: Translate): string {
     t('setup.wizard.checker.number', { defaultValue: '1 number' }),
     t('setup.wizard.checker.symbol', { defaultValue: '1 symbol' }),
   ]
-  const title = t('setup.wizard.checker.title', { defaultValue: 'To ensure that your password is strong, use at least:' })
+  const title = t('setup.wizard.checker.title', { defaultValue: 'For a strong password, use at least:' })
   return `${title} ${rules.join(', ')}`
 }
 

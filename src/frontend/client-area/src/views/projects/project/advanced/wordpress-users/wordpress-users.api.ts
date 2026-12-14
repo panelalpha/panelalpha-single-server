@@ -55,3 +55,42 @@ export async function resetWordpressUserPassword (
 export async function deleteWordpressUser (instanceId: number | string, email: string): Promise<void> {
   await api.delete(`/instances/${encodeURIComponent(String(instanceId))}/wordpress/users/${encodeURIComponent(email)}`)
 }
+
+/** One application password of `GET /instances/{id}/wp/users/{user}/application-passwords`. WP-CLI lists `uuid`, `name` and `created` only. */
+export interface WordpressAppPassword {
+  uuid: string
+  name: string
+  /** A Unix timestamp (WP-CLI), or a date text. */
+  created: number | string | null
+}
+
+/** A created application password: the secret is in this answer only. */
+export interface CreatedWordpressAppPassword {
+  name: string
+  password: string
+}
+
+function appPasswordsPath (instanceId: number | string, userId: number | string): string {
+  return `/instances/${encodeURIComponent(String(instanceId))}/wp/users/${encodeURIComponent(String(userId))}/application-passwords`
+}
+
+/** `GET /instances/{id}/wp/users/{user}/application-passwords`: the payload is `data.data`, an empty list when it is missing. */
+export async function listWordpressAppPasswords (instanceId: number | string, userId: number | string): Promise<WordpressAppPassword[]> {
+  const { data: body } = await api.get<{ data?: WordpressAppPassword[] }>(appPasswordsPath(instanceId, userId))
+  return Array.isArray(body.data) ? body.data : []
+}
+
+/** `POST` the same path with `{ app_name }`: the tool takes the name as `app_name`. The new password is shown once. */
+export async function createWordpressAppPassword (
+  instanceId: number | string,
+  userId: number | string,
+  name: string,
+): Promise<CreatedWordpressAppPassword> {
+  const { data: body } = await api.post<{ data?: { name?: string, password?: string } }>(appPasswordsPath(instanceId, userId), { app_name: name })
+  return { name: body.data?.name ?? name, password: body.data?.password ?? '' }
+}
+
+/** `DELETE .../application-passwords/{uuid}`. */
+export async function deleteWordpressAppPassword (instanceId: number | string, userId: number | string, uuid: string): Promise<void> {
+  await api.delete(`${appPasswordsPath(instanceId, userId)}/${encodeURIComponent(uuid)}`)
+}

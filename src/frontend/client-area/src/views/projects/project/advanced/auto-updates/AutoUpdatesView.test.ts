@@ -8,6 +8,7 @@ import { VSelect } from 'vuetify/components'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import ButtonSwitch from '@/shared/ui/buttons/ButtonSwitch.vue'
 import AppMessage from '@/shared/ui/message/AppMessage.vue'
+import SettingCard from '@/shared/ui/setting-card/SettingCard.vue'
 import SettingCardSkeleton from '@/shared/ui/setting-card/SettingCardSkeleton.vue'
 import { mountKit } from '@/test/mount-kit'
 import * as autoUpdatesApi from './auto-updates.api'
@@ -180,6 +181,35 @@ describe('AutoUpdatesView', () => {
     expect(switches(wrapper).every(sw => sw.props('modelValue') === false)).toBe(true)
     expect(wrapper.findComponent(VSelect).exists()).toBe(false)
     expect(wrapper.findAllComponents(SettingCardSkeleton)).toHaveLength(0)
+  })
+
+  it('disables every switch and saves nothing when the GET fails (PA-1135 #5)', async () => {
+    vi.mocked(autoUpdatesApi.getAutoUpdates).mockRejectedValue(Object.assign(new Error('503'), {
+      isAxiosError: true,
+      response: { status: 503, data: { message: 'The server did not answer in time. Please try again in a moment.' } },
+    }))
+
+    const wrapper = await mountView()
+
+    expect(useAlertsStore().activeAlerts.at(-1)).toMatchObject({
+      success: false,
+      errorMessage: 'The server did not answer in time. Please try again in a moment.',
+    })
+    expect(switches(wrapper)).toHaveLength(3)
+    expect(switches(wrapper).every(sw => sw.props('disabled') === true)).toBe(true)
+
+    for (const sw of switches(wrapper)) {
+      await sw.trigger('click')
+    }
+    await flushPromises()
+
+    expect(autoUpdatesApi.updateAutoUpdates).not.toHaveBeenCalled()
+  })
+
+  it('leaves the switches enabled after a GET that answers', async () => {
+    const wrapper = await mountView()
+
+    expect(switches(wrapper).every(sw => !sw.props('disabled'))).toBe(true)
   })
 
   describe('saving', () => {
@@ -437,9 +467,10 @@ describe('AutoUpdatesView', () => {
     })
   })
 
-  describe('blocked-by alert and partial plugins (app only)', () => {
+  describe('blocked-by alert and partial plugins and themes (app only)', () => {
     const BLOCKED_KEY = 'heading.instance.advanced.autoUpdates.blockedBy'
     const PARTIAL_KEY = 'heading.instance.advanced.autoUpdates.upgrade.plugin.partial'
+    const THEMES_PARTIAL_TEXT = 'Only some themes have auto-updates enabled. Turn the switch on to enable auto-updates for all themes.'
 
     // The test i18n returns the key for a missing translation, so the list is checked through a real resource for that key only.
     beforeEach(() => {
@@ -516,6 +547,42 @@ describe('AutoUpdatesView', () => {
         expect(wrapper.text().includes(PARTIAL_KEY)).toBe(visible)
         wrapper.unmount()
       }
+    })
+
+    it('shows the themes partial paragraph, in English until the key is translated, only for themes partial', async () => {
+      for (const [themes, visible] of [['partial', true], ['all', false], ['none', false], [undefined, false]] as const) {
+        vi.mocked(autoUpdatesApi.getAutoUpdates).mockResolvedValue({ auto_update: 0, auto_update_plugins: 0, auto_update_themes: 0, plugins: 'partial', themes })
+
+        const wrapper = await mountView()
+
+        expect(wrapper.text().includes(THEMES_PARTIAL_TEXT)).toBe(visible)
+        wrapper.unmount()
+      }
+    })
+
+    it('puts each partial paragraph on its own card', async () => {
+      vi.mocked(autoUpdatesApi.getAutoUpdates).mockResolvedValue({ auto_update: 0, auto_update_plugins: 1, auto_update_themes: 0, plugins: 'all', themes: 'partial' })
+
+      const wrapper = await mountView()
+      const [, pluginsCard, themesCard] = wrapper.findAllComponents(SettingCard)
+
+      expect(pluginsCard!.text()).not.toContain(THEMES_PARTIAL_TEXT)
+      expect(themesCard!.text()).toContain(THEMES_PARTIAL_TEXT)
+      expect(themesCard!.text()).not.toContain(PARTIAL_KEY)
+    })
+
+    it('drops the themes partial paragraph after the switch enables every theme', async () => {
+      vi.mocked(autoUpdatesApi.getAutoUpdates).mockResolvedValue({ auto_update: 0, auto_update_plugins: 0, auto_update_themes: 0, themes: 'partial' })
+      const wrapper = await mountView()
+      expect(wrapper.text()).toContain(THEMES_PARTIAL_TEXT)
+      expect(switches(wrapper)[2]!.props('modelValue')).toBe(false)
+
+      vi.mocked(autoUpdatesApi.getAutoUpdates).mockResolvedValueOnce({ auto_update: 0, auto_update_plugins: 0, auto_update_themes: 1, themes: 'all' })
+      await switches(wrapper)[2]!.trigger('click')
+      await flushPromises()
+
+      expect(autoUpdatesApi.updateAutoUpdates).toHaveBeenCalledWith(9, { auto_update: 0, auto_update_plugins: 0, auto_update_themes: 1 })
+      expect(wrapper.text()).not.toContain(THEMES_PARTIAL_TEXT)
     })
   })
 })

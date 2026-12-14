@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
 import {
+  createWordpressAppPassword,
   createWordpressUser,
+  deleteWordpressAppPassword,
   deleteWordpressUser,
+  listWordpressAppPasswords,
   listWordpressUsers,
   resetWordpressUserPassword,
   updateWordpressUser,
@@ -69,5 +72,33 @@ describe('wordpress-users.api', () => {
 
     await deleteWordpressUser(7, 'a+b@x.io')
     expect(api.delete).toHaveBeenCalledWith('/instances/7/wordpress/users/a%2Bb%40x.io')
+  })
+
+  it('lists the application passwords of a user from data.data', async () => {
+    const list = [{ uuid: 'u-1', name: 'my-app', created: 1_700_000_000 }]
+    vi.mocked(api.get).mockResolvedValue({ data: { data: list } })
+
+    await expect(listWordpressAppPasswords(7, 3)).resolves.toEqual(list)
+    expect(api.get).toHaveBeenCalledWith('/instances/7/wp/users/3/application-passwords')
+  })
+
+  it('lists no application passwords when the answer has none', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: {} })
+
+    await expect(listWordpressAppPasswords(7, 3)).resolves.toEqual([])
+  })
+
+  it('creates an application password with app_name and returns the secret', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { data: { user: '3', name: 'my-app', password: 'abcd efgh' } } })
+
+    await expect(createWordpressAppPassword(7, 3, 'my-app')).resolves.toEqual({ name: 'my-app', password: 'abcd efgh' })
+    expect(api.post).toHaveBeenCalledWith('/instances/7/wp/users/3/application-passwords', { app_name: 'my-app' })
+  })
+
+  it('deletes an application password by its uuid', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: {} })
+
+    await deleteWordpressAppPassword(7, 3, 'u-1')
+    expect(api.delete).toHaveBeenCalledWith('/instances/7/wp/users/3/application-passwords/u-1')
   })
 })

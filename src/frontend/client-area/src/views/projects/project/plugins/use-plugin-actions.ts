@@ -59,6 +59,14 @@ function massTarget (target: PluginTarget | null): InstalledPlugin[] {
 }
 
 /**
+ * WordPress always loads a must-use plugin: the API refuses to disable or remove it, and its own card and row offer neither.
+ * A mass Disable or Remove leaves it out, so the dialog does not list it and no request is sent for it.
+ */
+function changeable (plugins: InstalledPlugin[]): InstalledPlugin[] {
+  return plugins.filter(plugin => plugin.status !== 'must-use')
+}
+
+/**
  * One request after another, not in
  * parallel. Every failure is collected and returned, so the caller can alert the unique messages.
  */
@@ -150,6 +158,8 @@ export function usePluginActions ({ instance, page, selection }: PluginActionsOp
           page.setItems(list)
         } catch (error) {
           fail(error)
+          // A delete whose uninstall did not run is refused although the files are gone: the reload drops the plugin's card.
+          void page.loadData()
         } finally {
           ctx.close()
         }
@@ -252,6 +262,14 @@ export function usePluginActions ({ instance, page, selection }: PluginActionsOp
     }
   }
 
+  /** A mass Disable or Remove over the selected plugins it can change; a selection of must-use plugins only opens nothing. */
+  function openChangeable (plugins: InstalledPlugin[], build: typeof buildMassDeleteModal): void {
+    const targets = changeable(plugins)
+    if (targets.length > 0) {
+      dialog.open(build(t, targets), targets)
+    }
+  }
+
   return {
     modal: dialog.modal,
     modalOpen: dialog.modalOpen,
@@ -268,8 +286,8 @@ export function usePluginActions ({ instance, page, selection }: PluginActionsOp
     openInstall: (plugin: RepositoryPlugin) => dialog.open(buildInstallModal(t, plugin), plugin),
     openDelete: (plugin: InstalledPlugin) => dialog.open(buildDeleteModal(t, plugin), plugin),
     openMassActivate: (plugins: InstalledPlugin[]) => dialog.open(buildMassActivateModal(t, plugins), plugins),
-    openMassDeactivate: (plugins: InstalledPlugin[]) => dialog.open(buildMassDeactivateModal(t, plugins), plugins),
+    openMassDeactivate: (plugins: InstalledPlugin[]) => openChangeable(plugins, buildMassDeactivateModal),
     openMassUpdate: (plugins: InstalledPlugin[]) => dialog.open(buildMassUpdateModal(t, plugins), plugins),
-    openMassDelete: (plugins: InstalledPlugin[]) => dialog.open(buildMassDeleteModal(t, plugins), plugins),
+    openMassDelete: (plugins: InstalledPlugin[]) => openChangeable(plugins, buildMassDeleteModal),
   }
 }

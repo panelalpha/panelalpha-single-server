@@ -116,8 +116,8 @@ const PAGE_KEYS = [
  * Known missing keys. The key is absent in both fixtures and the port does not use it:
  * - `message.tatus.update.inProgress`: a typo in app; the port uses `message.status.update.inProgress` (lite).
  */
-// `heading.instance.advanced.theme.add.search` (a dead branch of legacy, not ported) is in the lite fixture since 2026-10-25,
-// so it is no longer "missing"; the port still does not use it (test below).
+// `heading.instance.advanced.theme.add.search` (a dead branch of legacy, not ported) is in the lite fixture, so it is not
+// "missing"; the port does not use it (test below).
 const NOT_USED_BY_PORT = ['heading.instance.advanced.theme.add.search']
 
 const EXPECTED_MISSING = [

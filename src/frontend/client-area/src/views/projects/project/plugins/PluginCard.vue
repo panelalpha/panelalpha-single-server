@@ -8,7 +8,9 @@
     ]"
   >
     <div class="data-iterator-card__checkbox-container">
+      <!-- A must-use plugin is never part of the selection: no mass action can change it. -->
       <Checkbox
+        :disabled="!selectablePlugin(item)"
         :model-value="checked"
         @update:model-value="emit('checked', $event)"
       />
@@ -128,8 +130,9 @@
               >{{ t('button.plugin.activate') }}</span>
             </v-tooltip>
 
+            <!-- WordPress always loads a must-use plugin: it cannot be disabled or removed (the API refuses both). -->
             <v-tooltip
-              v-else
+              v-else-if="item.status !== 'must-use'"
               location="bottom"
               open-delay="150"
               transition="custom-tooltip"
@@ -169,6 +172,7 @@
           </div>
 
           <v-tooltip
+            v-if="item.status !== 'must-use'"
             location="bottom"
             open-delay="150"
             transition="custom-tooltip"
@@ -202,6 +206,7 @@
   import { vSafeHtml } from '@/shared/html/v-safe-html'
   import BaseIconButton from '@/shared/ui/buttons/BaseIconButton.vue'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
+  import { selectablePlugin } from './installed-plugins'
   import { pluginCardVariant } from './plugin-card'
 
   const props = defineProps<{
