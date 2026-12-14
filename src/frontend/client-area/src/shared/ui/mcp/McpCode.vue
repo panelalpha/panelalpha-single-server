@@ -1,8 +1,14 @@
 <template>
   <code
-    v-if="!block"
+    v-if="!block && html === undefined"
     class="mcp-code flex-grow-1"
   ><slot /></code>
+
+  <code
+    v-else-if="!block"
+    v-safe-html="html"
+    class="mcp-code flex-grow-1"
+  />
 
   <pre
     v-else-if="html === undefined"

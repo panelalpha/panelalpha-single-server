@@ -14,7 +14,7 @@
       :icon="variant === 'create' ? '$lock' : '$alertwarning'"
       :loading="loading"
       :title="title"
-      width="560"
+      :width="width"
       @button-click="emit('button-click', $event)"
       @modal-close="emit('update:model-value', false)"
     >
@@ -52,11 +52,14 @@
     buttons?: ModalButton[]
     /** The spinner on every button but Cancel (`BasicModal` `loading`); Cancel stays clickable and the modal guards it. */
     loading?: boolean
+    /** The card width; the Community command pick needs the wider card. */
+    width?: string
   }>(), {
     closeVisible: true,
     closeLocked: false,
     buttons: () => [],
     loading: false,
+    width: '560',
   })
 
   const emit = defineEmits<{

@@ -12,7 +12,7 @@
           data-testid="connect-ai-activity-filter"
           density="compact"
           hide-details
-          :items="tokenNames"
+          :items="tokenItems"
           :label="t('heading.connectAi.filterByToken')"
           variant="outlined"
           @update:model-value="onFilterChange"
@@ -152,12 +152,14 @@
 </template>
 
 <script lang="ts" setup>
-  // The activity log with a token filter and server pagination (20 per page).
-  // The filter names come from the view's own one-shot `GET /mcp-tokens`, duplicates kept. An error alerts and leaves the empty state.
+  // The panel's MCP activity log (`GET /mcp-tokens/activity`) with a token filter and server pagination (10 per page).
+  // The filter lists the view's own one-shot `GET /mcp-tokens` and sends the picked token's id, with its Engine when the list names one
+  // (two Engines may number a token alike). An error alerts and leaves the empty state.
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, ref, watch } from 'vue'
   import { useDisplay } from 'vuetify'
-  import { listActivityLogs, listTokens, type McpActivityLog } from '@/entities/mcp/mcp.api'
+  import { mcpTokenKey } from '@/entities/mcp/mcp-tokens'
+  import { listTokenActivity, listTokens, type McpToken, type McpTokenActivity } from '@/entities/mcp/mcp.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import DataIteratorFooter from '@/shared/ui/data-iterator/DataIteratorFooter.vue'
@@ -176,10 +178,12 @@
   const alerts = useAlertsStore()
 
   const loading = ref(false)
-  const logs = ref<McpActivityLog[]>([])
+  const logs = ref<McpTokenActivity[]>([])
   const total = ref(0)
+  /** The picked token's key (`mcpTokenKey`), null: every call. */
   const filterToken = ref<string | null>(null)
-  const tokenNames = ref<string[]>([])
+  const tokens = ref<McpToken[]>([])
+  const tokenItems = computed(() => tokens.value.map(token => ({ title: token.name, value: mcpTokenKey(token) })))
   const page = ref(1)
 
   const pages = computed(() => logPages(total.value))
@@ -190,9 +194,9 @@
   async function fetchLogs (): Promise<void> {
     loading.value = true
     try {
-      const response = await listActivityLogs({ page: page.value, ...(filterToken.value ? { token_name: filterToken.value } : {}) })
-      logs.value = response.data || []
-      total.value = response.total || 0
+      const response = await listTokenActivity({ page: page.value, ...tokenFilter() })
+      logs.value = response.data ?? []
+      total.value = response.meta?.total ?? 0
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
@@ -200,9 +204,20 @@
     }
   }
 
-  async function fetchTokenNames (): Promise<void> {
+  /** The picked token's id, and its Engine when the list names one. */
+  function tokenFilter (): { token_ids?: number[], engine_id?: number } {
+    const token = tokens.value.find(row => mcpTokenKey(row) === filterToken.value)
+    if (!token) {
+      return {}
+    }
+    return token.engine_id === null || token.engine_id === undefined
+      ? { token_ids: [token.id] }
+      : { token_ids: [token.id], engine_id: token.engine_id }
+  }
+
+  async function fetchTokenItems (): Promise<void> {
     try {
-      tokenNames.value = (await listTokens()).map(token => token.name)
+      tokens.value = await listTokens()
     } catch {
       // Legacy swallows it: the filter just has no options.
     }
@@ -225,7 +240,7 @@
 
   onMounted(() => {
     void fetchLogs()
-    void fetchTokenNames()
+    void fetchTokenItems()
   })
 </script>
 

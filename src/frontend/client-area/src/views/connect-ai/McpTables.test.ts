@@ -2,14 +2,14 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as connectAiApi from '@/entities/mcp/mcp.api'
+import McpTokensSection from '@/entities/mcp/ui/McpTokensSection.vue'
 import { mountKit } from '@/test/mount-kit'
 import { normalizeHtml } from '@/test/normalize-html'
 import McpActivityLog from './McpActivityLog.vue'
-import McpTokensSection from './McpTokensSection.vue'
 
 vi.mock('@/entities/mcp/mcp.api', () => ({
   listTokens: vi.fn(),
-  listActivityLogs: vi.fn(),
+  listTokenActivity: vi.fn(),
 }))
 
 const TOKENS = [
@@ -18,7 +18,7 @@ const TOKENS = [
 ]
 
 const LOGS = [
-  { id: 1, created_at: '2026-10-24T10:00:00Z', token_name: 'Cursor', tool_name: 'list_sites', status: 'success' },
+  { id: 1, token_id: 1, token_type: 'mcp_token' as const, token_name: 'Cursor', engine_id: 1, project: null, tool: 'list_sites', status: 'success' as const, error_message: null, duration_ms: 12, created_at: '2026-10-24T10:00:00Z' },
 ]
 
 const width = window.innerWidth
@@ -51,13 +51,35 @@ describe('MCP tables on mobile', () => {
 
   it('renders the mobile card of an activity log with the legacy markup', async () => {
     vi.mocked(connectAiApi.listTokens).mockResolvedValue(TOKENS)
-    vi.mocked(connectAiApi.listActivityLogs).mockResolvedValue({ data: LOGS, total: 1, last_page: 1, current_page: 1, per_page: 20 })
+    vi.mocked(connectAiApi.listTokenActivity).mockResolvedValue({ data: LOGS, meta: { total: 1, last_page: 1, current_page: 1, per_page: 20 } })
     const pinia = createPinia()
     setActivePinia(pinia)
     const wrapper = await mountKit(McpActivityLog, { global: { plugins: [pinia] } })
     await flushPromises()
 
-    expect(normalizeHtml(wrapper.get('tbody tr').html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logTime</div><div class="mobile-table-item__value"><div><span class="mb-0 text--gray-darken1">5 minutes ago</span></div></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logToken</div><div class="mobile-table-item__value"><div><span>Cursor</span></div></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logTool</div><div class="mobile-table-item__value"><div><span class="font-weight-600">list_sites</span></div></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logStatus.title</div><div class="mobile-table-item__value"><div class=""><span class="v-chip v-chip--label v-theme--light v-chip--density-default v-chip--size-small v-chip--variant-flat status-label status-label--success" draggable="false"><span class="v-chip__underlay"></span><div class="v-chip__content" data-no-activator=""><span class="status-label__text">heading.connectAi.logStatus.success</span></div></span></div></div></div></div></div></td></tr>"`)
+    expect(normalizeHtml(wrapper.get('tbody tr').html())).toMatchInlineSnapshot(`"<tr><td class="w-100"><div class="mobile-table-item"><div class="mobile-table-item__values"><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logTime</div><div class="mobile-table-item__value"><div><span class="mb-0 text--gray-darken1">5 minutes ago</span></div></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logToken</div><div class="mobile-table-item__value"><div><span>Cursor</span></div></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logTool</div><div class="mobile-table-item__value"><div><span class="font-weight-600">List sites</span></div></div></div><div class="mobile-table-item__row"><div class="mobile-table-item__header">heading.connectAi.logStatus.title</div><div class="mobile-table-item__value"><div class=""><span class="v-chip v-chip--label v-theme--light v-chip--density-default v-chip--size-small v-chip--variant-flat status-label status-label--success" draggable="false"><span class="v-chip__underlay"></span><div class="v-chip__content" data-no-activator=""><span class="status-label__text">heading.connectAi.logStatus.success</span></div></span></div></div></div></div></div></td></tr>"`)
+    expect(connectAiApi.listTokenActivity).toHaveBeenCalledExactlyOnceWith({ page: 1 })
+    wrapper.unmount()
+  })
+
+  it('filters the activity log by the picked token\'s id', async () => {
+    vi.mocked(connectAiApi.listTokens).mockResolvedValue(TOKENS)
+    vi.mocked(connectAiApi.listTokenActivity).mockResolvedValue({ data: LOGS, meta: { total: 1, last_page: 1, current_page: 1, per_page: 20 } })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = await mountKit(McpActivityLog, { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    const select = wrapper.findComponent({ name: 'VSelect' })
+    expect(select.props('items')).toEqual([{ title: 'Cursor', value: '1' }, { title: 'Old', value: '2' }])
+    select.vm.$emit('update:modelValue', '2')
+    await flushPromises()
+
+    expect(connectAiApi.listTokenActivity).toHaveBeenLastCalledWith({ page: 1, token_ids: [2] })
+
+    select.vm.$emit('update:modelValue', null)
+    await flushPromises()
+    expect(connectAiApi.listTokenActivity).toHaveBeenLastCalledWith({ page: 1 })
     wrapper.unmount()
   })
 })

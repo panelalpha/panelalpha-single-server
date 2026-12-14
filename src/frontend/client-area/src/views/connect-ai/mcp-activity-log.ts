@@ -4,12 +4,12 @@ import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
 export const LOG_HEADERS: Array<LegacySortHeader & { text: string, align?: 'end' }> = [
   { text: 'heading.connectAi.logTime', value: 'created_at', sortable: false },
   { text: 'heading.connectAi.logToken', value: 'token_name', sortable: false },
-  { text: 'heading.connectAi.logTool', value: 'tool_name', sortable: false },
+  { text: 'heading.connectAi.logTool', value: 'tool', sortable: false },
   { text: 'heading.connectAi.logStatus.title', value: 'status', sortable: false, align: 'end' },
 ]
 
-/** The API hardcodes `paginate(20)`. */
-export const LOGS_PER_PAGE = 20
+/** The API pages by 10 (`ApiActivityLog::PER_PAGE`). */
+export const LOGS_PER_PAGE = 10
 
 /** One list style, one size. */
 export const POSSIBLE_LOGS_PER_PAGE: number[][] = [[LOGS_PER_PAGE]]

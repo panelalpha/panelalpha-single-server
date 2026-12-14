@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { api } from '@/shared/api/client'
-import { mcpServerUrl, mcpUrl } from './mcp-url'
+import { mcpServerUrl, mcpUrl, panelUrl } from './mcp-url'
 
 const host = { hostname: 'app.example.com', port: '', protocol: 'https:' }
 
@@ -35,6 +35,32 @@ describe('mcpUrl', () => {
 
   it('falls back to /mcp for an empty base', () => {
     expect(mcpUrl(undefined, host)).toBe('/mcp')
+  })
+})
+
+describe('panelUrl', () => {
+  it('puts any path of the panel on the same address the MCP server gets', () => {
+    expect(panelUrl('https://api.example.com/api/', host, '/api/v1')).toBe('https://api.example.com/api/v1')
+    expect(panelUrl('/api', { hostname: 'localhost', port: '5173', protocol: 'http:' }, '/api/v1')).toBe('http://localhost:5173/api/v1')
+    expect(panelUrl(undefined, host, '/api/v1')).toBe('/api/v1')
+  })
+
+  it('applies the same origin rules to every path: port, protocol-relative base, a base without /api', () => {
+    expect(panelUrl('/api/', { hostname: '157.180.19.206', port: '8444', protocol: 'https:' }, '/api/v1')).toBe('https://157.180.19.206:8444/api/v1')
+    expect(panelUrl('//panel.example.com/api', host, '/api/v1')).toBe('https://panel.example.com/api/v1')
+    expect(panelUrl('https://panel.example.com/v2', host, '/api/v1')).toBe('https://panel.example.com/v2/api/v1')
+    expect(panelUrl('', host, '/mcp')).toBe('/mcp')
+  })
+
+  it('removes only the final /api, not one inside the base', () => {
+    expect(panelUrl('https://example.com/api/panel/api', host, '/api/v1')).toBe('https://example.com/api/panel/api/v1')
+    expect(panelUrl('https://example.com/apis', host, '/mcp')).toBe('https://example.com/apis/mcp')
+  })
+
+  it('is what mcpUrl builds with /mcp', () => {
+    for (const base of ['/api', '//h:1/api', 'https://h/api/', undefined]) {
+      expect(mcpUrl(base, host)).toBe(panelUrl(base, host, '/mcp'))
+    }
   })
 })
 

@@ -1,17 +1,34 @@
 <template>
   <div>
-    <PageTitle
-      :title="t('heading.connectAi.connectTool', { name: tool.name })"
-      title-testid="connect-ai-panel-title"
-    />
+    <div class="ca-title">
+      <AiToolIcon
+        v-if="oauth"
+        class="ca-title__icon"
+        :tool="toolKey"
+      />
+
+      <PageTitle
+        :title="t('heading.connectAi.connectTool', { name: tool.name })"
+        title-testid="connect-ai-panel-title"
+      />
+    </div>
 
     <p class="p-3 text--gray-darken1 mt-0 mb-6">
       {{ tool.tag }}
     </p>
 
+    <ToolVariantSwitch
+      v-if="group.variants.length > 1"
+      :label="t('heading.connectAi.pick.variant', { defaultValue: 'Select the one you use.' })"
+      :model-value="toolKey"
+      :variants="group.variants"
+      @update:model-value="emit('select', $event)"
+    />
+
     <v-card elevation="4">
       <v-card-text class="text--gray-darken2">
         <div
+          v-if="!oauth"
           class="quick d-flex align-center justify-space-between mb-6"
           data-testid="connect-ai-quick"
         >
@@ -45,7 +62,104 @@
         </div>
 
         <div
-          v-if="tool.special === 'claude'"
+          v-if="oauth"
+          class="ca-oauth mb-6"
+          data-testid="connect-ai-oauth"
+        >
+          <template v-if="oauth.connect">
+            <AppButton
+              data-testid="connect-ai-connect-link"
+              :href="oauth.connect.href"
+              kind="primary"
+              rel="noopener"
+              size="large"
+              target="_blank"
+            >
+              {{ oauth.connect.label }}
+              <v-icon
+                class="ca-oauth__icon"
+                icon="$arrowRightUp"
+                size="14"
+              />
+            </AppButton>
+
+            <p
+              class="ca-oauth__hint"
+              data-testid="connect-ai-connect-hint"
+            >
+              {{ oauth.connect.hint }}
+            </p>
+
+            <button
+              :aria-expanded="stepsOpen"
+              class="ca-toggle"
+              data-testid="connect-ai-steps-title"
+              type="button"
+              @click="stepsOpen = !stepsOpen"
+            >
+              {{ oauth.stepsTitle }}
+              <v-icon
+                class="ca-toggle__chevron"
+                :class="{ 'ca-toggle__chevron--open': stepsOpen }"
+                icon="$chevronright"
+                size="16"
+              />
+            </button>
+          </template>
+
+          <div
+            v-if="!oauth.connect || stepsOpen"
+            class="ca-steps"
+            :class="{ 'ca-steps--folded': oauth.connect }"
+          >
+            <mcp-tool-steps
+              :mcp-url="mcpUrl"
+              prefix="connect-ai-oauth"
+              :steps="oauth.steps"
+            />
+          </div>
+
+          <section
+            v-if="tokenOpen"
+            class="ca-steps ca-steps--folded"
+            data-testid="connect-ai-option-token"
+          >
+            <div>
+              <h6 class="mb-1">
+                {{ t('heading.connectAi.oauth.tokenTitle', { defaultValue: 'Set It Up with a Token' }) }}
+              </h6>
+
+              <p class="p-2 text--gray-darken1 mb-0">
+                {{ t('heading.connectAi.oauth.options.tokenBody') }}
+              </p>
+            </div>
+
+            <mcp-tool-steps
+              :mcp-url="mcpUrl"
+              prefix="connect-ai-token"
+              settings-link
+              :steps="tokenSteps"
+              @create-token="emit('create-token')"
+            />
+          </section>
+
+          <p class="ca-token">
+            {{ t('heading.connectAi.oauth.tokenPrompt', { defaultValue: 'Your tool cannot sign in to PanelAlpha?' }) }}
+            <button
+              class="ca-link"
+              data-testid="connect-ai-use-token"
+              type="button"
+              @click="tokenOpen = !tokenOpen"
+            >
+              {{ tokenOpen
+                ? t('heading.connectAi.oauth.hideToken', { defaultValue: 'Hide the Token Setup' })
+                : t('heading.connectAi.oauth.tokenLink', { defaultValue: 'Create a token' }) }}
+            </button>
+          </p>
+        </div>
+
+        <div
+          v-if="tool.special === 'claude' && !oauth"
           class="connect-ai-claude-notice"
           data-testid="connect-ai-claude-notice"
         >
@@ -87,106 +201,14 @@
           </div>
         </div>
 
-        <template
-          v-for="(step, idx) in tool.steps"
-          :key="idx"
-        >
-          <v-divider
-            v-if="idx > 0"
-            class="my-4"
-          />
-
-          <mcp-step
-            :num="idx + 1"
-            num-test-id="connect-ai-step-num"
-            :title="step.title"
-            title-test-id="connect-ai-step-title"
-          >
-            <div
-              v-if="step.kind === 'token'"
-              class="mt-2 d-flex align-center flex-wrap"
-            >
-              <AppButton
-                data-testid="connect-ai-create-token"
-                kind="primary"
-                @click="emit('create-token')"
-              >
-                <v-icon
-                  class="mr-2"
-                  icon="$bolt"
-                  size="18"
-                />
-                {{ ' ' + t('heading.connectAi.createToken') }}
-              </AppButton>
-
-              <span
-                v-if="hasActiveToken"
-                class="mx-3"
-              >{{ t('heading.connectAi.or') }}</span>
-
-              <a
-                v-if="hasActiveToken"
-                class="text-primary font-weight-600"
-                data-testid="connect-ai-use-existing"
-                href="#"
-                @click.prevent="emit('go-tokens')"
-              >{{ t('heading.connectAi.tool.useExistingToken') }}</a>
-            </div>
-
-            <div
-              v-else-if="step.kind === 'url'"
-              class="well well--gray d-flex align-center py-2 px-4 mt-2"
-            >
-              <mcp-code data-testid="connect-ai-url">
-                {{ mcpUrl }}
-              </mcp-code>
-
-              <copy-text-button
-                color="gray"
-                size="16"
-                :text="mcpUrl"
-              />
-            </div>
-
-            <div v-else-if="step.kind === 'code'">
-              <div class="well well--gray py-2 px-4 mt-2">
-                <div class="d-flex align-start">
-                  <mcp-code
-                    block
-                    data-testid="connect-ai-code"
-                    :html="renderMcpCode(step.code)"
-                  />
-
-                  <copy-text-custom-button
-                    class="flex-shrink-0"
-                    :text="step.code"
-                  >
-                    <AppButton
-                      class="ml-auto"
-                      data-testid="connect-ai-copy"
-                      kind="setting-action"
-                    >
-                      {{ t('button.copy') }}
-                    </AppButton>
-                  </copy-text-custom-button>
-                </div>
-              </div>
-
-              <p
-                v-if="step.code.includes('YOUR_TOKEN')"
-                class="p-2 text--gray-darken1 mb-0 mt-2"
-              >
-                {{ t('heading.connectAi.instructions.replaceToken') }}
-              </p>
-            </div>
-
-            <p
-              v-else
-              v-safe-html="step.body"
-              class="p-2 mb-0 mt-1"
-            />
-          </mcp-step>
-        </template>
+        <mcp-tool-steps
+          :has-active-token="hasActiveToken"
+          :mcp-url="mcpUrl"
+          prefix="connect-ai"
+          :steps="manualSteps"
+          @create-token="emit('create-token')"
+          @go-tokens="emit('go-tokens')"
+        />
 
         <div
           v-if="tool.docs"
@@ -219,36 +241,48 @@
 </template>
 
 <script lang="ts" setup>
-  import type { ToolConfig } from './connect-ai-tools'
-  // One tool's header, the "One-click connect" banner and its numbered steps.
+  import type { OAuthConnect, ToolConfig, ToolKey } from '@/entities/mcp/connect-ai-tools'
+  // One tool's header, its variant tabs, the "One-click connect" block and its numbered steps, and the token fallback.
   import { useTranslation } from 'i18next-vue'
-  import { vSafeHtml } from '@/shared/html/v-safe-html'
+  import { computed, ref, watch } from 'vue'
+  import { groupOf, tokenFallbackSteps } from '@/entities/mcp/connect-ai-tools'
+  import AiToolIcon from '@/entities/mcp/ui/AiToolIcon.vue'
+  import McpToolSteps from '@/entities/mcp/ui/McpToolSteps.vue'
+  import ToolVariantSwitch from '@/entities/mcp/ui/ToolVariantSwitch.vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
-  import CopyTextButton from '@/shared/ui/buttons/CopyTextButton.vue'
-  import CopyTextCustomButton from '@/shared/ui/buttons/CopyTextCustomButton.vue'
-  import McpCode from '@/shared/ui/mcp/McpCode.vue'
-  import McpStep from '@/shared/ui/mcp/McpStep.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
-  import { renderMcpCode } from './mcp-code'
 
-  defineProps<{
+  const props = defineProps<{
     tool: ToolConfig
+    toolKey: ToolKey
     mcpUrl: string
     hasActiveToken?: boolean
+    // Community: the panel signs the tool in with OAuth; every OAuth tool also has the "Create a token" link for the token way.
+    oauth?: OAuthConnect
   }>()
   const emit = defineEmits<{
     'create-token': []
     'go-tokens': []
     'go-claude-code': []
+    'select': [key: ToolKey]
   }>()
 
   const { t } = useTranslation()
+
+  const manualSteps = computed(() => props.oauth ? [] : props.tool.steps)
+  const group = computed(() => groupOf(props.toolKey))
+  const tokenSteps = computed(() => tokenFallbackSteps(t, props.mcpUrl))
+
+  // The "by hand" steps and the token setup are folded again when another tool is selected.
+  const stepsOpen = ref(false)
+  const tokenOpen = ref(false)
+  watch(() => props.toolKey, () => {
+    stepsOpen.value = false
+    tokenOpen.value = false
+  })
 </script>
 
 <style lang="scss" scoped>
-@use '@/app/styles/legacy/tokens/variables' as v;
-@use 'sass:map';
-
 // The icon inherits the button colour. V2 also kept the space between the icon and the label (`.v-btn__content` is
 // `white-space: break-spaces`), which V3 compiles away: it is written out in the template.
 .v-btn .v-icon {
@@ -293,14 +327,6 @@
   background: var(--v-gray-lighten6);
 }
 
-// Legacy also set `background: map.get($primary, lighten5)`, a key the palette does not have (never emitted).
-.mcp-code :deep(.tok-ph) {
-  color: map.get(v.$primary, darken1);
-  border-radius: 4px;
-  padding: 0 4px;
-  font-weight: 700;
-}
-
 .connect-ai-claude-notice {
   background-color: var(--v-gray-lighten6);
   border: 1px solid var(--v-gray-lighten3);
@@ -312,9 +338,96 @@
   }
 }
 
-.v-theme--dark .step :deep(.step__num) {
-  background-color: var(--v-mcp-step-num-dark-bg);
-  color: var(--v-primary-base);
+.ca-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ca-title__icon {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 4px;
+  color: var(--v-text-default);
+}
+
+.ca-oauth {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ca-oauth__icon {
+  width: 14px;
+  height: 14px;
+  margin-left: 8px;
+}
+
+.ca-oauth__hint {
+  max-width: 64ch;
+  margin: 12px 0 16px;
+  color: var(--v-gray-darken1);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ca-toggle,
+.ca-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--v-theme-primary));
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+  }
+}
+
+.ca-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ca-toggle__chevron {
+  transition: transform 0.2s;
+
+  &--open {
+    transform: rotate(90deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.ca-steps {
+  display: grid;
+  align-self: stretch;
+  max-width: 720px;
+  gap: 20px;
+
+  :deep(.v-divider) {
+    display: none;
+  }
+
+  &--folded {
+    margin-top: 16px;
+  }
+}
+
+.ca-token {
+  margin: 28px 0 0;
+  color: var(--v-gray-darken1);
+  font-size: 13px;
 }
 
 @media (max-width: 767px) {

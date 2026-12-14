@@ -14,7 +14,7 @@
         </span>
       </template>
 
-      <span>{{ formatDateTime(item.created_at) }}</span>
+      <span>{{ formatDate(item.created_at, { time: true }) }}</span>
     </v-tooltip>
   </div>
 
@@ -22,8 +22,8 @@
     <span>{{ item.token_name }}</span>
   </div>
 
-  <div v-else-if="header.value === 'tool_name'">
-    <span class="font-weight-600">{{ item.tool_name }}</span>
+  <div v-else-if="header.value === 'tool'">
+    <span class="font-weight-600">{{ t(toolLabelKey(item.tool), { defaultValue: humanise(item.tool) }) }}</span>
   </div>
 
   <div
@@ -39,18 +39,20 @@
 
 <script lang="ts" setup>
   import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
-  // Any status other than `success` renders as Error.
-  import type { McpActivityLog } from '@/entities/mcp/mcp.api'
+  // One row of the panel's MCP activity log: the tool by its translated label. Any status other than `success` renders as Error.
+  import type { McpTokenActivity } from '@/entities/mcp/mcp.api'
   import { useTranslation } from 'i18next-vue'
-  import { formatDateTime } from '@/shared/time/format-date'
+  import { humanise, toolLabelKey } from '@/entities/api-access/risk-groups'
   import { fromNow } from '@/shared/time/from-now'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import StatusLabel from '@/shared/ui/status-label/StatusLabel.vue'
 
   defineProps<{
-    item: McpActivityLog
+    item: McpTokenActivity
     header: LegacySortHeader
     isMobile?: boolean
   }>()
 
   const { t } = useTranslation()
+  const formatDate = useDateFormat()
 </script>

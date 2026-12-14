@@ -61,7 +61,7 @@
 
 <script lang="ts" setup>
   // A static list of what the assistant can do. The text goes through `t()`,
-  // so the terminology post-processor gives Project wording on single server.
+  // so the terminology post-processor gives Project wording (every edition).
   import { useTranslation } from 'i18next-vue'
   import CopyTextButton from '@/shared/ui/buttons/CopyTextButton.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
