@@ -4,13 +4,21 @@
 # DELETE /projects/{application} (ProjectService::delete),
 # PUT /projects/{application}/retry-staging/{stagingId} (StagingService::retry),
 # POST /projects/upload-files (OnboardingDeployService::uploadFiles - a large
-# archive over a slow link) and the files-source onboarding domain step
-# POST /services/{service}/domains, which waits for the Engine create task
-# (ProvisionWaiter), and the SSH git connect POST /projects/{application}/git/connect,
+# archive over a slow link), and the SSH git connect POST /projects/{application}/git/connect,
 # which waits for the create task of a project the wizard just made
 # (GitService::connect), plus POST git/deploy and PUT change-branch, which wait for
 # a settle rebuild of a never-deployed checkout before switching branch
-# (GitCheckoutService::deploy, GitService::changeBranch). The CA calls the first three through the /instances alias
+# (GitCheckoutService::deploy, GitService::changeBranch).
+# The Admin Area's New Project wizard runs two of them in the admin's name:
+# POST /admin/{projects,instances}/onboarding/files/project (the files-source
+# domain step) and .../onboarding/files/upload (the archive upload)
+# (ProjectOnboardingController::filesProject, ::filesUpload).
+# Its deletes run ProjectService::delete in the admin's name too: a project
+# (DELETE /admin/{projects,instances}/{id}), and every project of a service or
+# of a user with "Remove All Data from Hosting Server"
+# (DELETE /admin/services/{id}, DELETE /admin/users/{id}; HostingAccounts::
+# deleteServiceProjects), one after another.
+# The CA calls the first three through the /instances alias
 # as well (CA: src/mixins/InstanceActionsMixin.js:298,
 # src/components/modal/CreateStagingModal.vue:313). The CA consumes their
 # response, so they stay on the request path while the Engine calls may run
@@ -37,12 +45,12 @@ set -euo pipefail
 
 ROOT="${1:-}"
 TIMEOUT_SECONDS="${LONG_CALL_TIMEOUT_SECONDS:-1800}"
-LONG_SOCKET="/var/run/php/php8.5-fpm-long.sock"
-STREAM_SOCKET="/var/run/php/php8.5-fpm-stream.sock"
-WWW_SOCKET="/var/run/php/php8.5-fpm.sock"
+LONG_SOCKET="/var/run/php/php8.4-fpm-long.sock"
+STREAM_SOCKET="/var/run/php/php8.4-fpm-stream.sock"
+WWW_SOCKET="/var/run/php/php8.4-fpm.sock"
 
 mkdir -p \
-    "$ROOT/etc/php/8.5/fpm/pool.d" \
+    "$ROOT/etc/php/8.4/fpm/pool.d" \
     "$ROOT/etc/nginx/snippets"
 
 # Remove the previous shape: a global fpm ini, the old [www] pool
@@ -50,9 +58,9 @@ mkdir -p \
 # upgraded container would keep a global max_execution_time or a second long
 # location that bypasses the route/method scoping.
 rm -f \
-    "$ROOT/etc/php/8.5/fpm/conf.d/99-panelalpha-timeouts.ini" \
-    "$ROOT/etc/php/8.5/cli/conf.d/99-panelalpha-timeouts.ini" \
-    "$ROOT/etc/php/8.5/fpm/pool.d/zz-panelalpha-timeouts.conf" \
+    "$ROOT/etc/php/8.4/fpm/conf.d/99-panelalpha-timeouts.ini" \
+    "$ROOT/etc/php/8.4/cli/conf.d/99-panelalpha-timeouts.ini" \
+    "$ROOT/etc/php/8.4/fpm/pool.d/zz-panelalpha-timeouts.conf" \
     "$ROOT/etc/nginx/conf.d/10-panelalpha-long-call.conf"
 
 # Every web-request failure must reach `docker logs`. FPM
@@ -61,10 +69,10 @@ rm -f \
 # global error log at stderr and turn catching on for the default [www] pool:
 # `catch_workers_output` is per-pool, and this repository never edits the
 # package's pool.d/www.conf (the container check asserts `dpkg --verify
-# php8.5-fpm`), so a later file re-declares only those two [www] directives -
+# php8.4-fpm`), so a later file re-declares only those two [www] directives -
 # FPM merges them into the existing pool and the listen socket is untouched.
 # `decorate_workers_output = no` keeps Laravel's own line format.
-cat > "$ROOT/etc/php/8.5/fpm/pool.d/zzz-panelalpha-logging.conf" <<EOF
+cat > "$ROOT/etc/php/8.4/fpm/pool.d/zzz-panelalpha-logging.conf" <<EOF
 ; Generated at container start by backend/scripts/write-long-call-timeouts.sh.
 ; Web-request errors must reach \`docker logs\` and the daily file.
 [global]
@@ -78,7 +86,7 @@ EOF
 # PHP itself: only fpm serves requests. No CLI ini (CLI forces
 # max_execution_time = 0 and runs no web request). The headroom lives in a
 # dedicated pool, never a global ini, and the default www pool is untouched.
-cat > "$ROOT/etc/php/8.5/fpm/pool.d/zz-panelalpha-long.conf" <<EOF
+cat > "$ROOT/etc/php/8.4/fpm/pool.d/zz-panelalpha-long.conf" <<EOF
 ; Generated at container start by backend/scripts/write-long-call-timeouts.sh.
 ; The long request-path locations pass to this pool; the default www pool keeps
 ; its own limits so a long call cannot starve normal requests.
@@ -111,7 +119,7 @@ EOF
 # image's `output_buffering` on: that is the buffering the real-image proof
 # covers. nginx's 1800 s `fastcgi_read_timeout`
 # is the idle guard, matching EngineClient::MCP_STREAM_READ_TIMEOUT_SECONDS.
-cat > "$ROOT/etc/php/8.5/fpm/pool.d/zz-panelalpha-stream.conf" <<EOF
+cat > "$ROOT/etc/php/8.4/fpm/pool.d/zz-panelalpha-stream.conf" <<EOF
 ; Generated at container start by backend/scripts/write-long-call-timeouts.sh.
 ; Long-lived streams pass to this pool, never the www pool.
 [stream]
@@ -134,8 +142,11 @@ EOF
 # nginx: the headroom is route-scoped, never http-wide, so only the long calls
 # get it. A regex `location` wins over the prefix `/api` (80/81) or `/` (82)
 # location, so it must repeat that server's pass directive and headers -
-# otherwise the request never reaches the backend. Servers 80/81 proxy to the
-# backend, server 82 speaks fastcgi, hence one snippet each. The proxy snippet
+# otherwise the request never reaches the backend. X-Forwarded-Proto and
+# X-Forwarded-Port too, the server's $panelalpha_front_proto and
+# $panelalpha_front_port: the scheme Laravel builds its links with, and a
+# visitor's own header never reaches the app (App\Support\VisitorHost). Servers 80/81 proxy to the backend, server 82
+# speaks fastcgi, hence one snippet each. The proxy snippet
 # cannot scope by method, so the project-detail regex also covers its fast GET;
 # the backend snippet scopes the write to the [long] pool.
 cat > "$ROOT/etc/nginx/snippets/panelalpha-long-call.conf" <<EOF
@@ -150,6 +161,8 @@ location ~ ^/api/(projects|instances)/[0-9]+\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
@@ -160,6 +173,8 @@ location ~ ^/api/(projects|instances)/[0-9]+/retry-staging/[0-9]+\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
@@ -172,6 +187,8 @@ location ~ ^/api/(projects|instances)/[0-9]+/deploy/upload\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
@@ -182,16 +199,36 @@ location ~ ^/api/(projects|instances)/upload-files\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
-location ~ ^/api/services/[0-9]+/domains\$ {
+# The Admin Area's project, service and user deletes: the project deletes
+# one after another. The proxy cannot scope by method, so their fast GET/PUT
+# get the headroom too; the backend snippet sends only the DELETE to [long].
+location ~ ^/api/admin/(projects|instances|services|users)/[0-9]+\$ {
     proxy_read_timeout ${TIMEOUT_SECONDS}s;
     proxy_set_header Host \$host;
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
+    proxy_pass http://127.0.0.1:82;
+}
+
+# The Admin Area's files-source create and archive upload: the same waits.
+location ~ ^/api/admin/(projects|instances)/onboarding/files/(project|upload)\$ {
+    proxy_read_timeout ${TIMEOUT_SECONDS}s;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header REMOTE_ADDR \$remote_addr;
+    proxy_set_header X-Forwarded-For \$remote_addr;
+    proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
@@ -202,6 +239,8 @@ location ~ ^/api/(projects|instances)/[0-9]+/git/connect\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
@@ -212,6 +251,8 @@ location ~ ^/api/(projects|instances)/[0-9]+/git/deploy\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 
@@ -222,6 +263,8 @@ location ~ ^/api/(projects|instances)/[0-9]+/change-branch\$ {
     proxy_set_header REMOTE_ADDR \$remote_addr;
     proxy_set_header X-Forwarded-For \$remote_addr;
     proxy_set_header X-Forwarded-Host \$server_name;
+    proxy_set_header X-Forwarded-Proto \$panelalpha_front_proto;
+    proxy_set_header X-Forwarded-Port \$panelalpha_front_port;
     proxy_pass http://127.0.0.1:82;
 }
 EOF
@@ -230,8 +273,8 @@ cat > "$ROOT/etc/nginx/snippets/panelalpha-long-call-backend.conf" <<EOF
 # Generated at container start by backend/scripts/write-long-call-timeouts.sh;
 # included from server 82, which serves the backend through php-fpm.
 # Only the long write reaches the dedicated [long] pool. The project-detail
-# regex also matches its fast GET/PUT and the services-domains regex also matches
-# its fast GET, so those fall through to the default www pool.
+# regex also matches its fast GET/PUT, so those fall through to the default www
+# pool.
 location ~ ^/api/(projects|instances)/[0-9]+\$ {
     fastcgi_read_timeout ${TIMEOUT_SECONDS}s;
     include /etc/nginx/fastcgi_params;
@@ -269,15 +312,23 @@ location ~ ^/api/(projects|instances)/upload-files\$ {
     fastcgi_param SCRIPT_NAME /index.php;
 }
 
-location ~ ^/api/services/[0-9]+/domains\$ {
+location ~ ^/api/admin/(projects|instances|services|users)/[0-9]+\$ {
     fastcgi_read_timeout ${TIMEOUT_SECONDS}s;
     include /etc/nginx/fastcgi_params;
     fastcgi_param SCRIPT_FILENAME \$realpath_root/index.php;
     fastcgi_param SCRIPT_NAME /index.php;
-    if (\$request_method = POST) {
+    if (\$request_method = DELETE) {
         fastcgi_pass unix:${LONG_SOCKET};
     }
     fastcgi_pass unix:${WWW_SOCKET};
+}
+
+location ~ ^/api/admin/(projects|instances)/onboarding/files/(project|upload)\$ {
+    fastcgi_read_timeout ${TIMEOUT_SECONDS}s;
+    fastcgi_pass unix:${LONG_SOCKET};
+    include /etc/nginx/fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME \$realpath_root/index.php;
+    fastcgi_param SCRIPT_NAME /index.php;
 }
 
 location ~ ^/api/(projects|instances)/[0-9]+/git/connect\$ {

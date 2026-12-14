@@ -9,10 +9,15 @@
 # rewrites the header to `$remote_addr` when it proxies to the backend, which in
 # turn trusts only the container nginx (bootstrap/app.php).
 #
-# The generated file lives in the nginx `http` include (`include
-# /etc/nginx/conf.d/*.conf;`), next to the upload-limit fragment entrypoint.sh
-# writes. An existing file from an earlier start is removed when the list is
-# empty, so a container that once trusted a proxy cannot keep trusting it.
+# The generated file is a snippet the front server (`listen 80`) includes, and
+# only that server: the backend server (`127.0.0.1:82`) must keep the container
+# nginx's loopback address as REMOTE_ADDR. The installer's list holds
+# 127.0.0.1/32, so an `http`-level fragment would also rewrite REMOTE_ADDR on
+# that hop to the visitor's address; Laravel (which trusts only loopback) would
+# then ignore X-Forwarded-Proto behind the Engine's TLS. An existing file from
+# an earlier start is removed when the list is
+# empty, so a container that once trusted a proxy cannot keep trusting it; so
+# is the old `http`-level fragment (conf.d/01-panelalpha-real-ip.conf).
 #
 # Every entry is validated before it reaches nginx: only an
 # IPv4/IPv6 address or CIDR with a non-zero prefix is accepted, so a mistyped or
@@ -42,10 +47,12 @@
 set -euo pipefail
 
 ROOT="${1:-}"
-TARGET="$ROOT/etc/nginx/conf.d/01-panelalpha-real-ip.conf"
+TARGET="$ROOT/etc/nginx/snippets/panelalpha-real-ip.conf"
+LEGACY="$ROOT/etc/nginx/conf.d/01-panelalpha-real-ip.conf"
 PROXIES="${TRUSTED_FRONT_PROXIES:-}"
 
-mkdir -p "$ROOT/etc/nginx/conf.d"
+mkdir -p "$ROOT/etc/nginx/snippets"
+rm -f "$LEGACY"
 
 entries=()
 if [[ -n "$PROXIES" ]]; then

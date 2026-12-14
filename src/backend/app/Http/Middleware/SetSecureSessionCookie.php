@@ -7,17 +7,10 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Make the session cookie Secure when the request is https. The panel runs
- * behind the Engine's TLS-terminating proxy, which
- * sends `X-Forwarded-Proto: https`; `TrustProxies` trusts that header only from
- * the container nginx (loopback), so `$request->isSecure()` is true there and
- * false for a client that spoofs the header from an untrusted peer.
- *
- * Laravel builds the session cookie from `config('session.secure')` directly
- * (`StartSession::addCookieToResponse`), and a `null` value never becomes
- * Secure, so the request scheme is folded in here. An explicit
- * `SESSION_SECURE_COOKIE` still wins. Registered at the front of the `api`
- * group, before Sanctum starts the session.
+ * Make the session and `XSRF-TOKEN` cookies Secure when the request is https
+ * (behind the Engine's TLS proxy, via trusted `X-Forwarded-Proto`). Laravel
+ * reads `session.secure` only from config, where `null` never becomes Secure.
+ * An explicit `SESSION_SECURE_COOKIE` still wins. Runs before the session starts.
  */
 final class SetSecureSessionCookie
 {

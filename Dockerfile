@@ -8,13 +8,16 @@
 # mounted over /app.
 
 # ---------------------------------------------------------------------------
-# base – nginx + php-fpm 8.5 + supervisor, no application code.
+# base – nginx + php-fpm 8.4 + supervisor, no application code.
 # ---------------------------------------------------------------------------
 FROM debian:trixie-slim AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update -y \
+# PHP 8.4 from Debian trixie, the same PHP version every edition image runs.
+# CI's TLS connections to CDNs drop now and then, so downloads retry.
+RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries \
+    && apt-get update -y \
     && apt-get install -y \
         wget \
         lsb-release \
@@ -22,18 +25,16 @@ RUN apt-get update -y \
         curl \
         gnupg2 \
         zip \
-    && wget -O /etc/apt/trusted.gpg.d/php.gpg https://packages.sury.org/php/apt.gpg \
-    && echo "deb https://packages.sury.org/php/ $(lsb_release -sc) main" >/etc/apt/sources.list.d/php.list \
-    && curl https://nginx.org/keys/nginx_signing.key | gpg --dearmor >/usr/share/keyrings/nginx-archive-keyring.gpg \
+    && curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 900 https://nginx.org/keys/nginx_signing.key | gpg --dearmor >/usr/share/keyrings/nginx-archive-keyring.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] http://nginx.org/packages/debian $(lsb_release -cs) nginx" >/etc/apt/sources.list.d/nginx.list \
     && apt-get update -y \
     && apt-get install -y \
-        php8.5-fpm \
-        php8.5-curl \
-        php8.5-mbstring \
-        php8.5-xml \
-        php8.5-zip \
-        php8.5-sqlite3 \
+        php8.4-fpm \
+        php8.4-curl \
+        php8.4-mbstring \
+        php8.4-xml \
+        php8.4-zip \
+        php8.4-sqlite3 \
         nginx \
     && apt-get clean autoclean \
     && apt-get autoremove -y
@@ -43,15 +44,15 @@ COPY --from=composer:2.10 /usr/bin/composer /usr/bin/composer
 # Fallback only: entrypoint.sh rewrites both limits from the same
 # USER_APPLICATION_UPLOAD_MAX_BYTES the SPA is told (client-area.upload_max_bytes),
 # with post_max_size one MB above upload_max_filesize (multipart overhead).
-RUN printf 'upload_max_filesize=256M\npost_max_size=257M\n' > /etc/php/8.5/fpm/conf.d/99-panelalpha.ini \
- && printf 'upload_max_filesize=256M\npost_max_size=257M\n' > /etc/php/8.5/cli/conf.d/99-panelalpha.ini
+RUN printf 'upload_max_filesize=256M\npost_max_size=257M\n' > /etc/php/8.4/fpm/conf.d/99-panelalpha.ini \
+ && printf 'upload_max_filesize=256M\npost_max_size=257M\n' > /etc/php/8.4/cli/conf.d/99-panelalpha.ini
 
 # nginx.org's package ships /etc/nginx/conf.d/default.conf with
 # `server_name localhost`. src/config/nginx.conf includes conf.d/*.conf, and
 # nginx prefers that exact name over our `server_name _` default_server, so a
 # request with `Host: localhost` (the Engine's app-lite host proxy and health
-# probe) hit the stock site and `/api/*` answered its 404 while `/` still
-# worked. Remove it in the base stage so every derivative is clean.
+# probe) would hit the stock site. Remove it in the base stage so every
+# derivative is clean.
 RUN rm -f /etc/nginx/conf.d/default.conf
 
 EXPOSE 80

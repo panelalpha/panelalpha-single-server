@@ -65,7 +65,7 @@ TMP_CTX=""
 if [[ -z "$CTX" ]]; then
     TMP_CTX="$(mktemp -d)"
     CTX="$TMP_CTX"
-    # Copy without what the build never uses: agent worktrees under .claude can
+    # Copy without what the build never uses: worktrees under .claude can
     # hold gigabytes of vendors, and /tmp is a tmpfs.
     # The SPA submodules under src/frontend are copied below from their checkouts.
     tar -C "$REPO_ROOT" --exclude=./.claude --exclude=./.git --exclude=./packages/api --exclude=./packages/client-area --exclude='./src/frontend/*' \
@@ -78,12 +78,10 @@ if [[ -z "$CTX" ]]; then
 fi
 
 # The Engine copies every `.env.example` in the checkout to `.env` before the
-# build (`core/app/Lib/Deploy/Env/EnvExampleCopies.php:8-20`). A stale legacy
-# `packages/client-area/.env` (`VUE_APP_API_URL=https://api.devpalpha.com/api`)
-# was once loaded by the bundler and baked into the bundle, so every login hit
-# the old dev API. panelalpha-frontend ships no `.env.example`,
-# so plant the files Vite would load: the `.dockerignore` and the client-area
-# stage's cleanup must both keep them out of the image.
+# build (`core/app/Lib/Deploy/Env/EnvExampleCopies.php:8-20`), and a `.env`
+# the bundler loads would bake its API URL into the bundle. The frontend ships
+# no `.env.example`, so plant the files Vite would load: the `.dockerignore`
+# and the client-area stage's cleanup must both keep them out of the image.
 client_api_value="https://api.devpalpha.com/api"
 printf 'VITE_API_URL=%s\n' "$client_api_value" > "$CTX/src/frontend/client-area/.env"
 printf 'VITE_WEBSOCKET_HOST=devpalpha.com\n' > "$CTX/src/frontend/client-area/.env.production"
@@ -242,7 +240,7 @@ echo "check-container-prod: without an SEO index /, a history route and /index-s
 # The planted `.env` files must never reach the bundle: the
 # `.dockerignore` drops `**/.env` and the client-area stage strips `.env*`, so
 # `src/shared/api/client.ts` keeps its same-origin `/api` fallback and the SPA
-# never calls the old dev API. Vite emits the bundle under `dist/assets`; the
+# never calls the planted API. Vite emits the bundle under `dist/assets`; the
 # check scans the whole dist so a changed layout cannot make it pass vacuously.
 if ! docker exec "$cid" test -d /app/frontend/dist/assets; then
     echo "check-container-prod: /app/frontend/dist/assets is missing - the Client Area bundle was not built" >&2
@@ -282,7 +280,9 @@ fi
 sleep 5
 status="$(docker exec "$cid" supervisorctl -c /app/config/supervisord.conf status)"
 for program in $queue_programs; do
-    if ! grep -E "^${program}[[:space:]]" <<<"$status" | grep -q RUNNING; then
+    # A program with numprocs is listed as name:name_00, name:name_01, ...
+    lines="$(grep -E "^${program}(:[^[:space:]]+)?[[:space:]]" <<<"$status" || true)"
+    if [[ -z "$lines" ]] || grep -qv RUNNING <<<"$lines"; then
         echo "check-container-prod: $program is not RUNNING" >&2
         echo "$status" >&2
         docker logs "$cid" >&2 || true
@@ -335,11 +335,9 @@ echo "check-container-prod: full CA login (/api/csrf-cookie -> POST /api/login -
 
 # --- a FRESH volume must seed the Engine credentials and
 # the single user from the PANELALPHA_ENGINE_*/PANELALPHA_USER_* env vars only.
-# The old `$(settings:get … 2>/dev/null || true)` captured the command's
-# `Setting not found: …` stdout as if it were the value and skipped the seed,
-# so a fresh install booted with "Engine connection is not configured". A
-# separate container on its own volume keeps the web-request error block below (which needs an
-# unconfigured Engine) intact.
+# `settings:get` prints `Setting not found: …` on stdout, which must not be
+# taken as the value. A separate container on its own volume keeps the
+# web-request error block below (which needs an unconfigured Engine) intact.
 S7_CONTAINER="${CONTAINER}-s7"
 S7_VOLUME="${VOLUME}-s7"
 S7_ENGINE_URL="http://127.0.0.1:9996/api"
@@ -421,8 +419,11 @@ s7_home="$(curl -s --max-time 10 -c "$s7_jar" -b "$s7_jar" \
     "http://$s7_ip/api/home")"
 rm -f "$s7_jar"
 s7_mcp="$(grep -o '"mcp_url":"[^"]*"' <<<"$s7_home" | head -1)"
-if [[ "$s7_mcp" != *"127.0.0.1:9996"* || "$s7_mcp" != *"/mcp"* ]]; then
-    echo "check-container-prod: /api/home did not carry the seeded Engine URL (${s7_mcp:-no mcp_url}): $(head -c 300 <<<"$s7_home")" >&2
+# mcp_url is the panel's own /mcp (JSON escapes the slash), so the seeded
+# Engine URL is read from the setting.
+s7_engine="$(docker exec -u www-data "$s7_cid" php /app/backend/artisan settings:get engine-api-url 2>/dev/null | tr -d '\r' || true)"
+if [[ "$s7_engine" != *"127.0.0.1:9996"* || "$s7_mcp" != *"$PANEL_HOST"*mcp* ]]; then
+    echo "check-container-prod: the fresh volume did not seed the Engine URL (engine=${s7_engine:-none}, ${s7_mcp:-no mcp_url}): $(head -c 300 <<<"$s7_home")" >&2
     docker logs "$s7_cid" >&2 || true
     exit 1
 fi
@@ -431,16 +432,15 @@ docker volume rm -f "$S7_VOLUME" >/dev/null 2>&1 || true
 echo "check-container-prod: a fresh volume seeded the Engine URL/token and the first user; login with the env credentials sees the seeded Engine URL"
 
 # --- a web-request error reaches docker logs and the daily file ---
-# GET /api/mcp-tokens reaches the Engine resolver with no Engine configured and
+# GET /api/projects reaches the Engine resolver with no Engine configured and
 # answers the unhandled EngineNotConfiguredException (503), which Laravel logs
-# at ERROR. The FPM worker output used to be discarded and the log channel
-# was stderr-only; the generated catch_workers_output + stderr error_log and the
+# at ERROR. The generated catch_workers_output + stderr error_log and the
 # stack channel (stderr + daily) must both carry this line.
 error_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -c "$login_jar" -b "$login_jar" \
     -H "Host: $PANEL_HOST" -H "Origin: http://$PANEL_HOST" -H 'Accept: application/json' \
-    "http://$(container_ip)/api/mcp-tokens")"
+    "http://$(container_ip)/api/projects")"
 if [[ "$error_code" != "503" ]]; then
-    echo "check-container-prod: GET /api/mcp-tokens answered ${error_code}, expected the Engine-not-configured 503" >&2
+    echo "check-container-prod: GET /api/projects answered ${error_code}, expected the Engine-not-configured 503" >&2
     docker logs "$cid" >&2 || true
     exit 1
 fi
@@ -472,13 +472,13 @@ echo "check-container-prod: a web-request error reached docker logs and the dail
 # The CA advertises 256 MB. The raw body is buffered to a seekable temp stream
 # and streamed to the Engine, which needs a Content-Length for the non-seekable
 # php://input. A fake Engine answers files/mkdir and files/upload and records the
-# bytes it received; the 120 MB case once answered a bare 500. The upload first
-# asks the Engine whether a deploy runs
-# (GET /projects/{u}/deploys, DeployHistoryController::index): nothing is kept.
+# bytes it received. The upload first
+# asks the Engine whether a deploy or task runs
+# (GET /projects/{u}/deploys, GET /tasks): neither is.
 docker exec "$cid" bash -c 'cat > /tmp/fake-engine-upload.php <<"PHP"
 <?php
 $path = parse_url($_SERVER["REQUEST_URI"] ?? "/", PHP_URL_PATH) ?: "/";
-if (preg_match("#/deploys$#", $path) === 1) {
+if (preg_match("#/deploys$#", $path) === 1 || preg_match("#/api/tasks$#", $path) === 1) {
     header("Content-Type: application/json");
     echo json_encode(["data" => []]);
 
@@ -547,6 +547,8 @@ if [[ -z "$app_id" ]]; then
     exit 1
 fi
 big="$(mktemp)"
+# A zip local file header first: the upload refuses a body that is not an archive.
+printf 'PK\003\004' > "$big"
 truncate -s 262144000 "$big"
 upload_body="$(mktemp)"
 upload_xsrf="$(awk '$6 == "XSRF-TOKEN" {print $7}' "$login_jar" | tail -1)"
@@ -600,7 +602,11 @@ if [[ -z "$bridge_subnet" ]]; then
     echo "check-container-prod: could not read the bridge subnet" >&2
     exit 1
 fi
-docker exec "$cid" bash -c "TRUSTED_FRONT_PROXIES='${bridge_subnet}' bash /app/backend/scripts/write-trusted-proxies.sh"
+# The installer's list starts with 127.0.0.1/32: trust it here too, so the
+# probe also proves the backend hop keeps the container nginx's loopback
+# (real_ip is the front server's alone; on the backend it would hide
+# X-Forwarded-Proto from Laravel).
+docker exec "$cid" bash -c "TRUSTED_FRONT_PROXIES='127.0.0.1/32,${bridge_subnet}' bash /app/backend/scripts/write-trusted-proxies.sh"
 docker exec "$cid" nginx -s reload -c /app/config/nginx.conf
 sleep 1
 trusted_secure="$(secure_cookie_state https 203.0.113.77)"

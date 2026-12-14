@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# Prove the container's web and worker config in the **real** v1 image
-#The PHP test image has no nginx/php-fpm, so
+# Prove the container's web and worker config in the **real** image.
+# The PHP test image has no nginx/php-fpm, so
 # LongCallTimeoutsTest's `php-fpm -t` / `nginx -t` checks skip there; this
 # script builds the real image, runs the real entrypoint.sh config steps and
 # then checks:
-#   - `php-fpm8.5 -tt` accepts the generated pool config (a missing pool
+#   - `php-fpm8.4 -tt` accepts the generated pool config (a missing pool
 #     user/group, `pm.max_children = 0` or an invalid `pm` stops php-fpm);
 #   - `nginx -t` accepts config/nginx.conf including the generated snippets,
 #     started with IPv6 disabled so the IPv4-only loopback bind is proven;
@@ -36,7 +36,7 @@ done
 
 # The cached image is tagged by the Dockerfile's hash (the code-free `base` target copies no files), so a build
 # from another worktree or an older checkout is never reused for this one: a stale shared tag once hid a fix
-# (php8.5-mbstring) from the extension check.
+# (php8.4-mbstring) from the extension check.
 IMAGE="${PANELALPHA_CHECK_IMAGE:-panelalpha-v1-check:$(sha256sum "$V1_ROOT/../Dockerfile" | cut -c1-12)}"
 if [[ "${PANELALPHA_CHECK_BUILD:-0}" == "1" ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     echo "check-container-config: building $IMAGE from $V1_ROOT"
@@ -179,12 +179,24 @@ if [[ "$ready" != "1" ]]; then
 fi
 
 # php-fpm and nginx must accept the generated config.
-docker exec "$cid" php-fpm8.5 -tt
+docker exec "$cid" php-fpm8.4 -tt
+
+# The www pool php-fpm runs with is the one the entrypoint sized: the fragment
+# sits in the running PHP's pool directory (pitest22-25 N1: an 8.4 image read
+# none of the 8.5 one, and kept 5 workers).
+php_version="$(docker exec "$cid" php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')"
+sized_children="$(docker exec "$cid" sh -c "grep -E '^pm.max_children' /etc/php/$php_version/fpm/pool.d/zz-panelalpha-www.conf" | awk '{print $3}')"
+effective_children="$(docker exec "$cid" "php-fpm$php_version" -tt 2>&1 | awk '/NOTICE: \[www\]$/ {www = 1; next} /NOTICE: \[[^]]+\]$/ {www = 0} www && /pm.max_children/ {print $NF; exit}')"
+if [[ -z "$sized_children" || "$sized_children" != "$effective_children" ]]; then
+    echo "FAIL: php-fpm $php_version runs the www pool with max_children '${effective_children}', the entrypoint sized '${sized_children}'" >&2
+    exit 1
+fi
+echo "OK: php-fpm $php_version www pool max_children $effective_children"
 
 # Every PHP extension the locked dependencies require must be loaded in the image, for the CLI (artisan, the
 # queue workers, the scheduler) and php-fpm (web requests). The Composer stage installs with the composer:2 image,
-# which has them all, so a missing runtime package only fails at run time: php8.5-mbstring was missing and every
-# mb_* call (Str helpers, the project-list search, artisan's table output) died with "undefined function".
+# which has them all, so a missing runtime package only fails at run time (without php8.4-mbstring every
+# mb_* call dies with "undefined function").
 required_exts="$(docker exec "$cid" php -r '
     $lock = json_decode((string) file_get_contents("/app/backend/composer.lock"), true);
     $exts = [];
@@ -197,7 +209,7 @@ required_exts="$(docker exec "$cid" php -r '
     echo implode(" ", array_keys($exts));
 ')"
 cli_mods="$(docker exec "$cid" php -m | tr '[:upper:]' '[:lower:]')"
-fpm_mods="$(docker exec "$cid" php-fpm8.5 -m | tr '[:upper:]' '[:lower:]')"
+fpm_mods="$(docker exec "$cid" php-fpm8.4 -m | tr '[:upper:]' '[:lower:]')"
 missing=""
 for ext in $required_exts; do
     grep -qx "$ext" <<<"$cli_mods" || missing="$missing cli:$ext"
@@ -215,7 +227,7 @@ docker exec "$cid" nginx -t -c /app/config/nginx.conf
 # long write routes. Assert the socket owner the generated pool declares
 #Poll for the socket: supervisord is ready before php-fpm has
 # necessarily created it.
-long_socket="/var/run/php/php8.5-fpm-long.sock"
+long_socket="/var/run/php/php8.4-fpm-long.sock"
 socket_owner=""
 for _ in $(seq 1 10); do
     socket_owner="$(docker exec "$cid" stat -c '%U:%G' "$long_socket" 2>/dev/null || true)"
@@ -280,19 +292,24 @@ uptime_seconds() {
 settled_seconds="${PANELALPHA_CHECK_SETTLE_SECONDS:-10}"
 
 # Print `<program>:<pid> ` for every queue program that is RUNNING with an
-# uptime >= settled_seconds; print nothing and return 1 otherwise.
+# uptime >= settled_seconds; print nothing and return 1 otherwise. A program
+# with several processes (`numprocs`, listed as `<program>:<program>_00`) needs
+# every one of them RUNNING.
 # Pure output of the supervisor status, so the check can be tested.
 worker_pids() {
-    local status="$1" program line pid uptime pids=""
+    local status="$1" program lines line pid uptime pids=""
     for program in $queue_programs; do
-        line="$(grep -E "^${program}[[:space:]]" <<<"$status" || true)"
-        [[ "$line" == *RUNNING* ]] || return 1
-        pid="$(sed -nE 's/.*pid ([0-9]+).*/\1/p' <<<"$line")"
-        uptime="$(sed -nE 's/.*uptime //p' <<<"$line" | sed -E 's/[[:space:]]+$//')"
-        if [[ -z "$pid" || -z "$uptime" ]] || (( $(uptime_seconds "$uptime") < settled_seconds )); then
-            return 1
-        fi
-        pids+="${program}:${pid} "
+        lines="$(grep -E "^${program}(:[^[:space:]]+)?[[:space:]]" <<<"$status" || true)"
+        [[ -n "$lines" ]] || return 1
+        while IFS= read -r line; do
+            [[ "$line" == *RUNNING* ]] || return 1
+            pid="$(sed -nE 's/.*pid ([0-9]+).*/\1/p' <<<"$line")"
+            uptime="$(sed -nE 's/.*uptime //p' <<<"$line" | sed -E 's/[[:space:]]+$//')"
+            if [[ -z "$pid" || -z "$uptime" ]] || (( $(uptime_seconds "$uptime") < settled_seconds )); then
+                return 1
+            fi
+            pids+="${program}:${pid} "
+        done <<<"$lines"
     done
     printf '%s' "$pids"
 }
@@ -372,7 +389,7 @@ echo "check-container-config: MCP SSE streamed the first event ${first_ms} ms, s
 
 # The stream pool must own its socket so nginx
 # (www-data) can pass /mcp to it, and the backend server must actually use it.
-stream_socket="/var/run/php/php8.5-fpm-stream.sock"
+stream_socket="/var/run/php/php8.4-fpm-stream.sock"
 stream_owner=""
 for _ in $(seq 1 10); do
     stream_owner="$(docker exec "$cid" stat -c '%U:%G' "$stream_socket" 2>/dev/null || true)"
@@ -384,7 +401,7 @@ if [[ "$stream_owner" != "www-data:www-data" ]]; then
     docker logs "$cid" >&2 || true
     exit 1
 fi
-if ! docker exec "$cid" grep -q 'php8.5-fpm-stream.sock' /app/config/nginx.conf; then
+if ! docker exec "$cid" grep -q 'php8.4-fpm-stream.sock' /app/config/nginx.conf; then
     echo "check-container-config: config/nginx.conf does not use the [stream] socket" >&2
     exit 1
 fi
@@ -394,7 +411,7 @@ fi
 # nginx.conf text.
 nginx_dump="$(docker exec "$cid" nginx -T -c /app/config/nginx.conf 2>/dev/null)"
 for path in /mcp /mcp/check; do
-    if ! grep -Pzq "location = ${path}[[:space:]]*\{[^}]*fastcgi_pass unix:/var/run/php/php8\\.5-fpm-stream\\.sock;" <<<"$nginx_dump"; then
+    if ! grep -Pzq "location = ${path}[[:space:]]*\{[^}]*fastcgi_pass unix:/var/run/php/php8\\.4-fpm-stream\\.sock;" <<<"$nginx_dump"; then
         echo "check-container-config: nginx -T does not pass ${path} to the [stream] socket" >&2
         exit 1
     fi
@@ -422,13 +439,13 @@ echo "check-container-config: the open MCP stream ran on the [stream] php-fpm po
 # The generated config never rewrites the package's default www
 # pool. `dpkg --verify` may list package files the slim base image drops (man
 # pages), so assert specifically that the default pool is untouched.
-www_verify="$(docker exec "$cid" dpkg --verify php8.5-fpm 2>/dev/null || true)"
+www_verify="$(docker exec "$cid" dpkg --verify php8.4-fpm 2>/dev/null || true)"
 if grep -q 'pool\.d/www\.conf' <<<"$www_verify"; then
-    echo "check-container-config: dpkg --verify php8.5-fpm reports the default www pool as modified:" >&2
+    echo "check-container-config: dpkg --verify php8.4-fpm reports the default www pool as modified:" >&2
     echo "$www_verify" >&2
     exit 1
 fi
-echo "check-container-config: php8.5-fpm's default www pool is unchanged (dpkg --verify)"
+echo "check-container-config: php8.4-fpm's default www pool is unchanged (dpkg --verify)"
 
 # --- the client IP cannot be spoofed ---
 # The panel trusts nginx (127.0.0.1/::1) and nginx trusts X-Forwarded-For only
@@ -453,7 +470,7 @@ status_code() {
 # :82 is an internal hop; only the container nginx (server 80) may reach
 # it. From the docker gateway a direct connection is refused (curl codes it
 # 000), while /api through the published front server (:80) still reaches the
-# backend. Before the fix the wildcard bind answered the gateway.
+# backend.
 backend_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://${container_ip}:82/" || true)"
 if [[ "$backend_code" != "000" ]]; then
     echo "check-container-config: the backend on :82 answered the gateway (HTTP ${backend_code}); it must bind loopback only" >&2
@@ -466,11 +483,12 @@ if [[ "$api_code" != "200" ]]; then
 fi
 echo "check-container-config: :82 refuses the gateway and /api on :80 still reaches the backend (HTTP ${api_code})"
 
-# Made-up bearers: the gatekeeper answers 401, and every answer
+# Made-up bearers in the minted `<id>|<secret>` shape, so the OAuth bearer
+# middleware leaves them to the gatekeeper: it answers 401, and every answer
 # still counts against the client-IP bucket.
 mcp_limited=""
 for i in $(seq 1 61); do
-    code="$(status_code /mcp/check -H "Authorization: Bearer gateway-${i}" -H "X-Forwarded-For: 198.51.100.${i}")"
+    code="$(status_code /mcp/check -H "Authorization: Bearer ${i}|gateway-${i}" -H "X-Forwarded-For: 198.51.100.${i}")"
     if [[ "$code" == "429" ]]; then
         mcp_limited="$i"
         break
@@ -482,9 +500,10 @@ if [[ "$mcp_limited" != "61" ]]; then
 fi
 echo "check-container-config: rotating X-Forwarded-For cannot reset the MCP IP limit (429 at 61)"
 
+# With a password the probe hits the login bucket, not the email-step one.
 login_limited=""
 for i in $(seq 1 8); do
-    code="$(status_code /api/login -H 'Content-Type: application/json' -H 'Accept: application/json' -H "X-Forwarded-For: 198.51.200.${i}" --data '{"email":"probe@example.com"}')"
+    code="$(status_code /api/login -H 'Content-Type: application/json' -H 'Accept: application/json' -H "X-Forwarded-For: 198.51.200.${i}" --data '{"email":"probe@example.com","password":"wrong-probe"}')"
     if [[ "$code" == "429" ]]; then
         login_limited="$i"
         break
@@ -531,14 +550,18 @@ if [[ -z "$bridge_subnet" ]]; then
     echo "check-container-config: could not read the bridge subnet" >&2
     exit 1
 fi
-docker exec "$cid" bash -c "TRUSTED_FRONT_PROXIES='${bridge_subnet}' bash /app/backend/scripts/write-trusted-proxies.sh"
+# The installer's list starts with 127.0.0.1/32: trust it here too, so the
+# probe also proves the backend hop keeps the container nginx's loopback
+# (real_ip is the front server's alone; on the backend it would hide
+# X-Forwarded-Proto from Laravel).
+docker exec "$cid" bash -c "TRUSTED_FRONT_PROXIES='127.0.0.1/32,${bridge_subnet}' bash /app/backend/scripts/write-trusted-proxies.sh"
 docker exec "$cid" nginx -s reload -c /app/config/nginx.conf
 sleep 1
 
 spoofed_client="203.0.113.201"
 trusted_limited=""
 for i in $(seq 1 61); do
-    code="$(status_code /mcp/check -H "Authorization: Bearer trusted-${i}" -H "X-Forwarded-For: ${spoofed_client}")"
+    code="$(status_code /mcp/check -H "Authorization: Bearer ${i}|trusted-${i}" -H "X-Forwarded-For: ${spoofed_client}")"
     if [[ "$code" == "429" ]]; then
         trusted_limited="$i"
         break
@@ -563,4 +586,4 @@ if [[ "$trusted_proto" != "secure" ]]; then
 fi
 echo "check-container-config: a trusted front proxy's X-Forwarded-Proto https marks the session cookie Secure"
 
-echo "check-container-config: php-fpm8.5 -tt, nginx -t, queue workers RUNNING and the MCP stream proof OK"
+echo "check-container-config: php-fpm8.4 -tt, nginx -t, queue workers RUNNING and the MCP stream proof OK"

@@ -24,6 +24,30 @@ src/backend/vendor
 src/backend/storage
 src/backend/bootstrap/cache
 
+# Development files never reach an image: the edition images are public.
+# Agent notes, READMEs and internal docs, the test suites, and the
+# PHPUnit/Psalm/PHPStan, CI and editor configs. The panel still reads
+# src/backend/.env.example (entrypoint.sh copies it) and the AI Console's
+# SKILL.md files, so they stay.
+src/backend/AGENTS.md
+src/backend/CLAUDE.md
+src/backend/tests
+src/backend/phpstan
+src/backend/phpstan*.neon
+src/backend/phpunit*.xml
+src/backend/psalm*.xml
+src/backend/.editorconfig
+src/backend/.gitattributes
+src/packages/*/tests
+src/packages/*/docs
+src/packages/**/README.md
+src/packages/**/AGENTS.md
+src/packages/**/CLAUDE.md
+src/packages/**/phpstan*.neon
+src/packages/**/phpunit*.xml
+src/packages/**/psalm*.xml
+src/packages/**/.gitlab-ci.yml
+
 # Node modules and previous builds are recreated inside the build stages.
 node_modules
 **/node_modules

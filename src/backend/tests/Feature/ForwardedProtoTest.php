@@ -16,7 +16,8 @@ use Tests\TestCase;
  * `X-Forwarded-Proto`. nginx forwards that header only from a trusted front
  * proxy (an untrusted peer's value is replaced with the real scheme), the host
  * app trusts it only from the container nginx (loopback), and the session
- * cookie is Secure when the request is https.
+ * cookie is Secure when the request is https. The request's trusted scheme
+ * decides, not APP_URL.
  *
  * The spoof is proven here and in the real image by
  * `backend/scripts/check-container-config.sh`; the client-area build must not
@@ -44,11 +45,87 @@ final class ForwardedProtoTest extends TestCase
             ->first(fn (Cookie $cookie): bool => $cookie->getName() === config('session.cookie'));
     }
 
+    private function csrfCookie(TestResponse $response): ?Cookie
+    {
+        return collect($response->headers->getCookies())
+            ->first(fn (Cookie $cookie): bool => $cookie->getName() === 'XSRF-TOKEN');
+    }
+
+    /**
+     * The visitor's https through the Engine's TLS front and the container
+     * nginx: both cookies are Secure, whatever APP_URL says.
+     */
+    public function test_both_cookies_are_secure_on_an_https_request_through_the_container_nginx(): void
+    {
+        config(['app.url' => 'http://panel.example.com']);
+        $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247 (same-origin /home)
+        $response = $this->getJson('/api/home', [
+            'Origin' => 'http://'.TestNetwork::LOOPBACK,
+            'X-Forwarded-For' => TestNetwork::public(9),
+            'X-Forwarded-Proto' => 'https',
+        ])->assertOk();
+
+        $session = $this->sessionCookie($response);
+        $this->assertNotNull($session, 'a stateful request must start a session');
+        $this->assertTrue($session->isSecure(), 'the session cookie must be Secure');
+        $this->assertTrue($this->csrfCookie($response)?->isSecure() ?? false, 'the XSRF-TOKEN cookie must be Secure');
+    }
+
+    /**
+     * The request's scheme decides, not APP_URL: a request that is really http
+     * (nginx sends such a visitor of an https panel to https first) gets cookies
+     * the browser sends back.
+     */
+    public function test_an_https_panel_url_does_not_mark_a_plain_http_request_secure(): void
+    {
+        config(['app.url' => 'https://panel.example.com']);
+        $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
+        $response = $this->get('/api/csrf-cookie', [
+            'X-Forwarded-For' => TestNetwork::public(9),
+            'X-Forwarded-Proto' => 'http',
+        ])->assertNoContent();
+
+        $this->assertFalse($this->sessionCookie($response)?->isSecure() ?? true);
+        $this->assertFalse($this->csrfCookie($response)?->isSecure() ?? true);
+    }
+
+    public function test_the_csrf_cookie_route_honours_a_trusted_proxy_https(): void
+    {
+        config(['app.url' => 'http://panel.example.com']);
+        $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
+        $response = $this->get('/api/csrf-cookie', [
+            'X-Forwarded-For' => TestNetwork::public(9),
+            'X-Forwarded-Proto' => 'https',
+        ])->assertNoContent();
+
+        $this->assertTrue($this->sessionCookie($response)?->isSecure() ?? false);
+        $this->assertTrue($this->csrfCookie($response)?->isSecure() ?? false);
+    }
+
+    /** A panel served over http on purpose keeps cookies the browser sends back. */
+    public function test_the_csrf_cookie_route_stays_insecure_under_an_http_panel_url(): void
+    {
+        config(['app.url' => 'http://panel.example.com']);
+        $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::public(7)]);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
+        $response = $this->get('/api/csrf-cookie')->assertNoContent();
+
+        $this->assertFalse($this->sessionCookie($response)?->isSecure() ?? true);
+        $this->assertFalse($this->csrfCookie($response)?->isSecure() ?? true);
+    }
+
     public function test_a_spoofed_forwarded_proto_from_an_untrusted_peer_is_ignored(): void
     {
-        // CA: packages/client-area/src/apis/Auth.js:50 (same-origin /home)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247 (same-origin /home)
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::public(7)]);
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home', [
             'Origin' => 'http://'.TestNetwork::LOOPBACK,
             'X-Forwarded-Proto' => 'https',
@@ -61,10 +138,10 @@ final class ForwardedProtoTest extends TestCase
 
     public function test_a_spoofed_forwarded_for_cannot_make_an_untrusted_peer_look_trusted(): void
     {
-        // The spoof the review-14 N1 probe closed: a public peer claims its own
-        // address is loopback and then sends https. Both headers are ignored.
+        // A public peer claims its own address is loopback and then sends
+        // https. Both headers are ignored.
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::public(7)]);
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home', [
             'Origin' => 'http://'.TestNetwork::LOOPBACK,
             'X-Forwarded-For' => TestNetwork::LOOPBACK,
@@ -79,9 +156,9 @@ final class ForwardedProtoTest extends TestCase
     public function test_a_trusted_proxy_https_is_honoured(): void
     {
         // The container nginx is the only trusted peer.
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home', [
             'Origin' => 'http://'.TestNetwork::LOOPBACK,
             'X-Forwarded-For' => TestNetwork::public(9),
@@ -96,7 +173,7 @@ final class ForwardedProtoTest extends TestCase
     public function test_a_trusted_proxy_without_forwarded_proto_stays_http(): void
     {
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home', [
             'Origin' => 'http://'.TestNetwork::LOOPBACK,
             'X-Forwarded-For' => TestNetwork::public(9),
@@ -113,7 +190,7 @@ final class ForwardedProtoTest extends TestCase
         // untrusted peer's http.
         config(['session.secure' => true]);
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::public(7)]);
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home', ['Origin' => 'http://'.TestNetwork::LOOPBACK])->assertOk();
 
         $cookie = $this->sessionCookie($response);
@@ -127,7 +204,7 @@ final class ForwardedProtoTest extends TestCase
         // Secure by the trusted X-Forwarded-Proto: an explicit value wins.
         config(['session.secure' => false]);
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home', [
             'Origin' => 'http://'.TestNetwork::LOOPBACK,
             'X-Forwarded-For' => TestNetwork::public(9),
@@ -141,7 +218,7 @@ final class ForwardedProtoTest extends TestCase
 
     public function test_the_panel_trusts_the_proto_header_only_from_loopback(): void
     {
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $this->getJson('/api/home')->assertOk();
 
         $this->assertSame(

@@ -7,16 +7,10 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The entrypoint has to run the container as an Engine app -
- * a persisted APP_KEY on the `/app/data` volume, Engine
- * credentials written into the settings table (followed at every
- * start while the env var is present), the single Community
- * user created only on an empty database, and the runtime configuration of the
- * app config's `env:` block rendered into `backend/.env` so php-fpm (which runs
- * with `clear_env = yes`) serves the CA's stateful session
- * (`packages/client-area/src/apis/Api.js:14-15`). Each block is executed on its
- * own against a temp root with a stub `php`, so the generated files and the
- * calls are asserted rather than the script text.
+ * The entrypoint runs the container as an Engine app: APP_KEY on `/app/data`, Engine
+ * credentials in the settings table, the Community user on an empty database, and the
+ * app config's `env:` block rendered into `backend/.env` (php-fpm runs with
+ * `clear_env = yes`). Each block runs against a temp root with a stub `php`.
  *
  * @see src/entrypoint.sh
  * @see .panelalpha/panelalpha.yaml the app config whose `env:` block
@@ -357,7 +351,7 @@ SH);
 
     public function test_the_engine_mail_relay_reaches_the_backend_env(): void
     {
-        // Engine #2379: the Engine hands the account the relay on the host, and
+        // The Engine hands the account the relay on the host, and
         // php-fpm only sees backend/.env, so the renderer must pass it on; the
         // panel sends through it when the address is set (EngineMailRelay).
         $run = $this->runFragment($this->runtimeConfigBlock(), [
@@ -422,10 +416,20 @@ SH);
         $this->assertStringContainsString("APP_URL='https://panel.example.test'", $env);
     }
 
+    public function test_the_demo_switch_reaches_backend_env(): void
+    {
+        // php-fpm clears its environment, so a DEMO_MODE the operator sets on
+        // the container only refuses writes once it is in backend/.env.
+        $run = $this->runFragment($this->runtimeConfigBlock(), ['DEMO_MODE' => 'true']);
+        $this->assertSame(0, $run['code'], $run['output']);
+
+        $this->assertStringContainsString("DEMO_MODE='true'", (string) file_get_contents($run['backend'].'/.env'));
+    }
+
     public function test_the_renderer_covers_every_app_config_runtime_key(): void
     {
-        // A key the app config sets but the renderer forgets is
-        // exactly the bug - php-fpm would fall back to the .env.example value.
+        // A key the app config sets but the renderer forgets falls back to the
+        // .env.example value in php-fpm.
         preg_match('/RUNTIME_ENV_KEYS=\((.*?)\)/s', $this->runtimeConfigBlock(), $matches);
         $this->assertNotEmpty($matches[1] ?? null, 'the renderer must declare RUNTIME_ENV_KEYS');
         $keys = preg_split('/\s+/', trim((string) $matches[1])) ?: [];
@@ -459,18 +463,73 @@ SH);
     #[DataProvider('appConfigRuntimeKeys')]
     public function test_the_runtime_renderer_writes_the_value_of_every_app_config_key(string $key): void
     {
-        // Assert the behaviour, not the RUNTIME_ENV_KEYS literal -
-        // each app-config key the Engine sets must reach backend/.env with the
-        // container value (a renderer loop that drops one key, or reads the
-        // stale .env.example value, fails here). `.panelalpha/
-        // panelalpha.yaml:29-60` is the contract; the app config wins over the
-        // neutralised `files/.env`.
+        // Each app-config key the Engine sets must reach backend/.env with the
+        // container value; the app config wins over the neutralised `files/.env`.
         $sentinel = 'sentinel-'.$key;
         $run = $this->runFragment($this->runtimeConfigBlock(), [$key => $sentinel]);
         $this->assertSame(0, $run['code'], $run['output']);
 
         $env = (string) file_get_contents($run['backend'].'/.env');
         $this->assertStringContainsString("{$key}='{$sentinel}'", $env, "backend/.env must carry the container value of {$key}");
+    }
+
+    /**
+     * Keys an operator sets in the project env (backend/.env.example documents
+     * them). php-fpm clears its environment, so each one counts only once it is
+     * in backend/.env.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function operatorKeys(): array
+    {
+        $keys = [
+            'APP_NAME', 'APP_LOCALE', 'APP_FALLBACK_LOCALE', 'LOG_LEVEL', 'SESSION_LIFETIME',
+            'MAIL_MAILER', 'MAIL_SCHEME', 'MAIL_URL', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD',
+            'MAIL_EHLO_DOMAIN', 'MAIL_FROM_ADDRESS', 'MAIL_FROM_NAME',
+            'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_CLIENT_ID', 'FACEBOOK_CLIENT_SECRET',
+            'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET',
+            'PASSWORD_UNCOMPROMISED', 'REQUIRE_PASSWORD_FOR_2FA', 'PASSWORD_CONFIRM_2FA_SECONDS',
+            'USER_APPLICATION_UPLOAD_MAX_BYTES',
+        ];
+
+        return array_combine($keys, array_map(static fn (string $key): array => [$key], $keys));
+    }
+
+    #[DataProvider('operatorKeys')]
+    public function test_the_runtime_renderer_writes_every_operator_key(string $key): void
+    {
+        $sentinel = 'sentinel-'.$key;
+        $run = $this->runFragment($this->runtimeConfigBlock(), [$key => $sentinel]);
+        $this->assertSame(0, $run['code'], $run['output']);
+
+        $env = (string) file_get_contents($run['backend'].'/.env');
+        $this->assertStringContainsString("{$key}='{$sentinel}'", $env, "backend/.env must carry the container value of {$key}");
+    }
+
+    public function test_every_key_of_the_project_env_file_reaches_backend_env(): void
+    {
+        // The Engine copies .panelalpha/files/.env to the project's .env, the one
+        // an operator edits; a key it ships must not be a dead letter.
+        $file = (string) file_get_contents(dirname(__DIR__, 4).'/.panelalpha/files/.env');
+        preg_match_all('/^([A-Z0-9_]+)=/m', $file, $keys);
+        $this->assertNotEmpty($keys[1], 'the project env file must set keys');
+
+        foreach ($keys[1] as $key) {
+            $run = $this->runFragment($this->runtimeConfigBlock(), [$key => 'sentinel-'.$key]);
+            $this->assertSame(0, $run['code'], $run['output']);
+            $this->assertStringContainsString("{$key}='sentinel-{$key}'", (string) file_get_contents($run['backend'].'/.env'), "the entrypoint must render {$key} into backend/.env");
+        }
+    }
+
+    public function test_every_operator_key_the_env_example_documents_is_rendered(): void
+    {
+        // A key documented for operators in .env.example but missing from the
+        // list would be set in the project env and silently ignored.
+        $example = (string) file_get_contents(base_path('.env.example'));
+        $documented = array_keys(self::operatorKeys());
+        foreach ($documented as $key) {
+            $this->assertStringContainsString($key, $example, "{$key} is in the operator list but not documented in .env.example");
+        }
     }
 
     public function test_the_app_key_is_generated_once_and_reused_across_a_redeploy(): void
@@ -514,9 +573,8 @@ SH);
 
     public function test_a_delivered_engine_certificate_replaces_the_stored_pin(): void
     {
-        // The Engine owns PANELALPHA_ENGINE_CA (this replaced an earlier seed-once
-        // rule), so a delivered CA that
-        // differs from the stored pin is written at every start.
+        // The Engine owns PANELALPHA_ENGINE_CA, so a delivered CA that differs
+        // from the stored pin is written at every start.
         $pem = "-----BEGIN CERTIFICATE-----\nMIIBprobe\n-----END CERTIFICATE-----";
         $run = $this->runFragment($this->certificateBlock(), [
             'PANELALPHA_ENGINE_CA' => $pem,
@@ -616,9 +674,9 @@ SH);
 
     public function test_a_rotated_engine_token_replaces_the_stored_one(): void
     {
-        // The Engine owns the token and rotates it (`pae system:api-access:rotate`;
-        // this replaced an earlier seed-once rule), so a delivered value that differs from the stored one is
-        // written at every start; the unchanged URL is not rewritten.
+        // The Engine owns the token and rotates it (`pae system:api-access:rotate`),
+        // so a delivered value that differs from the stored one is written at every
+        // start; the unchanged URL is not rewritten.
         $run = $this->runFragment($this->credentialsBlock(), [
             'PANELALPHA_ENGINE_URL' => 'https://engine.example.com:2011/api',
             'PANELALPHA_ENGINE_TOKEN' => 'rotated-token-probe',
@@ -898,6 +956,16 @@ SH);
         $run = $this->runFragment($this->runtimeConfigBlock(), ['PANELALPHA_PRODUCT' => 'pro']);
         $this->assertSame(0, $run['code'], $run['output']);
         $this->assertStringContainsString("PANELALPHA_PRODUCT='pro'", (string) file_get_contents($run['backend'].'/.env'));
+    }
+
+    public function test_the_edition_selection_is_rendered_into_the_backend_env(): void
+    {
+        // `APP_EDITION` selects the edition to boot among the installed ones
+        // (config/app.php `edition`); php-fpm only sees it through backend/.env,
+        // or a container started with one edition would boot the highest.
+        $run = $this->runFragment($this->runtimeConfigBlock(), ['APP_EDITION' => 'single-server']);
+        $this->assertSame(0, $run['code'], $run['output']);
+        $this->assertStringContainsString("APP_EDITION='single-server'", (string) file_get_contents($run['backend'].'/.env'));
     }
 
     public function test_the_workers_never_inherit_the_engine_token_or_the_first_user_password(): void

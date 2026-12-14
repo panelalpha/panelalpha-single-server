@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\VisitorHost;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Exceptions\OriginMismatchException;
@@ -55,14 +56,16 @@ final class RefuseForeignOrigin
     }
 
     /**
-     * The origins the panel answers to: the host the browser used, its saved
-     * URL (or `APP_URL`) and every host Sanctum already trusts as stateful.
+     * The origins the panel answers to: the host and port the browser used
+     * (VisitorHost), its saved URL (or `APP_URL`) and every host Sanctum trusts
+     * as stateful. The port keeps an Admin Area on `:8443` at an unsaved address
+     * writable, so a dead stored URL can be repaired from it.
      *
      * @return list<string>
      */
     private function ownHosts(Request $request): array
     {
-        $hosts = [$request->getHttpHost(), Payload::string(config('app.url'))];
+        $hosts = [$request->getHttpHost(), VisitorHost::of($request), Payload::string(config('app.url'))];
 
         try {
             $hosts[] = $this->panelUrl->base();

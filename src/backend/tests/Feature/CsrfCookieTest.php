@@ -8,16 +8,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
-/**
- * @see Architecture §4.4 step 2 ("GET /api/csrf-cookie") and the real-CSRF recipe
- */
 class CsrfCookieTest extends TestCase
 {
     use RefreshDatabase;
 
     public function test_csrf_cookie_sets_xsrf_and_session_cookies(): void
     {
-        // CA: packages/client-area/src/apis/Auth.js:315 (`Api.get('/csrf-cookie')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
         $response = $this->get('/api/csrf-cookie');
 
         $response->assertNoContent();
@@ -51,17 +48,17 @@ class CsrfCookieTest extends TestCase
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080');
 
         // No token: rejected before the controller (and so before any Engine).
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         $this->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'secret'])
             ->assertStatus(419);
 
         // With the session's token (the value the XSRF-TOKEN cookie carries)
         // the request reaches the controller – the login step, never a 419.
-        // CA: packages/client-area/src/apis/Auth.js:315 (`Api.get('/csrf-cookie')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
         $this->get('/api/csrf-cookie');
         $token = (string) $this->app['session.store']->token();
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         $this->withHeader('X-CSRF-TOKEN', $token)
             ->postJson('/api/login', ['email' => 'user@example.com'])
             ->assertOk();

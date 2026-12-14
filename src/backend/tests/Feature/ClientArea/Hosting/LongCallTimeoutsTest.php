@@ -43,13 +43,13 @@ class LongCallTimeoutsTest extends TestCase
     private const GENERATED_TIMEOUT_SECONDS = 1800;
 
     /** The dedicated long-call pool socket. */
-    private const LONG_SOCKET = '/var/run/php/php8.5-fpm-long.sock';
+    private const LONG_SOCKET = '/var/run/php/php8.4-fpm-long.sock';
 
     /** The default pool a fast read/write of an ambiguous path must stay on. */
-    private const WWW_SOCKET = '/var/run/php/php8.5-fpm.sock';
+    private const WWW_SOCKET = '/var/run/php/php8.4-fpm.sock';
 
     /** The dedicated stream pool socket. */
-    private const STREAM_SOCKET = '/var/run/php/php8.5-fpm-stream.sock';
+    private const STREAM_SOCKET = '/var/run/php/php8.4-fpm-stream.sock';
 
     /** What the last run of the block wrote to stderr. */
     private string $lastStderr = '';
@@ -62,6 +62,42 @@ class LongCallTimeoutsTest extends TestCase
      *
      * @var array<class-string, class-string>
      */
+    /**
+     * The Admin Area's New Project wizard runs the files-source domain step
+     * (`POST /services/{service}/domains` with `source_type: files`) and the
+     * archive upload (`POST /projects/upload-files`, which waits for the
+     * project the domain step created) in the admin's name, through
+     * OwnerOnboarding::call() (admin-area-controller
+     * ProjectOnboardingController::filesProject, ::filesUpload). The same waits
+     * need the same headroom, or the default 60 s gateway timeout answers 504
+     * while the projects are still being made.
+     *
+     * @var list<string>
+     */
+    private const ADMIN_LONG_PATHS = [
+        '/api/admin/projects/onboarding/files/project',
+        '/api/admin/instances/onboarding/files/project',
+        '/api/admin/projects/onboarding/files/upload',
+        '/api/admin/instances/onboarding/files/upload',
+    ];
+
+    /**
+     * The Admin Area's deletes run ProjectService::delete in the admin's name:
+     * a project, and every project of a service or a user with "Remove All
+     * Data from Hosting Server" (admin-area-controller ProjectController::destroy,
+     * ServiceLifecycleController::destroy, UserController::destroy through
+     * HostingAccounts::deleteServiceProjects), one after another, which outlasts
+     * the default gateway timeout for a client with several projects.
+     *
+     * @var list<string>
+     */
+    private const ADMIN_LONG_DELETE_PATHS = [
+        '/api/admin/projects/1',
+        '/api/admin/instances/1',
+        '/api/admin/services/1',
+        '/api/admin/users/1',
+    ];
+
     private const SEAM_CALLERS = [
         \PanelAlpha\ClientArea\Projects\DeleteAndRecreateStagingRetrier::class
             => \PanelAlpha\ClientArea\Projects\StagingService::class,
@@ -184,7 +220,7 @@ class LongCallTimeoutsTest extends TestCase
             $proxy = $this->locationBlock($proxySnippet, $this->matchingLocation($proxySnippet, $sample));
             $this->assertStringContainsString('proxy_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;', $proxy);
             $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.':82;', $proxy);
-            foreach (['Host $host', 'X-Real-IP $remote_addr', 'REMOTE_ADDR $remote_addr', 'X-Forwarded-For $remote_addr', 'X-Forwarded-Host $server_name'] as $header) {
+            foreach (['Host $host', 'X-Real-IP $remote_addr', 'REMOTE_ADDR $remote_addr', 'X-Forwarded-For $remote_addr', 'X-Forwarded-Host $server_name', 'X-Forwarded-Proto $panelalpha_front_proto', 'X-Forwarded-Port $panelalpha_front_port'] as $header) {
                 $this->assertStringContainsString('proxy_set_header '.$header.';', $proxy);
             }
 
@@ -208,6 +244,9 @@ class LongCallTimeoutsTest extends TestCase
             }
         }
         $this->assertNotEmpty($expected);
+        // The Admin Area runs two of them through OwnerOnboarding::call(), which the
+        // injection lookup above cannot follow (and Free has no Admin Area routes).
+        $expected = [...$expected, ...self::ADMIN_LONG_PATHS, ...self::ADMIN_LONG_DELETE_PATHS];
 
         $root = $this->runEntrypointBlock();
         foreach (['panelalpha-long-call.conf', 'panelalpha-long-call-backend.conf'] as $name) {
@@ -232,11 +271,11 @@ class LongCallTimeoutsTest extends TestCase
         // The PHP headroom is a dedicated [long] pool, not a global ini: the
         // default www pool keeps the defaults so a long call cannot starve
         // normal requests.
-        $this->assertFileDoesNotExist($root.'/etc/php/8.5/fpm/conf.d/99-panelalpha-timeouts.ini');
-        $this->assertFileDoesNotExist($root.'/etc/php/8.5/cli/conf.d/99-panelalpha-timeouts.ini');
-        $this->assertFileDoesNotExist($root.'/etc/php/8.5/fpm/pool.d/zz-panelalpha-timeouts.conf');
+        $this->assertFileDoesNotExist($root.'/etc/php/8.4/fpm/conf.d/99-panelalpha-timeouts.ini');
+        $this->assertFileDoesNotExist($root.'/etc/php/8.4/cli/conf.d/99-panelalpha-timeouts.ini');
+        $this->assertFileDoesNotExist($root.'/etc/php/8.4/fpm/pool.d/zz-panelalpha-timeouts.conf');
 
-        $pool = $this->read($root.'/etc/php/8.5/fpm/pool.d/zz-panelalpha-long.conf');
+        $pool = $this->read($root.'/etc/php/8.4/fpm/pool.d/zz-panelalpha-long.conf');
         $this->assertMatchesRegularExpression('/^\[long\]$/m', $pool);
         $this->assertStringContainsString('listen = '.self::LONG_SOCKET, $pool);
         // php-fpm only chowns the socket when listen.owner/listen.group are set;
@@ -254,17 +293,18 @@ class LongCallTimeoutsTest extends TestCase
         $nginx = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call.conf');
         // The CA calls the first three through the /instances alias
         // (CA: src/mixins/InstanceActionsMixin.js:298,
-        // src/components/modal/CreateStagingModal.vue:313); the files domain step
-        // waits for the Engine. upload-files gets its own location.
+        // src/components/modal/CreateStagingModal.vue:313). upload-files gets its
+        // own location.
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+$', $nginx);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/retry-staging/[0-9]+$', $nginx);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/deploy/upload$', $nginx);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/upload-files$', $nginx);
-        $this->assertStringContainsString('location ~ ^/api/services/[0-9]+/domains$', $nginx);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/git/connect$', $nginx);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/git/deploy$', $nginx);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/change-branch$', $nginx);
-        $this->assertSame(8, substr_count($nginx, 'proxy_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;'));
+        $this->assertStringContainsString('location ~ ^/api/admin/(projects|instances)/onboarding/files/(project|upload)$', $nginx);
+        $this->assertStringContainsString('location ~ ^/api/admin/(projects|instances|services|users)/[0-9]+$', $nginx);
+        $this->assertSame(9, substr_count($nginx, 'proxy_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;'));
         $this->assertSame(0, substr_count($nginx, 'fastcgi_read_timeout'));
 
         $backend = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call-backend.conf');
@@ -272,13 +312,14 @@ class LongCallTimeoutsTest extends TestCase
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/retry-staging/[0-9]+$', $backend);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/deploy/upload$', $backend);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/upload-files$', $backend);
-        $this->assertStringContainsString('location ~ ^/api/services/[0-9]+/domains$', $backend);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/git/connect$', $backend);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/git/deploy$', $backend);
         $this->assertStringContainsString('location ~ ^/api/(projects|instances)/[0-9]+/change-branch$', $backend);
-        $this->assertSame(8, substr_count($backend, 'fastcgi_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;'));
+        $this->assertStringContainsString('location ~ ^/api/admin/(projects|instances)/onboarding/files/(project|upload)$', $backend);
+        $this->assertStringContainsString('location ~ ^/api/admin/(projects|instances|services|users)/[0-9]+$', $backend);
+        $this->assertSame(9, substr_count($backend, 'fastcgi_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;'));
         // Every long location passes to the dedicated pool socket.
-        $this->assertSame(8, substr_count($backend, 'fastcgi_pass unix:'.self::LONG_SOCKET.';'));
+        $this->assertSame(9, substr_count($backend, 'fastcgi_pass unix:'.self::LONG_SOCKET.';'));
 
         // The old http-wide conf.d file must not come back.
         $this->assertFileDoesNotExist($root.'/etc/nginx/conf.d/10-panelalpha-long-call.conf');
@@ -294,15 +335,15 @@ class LongCallTimeoutsTest extends TestCase
      */
     public function test_the_entrypoint_block_generates_the_fpm_logging_overrides(): void
     {
-        // FPM discarded a worker's stdout/stderr, so every
-        // web-request failure was invisible. FPM's own error log must go to the
+        // FPM discards a worker's stdout/stderr by default, which hides every
+        // web-request failure. FPM's own error log must go to the
         // container's stderr and every pool must catch the worker output; the
         // package's pool.d/www.conf is never edited (the container check asserts
-        // `dpkg --verify php8.5-fpm`), so a later file re-declares only the two
+        // `dpkg --verify php8.4-fpm`), so a later file re-declares only the two
         // [www] directives.
         $root = $this->runEntrypointBlock();
 
-        $logging = $this->read($root.'/etc/php/8.5/fpm/pool.d/zzz-panelalpha-logging.conf');
+        $logging = $this->read($root.'/etc/php/8.4/fpm/pool.d/zzz-panelalpha-logging.conf');
         $this->assertMatchesRegularExpression('/^\[global\]$/m', $logging);
         $this->assertStringContainsString('error_log = /proc/self/fd/2', $logging);
         $this->assertMatchesRegularExpression('/^\[www\]$/m', $logging);
@@ -310,10 +351,10 @@ class LongCallTimeoutsTest extends TestCase
         $this->assertStringContainsString('decorate_workers_output = no', $logging);
 
         // The package's default pool file is never written or replaced.
-        $this->assertFileDoesNotExist($root.'/etc/php/8.5/fpm/pool.d/www.conf');
+        $this->assertFileDoesNotExist($root.'/etc/php/8.4/fpm/pool.d/www.conf');
 
         foreach (['zz-panelalpha-long.conf', 'zz-panelalpha-stream.conf'] as $name) {
-            $pool = $this->read($root.'/etc/php/8.5/fpm/pool.d/'.$name);
+            $pool = $this->read($root.'/etc/php/8.4/fpm/pool.d/'.$name);
             $this->assertStringContainsString('catch_workers_output = yes', $pool, "{$name} must catch worker output");
             $this->assertStringContainsString('decorate_workers_output = no', $pool, "{$name} must keep Laravel's line format");
         }
@@ -323,7 +364,7 @@ class LongCallTimeoutsTest extends TestCase
     {
         $root = $this->runEntrypointBlock();
 
-        $pool = $this->read($root.'/etc/php/8.5/fpm/pool.d/zz-panelalpha-stream.conf');
+        $pool = $this->read($root.'/etc/php/8.4/fpm/pool.d/zz-panelalpha-stream.conf');
         $this->assertMatchesRegularExpression('/^\[stream\]$/m', $pool);
         $this->assertStringContainsString('listen = '.self::STREAM_SOCKET, $pool);
         $this->assertStringContainsString('listen.owner = www-data', $pool);
@@ -340,8 +381,8 @@ class LongCallTimeoutsTest extends TestCase
         $this->assertStringContainsString('php_admin_value[max_execution_time] = 0', $pool);
 
         // The default www pool is never written or replaced by the script.
-        $this->assertFileDoesNotExist($root.'/etc/php/8.5/fpm/pool.d/www.conf');
-        $this->assertFileDoesNotExist($root.'/etc/php/8.5/fpm/pool.d/zz-panelalpha-www.conf');
+        $this->assertFileDoesNotExist($root.'/etc/php/8.4/fpm/pool.d/www.conf');
+        $this->assertFileDoesNotExist($root.'/etc/php/8.4/fpm/pool.d/zz-panelalpha-www.conf');
 
         // Both nginx server types that carry /mcp route it; the backend server
         // passes to the [stream] pool.
@@ -359,32 +400,95 @@ class LongCallTimeoutsTest extends TestCase
     {
         $root = $this->runEntrypointBlock();
         $backend = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call-backend.conf');
-        // The project-detail location also matches its fast GET/PUT and the
-        // services-domains location also matches its fast GET; only the write
-        // goes to the long pool and the read/update falls through to www.
+        // The project-detail location also matches its fast GET/PUT; only the
+        // delete goes to the long pool and the read/update falls through to www.
         $deleteGate = '/if \(\$request_method = DELETE\) \{\s*fastcgi_pass unix:'.preg_quote(self::LONG_SOCKET, '/').';\s*\}\s*fastcgi_pass unix:'.preg_quote(self::WWW_SOCKET, '/').';/s';
-        $postGate = '/if \(\$request_method = POST\) \{\s*fastcgi_pass unix:'.preg_quote(self::LONG_SOCKET, '/').';\s*\}\s*fastcgi_pass unix:'.preg_quote(self::WWW_SOCKET, '/').';/s';
 
         $this->assertMatchesRegularExpression(
             $deleteGate,
             $this->locationBlock($backend, '^/api/(projects|instances)/[0-9]+$'),
         );
-        $this->assertMatchesRegularExpression(
-            $postGate,
-            $this->locationBlock($backend, '^/api/services/[0-9]+/domains$'),
-        );
 
         // The method-specific locations have no ambiguous fast method.
-        foreach (['^/api/(projects|instances)/[0-9]+/retry-staging/[0-9]+$', '^/api/(projects|instances)/upload-files$', '^/api/(projects|instances)/[0-9]+/git/connect$', '^/api/(projects|instances)/[0-9]+/git/deploy$', '^/api/(projects|instances)/[0-9]+/change-branch$'] as $location) {
+        foreach (['^/api/(projects|instances)/[0-9]+/retry-staging/[0-9]+$', '^/api/(projects|instances)/upload-files$', '^/api/(projects|instances)/[0-9]+/git/connect$', '^/api/(projects|instances)/[0-9]+/git/deploy$', '^/api/(projects|instances)/[0-9]+/change-branch$', '^/api/admin/(projects|instances)/onboarding/files/(project|upload)$'] as $location) {
             $block = $this->locationBlock($backend, $location);
             $this->assertStringNotContainsString('if (', $block);
             $this->assertStringContainsString('fastcgi_pass unix:'.self::LONG_SOCKET.';', $block);
             $this->assertStringNotContainsString('fastcgi_pass unix:'.self::WWW_SOCKET.';', $block);
         }
 
-        // Only two of the four passes are gated; the others are method-specific.
-        $this->assertSame(8, substr_count($backend, 'fastcgi_pass unix:'.self::LONG_SOCKET.';'));
+        $this->assertMatchesRegularExpression(
+            $deleteGate,
+            $this->locationBlock($backend, '^/api/admin/(projects|instances|services|users)/[0-9]+$'),
+        );
+
+        // Only two passes are gated; the others are method-specific.
+        $this->assertSame(9, substr_count($backend, 'fastcgi_pass unix:'.self::LONG_SOCKET.';'));
         $this->assertSame(2, substr_count($backend, 'fastcgi_pass unix:'.self::WWW_SOCKET.';'));
+    }
+
+
+    public function test_the_admin_files_onboarding_gets_the_long_call_timeouts(): void
+    {
+        $root = $this->runEntrypointBlock();
+        $proxy = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call.conf');
+        $backend = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call-backend.conf');
+
+        foreach (self::ADMIN_LONG_PATHS as $sample) {
+            $location = $this->matchingLocation($proxy, $sample);
+            $this->assertNotSame('', $location, "The proxy snippet has no location for {$sample}.");
+            $block = $this->locationBlock($proxy, $location);
+            $this->assertStringContainsString('proxy_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;', $block);
+            $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.':82;', $block);
+            foreach (['Host $host', 'X-Real-IP $remote_addr', 'REMOTE_ADDR $remote_addr', 'X-Forwarded-For $remote_addr', 'X-Forwarded-Host $server_name', 'X-Forwarded-Proto $panelalpha_front_proto', 'X-Forwarded-Port $panelalpha_front_port'] as $header) {
+                $this->assertStringContainsString('proxy_set_header '.$header.';', $block);
+            }
+
+            $location = $this->matchingLocation($backend, $sample);
+            $this->assertNotSame('', $location, "The backend snippet has no location for {$sample}.");
+            $block = $this->locationBlock($backend, $location);
+            $this->assertStringContainsString('fastcgi_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;', $block);
+            $this->assertStringContainsString('fastcgi_pass unix:'.self::LONG_SOCKET.';', $block);
+        }
+
+        // The rest of the wizard (a git or WordPress create, the files deploy) answers
+        // without waiting and stays on the default locations.
+        foreach (['/api/admin/projects/onboarding/git', '/api/admin/projects/onboarding/files', '/api/admin/projects'] as $fast) {
+            $this->assertSame('', $this->matchingLocation($proxy, $fast), $fast);
+            $this->assertSame('', $this->matchingLocation($backend, $fast), $fast);
+        }
+
+        // admin-area-controller's ProjectOnboardingLongCallTest checks that they are its routes.
+    }
+
+    public function test_the_admin_deletes_get_the_long_call_timeouts(): void
+    {
+        $root = $this->runEntrypointBlock();
+        $proxy = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call.conf');
+        $backend = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call-backend.conf');
+
+        foreach (self::ADMIN_LONG_DELETE_PATHS as $sample) {
+            $location = $this->matchingLocation($proxy, $sample);
+            $this->assertNotSame('', $location, "The proxy snippet has no location for {$sample}.");
+            $block = $this->locationBlock($proxy, $location);
+            $this->assertStringContainsString('proxy_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;', $block);
+            $this->assertStringContainsString('proxy_pass http://'.TestNetwork::LOOPBACK.':82;', $block);
+            foreach (['Host $host', 'X-Real-IP $remote_addr', 'REMOTE_ADDR $remote_addr', 'X-Forwarded-For $remote_addr', 'X-Forwarded-Host $server_name', 'X-Forwarded-Proto $panelalpha_front_proto', 'X-Forwarded-Port $panelalpha_front_port'] as $header) {
+                $this->assertStringContainsString('proxy_set_header '.$header.';', $block);
+            }
+
+            $location = $this->matchingLocation($backend, $sample);
+            $this->assertNotSame('', $location, "The backend snippet has no location for {$sample}.");
+            $block = $this->locationBlock($backend, $location);
+            $this->assertStringContainsString('fastcgi_read_timeout '.self::GENERATED_TIMEOUT_SECONDS.'s;', $block);
+            $this->assertStringContainsString('fastcgi_pass unix:'.self::LONG_SOCKET.';', $block);
+        }
+
+        // The permanent deletes, the lists and the other user routes stay on the default locations.
+        foreach (['/api/admin/users/1/delete', '/api/admin/services/1/delete', '/api/admin/users', '/api/admin/projects', '/api/admin/users/1/unarchive', '/api/admin/servers/1'] as $other) {
+            $this->assertSame('', $this->matchingLocation($proxy, $other), $other);
+            $this->assertSame('', $this->matchingLocation($backend, $other), $other);
+        }
     }
 
     public function test_the_script_removes_the_previous_long_call_files(): void
@@ -393,9 +497,9 @@ class LongCallTimeoutsTest extends TestCase
         // fpm ini, the old [www] pool fragment and the retired http-wide nginx
         // long-call conf.
         $stale = [
-            '/etc/php/8.5/fpm/conf.d/99-panelalpha-timeouts.ini',
-            '/etc/php/8.5/cli/conf.d/99-panelalpha-timeouts.ini',
-            '/etc/php/8.5/fpm/pool.d/zz-panelalpha-timeouts.conf',
+            '/etc/php/8.4/fpm/conf.d/99-panelalpha-timeouts.ini',
+            '/etc/php/8.4/cli/conf.d/99-panelalpha-timeouts.ini',
+            '/etc/php/8.4/fpm/pool.d/zz-panelalpha-timeouts.conf',
             '/etc/nginx/conf.d/10-panelalpha-long-call.conf',
         ];
 
@@ -416,11 +520,9 @@ class LongCallTimeoutsTest extends TestCase
 
     public function test_the_long_call_documentation_names_the_four_routes(): void
     {
-        // Fix stale text: the headroom covers the request-path
-        // long calls (five since the archive upload was added), not the
-        // teardowns the old text named, and the value is 1800 s, never the
-        // retired value. A text guard is the only way to pin a documentation
-        // requirement.
+        // The headroom text names the request-path long calls, not teardowns,
+        // and the value 1800 s, never the retired one. A text guard is the only
+        // way to pin a documentation requirement.
         $files = [
             base_path('scripts/write-long-call-timeouts.sh'),
             base_path('../entrypoint.sh'),
@@ -445,11 +547,11 @@ class LongCallTimeoutsTest extends TestCase
 
         $this->assertStringContainsString(
             'request_terminate_timeout = 1900s',
-            $this->read($root.'/etc/php/8.5/fpm/pool.d/zz-panelalpha-long.conf'),
+            $this->read($root.'/etc/php/8.4/fpm/pool.d/zz-panelalpha-long.conf'),
         );
         $this->assertStringContainsString(
             'php_admin_value[max_execution_time] = 1900',
-            $this->read($root.'/etc/php/8.5/fpm/pool.d/zz-panelalpha-long.conf'),
+            $this->read($root.'/etc/php/8.4/fpm/pool.d/zz-panelalpha-long.conf'),
         );
         $this->assertStringContainsString('proxy_read_timeout 1900s;', $this->read($root.'/etc/nginx/snippets/panelalpha-long-call.conf'));
         $this->assertStringContainsString('fastcgi_read_timeout 1900s;', $this->read($root.'/etc/nginx/snippets/panelalpha-long-call-backend.conf'));
@@ -469,8 +571,7 @@ class LongCallTimeoutsTest extends TestCase
     {
         $nginx = (string) file_get_contents(base_path('../config/nginx.conf'));
 
-        // 80 proxies to 82 and carries the proxy snippet (the Admin Area server
-        // :81 was removed); 82 serves fastcgi and carries the backend snippet,
+        // 80 proxies to 82 and carries the proxy snippet; 82 serves fastcgi and carries the backend snippet,
         // which repeats that server's handler.
         $this->assertSame(1, substr_count($nginx, 'include /etc/nginx/snippets/panelalpha-long-call.conf;'));
         $this->assertSame(1, substr_count($nginx, 'include /etc/nginx/snippets/panelalpha-long-call-backend.conf;'));
@@ -487,7 +588,7 @@ class LongCallTimeoutsTest extends TestCase
         $this->assertSame('', trim($this->lastStderr), 'The long-call block printed a shell error at container start.');
         $this->assertStringContainsString(
             '; Web-request errors must reach `docker logs` and the daily file.',
-            $this->read($root.'/etc/php/8.5/fpm/pool.d/zzz-panelalpha-logging.conf'),
+            $this->read($root.'/etc/php/8.4/fpm/pool.d/zzz-panelalpha-logging.conf'),
         );
         $this->assertStringContainsString(
             '# The upstream is the IPv4 loopback, never `localhost` (which may resolve to',
@@ -512,6 +613,7 @@ class LongCallTimeoutsTest extends TestCase
         http {
             server {
                 listen $loopback:18099;
+                set \$panelalpha_front_port "";
                 include $root/etc/nginx/snippets/panelalpha-long-call.conf;
                 location / { return 204; }
             }
@@ -536,17 +638,17 @@ class LongCallTimeoutsTest extends TestCase
         // location, so it must repeat that server's pass directive; without it
         // nginx serves a static 404 and the route never reaches the backend.
         $proxy = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call.conf');
-        $this->assertSame(8, substr_count($proxy, 'proxy_pass http://'.TestNetwork::LOOPBACK.':82;'));
+        $this->assertSame(9, substr_count($proxy, 'proxy_pass http://'.TestNetwork::LOOPBACK.':82;'));
         $this->assertSame(0, substr_count($proxy, 'fastcgi_pass'));
 
         $backend = $this->read($root.'/etc/nginx/snippets/panelalpha-long-call-backend.conf');
-        $this->assertSame(8, substr_count($backend, 'fastcgi_pass unix:'.self::LONG_SOCKET.';'));
+        $this->assertSame(9, substr_count($backend, 'fastcgi_pass unix:'.self::LONG_SOCKET.';'));
         $this->assertSame(0, substr_count($backend, 'proxy_pass'));
     }
 
     public function test_the_generated_pool_fragment_is_valid(): void
     {
-        $fpm = trim((string) shell_exec('command -v php-fpm8.5 2>/dev/null'));
+        $fpm = trim((string) shell_exec('command -v php-fpm8.4 2>/dev/null'));
         if ($fpm === '') {
             $this->markTestSkipped('php-fpm is not installed in this image.');
         }
@@ -556,7 +658,7 @@ class LongCallTimeoutsTest extends TestCase
         file_put_contents($conf, <<<CONF
         [global]
         error_log = $root/php-fpm-error.log
-        include = $root/etc/php/8.5/fpm/pool.d/*.conf
+        include = $root/etc/php/8.4/fpm/pool.d/*.conf
         CONF);
 
         exec(escapeshellarg($fpm).' -t -y '.escapeshellarg($conf).' 2>&1', $output, $code);
@@ -574,6 +676,7 @@ class LongCallTimeoutsTest extends TestCase
     {
         [$class, $method] = explode('::', $site, 2);
         $class = self::SEAM_CALLERS[$class] ?? $class;
+        $methods = $this->publicEntryPoints($class, $method);
 
         $routes = [];
         foreach (RouteFacade::getRoutes()->getRoutes() as $route) {
@@ -590,12 +693,51 @@ class LongCallTimeoutsTest extends TestCase
                 continue;
             }
             $body = $this->actionBody((string) file_get_contents($file), $actionMethod);
-            if ($body !== null && str_contains($body, '->'.$method.'(')) {
-                $routes[$route->uri()] = $route;
+            if ($body === null) {
+                continue;
+            }
+            foreach ($methods as $entry) {
+                if (str_contains($body, '->'.$entry.'(')) {
+                    $routes[$route->uri()] = $route;
+                    break;
+                }
             }
         }
 
         return $routes;
+    }
+
+    /**
+     * The public methods a controller can call to reach `$method`: the method
+     * itself, or, for a private one, the methods of the same class that call it
+     * (GitService::connect runs the long connectOnce under its one-at-a-time lock).
+     *
+     * @return list<string>
+     */
+    private function publicEntryPoints(string $class, string $method, int $depth = 0): array
+    {
+        if (! class_exists($class) || ! method_exists($class, $method)) {
+            return [$method];
+        }
+        $reflection = new ReflectionClass($class);
+        if ($reflection->getMethod($method)->isPublic() || $depth > 3) {
+            return [$method];
+        }
+
+        $file = $reflection->getFileName();
+        $source = $file === false ? '' : (string) file_get_contents($file);
+        $entries = [];
+        foreach ($reflection->getMethods() as $caller) {
+            if ($caller->getName() === $method || $caller->getDeclaringClass()->getName() !== $class) {
+                continue;
+            }
+            $body = $this->actionBody($source, $caller->getName());
+            if ($body !== null && str_contains($body, '->'.$method.'(')) {
+                $entries = [...$entries, ...$this->publicEntryPoints($class, $caller->getName(), $depth + 1)];
+            }
+        }
+
+        return $entries === [] ? [$method] : array_values(array_unique($entries));
     }
 
     private function controllerInjects(string $controller, string $class): bool

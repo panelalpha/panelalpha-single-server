@@ -14,22 +14,15 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The client IP cannot be spoofed.
+ * The client IP cannot be spoofed: the host app trusts only the container nginx
+ * (loopback) and only its forwarded headers, and the edge generates its
+ * `set_real_ip_from` list from `TRUSTED_FRONT_PROXIES` (empty by default, so nginx
+ * reads no client header). The real-image probe lives in
+ * `backend/scripts/check-container-config.sh`.
  *
- * The container nginx is the only reverse proxy in front of php-fpm. It used to
- * trust `X-Forwarded-For` from the whole `PRIVATE_172_CIDR` Docker range, so any
- * client that reached it from a Docker-range address could set `$remote_addr`
- * with its own header - and since Laravel trusts nginx, that spoofed value was
- * `$request->ip()`. The fix is twofold: the host app trusts only the container
- * nginx (`LOOPBACK` / `::1`) and only `X-Forwarded-For`, and the edge generates
- * its `set_real_ip_from` list from `TRUSTED_FRONT_PROXIES` (empty by default, so
- * nginx reads no client header at all).
- *
- * This class pins the header set, the spoof-resistant limit (a public peer with
- * a rotating header keeps one bucket) and the generated fragment. The
- * real-image probe lives in `backend/scripts/check-container-config.sh`.
- * The trusted set includes `X-Forwarded-Proto` (loopback only), so
- * the header set is asserted there.
+ * The real_ip rules belong to the front server alone: at the `http` level they would
+ * also rewrite REMOTE_ADDR on the loopback backend hop, and Laravel would then ignore
+ * X-Forwarded-Proto behind the Engine's TLS.
  *
  * @see src/config/nginx.conf
  * @see src/backend/scripts/write-trusted-proxies.sh
@@ -52,7 +45,7 @@ class TrustedProxyTest extends TestCase
         // trusts; a default trustProxies() call would also accept
         // X-Forwarded-Host/Port/Prefix. The panel adds
         // X-Forwarded-Proto so the Engine proxy's https marks the cookie Secure.
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $this->getJson('/api/home')->assertOk();
 
         $this->assertSame(
@@ -74,9 +67,8 @@ class TrustedProxyTest extends TestCase
 
         // The request arrives directly from a public client, not from the
         // container nginx, so its X-Forwarded-For must be ignored: every request
-        // shares the peer-IP bucket and the 61st is 429. Under the old
-        // `trustProxies(at: '*')` (or the edge's Docker-range trust) each header
-        // would open a new bucket and no request would ever be limited.
+        // shares the peer-IP bucket and the 61st is 429. With
+        // `trustProxies(at: '*')` each header would open a new bucket.
         $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::public(7)]);
         // Every bearer is a token the panel minted (the `/mcp`
         // gatekeeper refuses anything else), so each request reaches the Engine
@@ -85,25 +77,169 @@ class TrustedProxyTest extends TestCase
         $bearers = array_map(fn (int $id): string => $this->ownedMcpBearer($id, $user), range(1, 61));
 
         for ($i = 0; $i < 60; $i++) {
-            // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
             $this->getJson('/mcp/check', [
                 'Authorization' => 'Bearer '.$bearers[$i],
                 'X-Forwarded-For' => '198.51.100.'.$i,
             ])->assertOk();
         }
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $this->getJson('/mcp/check', [
             'Authorization' => 'Bearer '.$bearers[60],
             'X-Forwarded-For' => TestNetwork::public2(250),
         ])->assertStatus(429);
     }
 
+    /**
+     * What the container nginx sends the backend for a visitor of an https
+     * panel through the Engine's TLS front: the peer is its own loopback, the
+     * visitor's address is the X-Forwarded-For it wrote, the scheme the
+     * X-Forwarded-Proto it passed on.
+     */
+    public function test_an_https_request_through_the_container_nginx_is_secure_with_https_links_and_the_visitors_ip(): void
+    {
+        $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
+        $this->getJson('/api/home', [
+            'X-Forwarded-For' => TestNetwork::public(9),
+            'X-Forwarded-Proto' => 'https',
+        ])->assertOk();
+
+        // The request the app handled, and the links it builds from it.
+        $request = $this->app->make('request');
+        $this->assertInstanceOf(Request::class, $request);
+        $this->assertTrue($request->isSecure(), 'a trusted https must make the request secure');
+        $this->assertSame('https://localhost/connect-ai', url('/connect-ai'));
+        $this->assertSame('https://localhost/connect-ai', secure_url('/connect-ai'));
+        $this->assertStringStartsWith('https://localhost/', route('mcp.oauth.protected-resource.nested', ['path' => 'mcp']));
+        $this->assertSame(TestNetwork::public(9), $request->ip(), 'the visitor is the address nginx wrote, not the loopback');
+    }
+
+    public function test_a_spoofed_forwarded_for_through_the_container_nginx_keeps_the_visitors_ip_bucket(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/SystemController.php:51 -> info() mcp_url
+        // Engine: core/app/Http/Controllers/McpTokenController.php:161 -> check()
+        Http::fake([
+            'engine.example.com/api/system/info' => Http::response(['data' => ['mcp_url' => 'https://engine.example.com/mcp']]),
+            'engine.example.com/mcp/check' => Http::response(['valid' => true]),
+        ]);
+
+        // Through the container nginx: the peer is its loopback. nginx writes
+        // the visitor's address itself; if a client's own entries ever reached
+        // the app in front of it, Laravel takes the right-most untrusted one,
+        // the visitor's, so rotating them opens no new bucket and the 61st
+        // request is 429.
+        $this->withServerVariables(['REMOTE_ADDR' => TestNetwork::LOOPBACK]);
+        $user = User::factory()->create();
+        $bearers = array_map(fn (int $id): string => $this->ownedMcpBearer($id, $user), range(1, 61));
+
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson('/mcp/check', [
+                'Authorization' => 'Bearer '.$bearers[$i],
+                'X-Forwarded-For' => '198.51.100.'.$i.', '.TestNetwork::public(7),
+                'X-Forwarded-Proto' => 'https',
+            ])->assertOk();
+        }
+
+        $this->getJson('/mcp/check', [
+            'Authorization' => 'Bearer '.$bearers[60],
+            'X-Forwarded-For' => TestNetwork::public2(250).', '.TestNetwork::public(7),
+            'X-Forwarded-Proto' => 'https',
+        ])->assertStatus(429);
+    }
+
+    public function test_the_real_ip_rules_are_the_front_servers_alone(): void
+    {
+        $nginx = (string) file_get_contents(base_path('../config/nginx.conf'));
+        $include = 'include /etc/nginx/snippets/panelalpha-real-ip*.conf;';
+
+        $front = $this->serverBlock($nginx, 'listen 80 default_server;');
+        $backend = $this->serverBlock($nginx, 'listen '.TestNetwork::LOOPBACK.':82 default_server;');
+        $this->assertSame(1, substr_count($nginx, $include), 'the real_ip rules are included once');
+        $this->assertStringContainsString($include, $front, 'the front server reads the trusted front proxies');
+        $this->assertStringNotContainsString('panelalpha-real-ip', $backend, 'the backend hop must keep the loopback peer');
+        $this->assertStringNotContainsString('real_ip', $backend);
+
+        // The generated rules never land in the `http` level's conf.d include.
+        $run = $this->runProxiesScript(TestNetwork::LOOPBACK.'/32,'.TestNetwork::DOCKER_BRIDGE_CIDR);
+        $this->assertDirectoryDoesNotExist($run['root'].'/etc/nginx/conf.d');
+        $this->assertStringContainsString('set_real_ip_from '.TestNetwork::LOOPBACK.'/32;', (string) file_get_contents($run['root'].'/etc/nginx/snippets/panelalpha-real-ip.conf'));
+    }
+
+    public function test_the_http_level_fragment_of_an_earlier_start_is_removed(): void
+    {
+        $root = sys_get_temp_dir().'/panelalpha-proxies-'.bin2hex(random_bytes(6));
+        mkdir($root.'/etc/nginx/conf.d', 0777, true);
+        file_put_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf', 'set_real_ip_from '.TestNetwork::LOOPBACK."/32;\n");
+
+        foreach (['', TestNetwork::DOCKER_BRIDGE_CIDR] as $proxies) {
+            $process = proc_open(['bash', base_path('scripts/write-trusted-proxies.sh'), $root], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['TRUSTED_FRONT_PROXIES' => $proxies, 'PATH' => (string) getenv('PATH')]);
+            $this->assertIsResource($process);
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            $this->assertSame(0, proc_close($process));
+            $this->assertFileDoesNotExist($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+            file_put_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf', 'set_real_ip_from '.TestNetwork::LOOPBACK."/32;\n");
+        }
+    }
+
+    /**
+     * Every location of the front server that passes a request to the
+     * backend writes X-Forwarded-For itself (a client's own header never
+     * reaches the app) and passes the trusted scheme, in nginx.conf and in
+     * the generated long-call locations.
+     */
+    public function test_every_way_to_the_backend_writes_the_visitors_address_and_scheme(): void
+    {
+        $nginx = (string) file_get_contents(base_path('../config/nginx.conf'));
+        $root = sys_get_temp_dir().'/panelalpha-long-'.bin2hex(random_bytes(6));
+        mkdir($root, 0777, true);
+        $process = proc_open(['bash', base_path('scripts/write-long-call-timeouts.sh'), $root], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string) getenv('PATH')]);
+        $this->assertIsResource($process);
+        stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        $this->assertSame(0, proc_close($process), $stderr);
+        $long = (string) file_get_contents($root.'/etc/nginx/snippets/panelalpha-long-call.conf');
+
+        // A location ends at the closing brace of its own indent (an `if` inside it has a deeper one).
+        $backend = preg_quote(TestNetwork::LOOPBACK, '#').':82[;/]';
+        $locations = [];
+        foreach ([[$nginx, '        '], [$long, '']] as [$config, $indent]) {
+            preg_match_all('#\n'.$indent.'location [^\n]*\{\n(?:(?!\n'.$indent.'\}).)*?proxy_pass http://'.$backend.'#s', "\n".$config, $found);
+            $this->assertSame(substr_count($config, 'proxy_pass http://'.TestNetwork::LOOPBACK.':82'), count($found[0]), 'every proxy to the backend is a location of its own');
+            $locations = [...$locations, ...$found[0]];
+        }
+
+        $this->assertGreaterThanOrEqual(14, count($locations));
+        foreach ($locations as $location) {
+            $name = (string) strtok(trim($location), "\n");
+            $this->assertStringContainsString('proxy_set_header X-Forwarded-For $remote_addr;', $location, $name);
+            $this->assertMatchesRegularExpression('#proxy_set_header X-Forwarded-Proto \$panelalpha_(front|forwarded)_proto;#', $location, $name);
+        }
+    }
+
+    private function serverBlock(string $nginx, string $listen): string
+    {
+        $start = strpos($nginx, $listen);
+        $this->assertNotFalse($start, $listen);
+        $open = strrpos(substr($nginx, 0, $start), 'server {');
+        $this->assertNotFalse($open);
+        $depth = 0;
+        for ($i = $open, $n = strlen($nginx); $i < $n; $i++) {
+            if ($nginx[$i] === '{') {
+                $depth++;
+            } elseif ($nginx[$i] === '}' && --$depth === 0) {
+                return substr($nginx, $open, $i - $open + 1);
+            }
+        }
+        $this->fail('unclosed server block');
+    }
+
     public function test_the_real_ip_fragment_is_absent_without_trusted_front_proxies(): void
     {
         $root = $this->runEntrypointBlock('');
 
-        $this->assertFileDoesNotExist($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $this->assertFileDoesNotExist($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
 
         // The static config may not hard-code a trust range either: with the env
         // empty `$remote_addr` must stay the TCP peer.
@@ -120,14 +256,14 @@ class TrustedProxyTest extends TestCase
         // not silently ignored.
         $root = $this->runEntrypointBlock('', seedExistingFragment: true);
 
-        $this->assertFileDoesNotExist($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $this->assertFileDoesNotExist($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
     }
 
     public function test_the_real_ip_fragment_lists_the_configured_front_proxies(): void
     {
         $root = $this->runEntrypointBlock(TestNetwork::DOCKER_BRIDGE_CIDR.', '.TestNetwork::PRIVATE_10_CIDR);
 
-        $fragment = (string) file_get_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $fragment = (string) file_get_contents($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
         $this->assertStringContainsString('set_real_ip_from '.TestNetwork::DOCKER_BRIDGE_CIDR.';', $fragment);
         // Whitespace around a comma is allowed in the env value.
         $this->assertStringContainsString('set_real_ip_from '.TestNetwork::PRIVATE_10_CIDR.';', $fragment);
@@ -135,7 +271,7 @@ class TrustedProxyTest extends TestCase
         // Only the right-most entry – the one the trusted hop appended. The
         // Engine's proxies append (`$proxy_add_x_forwarded_for`); with
         // recursive on, a client whose own address is private (so trusted)
-        // made nginx walk on into an address it had prepended itself.
+        // would make nginx walk on into an address it prepended itself.
         $this->assertStringContainsString('real_ip_recursive off;', $fragment);
         $this->assertStringNotContainsString('real_ip_recursive on;', $fragment);
     }
@@ -150,19 +286,19 @@ class TrustedProxyTest extends TestCase
 
         $this->assertSame(0, $run['code']);
         $this->assertStringContainsString('[bootstrap]', $run['stderr']);
-        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/snippets/panelalpha-real-ip.conf');
     }
 
     #[DataProvider('catchAllProvider')]
     public function test_a_catch_all_trusted_proxy_entry_is_refused(string $entry): void
     {
-        // `ANY_CIDR` / `::/0` would restore the review-14 Medium
-        // (every client trusted), so a `/0` prefix is never written.
+        // `ANY_CIDR` / `::/0` would trust every client, so a `/0` prefix is
+        // never written.
         $run = $this->runProxiesScript($entry);
 
         $this->assertSame(0, $run['code']);
         $this->assertStringContainsString('[bootstrap]', $run['stderr']);
-        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/snippets/panelalpha-real-ip.conf');
     }
 
     /**
@@ -184,7 +320,7 @@ class TrustedProxyTest extends TestCase
 
         $this->assertSame(0, $run['code']);
         $this->assertStringContainsString('[bootstrap]', $run['stderr']);
-        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/snippets/panelalpha-real-ip.conf');
     }
 
     public function test_an_ipv6_cidr_entry_is_accepted(): void
@@ -193,7 +329,7 @@ class TrustedProxyTest extends TestCase
         $run = $this->runProxiesScript('2001:db8::/32');
 
         $this->assertSame(0, $run['code']);
-        $fragment = (string) file_get_contents($run['root'].'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $fragment = (string) file_get_contents($run['root'].'/etc/nginx/snippets/panelalpha-real-ip.conf');
         $this->assertStringContainsString('set_real_ip_from 2001:db8::/32;', $fragment);
     }
 
@@ -209,7 +345,7 @@ class TrustedProxyTest extends TestCase
 
         $this->assertSame(0, $run['code']);
         $this->assertStringContainsString('[bootstrap]', $run['stderr']);
-        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+        $this->assertFileDoesNotExist($run['root'].'/etc/nginx/snippets/panelalpha-real-ip.conf');
     }
 
     /**
@@ -233,7 +369,7 @@ class TrustedProxyTest extends TestCase
         $env = $this->tempEnvFile("TRUSTED_FRONT_PROXIES=".TestNetwork::DOCKER_BRIDGE_CIDR."\n");
         try {
             $root = $this->runEntrypointBlock('', false, ['TRUSTED_PROXY_ENV' => $env]);
-            $fragment = (string) file_get_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+            $fragment = (string) file_get_contents($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
             $this->assertStringContainsString('set_real_ip_from '.TestNetwork::DOCKER_BRIDGE_CIDR.';', $fragment);
         } finally {
             unlink($env);
@@ -247,7 +383,7 @@ class TrustedProxyTest extends TestCase
         $env = $this->tempEnvFile("TRUSTED_FRONT_PROXIES=\"".TestNetwork::PRIVATE_10_CIDR."\"\n");
         try {
             $root = $this->runEntrypointBlock('', false, ['TRUSTED_PROXY_ENV' => $env]);
-            $fragment = (string) file_get_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+            $fragment = (string) file_get_contents($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
             $this->assertStringContainsString('set_real_ip_from '.TestNetwork::PRIVATE_10_CIDR.';', $fragment);
         } finally {
             unlink($env);
@@ -260,7 +396,7 @@ class TrustedProxyTest extends TestCase
         $env = $this->tempEnvFile("TRUSTED_FRONT_PROXIES=".TestNetwork::DOCKER_BRIDGE_CIDR."\nTRUSTED_FRONT_PROXIES=".TestNetwork::PRIVATE_10_CIDR."\n");
         try {
             $root = $this->runEntrypointBlock('', false, ['TRUSTED_PROXY_ENV' => $env]);
-            $fragment = (string) file_get_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+            $fragment = (string) file_get_contents($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
             $this->assertStringContainsString('set_real_ip_from '.TestNetwork::PRIVATE_10_CIDR.';', $fragment);
             $this->assertStringNotContainsString(TestNetwork::DOCKER_BRIDGE_CIDR, $fragment);
         } finally {
@@ -274,7 +410,7 @@ class TrustedProxyTest extends TestCase
         $env = $this->tempEnvFile("TRUSTED_FRONT_PROXIES=".TestNetwork::PRIVATE_10_CIDR."\n");
         try {
             $root = $this->runEntrypointBlock(TestNetwork::DOCKER_BRIDGE_CIDR, false, ['TRUSTED_PROXY_ENV' => $env]);
-            $fragment = (string) file_get_contents($root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf');
+            $fragment = (string) file_get_contents($root.'/etc/nginx/snippets/panelalpha-real-ip.conf');
             $this->assertStringContainsString('set_real_ip_from '.TestNetwork::DOCKER_BRIDGE_CIDR.';', $fragment);
             $this->assertStringNotContainsString(TestNetwork::PRIVATE_10_CIDR, $fragment);
         } finally {
@@ -283,7 +419,7 @@ class TrustedProxyTest extends TestCase
     }
 
     /**
-     * write-trusted-proxies.sh run directly against a temp root, so the K2
+     * write-trusted-proxies.sh run directly against a temp root, so its
      * validation is tested at its own boundary.
      *
      * @return array{root: string, stdout: string, stderr: string, code: int}
@@ -345,9 +481,9 @@ class TrustedProxyTest extends TestCase
         mkdir($root, 0777, true);
 
         if ($seedExistingFragment) {
-            mkdir($root.'/etc/nginx/conf.d', 0777, true);
+            mkdir($root.'/etc/nginx/snippets', 0777, true);
             file_put_contents(
-                $root.'/etc/nginx/conf.d/01-panelalpha-real-ip.conf',
+                $root.'/etc/nginx/snippets/panelalpha-real-ip.conf',
                 "set_real_ip_from ".TestNetwork::PRIVATE_172_CIDR.";\nreal_ip_header X-Forwarded-For;\n",
             );
         }

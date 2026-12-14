@@ -6,23 +6,14 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * V1 is deployed as a PanelAlpha Engine `dockerfile` app. The
- * Engine builds `Dockerfile` with the **repository root** as the build
- * context and runs the last stage (`prod`) with only a volume on `/app/data`.
+ * The panel is deployed as an Engine `dockerfile` app: the Engine builds `Dockerfile`
+ * with the repository root as the context and runs the last stage (`prod`) with only a
+ * volume on `/app/data`. `check-container-prod.sh` proves the behaviour in the real
+ * image; this class pins the wiring so it cannot be dropped silently.
  *
- * The behaviour (`/api/home` 200, the built Client Area `index.html`, workers
- * RUNNING, APP_KEY and the database surviving a restart) is proven in the real
- * image by `backend/scripts/check-container-prod.sh`; this class pins the
- * wiring so it cannot be dropped silently, the way ContainerConfigCheckTest
- * pins the base-image check.
- *
- * The Engine copies every `.env.example` in the checkout to
- * `.env` before the build (`core/app/Lib/Deploy/Env/EnvExampleCopies.php:8-20`),
- * so the Client Area build (Vite, `src/frontend/client-area`) must strip the
- * copies before the build and `.dockerignore` must drop the Engine's `.env` /
- * `.env.local` pattern at any depth. `check-container-prod.sh` plants such
- * copies in its context and asserts the built bundle carries no `devpalpha`
- * and no absolute `VITE_API_URL` value.
+ * The Engine copies every `.env.example` to `.env` before the build
+ * (`core/app/Lib/Deploy/Env/EnvExampleCopies.php:8-20`), so the Client Area build
+ * strips those copies and `.dockerignore` drops them at any depth.
  *
  * @see Dockerfile
  * @see .dockerignore
@@ -242,10 +233,9 @@ final class ProductionImageTest extends TestCase
 
     public function test_the_production_check_proves_a_250mb_upload(): void
     {
-        // The CA advertises 256 MB; a 120 MB raw archive
-        // upload answered a bare 500. The prod check uploads 250 MB through
+        // The CA advertises 256 MB: the prod check uploads 250 MB through
         // nginx/php-fpm to a fake Engine upload endpoint and asserts the body
-        // reached it. The byte literal is the CA limit's 250 MB test size.
+        // reached it.
         $script = $this->prodCheck();
         foreach ([
             'truncate -s 262144000',
@@ -260,16 +250,16 @@ final class ProductionImageTest extends TestCase
 
     public function test_the_production_check_proves_web_request_logging(): void
     {
-        // Php-fpm discarded worker output, so a web-request
-        // failure was invisible. The prod check forces the Engine-not-configured
-        // error on an authenticated request and looks for its log line both in
+        // A web-request failure must be visible: the prod check forces the
+        // Engine-not-configured error on an authenticated request and looks for
+        // its log line both in
         // `docker logs` (the generated FPM catch_workers_output + stderr error
         // log) and in the daily file on the data volume (the stack channel).
         $script = $this->prodCheck();
         foreach ([
             '-e LOG_CHANNEL=stack',
             '-e LOG_STACK=stderr,daily',
-            '/api/mcp-tokens',
+            '/api/projects',
             'log_marker=',
             'docker logs "$cid"',
             '/app/data/laravel/logs',
@@ -284,17 +274,16 @@ final class ProductionImageTest extends TestCase
 
         $this->assertStringContainsString('PANELALPHA_PROD_CONTAINER:-panelalpha-v1-prod-check-$$', $script);
         $this->assertStringContainsString('PANELALPHA_PROD_VOLUME:-panelalpha-v1-prod-data-$$', $script);
-        // The image tag is unique per run too: a fixed tag lets a parallel gate
+        // The image tag is unique per run too: a fixed tag lets a parallel run
         // build over the image this run is about to test.
         $this->assertStringContainsString('PANELALPHA_PROD_IMAGE:-panelalpha-v1-prod-check-$$', $script);
     }
 
     public function test_the_production_check_logs_in_with_env_only_configuration(): void
     {
-        // The production check must exercise the real CA login
-        // with the runtime configuration supplied only as container env vars
-        // (the bug passed every earlier check because /api/home returns 200 as
-        // a guest and never started a stateful session).
+        // The production check must exercise the real CA login with the runtime
+        // configuration supplied only as container env vars: /api/home returns
+        // 200 as a guest and never starts a stateful session.
         $script = $this->prodCheck();
         foreach ([
             'PANEL_HOST="panel-$$.example.test"',
@@ -313,10 +302,9 @@ final class ProductionImageTest extends TestCase
 
     public function test_the_production_check_proves_the_secure_session_cookie(): void
     {
-        // The prod check must prove that a trusted front
-        // proxy's X-Forwarded-Proto https makes the session cookie Secure and
-        // that an untrusted one does not - the live deploy served both session
-        // cookies without Secure over https.
+        // The prod check must prove that a trusted front proxy's
+        // X-Forwarded-Proto https makes the session cookie Secure and that an
+        // untrusted one does not.
         $script = $this->prodCheck();
         foreach ([
             'panelalpha_cookie_is_secure',
@@ -356,9 +344,8 @@ final class ProductionImageTest extends TestCase
 
     public function test_the_production_check_proves_json_413(): void
     {
-        // Nginx's client_max_body_size rejection answered its
-        // HTML page. The prod check posts 300 MB and asserts a JSON 413 with a
-        // `message` key and no HTML.
+        // Nginx's client_max_body_size rejection must be JSON: the prod check
+        // posts 300 MB and asserts a 413 with a `message` key and no HTML.
         $script = $this->prodCheck();
         foreach ([
             'truncate -s 314572800',
@@ -441,10 +428,42 @@ BASH;
         $open = '# >>> '.'private';
         $close = '# <<< '.'private';
         if (str_contains($ignore, $open)) {
-            foreach (['src/frontend/admin-area/dist', 'src/internal', 'src/backend/vendor-pro', 'src/backend/vendor-multi'] as $entry) {
+            foreach (['src/frontend/admin-area/dist', 'src/internal', 'src/backend/vendor-pro', 'src/backend/vendor-multi', 'src/backend/artisan-pro'] as $entry) {
                 $this->assertMatchesRegularExpression('/^'.preg_quote($entry, '/').'$/m', $ignore, "the .dockerignore must ignore {$entry}");
             }
             $this->assertSame(substr_count($ignore, $open), substr_count($ignore, $close), 'every private block is closed');
+        }
+    }
+
+    public function test_the_build_context_ignore_keeps_development_files_out(): void
+    {
+        // The edition images are public: agent notes, READMEs
+        // and internal docs, the test suites and the test, analysis and CI
+        // configs never enter the build context, so `prod` cannot copy them.
+        // panelalpha/tools/panel-release checks every built image as well.
+        $ignore = (string) file_get_contents(base_path('../../.dockerignore'));
+
+        foreach ([
+            'src/backend/AGENTS.md',
+            'src/backend/CLAUDE.md',
+            'src/backend/tests',
+            'src/backend/phpstan',
+            'src/backend/phpstan*.neon',
+            'src/backend/phpunit*.xml',
+            'src/backend/psalm*.xml',
+            'src/packages/*/tests',
+            'src/packages/*/docs',
+            'src/packages/**/README.md',
+            'src/packages/**/phpunit*.xml',
+            'src/packages/**/.gitlab-ci.yml',
+        ] as $entry) {
+            $this->assertMatchesRegularExpression('/^'.preg_quote($entry, '/').'$/m', $ignore, "the .dockerignore must ignore {$entry}");
+        }
+        // What the panel reads at run time stays in the context: entrypoint.sh
+        // copies .env.example, the AI Console loads its skills' SKILL.md and
+        // supervisord runs admin-area-controller's bin/ nginx watcher.
+        foreach (['src/backend/.env.example', '**/*.md', 'src/packages/**/*.md', 'src/packages/*/bin', '**/bin'] as $kept) {
+            $this->assertDoesNotMatchRegularExpression('/^'.preg_quote($kept, '/').'\s*$/m', $ignore, "the .dockerignore must not exclude {$kept}");
         }
     }
 
@@ -567,13 +586,10 @@ BASH;
 
     public function test_the_base_image_drops_the_stock_nginx_site(): void
     {
-        // Nginx.org's package ships
-        // /etc/nginx/conf.d/default.conf with `server_name localhost`;
-        // src/config/nginx.conf includes conf.d/*.conf and nginx prefers that
-        // exact name over our `server_name _` default_server, so
-        // `Host: localhost` /api/* answered the stock site's 404. The base
-        // stage must remove the file; the real image's `Host: localhost`
-        // `/api/home` 200 probe lives in check-container-prod.sh.
+        // Nginx.org's package ships conf.d/default.conf with `server_name
+        // localhost`, which nginx prefers over our `server_name _`
+        // default_server, so `Host: localhost` /api/* would reach the stock
+        // site. The base stage must remove the file.
         $dockerfile = $this->dockerfile();
         $baseStart = (int) strpos($dockerfile, 'AS base');
         $base = substr($dockerfile, $baseStart, (int) strpos($dockerfile, 'AS client-area') - $baseStart);

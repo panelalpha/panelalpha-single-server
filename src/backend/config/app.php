@@ -30,6 +30,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Application Edition
+    |--------------------------------------------------------------------------
+    |
+    | The edition the panel boots among the ones its packages can run
+    | (client-area `Access\BootedEdition`): `community`,
+    | `single-server` or `multi-server` (an edition name such as
+    | `single-server-pro` selects its mode). Empty boots the highest installed
+    | edition – what every build does, since a build installs only its own
+    | edition's packages. A development tree with every package uses it to run
+    | one edition alone, e.g. `single-server` for the Pro build without
+    | `edition-multi`. A value whose packages are not installed boots the
+    | highest installed edition and logs a warning.
+    |
+    */
+
+    'edition' => env('APP_EDITION'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------
     |

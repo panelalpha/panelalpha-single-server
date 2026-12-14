@@ -62,9 +62,8 @@ env:
   QUEUE_CONNECTION: database
   CACHE_STORE: database
   BROADCAST_CONNECTION: reverb
-  # Php-fpm discarded worker output, so a web-request failure
-  # was invisible. The `stack` channel writes to the container's stderr (caught
-  # by the generated FPM pools) *and* to a daily file on the /app/data volume.
+  # The `stack` channel writes to the container's stderr (caught by the
+  # generated FPM pools) *and* to a daily file on the /app/data volume.
   LOG_CHANNEL: stack
   LOG_STACK: 'stderr,daily'
   # Only the Engine's proxy can open a connection into the account, so trust its
@@ -72,7 +71,7 @@ env:
   TRUSTED_FRONT_PROXIES: '127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
   # REVERB_APP_ID and REVERB_APP_SECRET are generated once per install into
   # /app/data and rendered into backend/.env by entrypoint.sh.
-  # REVERB_APP_KEY is the public compatibility key the unchanged Client Area
+  # REVERB_APP_KEY is the public compatibility key the Client Area
   # hard-codes (packages/client-area/src/apis/Auth.js:340), so it stays one
   # constant on every install. Only the container-local Reverb endpoints are
   # configuration.
@@ -83,6 +82,5 @@ env:
   REVERB_SERVER_PORT: 8080
 health:
   # Migrations and the first boot of the queue workers can take a while on a
-  # small account; the default 300 s is the Engine's own default, stated so a
-  # reviewer sees the choice.
+  # small account; 300 s is the Engine's own default, stated explicitly.
   start_period: 300

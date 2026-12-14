@@ -6,10 +6,11 @@ use Tests\TestCase;
 
 /**
  * Static SPA files are served with gzip and with a long `immutable` cache, but
- * only for file names that carry a content hash. index.html, index-seo.html
- * and the translations under /locales/ have no hash and
- * must be revalidated on every visit, or users keep old code or old
- * translations after a panel update. /api, /mcp and /ws are not touched.
+ * only for file names that carry a content hash. index.html and
+ * index-seo.html have no hash and must be revalidated on every visit, or users
+ * keep old code after a panel update. The Admin Area texts come from
+ * /api/admin/{lang}/translation.json, which has its own gzip and no cache rule
+ * in nginx. The rest of /api, /mcp and /ws are not touched.
  *
  * The PHP test image has no nginx, so this class pins the wiring and checks
  * the hashed-file regex against real file names (nginx uses PCRE, like
@@ -19,9 +20,14 @@ use Tests\TestCase;
  */
 final class StaticAssetCacheTest extends TestCase
 {
+    /** The config as the public copy has it: Copybara drops the private blocks. */
     private function nginx(): string
     {
-        return (string) file_get_contents(base_path('../config/nginx.conf'));
+        return (string) preg_replace(
+            '/^[ \t]*(?:#|\/\/) >>> private[^\n]*\n(?:.*\n)*?[ \t]*(?:#|\/\/) <<< private[^\n]*\n/m',
+            '',
+            (string) file_get_contents(base_path('../config/nginx.conf')),
+        );
     }
 
     /** The `location / { ... }` block of the front server, up to `location /api`. */
@@ -29,9 +35,22 @@ final class StaticAssetCacheTest extends TestCase
     {
         $nginx = $this->nginx();
         $start = strpos($nginx, 'location / {');
+        $end = strpos($nginx, 'location ~ ^/api/admin/');
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+
+        return substr($nginx, (int) $start, (int) $end - (int) $start);
+    }
+
+    /** The `location ~ ^/api/admin/[^/]+/translation\.json$ { ... }` block, up to `location /api`. */
+    private function translationLocation(): string
+    {
+        $nginx = $this->nginx();
+        $start = strpos($nginx, 'location ~ ^/api/admin/');
         $end = strpos($nginx, 'location /api {');
         $this->assertNotFalse($start);
         $this->assertNotFalse($end);
+        $this->assertLessThan((int) $end, (int) $start, 'the translation location must come before location /api');
 
         return substr($nginx, (int) $start, (int) $end - (int) $start);
     }
@@ -75,7 +94,6 @@ final class StaticAssetCacheTest extends TestCase
             '/index.html',
             '/index-seo.html',
             '/dashboard',
-            '/locales/en/translation.json',
             '/tinymce/tinymce.min.js',
             '/tinymce/skins/ui/oxide/skin.min.css',
             '/favicon.ico',
@@ -85,19 +103,20 @@ final class StaticAssetCacheTest extends TestCase
             '/js/sub/app.a4779943.js',
             '/assets/sub/View-fYXvAhej.js',
             '/api/admin/home',
+            '/api/admin/en/translation.json',
         ];
         foreach ($unhashed as $path) {
             $this->assertSame(0, preg_match($pattern, $path), "$path must not be cached as immutable");
         }
     }
 
-    public function test_index_html_and_translations_are_revalidated(): void
+    public function test_index_html_is_revalidated(): void
     {
         $nginx = $this->nginx();
 
         $this->assertStringContainsString('map $uri $panelalpha_spa_cache_control {', $nginx);
         $this->assertMatchesRegularExpression('#~\^/index\(-seo\)\?\\\\\.html\$\s+"no-cache";#', $nginx);
-        $this->assertMatchesRegularExpression('#~\^/locales/\s+"no-cache";#', $nginx);
+        $this->assertStringNotContainsString('/locales/', $nginx);
         $this->assertMatchesRegularExpression('#default\s+"";#', $nginx);
         $this->assertStringContainsString('add_header Cache-Control $panelalpha_spa_cache_control;', $this->spaLocation());
     }
@@ -107,13 +126,50 @@ final class StaticAssetCacheTest extends TestCase
         $nginx = $this->nginx();
         $spa = $this->spaLocation();
 
-        $this->assertSame(1, substr_count($nginx, 'gzip_types '));
+        $translation = $this->translationLocation();
+
+        // One gzip_types in the SPA location and one in the translation location.
+        $this->assertSame(2, substr_count($nginx, 'gzip_types '));
         $this->assertStringContainsString('gzip_types ', $spa);
         $this->assertStringContainsString('gzip_vary on;', $spa);
+        $this->assertSame(1, substr_count($translation, 'gzip_types '));
+        $this->assertStringContainsString('gzip_types application/json;', $translation);
+        $this->assertStringContainsString('gzip_vary on;', $translation);
+        $this->assertStringContainsString('gzip_comp_level 5;', $translation);
+        $this->assertStringContainsString('gzip_min_length 1024;', $translation);
+
+        // Laravel sends no-cache and the ETag for the texts; nginx adds nothing.
+        $this->assertStringNotContainsString('Cache-Control', $translation);
+        // Same upstream as the /api location (which adds the /api path).
+        $this->assertSame(1, preg_match('~proxy_pass (http://[^;/]+);~', $translation, $upstream));
+        $this->assertStringContainsString('proxy_pass '.$upstream[1].'/api;', $this->nginx());
 
         // /api, /mcp and /ws keep their own caching and compression.
         $rest = substr($nginx, (int) strpos($nginx, 'location /api {'));
         $this->assertStringNotContainsString('Cache-Control', $rest);
         $this->assertStringNotContainsString('gzip_', $rest);
     }
+
+    public function test_the_translation_location_matches_only_the_admin_translation_route(): void
+    {
+        $this->assertSame(1, preg_match('/location ~ (\S+) \{/', $this->translationLocation(), $m));
+        $pattern = '#'.$m[1].'#';
+
+        foreach (['/api/admin/en/translation.json', '/api/admin/pt_BR/translation.json'] as $path) {
+            $this->assertSame(1, preg_match($pattern, $path), "$path should use the translation location");
+        }
+
+        foreach ([
+            '/api/admin/translation.json',
+            '/api/admin/en/translation.json/x',
+            '/api/admin/en/sub/translation.json',
+            '/api/admin/en/other.json',
+            '/api/admin/home',
+            '/api/en/translation.json',
+            '/locales/en/translation.json',
+        ] as $path) {
+            $this->assertSame(0, preg_match($pattern, $path), "$path must not use the translation location");
+        }
+    }
+
 }

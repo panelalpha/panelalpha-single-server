@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\StorageDirectories;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -28,6 +29,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // it to `$remote_addr` itself. X-Forwarded-Proto is trusted only here
         // (the Engine proxy's TLS termination) and only from loopback - nginx
         // forwards it from a trusted front proxy alone.
+        // Behind Cloudflare the client is already resolved before the panel:
+        // the Engine's host proxy takes `CF-Connecting-IP` from Cloudflare's
+        // own ranges only (its `cloudflare-realip` include) and forwards that
+        // address as `X-Forwarded-For`, which the container nginx trusts from
+        // TRUSTED_FRONT_PROXIES. The panel reads no Cloudflare header itself.
         $middleware->trustProxies(
             at: ['127.0.0.1', '::1'],
             headers: Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO,
@@ -36,8 +42,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // The panel is served over https behind the
         // Engine proxy, so the session cookie must be Secure there. The
         // middleware reads the trusted X-Forwarded-Proto and runs before
-        // Sanctum starts the session.
+        // Sanctum starts the session. Sanctum's `GET /api/csrf-cookie` runs in
+        // the `web` group, not `api`, and sets the first guest XSRF-TOKEN and
+        // session cookies, so both groups need it.
         $middleware->prependToGroup('api', \App\Http\Middleware\SetSecureSessionCookie::class);
+        $middleware->prependToGroup('web', \App\Http\Middleware\SetSecureSessionCookie::class);
         // The saved panel URL's host is stateful for Sanctum; it must run
         // before `statefulApi()` reads `sanctum.stateful`.
         $middleware->prependToGroup('api', \App\Http\Middleware\AddPanelUrlToStatefulDomains::class);
@@ -59,7 +68,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // so match the path (both `instances` and `projects` segments).
         $isEnvFileSave = static fn (Request $request): bool => $request->isMethod('PUT')
             && preg_match('#^api/server-accounts/\d+/(instances|projects)/\d+/env-file/?$#', $request->path()) === 1;
-        $middleware->trimStrings(except: [$isEnvFileSave]);
+        // A file or folder name may start or end with a space (`x ` next to
+        // `x`), so the file manager's and the user API's `files/*` paths and
+        // names stay as sent; an empty one is still null.
+        $isFilePathRequest = static fn (Request $request): bool => $request->is('api/file-manager/*', 'api/projects/*/files/*');
+        $middleware->trimStrings(except: [$isEnvFileSave, $isFilePathRequest]);
         $middleware->convertEmptyStringsToNull(except: [$isEnvFileSave]);
 
         $middleware->alias([
@@ -69,20 +82,41 @@ $app = Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // `/mcp` speaks JSON only: a 405 for a GET or a PUT there is JSON too, whatever the caller accepts.
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('api/*', 'mcp', 'mcp/*') || $request->expectsJson(),
         );
 
         // The `{application}` route binding (and any other findOrFail) must not
-        // leak the model FQCN to the Client Area; the old panel answered a
-        // generic "Resource not found" 404.
+        // leak the model FQCN to the Client Area; 1.x answered a generic
+        // "Resource not found" 404.
         $exceptions->render(function (NotFoundHttpException $e, Request $request) {
             if (($request->is('api/*') || $request->expectsJson())
                 && $e->getPrevious() instanceof ModelNotFoundException) {
                 return response()->json(['message' => 'Not found'], 404);
             }
 
+            // A bare `abort(404)` gets the same "Not found" message, not an
+            // empty one the Client Area would show as an empty error box.
+            if (($request->is('api/*') || $request->expectsJson()) && trim($e->getMessage()) === '') {
+                return response()->json(['message' => 'Not found'], 404, $e->getHeaders());
+            }
+
             return null;
+        });
+
+        // A value sealed with the application key cannot be read once that key
+        // changed; the answer says so. The error is still logged with its trace,
+        // which names the value to set again.
+        $exceptions->render(function (DecryptException $e, Request $request) {
+            if (! $request->is('api/*', 'mcp', 'mcp/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'message' => 'The panel cannot read a secret it stored: its application key changed since the secret was saved. Set that secret again (the panel\'s log names it), or put the previous application key back.',
+                'code' => 'secret_unreadable',
+            ], 409);
         });
 
     })->create();
@@ -90,13 +124,9 @@ $app = Application::configure(basePath: dirname(__DIR__))
 $storagePath = dirname(dirname(__DIR__)) . '/data/laravel';
 $app->useStoragePath($storagePath);
 
-// The container entrypoint prepares these on start, but a checkout run (the
-// test suite, `php artisan`) can see a fresh data directory. The Blade compiler
-// throws "Please provide a valid cache path" when
-// `realpath(storage_path('framework/views'))` is false, so the suite must not
-// depend on a previous run having created it. The helper is
-// race-safe: two php-fpm workers, or a worker and the queue, can boot at the
-// same time on a fresh directory.
+// The entrypoint prepares these, but a checkout run (the test suite,
+// `php artisan`) can see a fresh data directory, and Blade needs the views
+// cache path to exist. Race-safe: several processes can boot at once.
 StorageDirectories::ensure($storagePath, [
     'app/private',
     'app/public',
@@ -106,5 +136,20 @@ StorageDirectories::ensure($storagePath, [
     'framework/views',
     'logs',
 ]);
+
+// The config, route and event caches the entrypoint builds at every start.
+// They live outside the code tree: the paid images' integrity check refuses any
+// unsigned PHP file under backend/, and a restart with a changed environment
+// must never read the previous start's values. Without the directory (a
+// checkout, the test suite) Laravel reads .env and the routes directly.
+$runtimeCache = dirname(dirname(__DIR__)).'/runtime-cache';
+if (is_dir($runtimeCache)) {
+    foreach (['APP_CONFIG_CACHE' => 'config.php', 'APP_ROUTES_CACHE' => 'routes-v7.php', 'APP_EVENTS_CACHE' => 'events.php'] as $variable => $file) {
+        if (getenv($variable) === false) {
+            putenv($variable.'='.$runtimeCache.'/'.$file);
+            $_ENV[$variable] = $_SERVER[$variable] = $runtimeCache.'/'.$file;
+        }
+    }
+}
 
 return $app;

@@ -46,13 +46,28 @@ return [
         ],
 
         // Long worker (`long` queue): WordPress install/update, backups and
-        // anything that runs many Engine calls in sequence.
+        // anything that runs many Engine calls in sequence; then the
+        // `screenshots` queue (src/config/supervisord.conf).
         'database-long' => [
             'driver' => 'database',
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_LONG_QUEUE', 'long'),
             'retry_after' => (int) env('DB_LONG_QUEUE_RETRY_AFTER', 1900),
+            'after_commit' => false,
+        ],
+
+        // Background worker (`background` queue, --timeout 3600): the
+        // scheduled sweeps over every project (update digests, custom item
+        // refreshes, backup schedule and log syncs). They may run for most of
+        // an hour; on a worker of their own they never hold back the fast
+        // worker's plan limits, notifications and Engine task polling.
+        'database-background' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => env('DB_BACKGROUND_QUEUE', 'background'),
+            'retry_after' => (int) env('DB_BACKGROUND_QUEUE_RETRY_AFTER', 3700),
             'after_commit' => false,
         ],
 
