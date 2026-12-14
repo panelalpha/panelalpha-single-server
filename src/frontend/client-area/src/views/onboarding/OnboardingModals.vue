@@ -15,7 +15,7 @@
     <OnboardingChooseInstallationTypeModal
       v-model:selected="onboarding.selectedInstallationType"
       :available="availableTypes"
-      :go-locked="session.home?.app?.hub_paired === false"
+      :go-locked="goLockedBehindHub(session.home)"
       :loading="onboarding.submitting"
       :model-value="step === 'choose-installation-type'"
       @connect-hub="flow.goConnectHub"
@@ -27,6 +27,14 @@
       :model-value="step === 'choose-onboarding-process'"
       :ready-to-render="readyToRender"
       @demo-onboarding-selected="$emit('demo-onboarding-selected', $event)"
+      @remove-modal="onboarding.deactivateAll"
+    />
+
+    <!-- "Create from backup": the backup first, then the services that allow it and the domain. -->
+    <OnboardingChooseBackupModal
+      :model-value="step === 'choose-backup'"
+      @backup-selected="flow.backupSelected"
+      @go-back="onboarding.deactivateAll"
       @remove-modal="onboarding.deactivateAll"
     />
 
@@ -64,7 +72,9 @@
       @remove-modal="onboarding.deactivateAll"
     />
 
+    <!-- The FTP import form, only while the FTP import is offered (the panel refuses it for now). -->
     <OnboardingImportAdvancedMethodModal
+      v-if="FTP_IMPORT_OFFERED"
       :import-url="onboarding.importUrl"
       :is-open="step === 'import-advanced'"
       :loading="onboarding.submitting || onboarding.importPreparing"
@@ -131,6 +141,7 @@
     <!-- The PanelAlpha Go source: Go's catalog, full page; its app's repository deploys through the git onboarding. -->
     <OnboardingGoCatalogModal
       :deploying="onboarding.submitting"
+      :hub-connect="capability(session.home, 'hub_pairing')"
       :model-value="step === 'go-catalog'"
       @connect-hub="flow.goConnectHub"
       @deploy="flow.deployFromGo"
@@ -161,6 +172,7 @@
       :is-import="onboarding.creationType === 1"
       :loading="onboarding.submitting"
       :model-value="step === 'choose-service'"
+      :other-server-restore="otherServerRestore"
       :services="onboarding.serviceChoices ?? activeServices"
       @go-back="flow.gotoDashboard"
       @remove-modal="onboarding.deactivateAll"
@@ -217,6 +229,7 @@
     />
 
     <OnboardingChooseDomainModal
+      :create-refusal="onboarding.domainCreateRefusal"
       :installation-type="onboarding.selectedInstallationType ?? 'wordpress'"
       :loading="onboarding.submitting || onboarding.loading"
       :loading-text="onboarding.loadingText"
@@ -282,9 +295,12 @@
     <OnboardingInstallationInProgressModal
       :archive-pending="onboarding.filesArchiveUploadPending"
       :completed="onboarding.installationCompleted"
+      :create-cancelling="onboarding.filesCreateCancelling || onboarding.createDeployCancelling"
       :custom-deploy="isCustomDeploy"
       :demo="isDemo"
       :error="onboarding.installationError"
+      :error-message="onboarding.installationErrorMessage"
+      :from-backup="onboarding.selectedInstallationType === 'backup'"
       :installed-instance="onboarding.newInstance"
       :installed-instance-dns-mismatch="onboarding.dnsMismatch"
       :instance-id="newInstanceId"
@@ -292,6 +308,7 @@
       :source="deploySource"
       :theme="onboarding.selectedTheme"
       @cancel-deploy="flow.cancelDeploy"
+      @deploy-cancelled="flow.createDeployCancelled"
       @go-to-dashboard="flow.gotoDashboard"
       @go-to-details="flow.gotoInstanceDetails"
       @manage-first-instance="flow.manageFirstInstance"
@@ -325,12 +342,16 @@
   import type { DeploySource } from '@/entities/project/ui/deploy/deploy-steps'
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
+  import { backupGoesToOtherServer } from '@/entities/project/other-server-restore'
+  import { capability } from '@/shared/session/capabilities'
+  import { goLockedBehindHub, goSourceOffered } from '@/shared/session/home-access'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import { isDemoAccount } from './demo'
   import { isCustomDeployType } from './install-sequence'
   import { useRevealedStep } from './lazy-modals'
+  import OnboardingChooseBackupModal from './modals/OnboardingChooseBackupModal.vue'
   import OnboardingChooseCreationTypeModal from './modals/OnboardingChooseCreationTypeModal.vue'
   import OnboardingChooseDomainModal from './modals/OnboardingChooseDomainModal.vue'
   import OnboardingChooseImportMethodModal from './modals/OnboardingChooseImportMethodModal.vue'
@@ -360,7 +381,7 @@
   import OnboardingZeroDataModal from './modals/OnboardingZeroDataModal.vue'
   import { useOnboardingFlow } from './onboarding-flow'
   import { availableInstallationTypes, getActiveServices, type OnboardingService } from './onboarding-service'
-  import { importStepCount, serviceActionLabelKey } from './onboarding-steps'
+  import { FTP_IMPORT_OFFERED, importStepCount, serviceActionLabelKey } from './onboarding-steps'
   import { useOnboardingStore } from './onboarding.store'
 
   // The chunk of the 26 modals (perf-onboarding-lazy). `OnboardingModalWrapper` keeps the start-up logic (demo autostart, backdrop,
@@ -404,8 +425,8 @@
     return typeof id === 'number' || typeof id === 'string' ? id : null
   })
   const activeServices = computed(() => getActiveServices(session.services as OnboardingService[]))
-  // The PanelAlpha Go source only on the Community panel, which reads PanelAlpha Go's catalog (`/api/free/go`).
-  const availableTypes = computed(() => availableInstallationTypes(activeServices.value, { go: session.home?.app?.community_panel === true }))
+  // The PanelAlpha Go source where the panel reads Go's catalog (`/api/go`), and always on the Community panel.
+  const availableTypes = computed(() => availableInstallationTypes(activeServices.value, { go: goSourceOffered(session.home) }))
   // The step count of the import flow, one more for the share access and the user options.
   const importSteps = computed(() => importStepCount(
     { services: session.services as OnboardingService[], isReseller: session.user?.reseller_settings != null },
@@ -418,6 +439,10 @@
     flow.nextAfterService(onboarding.selectedService),
     onboarding.selectedService ?? undefined,
   ))
+
+  // "Create from backup": the selected service is on another server than the picked backup's own.
+  const otherServerRestore = computed(() => onboarding.selectedInstallationType === 'backup'
+    && backupGoesToOtherServer(onboarding.selectedBackup, onboarding.selectedService))
 
 </script>
 

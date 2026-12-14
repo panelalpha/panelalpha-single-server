@@ -34,6 +34,20 @@ export function failureMessage (result: WordpressConnectionResult, fallback: str
   return message.trim() === '' ? fallback : rebrandResourceCopy(message)
 }
 
+/** The key of the sentence for the Engine's `plugin_outdated`: the old site still runs the old wordpress-migrator plugin. */
+export const PLUGIN_OUTDATED_KEY = 'heading.onboarding.simpleImportMethod.pluginOutdated'
+
+/**
+ * The sentence of an unsuccessful plugin test: the Client Area's own (translated) one for a cause it knows (`reason`), else the
+ * answer's `message` ({@link failureMessage}).
+ */
+export function connectionFailureMessage (result: WordpressConnectionResult, fallback: string, translate: (key: string) => string): string {
+  if (result.reason === 'plugin_outdated') {
+    return translate(PLUGIN_OUTDATED_KEY)
+  }
+  return failureMessage(result, fallback)
+}
+
 /** The FTP contract: `severity` is checked in order, then `success`. */
 export function ftpOutcome (result: WordpressConnectionResult): FtpConnectionOutcome {
   if (result.severity === 'error') {

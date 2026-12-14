@@ -208,7 +208,7 @@
 
   /** An empty ip passes, a filled one must be a valid IPv4. */
   const ipAddressRules = [
-    (value: string) => !value || isValidIpv4(value) || t('Invalid IP address'),
+    (value: string) => !value || isValidIpv4(value) || t('form.validation.ipv4'),
   ]
 
   /** Drops the pending debounce and marks every request in flight as stale. */
@@ -286,13 +286,9 @@
   })
 </script>
 
-<style lang="scss" scoped>
-  .form-box {
-    border: 1px solid rgb(var(--v-theme-on-surface), 0.12);
-    border-radius: 8px;
-    padding: 16px;
-  }
+<style lang="scss" scoped src="@/views/onboarding/ui/onboarding-form-box.scss" />
 
+<style lang="scss" scoped>
   .advanced-toggle-row {
     display: flex;
     align-items: center;

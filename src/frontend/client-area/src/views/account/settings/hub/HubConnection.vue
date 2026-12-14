@@ -17,7 +17,7 @@
       :flag="t('settings.hub.connected')"
       layout="wide"
       ok
-      :title="t('settings.panelalphaHub.connectedTitle', { defaultValue: 'This server is connected to PanelAlpha Hub' })"
+      :title="t('settings.panelalphaHub.connectedTitle', { defaultValue: 'This Server Is Connected to PanelAlpha Hub' })"
       title-tag="h2"
     >
       <template #flag-icon>
@@ -62,7 +62,7 @@
       data-testid="hub-offer"
       :flag="t('settings.panelalphaHub.offerFlag', { defaultValue: 'Free' })"
       layout="wide"
-      :title="t('settings.panelalphaHub.title', { defaultValue: 'Connect this server to PanelAlpha Hub' })"
+      :title="t('settings.panelalphaHub.title', { defaultValue: 'Connect This Server to PanelAlpha Hub' })"
       title-tag="h2"
     >
       <template #flag-icon>

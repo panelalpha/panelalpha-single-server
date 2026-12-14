@@ -4,7 +4,7 @@
     data-testid="wizard-password-checker"
   >
     <span class="wizard-checker__title">
-      {{ t('setup.wizard.checker.title', { defaultValue: 'To ensure that your password is strong, use at least:' }) }}
+      {{ t('setup.wizard.checker.title', { defaultValue: 'For a strong password, use at least:' }) }}
     </span>
 
     <span

@@ -1,7 +1,7 @@
 import type { EnvExamplePreview, FilesEnvPreviewBody, ServiceDomain, UploadDeployFileQuery } from './onboarding.api'
 import type { EnvVarsContext } from './onboarding.store'
-import { DROP_ERROR_KEYS, getFileExtension, getUploadContentType, getUploadFilename, isAllowedStandaloneFile, MAX_FILE_SELECTIONS, normalizePayloadFiles } from '@/shared/files/drop-files'
-import { formatBytes } from '@/shared/format/format-bytes'
+import type { EntityPayload } from '@/shared/events/app-events'
+import { checkSelections, deployUploadFile, DROP_ERROR_KEYS, getFileExtension, getUploadContentType, getUploadFilename, groupFiles, normalizePayloadFiles } from '@/shared/files/drop-files'
 import { hasExampleVariables } from './env-vars'
 
 // The files sequence of the onboarding. The effects are injected, so the order, the
@@ -12,7 +12,7 @@ import { hasExampleVariables } from './env-vars'
 export const FILES_DOMAIN_LEGACY_POLL_DELAYS_MS: readonly number[] = [2000, 2500, 3000, 4000, 5000, 6000, 8000]
 
 /**
- * The panel answers the files domain step only once the Engine's create task is done (it creates the project for the uploads
+ * An older panel answers the files domain step only once the Engine's create task is done (it creates the project for the uploads
  * first), which takes seconds on an idle server and minutes on a busy one. A project still being created has no domain yet, so
  * the served domain list cannot show it: the legacy delays above run out in half a minute and the project would be left without
  * its archive. These keep the sequence looking after them.
@@ -27,6 +27,17 @@ export const FILES_DOMAIN_POLL_DELAYS_MS: readonly number[] = [
   ...FILES_DOMAIN_LEGACY_POLL_DELAYS_MS,
   ...FILES_DOMAIN_SLOW_POLL_DELAYS_MS,
 ]
+
+/**
+ * The panel answers the files domain step once the Engine accepted the create; the Engine may queue the create behind other deploys
+ * for minutes, and the project takes no files until it is created. While the panel still follows the create, the project's
+ * `async_status.installation` reads `in_progress`. The first reads come quickly (an idle server creates it in seconds), then every
+ * 10 s, for as long as the panel's own follow may last.
+ */
+export const FILES_PROJECT_QUICK_READS = 5
+export const FILES_PROJECT_QUICK_READ_MS = 2000
+export const FILES_PROJECT_READ_MS = 10_000
+export const FILES_PROJECT_WAIT_MAX_MS = 60 * 60_000
 
 /** The domain requests the domain step needs (the service domains list, the files domain create, the sleep of the polls). */
 export interface FilesDomainDeps {
@@ -51,12 +62,14 @@ export interface FilesDeployDeps extends FilesDomainDeps {
   setCreateProject: (projectId: number | string) => void
   /** True once the user cancelled this create (the progress screen, the project's card, its Deploy Logs). */
   isCancelled: (projectId?: number | string) => boolean
-  /** The create was cancelled: the project waits for its files and the window says so (nothing failed). */
-  createCancelled: (projectId: number | string) => void
+  /** The create was cancelled: the project it created has no source, so it is removed (nothing failed). */
+  createCancelled: (projectId: number | string) => Promise<void> | void
   /** The sequence is over, deployed or not: its project is an ordinary one again. */
   endCreate: () => void
   /** The signal of the upload, so a cancel stops the archive in flight. */
   uploadSignal: () => AbortSignal | undefined
+  /** `GET /instances/{id}`: the project the domain step created, to see whether the panel is still creating it. */
+  readInstance: (id: number | string) => Promise<EntityPayload | null>
   /** Resolves the path the server stored the file under. */
   uploadFile: (file: File, contentType: string, query: UploadDeployFileQuery, signal?: AbortSignal) => Promise<string>
   /** The stored paths the deploy sends (only while the flow is open). */
@@ -228,20 +241,83 @@ export async function ensureFilesDeployDomain (
   throw lastPollError ?? new Error('The files domain step answered no domain for the project it created.')
 }
 
-/** The files a flow may upload: one archive. Checked before the project is created, so a wrong file leaves no empty project. */
+/** True while the project reports its create still running (`async_status.installation: in_progress`). */
+function stillCreating (instance: EntityPayload | null): boolean {
+  const asyncStatus = instance && typeof instance === 'object' ? (instance as { async_status?: unknown }).async_status : null
+  return !!asyncStatus && typeof asyncStatus === 'object' && (asyncStatus as { installation?: unknown }).installation === 'in_progress'
+}
+
+/**
+ * Waits until the project the domain step created can take its files: reads the project while it reports its create still running.
+ * Anything else ends the wait and the upload goes: a ready project, a failed create or a read that failed, whose refusal the upload
+ * then answers in the server's words ("still being created" included). A cancelled create ends the wait as well; the sequence stops
+ * after it.
+ */
+export async function waitForFilesProject (
+  deps: Pick<FilesDeployDeps, 'readInstance' | 'sleep' | 'isCancelled'>,
+  projectId: number | string,
+): Promise<void> {
+  let waited = 0
+  for (let read = 0; waited < FILES_PROJECT_WAIT_MAX_MS; read++) {
+    if (deps.isCancelled(projectId)) {
+      return
+    }
+    let instance: EntityPayload | null
+    try {
+      instance = await deps.readInstance(projectId)
+    } catch {
+      return
+    }
+    if (!stillCreating(instance)) {
+      return
+    }
+    const delay = read < FILES_PROJECT_QUICK_READS ? FILES_PROJECT_QUICK_READ_MS : FILES_PROJECT_READ_MS
+    await deps.sleep(delay)
+    waited += delay
+  }
+}
+
+/**
+ * The files a flow may upload: one archive, or up to five folders and files to pack into one. Checked before the project is
+ * created, so a wrong pick leaves no empty project.
+ */
 function assertUploadableFiles (deps: FilesDeployDeps, files: readonly File[]): void {
   if (files.length === 0) {
     throw new Error(deps.translate(DROP_ERROR_KEYS.empty))
   }
-  if (files.some(file => file.webkitRelativePath || !isAllowedStandaloneFile(file))) {
-    throw new Error(deps.translate(DROP_ERROR_KEYS.invalidType))
+  const refusal = checkSelections(groupFiles(files), deps.uploadMaxBytes)
+  if (refusal) {
+    throw new Error(deps.translate(refusal.errorKey, refusal.errorParams))
   }
-  if (files.some(file => file.size > deps.uploadMaxBytes)) {
-    throw new Error(deps.translate(DROP_ERROR_KEYS.tooLarge, { size: formatBytes(deps.uploadMaxBytes, 0) }))
-  }
-  if (files.length > MAX_FILE_SELECTIONS) {
-    throw new Error(deps.translate(DROP_ERROR_KEYS.maxSelections))
-  }
+}
+
+/**
+ * The archive's name in the form the upload takes: `[A-Za-z0-9._-]` only, no `..`, and a name before the extension. The
+ * browser name went as it was, so `my site (1).zip` was refused (422) after the project had been created for it.
+ */
+export function uploadFilesName (name: string): string {
+  const lower = name.toLowerCase()
+  const suffix = ['.tar.gz', '.tgz', '.zip'].find(ending => lower.endsWith(ending)) ?? ''
+  const stem = name.slice(0, name.length - suffix.length)
+    .normalize('NFKD')
+    .replace(/\p{Mn}/gu, '')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 200)
+    .replace(/[-.]+$/, '')
+  return `${stem || 'project'}${suffix}`
+}
+
+/**
+ * The name the domain step creates the project under: the archive's name without its extension. The server derives the
+ * username and the domain from it, so `shop.zip` became `shopzip`.
+ */
+export function projectNameFromArchive (name: string): string {
+  const lower = name.toLowerCase()
+  const suffix = ['.tar.gz', '.tgz', '.tar', '.zip'].find(ending => lower.endsWith(ending)) ?? ''
+  const stem = name.slice(0, name.length - suffix.length)
+  return stem.trim() === '' ? name : stem
 }
 
 /** One request per file, in order, each checked against the file type first. */
@@ -257,7 +333,7 @@ async function uploadFiles (
     const remoteFilepath = await deps.uploadFile(file, getUploadContentType(ext, file), {
       service_id: target.serviceId,
       domain_id: target.domainId,
-      filename: uploadFilename,
+      filename: uploadFilesName(uploadFilename),
     }, deps.uploadSignal())
     remoteFilePaths.push(remoteFilepath)
   }
@@ -274,8 +350,8 @@ async function readFilesPreview (deps: FilesDeployDeps, body: FilesEnvPreviewBod
 }
 
 /**
- * The progress opens, the domain is created when the flow has none (named after the first
- * file), the files upload in order, then the example env file of the first file decides: the env vars step, or the deploy at once. A
+ * The progress opens, the picks are packed into one zip unless they are one archive, the domain is created when the flow has
+ * none (named after the upload), the archive uploads, then the example env file of the first file decides: the env vars step, or the deploy at once. A
  * failure before the deploy is the failed result.
  *
  * The upload is the browser's, so closing the dialog does not end the sequence: the progress promises that the deployment continues, and
@@ -284,8 +360,8 @@ async function readFilesPreview (deps: FilesDeployDeps, body: FilesEnvPreviewBod
  * goes with none, the path of a project without the example.
  *
  * A cancelled create stops the sequence where it stands: the upload in flight is aborted and nothing is uploaded or deployed after it.
- * Nothing reaches the Engine to cancel (its create deploy of the new project waits for these files and refuses a cancel), so the project
- * stays as it is, waiting for the archive: the result is not a failure, and `createCancelled` shows what the project waits for.
+ * Nothing reaches the Engine to cancel (its create deploy of the new project waits for these files and refuses a cancel), and a project
+ * left waiting for an archive that never comes ends as an empty failed one: `createCancelled` removes it instead.
  */
 export async function runFilesDeploy (deps: FilesDeployDeps, ctx: FilesDeployContext): Promise<void> {
   deps.openProgress()
@@ -304,22 +380,26 @@ export async function runFilesDeploy (deps: FilesDeployDeps, ctx: FilesDeployCon
   deps.setArchivePending(true)
   try {
     assertUploadableFiles(deps, files)
+    // Folders and several files become one zip here, before the project exists: a pick that cannot be read leaves no empty project.
+    const upload = await deployUploadFile(files)
     if (domainId === null) {
-      const domain = await ensureFilesDeployDomain(deps, ctx.serviceId, files[0]?.name ?? '')
+      const domain = await ensureFilesDeployDomain(deps, ctx.serviceId, projectNameFromArchive(upload.name))
       deps.setNewDomain(domain)
       domainId = domain.id as number | string
     }
     deps.setCreateProject(domainId)
+    // The panel answers the domain step before the Engine created the project, which takes no files until then.
+    await waitForFilesProject(deps, domainId)
     if (deps.isCancelled(domainId)) {
       deps.setArchivePending(false)
-      deps.createCancelled(domainId)
+      await deps.createCancelled(domainId)
       return
     }
 
-    const remoteFilePaths = await uploadFiles(deps, files, { serviceId: ctx.serviceId, domainId })
+    const remoteFilePaths = await uploadFiles(deps, [upload], { serviceId: ctx.serviceId, domainId })
     deps.setArchivePending(false)
     if (deps.isCancelled(domainId)) {
-      deps.createCancelled(domainId)
+      await deps.createCancelled(domainId)
       return
     }
     deps.setRemoteFilePaths(remoteFilePaths)
@@ -327,7 +407,7 @@ export async function runFilesDeploy (deps: FilesDeployDeps, ctx: FilesDeployCon
     const firstPath = remoteFilePaths[0] ?? ''
     const preview = await readFilesPreview(deps, { remote_filepath: firstPath, service_id: ctx.serviceId, domain_id: domainId })
     if (deps.isCancelled(domainId)) {
-      deps.createCancelled(domainId)
+      await deps.createCancelled(domainId)
       return
     }
     if (hasExampleVariables(preview) && deps.openEnvVars({
@@ -349,7 +429,7 @@ export async function runFilesDeploy (deps: FilesDeployDeps, ctx: FilesDeployCon
     deps.setArchivePending(false)
     // A cancel aborts the upload in flight: the abort is the cancel, never a failed create.
     if (deps.isCancelled(domainId ?? undefined)) {
-      deps.createCancelled((domainId ?? '') as number | string)
+      await deps.createCancelled((domainId ?? '') as number | string)
       return
     }
     deps.fail(error)

@@ -66,6 +66,15 @@ describe('availableInstallationTypes', () => {
     expect(availableInstallationTypes([service({ id: 2, onboarding: { installation_type: { wordpress: true } } })], { go: true })).toEqual(['wordpress'])
   })
 
+  it('offers PanelAlpha Go only from a service with Git projects, which its app deploys as', () => {
+    const goOnly = service({ id: 1, onboarding: { installation_type: { wordpress: true, go: true, git: false } } })
+    const withGit = service({ id: 2, onboarding: { installation_type: { git: true, go: true } } })
+
+    expect(availableInstallationTypes([goOnly], { go: true })).toEqual(['wordpress'])
+    expect(availableInstallationTypes([service({ id: 3, onboarding: { installation_type: { go: true } } })], { go: true })).toEqual([])
+    expect(availableInstallationTypes([goOnly, withGit], { go: true })).toEqual(['wordpress', 'git', 'go'])
+  })
+
   it('is empty when no service enables a type', () => {
     expect(availableInstallationTypes([service()])).toEqual([])
   })

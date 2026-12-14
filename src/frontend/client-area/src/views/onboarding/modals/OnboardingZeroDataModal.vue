@@ -11,10 +11,13 @@
 
       <v-card-text class="px-10 pt-8">
         <h4 class="text-center pb-6">
-          {{ t('heading.onboarding.noPlan.title') }}
+          {{ t(inactiveServiceKey ?? 'heading.onboarding.noPlan.title') }}
         </h4>
 
-        <p class="p-1 text-center">
+        <p
+          v-if="!inactiveServiceKey"
+          class="p-1 text-center"
+        >
           {{ t('heading.onboarding.noPlan.info') }}
         </p>
       </v-card-text>
@@ -51,6 +54,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import OnboardingLimitReached from '@/views/onboarding/illustrations/OnboardingLimitReached.vue'
+  import { type OnboardingService, zeroDataServiceKey } from '@/views/onboarding/onboarding-service'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
@@ -66,4 +70,7 @@
   const session = useSessionStore()
   // The field is not typed on `HomeUser`.
   const orderNewServiceLink = computed(() => session.user?.order_service_link as string | undefined)
+  // No active service is not always no plan: a suspended or cancelled service is the reason then, and "no active plans"
+  // told the client to buy a plan they already have.
+  const inactiveServiceKey = computed(() => zeroDataServiceKey(session.services as OnboardingService[]))
 </script>

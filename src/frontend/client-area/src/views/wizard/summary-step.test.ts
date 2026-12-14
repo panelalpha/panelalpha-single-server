@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DOCUMENTATION_URL, HUB_INCLUDED_LINES, loadSummaryAi, loadSummaryHub, panelEdition } from './summary-step'
+import { DOCUMENTATION_URL, HUB_INCLUDED_LINES, loadSummaryAi, loadSummaryHub } from './summary-step'
 
 describe('loadSummaryHub', () => {
   it('trusts step 2 and does not ask the panel when the pairing is known', async () => {
@@ -46,15 +46,8 @@ describe('loadSummaryAi', () => {
   })
 })
 
-describe('panelEdition', () => {
-  it('is community only for the Community panel', () => {
-    expect(panelEdition({ community_panel: true })).toBe('community')
-    expect(panelEdition({ community_panel: false })).toBeNull()
-    expect(panelEdition({})).toBeNull()
-    expect(panelEdition(undefined)).toBeNull()
-  })
-
+describe('summary-step', () => {
   it('has the documentation address', () => {
-    expect(DOCUMENTATION_URL).toBe('https://www.panelalpha.com/documentation/single-server')
+    expect(DOCUMENTATION_URL).toBe('https://panelalpha.com/documentation/single-server-edition/')
   })
 })

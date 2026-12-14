@@ -17,7 +17,7 @@
           class="summary-facts__row"
           data-testid="wizard-summary-server"
         >
-          <dt>{{ t('setup.wizard.summary.serverName', { defaultValue: 'Server name' }) }}</dt>
+          <dt>{{ t('setup.wizard.summary.serverName', { defaultValue: 'Server Name' }) }}</dt>
           <dd>{{ serverName }}</dd>
         </div>
 
@@ -38,7 +38,7 @@
           class="summary-facts__row"
           data-testid="wizard-summary-address"
         >
-          <dt>{{ t('setup.wizard.summary.panelAddress', { defaultValue: 'Panel address' }) }}</dt>
+          <dt>{{ t('setup.wizard.summary.panelAddress', { defaultValue: 'Panel Address' }) }}</dt>
 
           <dd class="summary-facts__value--copy">
             {{ panelAddress }}
@@ -51,12 +51,12 @@
         </div>
 
         <div
-          v-if="edition === 'community'"
+          v-if="edition"
           class="summary-facts__row"
           data-testid="wizard-summary-version"
         >
           <dt>{{ t('setup.wizard.summary.version', { defaultValue: 'Version' }) }}</dt>
-          <dd>{{ t('setup.wizard.summary.editionCommunity', { defaultValue: 'Community' }) }}</dd>
+          <dd>{{ t(edition.key, { defaultValue: edition.defaultValue }) }}</dd>
         </div>
 
         <div
@@ -70,7 +70,7 @@
             <StatusLabel :status="hub === 'connected' ? 'success' : 'gray'">
               {{ hub === 'connected'
                 ? t('setup.wizard.summary.hubConnected', { defaultValue: 'Connected' })
-                : t('setup.wizard.summary.hubNotConnected', { defaultValue: 'Not connected' }) }}
+                : t('setup.wizard.summary.hubNotConnected', { defaultValue: 'Not Connected' }) }}
             </StatusLabel>
           </dd>
         </div>
@@ -80,13 +80,13 @@
           class="summary-facts__row"
           data-testid="wizard-summary-ai-status"
         >
-          <dt>{{ t('setup.wizard.summary.ai', { defaultValue: 'AI assistant' }) }}</dt>
+          <dt>{{ t('setup.wizard.summary.ai', { defaultValue: 'AI Assistant' }) }}</dt>
 
           <dd>
             <StatusLabel :status="ai === 'connected' ? 'success' : 'gray'">
               {{ ai === 'connected'
                 ? t('setup.wizard.summary.aiConnected', { defaultValue: 'Connected' })
-                : t('setup.wizard.summary.aiNotConnected', { defaultValue: 'Not connected' }) }}
+                : t('setup.wizard.summary.aiNotConnected', { defaultValue: 'Not Connected' }) }}
             </StatusLabel>
           </dd>
         </div>
@@ -156,7 +156,7 @@
       flat
       hide-previous
       :loading="finishing"
-      :next-label="t('setup.wizard.summary.createFirstProject', { defaultValue: 'Create your first project' })"
+      :next-label="t('setup.wizard.summary.createFirstProject', { defaultValue: 'Create Your First Project' })"
       @next="finish"
     />
   </WizardStepFrame>
@@ -172,7 +172,6 @@
     HUB_INCLUDED_LINES,
     loadSummaryAi,
     loadSummaryHub,
-    panelEdition,
     type SummaryAi,
     type SummaryHub,
   } from '@/views/wizard/summary-step'
@@ -185,7 +184,7 @@
   import { getHubStatus } from '@/entities/hub/hub.api'
   import { listTokens } from '@/entities/mcp/mcp.api'
   import { clearAllCachedGet } from '@/shared/api/cached-get'
-  import { emit } from '@/shared/events/app-events'
+  import { editionLabel } from '@/shared/session/edition'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import { clearWizardFlow } from '@/shared/session/wizard-path'
@@ -212,7 +211,8 @@
   const hub = ref<SummaryHub>(wizard.hubConnected ? 'connected' : 'unknown')
   const ai = ref<SummaryAi>(wizard.aiConnected ? 'connected' : 'unknown')
   const panelAddress = window.location.origin
-  const edition = computed(() => panelEdition(session.home?.app))
+  // The edition row shows the edition's name (display only); an edition without a name here shows no row.
+  const edition = computed(() => editionLabel(session.home))
   // The name as saved by step 2 (`GET /community/settings`); `/home` read before the save is the fallback.
   const serverName = ref(session.home?.app?.name ?? '')
   const email = computed(() => session.user?.email ?? session.home?.user?.email ?? '')
@@ -230,13 +230,12 @@
         clearCache: clearAllCachedGet,
         ensureHome: () => session.ensureHome(true),
         openStart: async () => {
-          const target = preferredSpaBase(session.home)
+          const target = preferredSpaBase()
           const failure = await router.push(target)
           return !isNavigationFailure(failure) && router.currentRoute.value.path === target
         },
         clearFlow: clearWizardFlow,
         refreshServices: () => session.refreshServices(),
-        startOnboarding: () => emit('start-installation-process'),
       })
     } finally {
       finishing.value = false

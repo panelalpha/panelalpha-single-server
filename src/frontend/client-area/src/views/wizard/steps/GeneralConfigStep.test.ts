@@ -53,7 +53,7 @@ type Wrapper = Awaited<ReturnType<typeof mountStep>>['wrapper']
 
 async function fill (wrapper: Wrapper, overrides: Record<string, string> = {}) {
   const values = {
-    'server-name': 'My server',
+    'server-name': 'My Server',
     'name': 'Ada',
     'email': 'ada@example.com',
     'new-password': 'Secret1!',
@@ -84,20 +84,20 @@ beforeEach(() => {
   session.remoteAuthCheck.mockReset().mockResolvedValue(true)
   session.ensureHome.mockReset().mockResolvedValue({})
   session.user = null
-  session.home = { app: { name: 'My server', setup_required: true } }
+  session.home = { app: { name: 'My Server', setup_required: true } }
   vi.mocked(useSessionStore).mockReturnValue(session as unknown as ReturnType<typeof useSessionStore>)
 })
 
 describe('GeneralConfigStep', () => {
-  it('shows the title, the lead with the Hub link, the five fields and the footer; the server name starts as "My server"', async () => {
+  it('shows the title, the lead with the Hub link, the five fields and the footer; the server name starts as "My Server"', async () => {
     const { wrapper } = await mountStep()
-    expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('Name your server')
+    expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('Name Your Server')
     expect(wrapper.text()).toContain('This account works on this server only.')
-    expect(wrapper.get('[data-testid="wizard-general-hub-link"]').text()).toBe('Connect with Hub instead')
+    expect(wrapper.get('[data-testid="wizard-general-hub-link"]').text()).toBe('Connect with Hub Instead')
     for (const name of ['server-name', 'name', 'email', 'new-password', 'confirm-password']) {
       expect(wrapper.find(`input[name=${name}]`).exists()).toBe(true)
     }
-    expect((wrapper.get('input[name=server-name]').element as HTMLInputElement).value).toBe('My server')
+    expect((wrapper.get('input[name=server-name]').element as HTMLInputElement).value).toBe('My Server')
     expect(wrapper.get('[data-testid="wizard-previous"]').text()).toBe('Back')
     expect(wrapper.get('[data-testid="wizard-next"]').text()).toBe('Continue')
   })
@@ -127,7 +127,7 @@ describe('GeneralConfigStep', () => {
 
     expect(fetchCsrfCookie).toHaveBeenCalledTimes(1)
     expect(createFreeSetup).toHaveBeenCalledWith({
-      serverName: 'My server',
+      serverName: 'My Server',
       name: 'Ada',
       email: 'ada@example.com',
       password: 'Secret1!',
@@ -157,9 +157,9 @@ describe('GeneralConfigStep', () => {
     const input = wrapper.get('input[name=new-password]')
     expect(input.attributes('type')).toBe('password')
 
-    await wrapper.get('button[aria-label="Show password"]').trigger('click')
+    await wrapper.get('button[aria-label="Show Password"]').trigger('click')
     expect(wrapper.get('input[name=new-password]').attributes('type')).toBe('text')
-    expect(wrapper.find('button[aria-label="Hide password"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="Hide Password"]').exists()).toBe(true)
   })
 
   describe('save errors', () => {
@@ -265,7 +265,7 @@ describe('GeneralConfigStep', () => {
     it('shows the title, the account of Hub and only the server name, filled from the settings', async () => {
       const { wrapper } = await mountStep(withHubUrl('https://hub.example.test/account'))
 
-      expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('Name your server')
+      expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('Name Your Server')
       expect(wrapper.get('[data-testid="wizard-hub-account"]').text()).toContain('Connected to PanelAlpha Hub')
       expect(wrapper.get('[data-testid="wizard-hub-account-email"]').text()).toBe('Signed in as ann@example.com')
       expect((wrapper.get('input[name=server-name]').element as HTMLInputElement).value).toBe('Acme server')
@@ -274,7 +274,7 @@ describe('GeneralConfigStep', () => {
       expect(wrapper.find('[data-testid="wizard-previous"]').exists()).toBe(false)
     })
 
-    it('links "Use another account" to the Hub address in a new tab, and asks for the address only when the store has none', async () => {
+    it('links "Use Another Account" to the Hub address in a new tab, and asks for the address only when the store has none', async () => {
       const { wrapper } = await mountStep(withHubUrl('https://hub.example.test/account'))
       const link = wrapper.get('[data-testid="wizard-hub-account-link"]')
       expect(link.attributes('href')).toBe('https://hub.example.test/account')

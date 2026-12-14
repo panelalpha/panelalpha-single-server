@@ -26,13 +26,17 @@
         </div>
 
         <drop-zone
-          accept=".zip,.tar.gz,application/zip,application/x-zip-compressed,application/gzip,application/x-gzip"
+          accept=""
           :add-more-label="isAtSelectionLimit ? undefined : t('heading.onboarding.zipDeploy.dropZone.addMore')"
           data-testid="onboarding-deploy-zip-drop-zone"
           :disabled="isDropZoneDisabled"
+          folder-button-testid="onboarding-deploy-zip-folder"
+          folder-input-testid="onboarding-deploy-zip-folder-input"
+          :folder-label="t('heading.onboarding.zipDeploy.file.selectFolder')"
           :hint="t('heading.onboarding.zipDeploy.dropZone.hint', { size: uploadLimitLabel })"
           input-testid="onboarding-deploy-zip-input"
           :items="dropZoneItems"
+          multiple
           :reading="isReadingDrop"
           :remove-disabled="loading"
           :remove-label="t('button.remove')"
@@ -108,8 +112,8 @@
 </template>
 
 <script lang="ts" setup>
-  // The selection rules, the
-  // allowed types, the one-archive limit and the error keys are in `shared/files/drop-files.ts`, shared with the project list drop zone.
+  // The selection rules (one archive on its own, or up to five folders and files the deploy packs into one zip; no database dump) and
+  // the error keys are in `shared/files/drop-files.ts`, shared with the project list drop zone.
   // The zone (drag and drop, picker, selection list, add-more, look) is the kit `DropZone`; this modal keeps the
   // selections and the error box.
   import type { DropSelection } from '@/shared/files/drop-files'
@@ -121,6 +125,7 @@
   import {
     DROP_ERROR_KEYS,
     flattenSelections,
+    isSingleArchive,
     MAX_FILE_SELECTIONS,
     selectionsFromDataTransfer,
     selectionsFromFileList,
@@ -156,8 +161,9 @@
   const uploadLimitBytes = computed(() => uploadMaxBytes(session.home))
   const uploadLimitLabel = computed(() => uploadMaxLabel(session.home))
 
-  /** What the modal explains: one archive, with its icon (folders and database files are not taken). */
+  /** What the modal explains: a folder (or files) packed for the deploy, or one archive, with their icons (database dumps are not taken). */
   const uploadHints = [
+    { icon: '$folder', key: 'folder' },
     { icon: '$archive', key: 'backup' },
   ] as const
 
@@ -167,14 +173,17 @@
   const isReadingDrop = ref(false)
 
   const hasSelections = computed(() => selections.value.length > 0)
-  const isAtSelectionLimit = computed(() => selections.value.length >= MAX_FILE_SELECTIONS)
+  // An archive is deployed on its own, so it takes the place of every other pick.
+  const isAtSelectionLimit = computed(() => selections.value.length >= MAX_FILE_SELECTIONS || isSingleArchive(selections.value))
   const isContinueDisabled = computed(() => props.loading || !hasSelections.value)
   const isDropZoneDisabled = computed(() => props.loading || isAtSelectionLimit.value || isReadingDrop.value)
-  const dropZoneItems = computed<DropZoneItem[]>(() => selections.value.map(selection => ({
-    id: selection.id,
-    label: selection.label,
-    icon: '$filetext',
-  })))
+  const dropZoneItems = computed<DropZoneItem[]>(() => selections.value.map(selection => selection.kind === 'directory'
+    ? {
+      id: selection.id,
+      label: translate('heading.onboarding.zipDeploy.selection.folderSummary', { name: selection.label, count: selection.files.length }),
+      icon: '$folder',
+    }
+    : { id: selection.id, label: selection.label, icon: '$filetext' }))
 
   function translate (key: string, options?: Record<string, unknown>): string {
     return String(t(key, options as never))
@@ -198,13 +207,13 @@
     isReadingDrop.value = false
   }
 
-  /** A drop (the zone checked the lock): the transfer entries are read to refuse a folder; a rejected drop adds nothing. */
+  /** A drop (the zone checked the lock): the transfer entries are read to take a folder; a rejected drop adds nothing. */
   async function onDropTransfer (transfer: DataTransfer): Promise<void> {
     errorMessage.value = null
     isReadingDrop.value = true
     try {
       const { selections: dropped, errorKey, errorParams } = await selectionsFromDataTransfer(transfer, {
-        existingCount: selections.value.length,
+        existing: selections.value,
         maxBytes: uploadLimitBytes.value,
       })
       if (errorKey) {
@@ -216,13 +225,13 @@
     }
   }
 
-  /** The picker's files: the same rules as a drop, a rejected batch adds nothing. */
+  /** The picker's files (a folder pick's carry their folder path): the same rules as a drop, a rejected batch adds nothing. */
   function addFileSelections (files: File[]): void {
     if (files.length === 0) {
       return
     }
     errorMessage.value = null
-    const { selections: picked, errorKey, errorParams } = selectionsFromFileList(files, selections.value.length, uploadLimitBytes.value)
+    const { selections: picked, errorKey, errorParams } = selectionsFromFileList(files, selections.value, uploadLimitBytes.value)
     if (errorKey) {
       errorMessage.value = translate(errorKey, errorParams)
       return

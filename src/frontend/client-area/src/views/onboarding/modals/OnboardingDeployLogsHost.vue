@@ -13,9 +13,10 @@
 
 <script lang="ts" setup>
   import type { DeploySource } from '@/entities/project/ui/deploy/deploy-steps'
-  import DeployLogsViewer from '@/entities/project/ui/deploy/DeployLogsViewer.vue'
   // Data host of the custom deploy progress. It is a child on purpose: `useDeployLogs` registers its lifecycle hooks in setup, so the modal's custom branch mounts and
   // unmounts this host (no polling outlives it). Without an instance id the viewer shows the preparing state.
+  import { onBeforeUnmount, watch } from 'vue'
+  import DeployLogsViewer from '@/entities/project/ui/deploy/DeployLogsViewer.vue'
   import { useDeployLogs } from '@/entities/project/use-deploy-logs'
 
   const props = defineProps<{
@@ -38,16 +39,40 @@
     onTerminal: status => emit('terminal', status),
   })
 
+  /** Cancels still waiting for the deploy request to name its project, settled on unmount. */
+  const waiting = new Set<() => void>()
+
   /**
-    * Without an instance id the deploy has no request to cancel yet: nothing is sent and the
-    * call resolves true at once, so the confirmation row closes and the work carries on.
+   * Without an instance id the deploy request is still on its way: the cancel waits for the project it names and
+   * cancels that deploy. A request that failed (the progress is no longer active) has nothing to cancel.
    */
   function cancel (): Promise<boolean> {
-    if (!props.instanceId) {
-      return Promise.resolve(true)
+    if (props.instanceId) {
+      return logs.cancelDeploy()
     }
-    return logs.cancelDeploy()
+    return new Promise(resolve => {
+      const settle = (cancelled: Promise<boolean> | boolean): void => {
+        stop()
+        waiting.delete(done)
+        resolve(cancelled)
+      }
+      const done = (): void => settle(true)
+      const stop = watch(() => [props.instanceId, props.active] as const, ([id, active]) => {
+        if (id) {
+          settle(logs.cancelDeploy())
+        } else if (!active) {
+          settle(true)
+        }
+      })
+      waiting.add(done)
+    })
   }
+
+  onBeforeUnmount(() => {
+    for (const done of waiting) {
+      done()
+    }
+  })
 
   defineExpose({ cancel, readFinal: () => logs.readFinal() })
 </script>

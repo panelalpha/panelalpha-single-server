@@ -1,4 +1,4 @@
-export type Translate = (key: string, options?: Record<string, unknown>) => string
+import type { Translate } from '@/shared/i18n/translate'
 
 export function serverNameRules (t: Translate): Array<(value: unknown) => true | string> {
   return [

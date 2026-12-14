@@ -1,9 +1,12 @@
+import type * as InstallationPoll from './installation-poll'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServiceInstanceOptions, retryInstall } from '@/entities/project/instance-actions.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { on as onAppEvent } from '@/shared/events/app-events'
 import { cancelFilesCreate } from '@/shared/files/files-create'
+import { isNotificationOfRemovedProject } from '@/shared/realtime/removed-projects'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { DEMO_EMAIL } from '@/shared/session/demo-mode'
 import { useSessionStore } from '@/shared/session/session.store'
 import { useOnboardingFlow } from './onboarding-flow'
@@ -13,9 +16,10 @@ import { INSTANCE_OPTIONS_HOLD_MS, useOnboardingStore } from './onboarding.store
 import { createStandardForm, type StandardFormValues } from './standard-form'
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+const currentRoute = vi.hoisted(() => ({ path: '/instances', query: { page: '2' } }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ path: '/instances', query: { page: '2' } }),
+  useRoute: () => currentRoute,
   useRouter: () => router,
 }))
 
@@ -36,6 +40,12 @@ vi.mock('./onboarding.api', () => ({
   listServiceDomains: vi.fn(),
   previewEnvExample: vi.fn(),
   uploadDeployFile: vi.fn(),
+}))
+
+// The files sequence reads the created project before it uploads: here it is never still being created.
+vi.mock('./installation-poll', async importOriginal => ({
+  ...await importOriginal<typeof InstallationPoll>(),
+  readInstallationInstance: vi.fn(async () => null),
 }))
 
 function service (patch: Record<string, unknown> = {}): Record<string, unknown> {
@@ -183,10 +193,8 @@ describe('the install tail after the instance options', () => {
     expect(onboarding.step).toBe('domain')
   })
 
-  it('runs the install tail: creates the domain with no name, opens the progress and posts the install (legacy createDomain path)', async () => {
+  it('stops at the domain step after the options when the plan asks nothing: no domain and no install are posted (no project on a name the user did not see)', async () => {
     signIn([ucoService])
-    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
-    vi.mocked(installServiceInstance).mockResolvedValue({ id: 99 })
     const onboarding = useOnboardingStore()
     const flow = useOnboardingFlow()
 
@@ -195,21 +203,13 @@ describe('the install tail after the instance options', () => {
     await pending
     await flow.userConfigurableOptionsSelected({ region: 'eu' })
 
-    expect(createServiceDomain).toHaveBeenCalledWith(10, {
-      domain: null,
-      name: null,
-      delegated_user_email: null,
-      user_configurable_options: { region: 'eu' },
-    })
-    expect(installServiceInstance).toHaveBeenCalledWith(expect.objectContaining({ service_id: 10, domain_id: 5 }))
-    // The simple mode opens the super-quick progress.
-    expect(onboarding.step).toBe('super-quick-progress')
+    expect(onboarding.step).toBe('domain')
+    expect(createServiceDomain).not.toHaveBeenCalled()
+    expect(installServiceInstance).not.toHaveBeenCalled()
   })
 
-  it('sends the first invited user as the delegated user of the domain (legacy sharedAccessSet)', async () => {
+  it('keeps the first invited user for the domain step (legacy sharedAccessSet)', async () => {
     signIn([service()])
-    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
-    vi.mocked(installServiceInstance).mockResolvedValue({ id: 99 })
     const onboarding = useOnboardingStore()
     onboarding.selectedService = useSessionStore().services[0] as never
 
@@ -218,27 +218,12 @@ describe('the install tail after the instance options', () => {
     await pending
 
     expect(onboarding.delegatedUserEmail).toBe('anna@shop.pl')
-    expect(createServiceDomain).toHaveBeenCalledWith(10, expect.objectContaining({ delegated_user_email: 'anna@shop.pl' }))
+    expect(onboarding.step).toBe('domain')
+    expect(createServiceDomain).not.toHaveBeenCalled()
   })
 
-  it('sends an empty delegated user when nobody was invited (legacy sharedAccessSet)', async () => {
+  it('an after-login Create stops at the domain step and posts nothing', async () => {
     signIn([service()])
-    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
-    vi.mocked(installServiceInstance).mockResolvedValue({ id: 99 })
-    const onboarding = useOnboardingStore()
-    onboarding.selectedService = useSessionStore().services[0] as never
-
-    const pending = useOnboardingFlow().sharedAccessSet([])
-    await vi.advanceTimersByTimeAsync(INSTANCE_OPTIONS_HOLD_MS)
-    await pending
-
-    expect(createServiceDomain).toHaveBeenCalledWith(10, expect.objectContaining({ delegated_user_email: '' }))
-  })
-
-  it('after login, start and the after-login Create post the domain and the install once (impl-review F3)', async () => {
-    signIn([service()])
-    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
-    vi.mocked(installServiceInstance).mockResolvedValue({ id: 99 })
     const onboarding = useOnboardingStore()
     const flow = useOnboardingFlow()
 
@@ -247,40 +232,8 @@ describe('the install tail after the instance options', () => {
     await vi.advanceTimersByTimeAsync(INSTANCE_OPTIONS_HOLD_MS)
     await pending
 
-    expect(createServiceDomain).toHaveBeenCalledTimes(1)
-    expect(installServiceInstance).toHaveBeenCalledTimes(1)
-    expect(onboarding.source).toBe('after-login')
-  })
-
-  it('after-login Create: a failed domain create ends the progress in the failed state (legacy newInstanceSelected, F7)', async () => {
-    signIn([service()])
-    vi.mocked(createServiceDomain).mockRejectedValue(new Error('boom'))
-    const onboarding = useOnboardingStore()
-
-    const pending = useOnboardingFlow().creationTypeSelected(0, { source: 'after-login' })
-    await vi.advanceTimersByTimeAsync(INSTANCE_OPTIONS_HOLD_MS)
-    await pending
-
-    // A service without a mode reads as simple, so the super-quick progress opens.
-    expect(onboarding.step).toBe('super-quick-progress')
-    expect(onboarding.installationCompleted).toBe(true)
-    expect(onboarding.installationError).toBe(true)
-    expect(installServiceInstance).not.toHaveBeenCalled()
-  })
-
-  it('after-login past the options: a failed domain create stays on the step, no progress (legacy userConfigurableOptionsSelected, F7)', async () => {
-    signIn([ucoService])
-    vi.mocked(createServiceDomain).mockRejectedValue(new Error('boom'))
-    const onboarding = useOnboardingStore()
-    const flow = useOnboardingFlow()
-
-    const pending = flow.creationTypeSelected(0, { source: 'after-login' })
-    await vi.advanceTimersByTimeAsync(INSTANCE_OPTIONS_HOLD_MS)
-    await pending
-    await flow.userConfigurableOptionsSelected({ region: 'eu' })
-
-    expect(onboarding.step).toBe('user-options')
-    expect(onboarding.installationCompleted).toBe(false)
+    expect(onboarding.step).toBe('domain')
+    expect(createServiceDomain).not.toHaveBeenCalled()
     expect(installServiceInstance).not.toHaveBeenCalled()
   })
 
@@ -545,7 +498,7 @@ describe('importUrlSelected and importMethodSelected (legacy importedInstanceUrl
     expect(onboarding.step).toBeNull()
   })
 
-  it('opens the plugin form for plugin and the FTP form for ftp, keeping the method', async () => {
+  it('opens the plugin form for plugin, keeping the method; ftp opens it too while the FTP import is not offered', async () => {
     const onboarding = importOn(service())
     const flow = useOnboardingFlow()
 
@@ -555,7 +508,7 @@ describe('importUrlSelected and importMethodSelected (legacy importedInstanceUrl
 
     await flow.importMethodSelected('ftp')
     expect(onboarding.importMethod).toBe('ftp')
-    expect(onboarding.step).toBe('import-advanced')
+    expect(onboarding.step).toBe('import-simple')
   })
 })
 
@@ -828,6 +781,67 @@ describe('tryAgain (legacy progress retryInstallInstance)', () => {
     expect(onboarding.installationCompleted).toBe(true)
     expect(onboarding.installationError).toBe(true)
     expect(useAlertsStore().activeAlerts).toHaveLength(1)
+  })
+
+  it('sends a refused WordPress install again on the domain it already made, and the progress follows the new instance', async () => {
+    signIn([ucoService])
+    vi.mocked(installServiceInstance).mockRejectedValueOnce(new Error('container is not running')).mockResolvedValueOnce({ id: 21 })
+    const onboarding = useOnboardingStore()
+    const flow = useOnboardingFlow()
+    onboarding.selectedInstallationType = 'wordpress'
+    onboarding.selectedService = useSessionStore().services[0] as never
+    onboarding.newDomain = { id: 21 }
+    onboarding.show('super-quick-progress')
+    await onboarding.installInstance()
+    expect(onboarding.newInstance).toBeNull()
+    expect(onboarding.installationError).toBe(true)
+
+    await flow.tryAgain()
+
+    expect(installServiceInstance).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(installServiceInstance).mock.calls[1]?.[0]).toMatchObject({ service_id: 10, domain_id: 21 })
+    expect(createServiceDomain).not.toHaveBeenCalled()
+    expect(onboarding.newInstance).toEqual({ id: 21 })
+    expect(onboarding.step).toBe('super-quick-progress')
+    expect(onboarding.installationCompleted).toBe(false)
+    expect(onboarding.installationError).toBe(false)
+  })
+
+  it('creates the missing domain first, and a refused create shows the failed result again', async () => {
+    signIn([ucoService])
+    vi.mocked(createServiceDomain).mockRejectedValue(new Error('refused'))
+    const onboarding = useOnboardingStore()
+    onboarding.selectedInstallationType = 'wordpress'
+    onboarding.selectedService = useSessionStore().services[0] as never
+    onboarding.selectedDomainName = 'shop.example.com'
+    onboarding.show('super-quick-progress')
+    onboarding.installationCompleted = true
+    onboarding.installationError = true
+
+    await useOnboardingFlow().tryAgain()
+
+    expect(createServiceDomain).toHaveBeenCalledTimes(1)
+    expect(installServiceInstance).not.toHaveBeenCalled()
+    expect(onboarding.step).toBe('super-quick-progress')
+    expect(onboarding.installationCompleted).toBe(true)
+    expect(onboarding.installationError).toBe(true)
+  })
+
+  it('closes the screen for a refused custom deploy, whose form it no longer holds', async () => {
+    signIn([ucoService])
+    const onboarding = useOnboardingStore()
+    onboarding.selectedInstallationType = 'git'
+    onboarding.selectedService = useSessionStore().services[0] as never
+    onboarding.show('install-progress')
+    onboarding.installationCompleted = true
+    onboarding.installationError = true
+
+    await useOnboardingFlow().tryAgain()
+
+    expect(deployInstance).not.toHaveBeenCalled()
+    expect(installServiceInstance).not.toHaveBeenCalled()
+    expect(onboarding.step).toBeNull()
+    expect(router.push).toHaveBeenCalledWith('/projects')
   })
 })
 
@@ -1403,6 +1417,10 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     vi.mocked(uploadDeployFile).mockResolvedValue('remote/shop-site.zip')
     vi.mocked(previewEnvExample).mockResolvedValue({ has_example: false, variables: [] })
     vi.mocked(deployInstance).mockResolvedValue({ id: 99 } as never)
+    vi.mocked(deleteDeployKeyProject).mockReset()
+    vi.mocked(deleteDeployKeyProject).mockResolvedValue(undefined)
+    router.push.mockClear()
+    currentRoute.path = '/instances'
     return onboarding
   }
 
@@ -1415,7 +1433,7 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     await useOnboardingFlow().filesSelected({ uploadItems: files })
 
     expect(onboarding.uploadItems).toEqual(files)
-    expect(createFilesDomain).toHaveBeenCalledWith(10, 'shop-site.zip')
+    expect(createFilesDomain).toHaveBeenCalledWith(10, 'shop-site')
     expect(uploadDeployFile).toHaveBeenCalledWith(files[0], 'application/zip', { service_id: 10, domain_id: 5, filename: 'shop-site.zip' }, expect.any(AbortSignal))
     expect(previewEnvExample).toHaveBeenCalledWith({ remote_filepath: 'remote/shop-site.zip', service_id: 10, domain_id: 5 })
     expect(deployInstance).toHaveBeenCalledWith({
@@ -1510,6 +1528,43 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     expect(addAlert).toHaveBeenCalledWith({ success: false, errorMessage: expect.any(String) })
   })
 
+  it('Try Again after a failed upload sends the archive again to the project the first try created, and deploys it', async () => {
+    const onboarding = filesReady()
+    onboarding.selectedInstallationType = 'files'
+    vi.mocked(uploadDeployFile).mockRejectedValueOnce(new Error('Server Error'))
+    const flow = useOnboardingFlow()
+    const files = [archive()]
+    await flow.filesSelected({ uploadItems: files })
+    expect(onboarding.installationError).toBe(true)
+
+    await flow.progressTryAgain()
+
+    expect(createFilesDomain).toHaveBeenCalledTimes(1)
+    expect(uploadDeployFile).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(uploadDeployFile).mock.calls[1]).toEqual([files[0], 'application/zip', { service_id: 10, domain_id: 5, filename: 'shop-site.zip' }, expect.any(AbortSignal)])
+    expect(deployInstance).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ domain_id: 5, remote_filepath: ['remote/shop-site.zip'] }))
+    expect(onboarding.step).toBe('install-progress')
+    expect(onboarding.installationError).toBe(false)
+    expect(router.push).not.toHaveBeenCalledWith('/projects')
+  })
+
+  it('Try Again after a failed dropped upload sends the dropped archive again', async () => {
+    const onboarding = filesReady({ id: 8, domain: 'held.pl' })
+    onboarding.selectedInstallationType = 'files'
+    const files = [archive()]
+    onboarding.pendingFilesDropPayload = { uploadItems: files }
+    vi.mocked(uploadDeployFile).mockRejectedValueOnce(new Error('Server Error'))
+    const flow = useOnboardingFlow()
+    await flow.filesSelected({ uploadItems: files })
+    onboarding.uploadItems = []
+
+    await flow.progressTryAgain()
+
+    expect(uploadDeployFile).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(uploadDeployFile).mock.calls[1]?.[0]).toBe(files[0])
+    expect(deployInstance).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ domain_id: 8 }))
+  })
+
   it('closing the progress dialog while the archive uploads still deploys the project', async () => {
     // Back to Dashboard during the upload: the flow is closed and reset, and the sequence goes on with the target it read (FX-60).
     const onboarding = filesReady({ id: 8, domain: 'held.pl' })
@@ -1552,10 +1607,12 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     expect(onboarding.filesArchiveUploadPending).toBe(false)
   })
 
-  it('Cancel Deploy during the domain create stops the sequence: no upload and no deploy, the project page says what it waits for', async () => {
+  it('Cancel Deploy during the domain create stops the sequence and removes the project it created', async () => {
     // The domain step is the long one (15-35 s): the user can confirm the cancel while the project is still being created.
     const onboarding = filesReady()
     const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    const deleted = vi.fn()
+    const unsubscribe = onAppEvent('instance-deleted', deleted)
     const flow = useOnboardingFlow()
     vi.mocked(createFilesDomain).mockImplementation(async () => {
       flow.cancelDeploy()
@@ -1563,18 +1620,135 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     })
 
     await flow.filesSelected({ uploadItems: [archive()] })
+    unsubscribe()
 
     expect(uploadDeployFile).not.toHaveBeenCalled()
     expect(deployInstance).not.toHaveBeenCalled()
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(5)
+    expect(deleted).toHaveBeenCalledWith({ id: 5 })
     expect(addAlert).toHaveBeenCalledWith({ success: true, successMessage: expect.any(String) })
     expect(onboarding.filesArchiveUploadPending).toBe(false)
-    // The progress closes on the new project's page, where Upload new version finishes the create.
+    expect(router.push).not.toHaveBeenCalled()
+    expect(onboarding.step).toBeNull()
+  })
+
+  it('says it is cancelling from the confirm until the domain step and the removal answered (PA-586 note 5)', async () => {
+    // The domain step takes up to ~35 s and the delete ~40 s: the progress must not offer Cancel Deploy again meanwhile.
+    const onboarding = filesReady()
+    const flow = useOnboardingFlow()
+    const seen: Record<string, boolean> = {}
+    let finishDelete: () => void = () => {}
+    vi.mocked(createFilesDomain).mockImplementation(async () => {
+      flow.cancelDeploy()
+      seen.domainStep = onboarding.filesCreateCancelling
+      return { id: 5, domain: 'shop-site.pl' }
+    })
+    vi.mocked(deleteDeployKeyProject).mockImplementation(() => new Promise<void>(resolve => {
+      seen.delete = onboarding.filesCreateCancelling
+      finishDelete = resolve
+    }))
+
+    const run = flow.filesSelected({ uploadItems: [archive()] })
+    await vi.waitFor(() => expect(deleteDeployKeyProject).toHaveBeenCalledWith(5))
+    expect(onboarding.filesCreateCancelling).toBe(true)
+    finishDelete()
+    await run
+
+    expect(seen).toEqual({ domainStep: true, delete: true })
+    expect(onboarding.filesCreateCancelling).toBe(false)
+  })
+
+  it('stops saying it is cancelling when the removal is refused', async () => {
+    const onboarding = filesReady()
+    vi.mocked(deleteDeployKeyProject).mockRejectedValue(new Error('boom'))
+    const flow = useOnboardingFlow()
+    vi.mocked(uploadDeployFile).mockImplementation(async () => {
+      flow.cancelDeploy()
+      throw Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+    })
+
+    await flow.filesSelected({ uploadItems: [archive()] })
+
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(5)
+    expect(onboarding.filesCreateCancelling).toBe(false)
+  })
+
+  it('a cancel with no files create running does not say it is cancelling', () => {
+    const onboarding = filesReady()
+    useOnboardingFlow().cancelDeploy()
+    expect(onboarding.filesCreateCancelling).toBe(false)
+  })
+
+  it('Cancel Deploy during the folder upload leaves no empty project behind', async () => {
+    // A dropped folder is packed and uploaded into the project the domain step created; without its archive that project
+    // would stay in the list with no source and a failed deploy.
+    const onboarding = filesReady()
+    const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    const deleted = vi.fn()
+    const unsubscribe = onAppEvent('instance-deleted', deleted)
+    const flow = useOnboardingFlow()
+    vi.mocked(uploadDeployFile).mockImplementation(async () => {
+      flow.cancelDeploy()
+      throw Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+    })
+
+    await flow.filesSelected({ uploadItems: [archive()] })
+    unsubscribe()
+
+    expect(deployInstance).not.toHaveBeenCalled()
+    expect(deleteDeployKeyProject).toHaveBeenCalledTimes(1)
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(5)
+    expect(deleted).toHaveBeenCalledWith({ id: 5 })
+    expect(addAlert).toHaveBeenCalledWith({ success: true, successMessage: expect.any(String) })
+    expect(addAlert).not.toHaveBeenCalledWith(expect.objectContaining({ success: false }))
+    expect(onboarding.installationError).toBe(false)
+    expect(onboarding.newDomain).toBeNull()
+    expect(onboarding.step).toBeNull()
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('a removal the panel refuses keeps the project and opens its page, where it can be deleted or given its files', async () => {
+    const onboarding = filesReady()
+    const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    const deleted = vi.fn()
+    const unsubscribe = onAppEvent('instance-deleted', deleted)
+    vi.mocked(deleteDeployKeyProject).mockRejectedValue(new Error('boom'))
+    const flow = useOnboardingFlow()
+    vi.mocked(uploadDeployFile).mockImplementation(async () => {
+      flow.cancelDeploy()
+      throw Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+    })
+
+    await flow.filesSelected({ uploadItems: [archive()] })
+    unsubscribe()
+
+    expect(addAlert).toHaveBeenCalledWith({ success: false, errorMessage: expect.any(String) })
+    expect(deleted).not.toHaveBeenCalled()
     expect(router.push).toHaveBeenCalledWith(expect.stringContaining('5/general'))
     expect(onboarding.step).toBeNull()
   })
 
-  it('Cancel Deploy from the project itself stops the upload and posts no deploy', async () => {
-    // The dialog was closed first: the project list offers Cancel Deploy, which reaches the same sequence (FX-69).
+  it('a project that is already gone counts as removed', async () => {
+    filesReady()
+    const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    const deleted = vi.fn()
+    const unsubscribe = onAppEvent('instance-deleted', deleted)
+    vi.mocked(deleteDeployKeyProject).mockRejectedValue({ response: { status: 404 } })
+    const flow = useOnboardingFlow()
+    vi.mocked(uploadDeployFile).mockImplementation(async () => {
+      flow.cancelDeploy()
+      throw Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+    })
+
+    await flow.filesSelected({ uploadItems: [archive()] })
+    unsubscribe()
+
+    expect(addAlert).not.toHaveBeenCalledWith(expect.objectContaining({ success: false }))
+    expect(deleted).toHaveBeenCalledWith({ id: 5 })
+  })
+
+  it('Cancel Deploy from the project itself stops the upload, posts no deploy and removes the project', async () => {
+    // The dialog was closed first: the project list offers Cancel Deploy, which reaches the same sequence.
     const onboarding = filesReady({ id: 8, domain: 'held.pl' })
     const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
     vi.mocked(uploadDeployFile).mockImplementation(async () => {
@@ -1586,10 +1760,26 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     await useOnboardingFlow().filesSelected({ uploadItems: [archive()] })
 
     expect(deployInstance).not.toHaveBeenCalled()
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(8)
     expect(onboarding.filesArchiveUploadPending).toBe(false)
     expect(addAlert).toHaveBeenCalledWith({ success: true, successMessage: expect.any(String) })
     // A closed flow stays where the user left it.
     expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('a cancel from the page of the removed project leaves that page', async () => {
+    const onboarding = filesReady({ id: 8, domain: 'held.pl' })
+    vi.mocked(uploadDeployFile).mockImplementation(async () => {
+      onboarding.deactivateAll()
+      currentRoute.path = '/projects/8/advanced/logs'
+      cancelFilesCreate(8)
+      throw Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
+    })
+
+    await useOnboardingFlow().filesSelected({ uploadItems: [archive()] })
+
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(8)
+    expect(router.push).toHaveBeenCalledWith({ path: '/' })
   })
 
   it('a cancel that names a project while the domain is still being created leaves the sequence running', async () => {
@@ -1620,7 +1810,9 @@ describe('filesSelected and envVarsSelected for files (legacy zip modal next, in
     await flow.envVarsSelected({ env_vars: { DB_HOST: 'db.internal' }, skipped: false })
 
     expect(deployInstance).not.toHaveBeenCalled()
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(8)
     expect(onboarding.filesArchiveUploadPending).toBe(false)
+    expect(onboarding.step).toBeNull()
   })
 
   it('a closed flow with an example env file deploys without the env vars step instead of reopening it', async () => {
@@ -1717,7 +1909,7 @@ describe('startFromFilesDrop (legacy startInstallationFromFilesDrop, filesDropLa
     await useOnboardingFlow().startFromFilesDrop({ uploadItems: files })
 
     expect(onboarding.selectedService?.id).toBe(10)
-    expect(createFilesDomain).toHaveBeenCalledWith(10, 'shop-site.zip')
+    expect(createFilesDomain).toHaveBeenCalledWith(10, 'shop-site')
     expect(uploadDeployFile).toHaveBeenCalledWith(files[0], 'application/zip', { service_id: 10, domain_id: 5, filename: 'shop-site.zip' }, expect.any(AbortSignal))
     expect(deployInstance).toHaveBeenCalledWith(expect.objectContaining({ service_id: 10, domain_id: 5, source_type: 'files', remote_filepath: ['remote/shop-site.zip'] }))
     expect(onboarding.step).toBe('install-progress')
@@ -1852,7 +2044,7 @@ describe('serviceSelected during a files drop (legacy serviceSelected, filesDrop
     await useOnboardingFlow().serviceSelected(chosen)
 
     expect(onboarding.selectedService?.id).toBe(11)
-    expect(createFilesDomain).toHaveBeenCalledWith(11, 'shop-site.zip')
+    expect(createFilesDomain).toHaveBeenCalledWith(11, 'shop-site')
     expect(deployInstance).toHaveBeenCalledWith(expect.objectContaining({ service_id: 11, source_type: 'files' }))
     expect(onboarding.step).toBe('install-progress')
   })
@@ -1865,7 +2057,7 @@ describe('serviceSelected during a files drop (legacy serviceSelected, filesDrop
     await useOnboardingFlow().serviceSelected(useSessionStore().services[0] as never)
 
     expect(onboarding.step).toBe('install-progress')
-    expect(createFilesDomain).toHaveBeenCalledWith(10, 'shop-site.zip')
+    expect(createFilesDomain).toHaveBeenCalledWith(10, 'shop-site')
   })
 
   it('shows the limit for a full service before anything else', async () => {
@@ -1904,7 +2096,7 @@ describe('the PanelAlpha Go source', () => {
   const goService = service({ onboarding: { installation_type: { wordpress: true, git: true, go: true }, user_configurable_options: [] } })
 
   function signInFree (services: Record<string, unknown>[]): void {
-    useSessionStore().hydrateHome({ app: { community_panel: true }, user: { services } } as never)
+    useSessionStore().hydrateHome({ app: { ...editionApp('single-server-community'), community_panel: true }, user: { services } } as never)
   }
 
   const memos = {
@@ -1913,17 +2105,84 @@ describe('the PanelAlpha Go source', () => {
     install: { source: 'git', git_repo: 'https://github.com/usememos/memos', git_branch: null, template: 'dind', memory_mb: 2048, disk_mb: 20_480 },
   }
 
-  it('offers Go only on the Community panel', () => {
-    signIn([service({ onboarding: { installation_type: { wordpress: true, go: true } } })])
-    const onboarding = useOnboardingStore()
-    useOnboardingFlow().start()
-    // A paid panel has no Go catalog: WordPress is the only type, so the flow goes on without the choice.
-    expect(onboarding.step).not.toBe('choose-installation-type')
+  /** A paid edition's `/home`: `go_catalog` says whether the panel reads Go's catalog (a licence key, or the Hub pairing). */
+  function signInPaid (services: Record<string, unknown>[], app: Record<string, unknown> = {}): void {
+    useSessionStore().hydrateHome({ app: { ...editionApp('single-server-pro'), community_panel: false, hub_paired: false, ...app }, user: { services } } as never)
+  }
 
+  /** Git and Go only: without Go the flow goes straight on with Git; with it the type choice opens. */
+  const gitGo = service({ onboarding: { installation_type: { git: true, go: true }, user_configurable_options: [] } })
+
+  /** The step `start()` opens on the edition `signIn` set up. */
+  function startStep (signInEdition: () => void): string | null {
     setActivePinia(createPinia())
-    signInFree([service({ onboarding: { installation_type: { wordpress: true, go: true } } })])
+    signInEdition()
     useOnboardingFlow().start()
-    expect(useOnboardingStore().step).toBe('choose-installation-type')
+    return useOnboardingStore().step
+  }
+
+  it('offers Go by the panel\'s go_catalog, and always on the Community panel', () => {
+    // A paid panel with a licence key reads the catalog.
+    expect(startStep(() => signInPaid([gitGo], { go_catalog: true }))).toBe('choose-installation-type')
+    // A paid panel without it (false or an older /home without the flag) has no Go: Git is the only type, so the flow goes on.
+    expect(startStep(() => signInPaid([gitGo], { go_catalog: false }))).toBe('deploy-git')
+    expect(startStep(() => signInPaid([gitGo]))).toBe('deploy-git')
+    expect(startStep(() => signIn([gitGo]))).toBe('deploy-git')
+    // The Community panel, paired (go_catalog true) or not (locked behind its Hub connect).
+    expect(startStep(() => useSessionStore().hydrateHome({ app: { ...editionApp('single-server-community'), community_panel: true, hub_paired: true, go_catalog: true }, user: { services: [gitGo] } } as never)))
+      .toBe('choose-installation-type')
+    expect(startStep(() => useSessionStore().hydrateHome({ app: { ...editionApp('single-server-community'), community_panel: true, hub_paired: false, go_catalog: false }, user: { services: [gitGo] } } as never)))
+      .toBe('choose-installation-type')
+    expect(startStep(() => signInFree([gitGo]))).toBe('choose-installation-type')
+  })
+
+  it('offers no Go from a plan without Git projects, whose deploy would be refused', () => {
+    const noGit = service({ onboarding: { installation_type: { wordpress: true, git: false, go: true }, user_configurable_options: [] } })
+    // WordPress is the only type left, so the flow goes on without the choice.
+    const step = startStep(() => signInPaid([noGit], { go_catalog: true }))
+    expect(step).not.toBe('choose-installation-type')
+  })
+
+  it('deploys a Go app on a paid panel as a Git project of the plan the user picked, with no domain step', async () => {
+    const second = service({ id: 11, onboarding: { installation_type: { wordpress: true, git: true, go: true }, user_configurable_options: [] } })
+    signInPaid([goService, second], { go_catalog: true })
+    vi.mocked(deployInstance).mockResolvedValue({ id: 78, name: 'memos' })
+    const onboarding = useOnboardingStore()
+    const flow = useOnboardingFlow()
+    flow.start()
+    expect(onboarding.step).toBe('choose-installation-type')
+
+    await flow.installationTypeSelected('go')
+    expect(onboarding.step).toBe('choose-service')
+    await flow.serviceSelected(useSessionStore().services[1] as never)
+    expect(onboarding.step).toBe('go-catalog')
+
+    await flow.deployFromGo({ ...memos, install: { ...memos.install, git_branch: 'release' } })
+
+    expect(deployInstance).toHaveBeenCalledWith({
+      service_id: 11,
+      domain_id: undefined,
+      shared_access: [],
+      source_type: 'git',
+      repo_url: 'https://github.com/usememos/memos',
+      token: null,
+      branch: 'release',
+      env_vars: {},
+    })
+    expect(onboarding.step).toBe('install-progress')
+    expect(onboarding.newInstance).toEqual({ id: 78, name: 'memos' })
+  })
+
+  it('goes back from the catalog to the type choice on a paid panel too', async () => {
+    signInPaid([goService], { go_catalog: true })
+    const onboarding = useOnboardingStore()
+    const flow = useOnboardingFlow()
+    flow.start()
+    await flow.installationTypeSelected('go')
+    expect(onboarding.step).toBe('go-catalog')
+
+    flow.goCatalogBack()
+    expect(onboarding.step).toBe('choose-installation-type')
   })
 
   it('opens the catalog after the type choice, with no domain step', async () => {
@@ -1989,5 +2248,67 @@ describe('the PanelAlpha Go source', () => {
     flow.goConnectHub()
     expect(onboarding.step).toBeNull()
     expect(router.push).toHaveBeenCalledWith({ name: 'settings' })
+  })
+})
+
+describe('createDeployCancelled: Cancel Deploy of a posted git create (PA-628 F3)', () => {
+  beforeEach(() => {
+    vi.mocked(deleteDeployKeyProject).mockReset()
+    router.push.mockClear()
+  })
+
+  function gitProgress (): ReturnType<typeof useOnboardingStore> {
+    const onboarding = useOnboardingStore()
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 9 }
+    return onboarding
+  }
+
+  it('removes the project, says cancelled (not failed) and closes the progress', async () => {
+    const onboarding = gitProgress()
+    const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    const deleted = vi.fn()
+    const unsubscribe = onAppEvent('instance-deleted', deleted)
+    let cancelling: boolean | null = null
+    vi.mocked(deleteDeployKeyProject).mockImplementation(async () => {
+      cancelling = onboarding.createDeployCancelling
+    })
+
+    await useOnboardingFlow().createDeployCancelled(9)
+    unsubscribe()
+
+    expect(deleteDeployKeyProject).toHaveBeenCalledWith(9)
+    expect(cancelling).toBe(true)
+    // The cancelled deploy's late installation_failed is not shown for the removed project.
+    expect(isNotificationOfRemovedProject({ type: 'user.instance.installation_failed', instance: { id: 9 } })).toBe(true)
+    expect(addAlert).toHaveBeenCalledWith(expect.objectContaining({ success: true }))
+    expect(addAlert).not.toHaveBeenCalledWith(expect.objectContaining({ success: false }))
+    expect(deleted).toHaveBeenCalledWith({ id: 9 })
+    expect(onboarding.step).toBeNull()
+    expect(onboarding.installationError).toBe(false)
+    expect(onboarding.createDeployCancelling).toBe(false)
+  })
+
+  it('a project the Engine already dropped (404) ends the same way', async () => {
+    const onboarding = gitProgress()
+    const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    vi.mocked(deleteDeployKeyProject).mockRejectedValue(Object.assign(new Error('gone'), { response: { status: 404 } }))
+
+    await useOnboardingFlow().createDeployCancelled(9)
+
+    expect(addAlert).toHaveBeenCalledWith(expect.objectContaining({ success: true }))
+    expect(onboarding.step).toBeNull()
+  })
+
+  it('a refused removal shows why and opens the project that is left', async () => {
+    const onboarding = gitProgress()
+    const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+    vi.mocked(deleteDeployKeyProject).mockRejectedValue(Object.assign(new Error('busy'), { response: { status: 409, data: { message: 'busy' } } }))
+
+    await useOnboardingFlow().createDeployCancelled(9)
+
+    expect(addAlert).toHaveBeenCalledWith(expect.objectContaining({ success: false }))
+    expect(router.push).toHaveBeenCalledWith(expect.stringContaining('9/general'))
+    expect(onboarding.createDeployCancelling).toBe(false)
   })
 })

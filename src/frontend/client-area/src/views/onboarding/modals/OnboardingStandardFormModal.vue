@@ -357,7 +357,7 @@
                       item-value="id"
                       :items="templates"
                       :loading="loadingTemplates"
-                      placeholder="WordPress Templates"
+                      :placeholder="t('form.placeholder.templates')"
                       variant="outlined"
                     >
                       <template #no-data>
@@ -854,6 +854,8 @@
   })
 </script>
 
+<style lang="scss" scoped src="@/views/onboarding/ui/onboarding-form-box.scss" />
+
 <style lang="scss" scoped>
   @use '@/app/styles/legacy/tokens/variables' as v;
 
@@ -885,11 +887,7 @@
     margin-bottom: 16px;
   }
 
-  // The basic form sits in a bordered box.
   .form-box {
-    border: 1px solid var(--v-gray-lighten2);
-    border-radius: 8px;
-    padding: 16px 24px;
     grid-gap: 16px 12px;
   }
 

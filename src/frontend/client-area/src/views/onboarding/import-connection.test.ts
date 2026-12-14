@@ -1,7 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
-import { failureMessage, ftpOutcome, pluginOutcome } from './import-connection'
+import { connectionFailureMessage, failureMessage, ftpOutcome, PLUGIN_OUTDATED_KEY, pluginOutcome } from './import-connection'
 
 describe('pluginOutcome', () => {
   it('maps error_type error to an error', () => {
@@ -46,7 +47,7 @@ describe('failureMessage', () => {
 describe('failureMessage under app-lite single server', () => {
   function home (active: boolean) {
     setActivePinia(createPinia())
-    useSessionStore().hydrateHome({ app: { single_server: { active } }, user: {} } as never)
+    useSessionStore().hydrateHome({ app: { ...editionApp(active ? 'single-server-pro' : 'multi-server-business'), single_server: { active } }, user: {} } as never)
   }
 
   it('rebrands the answer\'s sentence like the panel\'s HTTP errors (LITE/apis/Api.js:94-96)', () => {
@@ -65,10 +66,10 @@ describe('failureMessage under app-lite single server', () => {
       .toBe('The project at https://instance.example.com/instances/1 answered 404')
   })
 
-  it('leaves the sentence as it is on multi server', () => {
+  it('rebrands the sentence on Multi too', () => {
     home(false)
     expect(failureMessage({ message: 'Cannot generate subdomain for imported instance' }, 'fallback'))
-      .toBe('Cannot generate subdomain for imported instance')
+      .toBe('Cannot generate subdomain for imported project')
   })
 })
 
@@ -95,5 +96,21 @@ describe('ftpOutcome', () => {
 
   it('falls through to unknown for a result with no known outcome', () => {
     expect(ftpOutcome({})).toBe('unknown')
+  })
+})
+
+describe('connectionFailureMessage', () => {
+  const translate = (key: string) => `t:${key}`
+
+  it('words the old wordpress-migrator on the old site itself, in the Client Area\'s language', () => {
+    expect(connectionFailureMessage({ error_type: 'error', reason: 'plugin_outdated', message: 'The panel sentence.' }, 'fallback', translate))
+      .toBe(`t:${PLUGIN_OUTDATED_KEY}`)
+    expect(PLUGIN_OUTDATED_KEY).toBe('heading.onboarding.simpleImportMethod.pluginOutdated')
+  })
+
+  it('shows the answer\'s sentence for any other cause', () => {
+    expect(connectionFailureMessage({ error_type: 'error', reason: 'login_failed', message: 'Cannot connect to WordPress.' }, 'fallback', translate))
+      .toBe('Cannot connect to WordPress.')
+    expect(connectionFailureMessage({ error_type: 'error', message: '' }, 'fallback', translate)).toBe('fallback')
   })
 })

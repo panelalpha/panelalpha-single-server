@@ -82,7 +82,7 @@
 
   // One app of the Go catalog grid on the kit's catalogue card (as the theme chooser): the cover with Install and Details on hover, the
   // icon and the name, the tagline and what it replaces (the product the search found, in bold), then the first category and the
-  // repository's stars. How often an app was tried on Go is not shown in the panel (owner, 2026-11-17). Install deploys it at once (as a
+  // repository's stars. How often an app was tried on Go is not shown in the panel. Install deploys it at once (as a
   // Git project); Details, the name or the rest of the card open its details.
   const props = defineProps<{
     app: GoApp

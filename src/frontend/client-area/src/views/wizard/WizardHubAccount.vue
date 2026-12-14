@@ -34,7 +34,7 @@
       rel="noopener"
       target="_blank"
     >
-      {{ t('setup.wizard.hub.useAnother', { defaultValue: 'Use another account' }) }}
+      {{ t('setup.wizard.hub.useAnother', { defaultValue: 'Use Another Account' }) }}
     </a>
   </div>
 </template>

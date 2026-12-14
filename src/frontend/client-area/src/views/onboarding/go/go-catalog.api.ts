@@ -3,8 +3,8 @@ import { isAxiosError } from 'axios'
 import { api } from '@/shared/api/client'
 
 // PanelAlpha Go's catalog for the onboarding's PanelAlpha Go source. Go answers what a Git deploy needs; the panel deploys
-// the app's repository as a Git project. The panel reads Go with a Hub token on the server
-// (`/api/free/go`, package `edition-free`); the browser never sees the token. The app fields are Go's catalog API.
+// the app's repository as a Git project. The panel reads Go on the server (`/api/go`), with its Hub pairing or its licence key; the
+// browser never sees either. The app fields are Go's catalog API.
 
 /** One app of Go's catalog list. */
 export interface GoApp {
@@ -40,13 +40,13 @@ export interface GoInstall {
   disk_mb?: number | null
 }
 
-/** `GET /community/go/categories`: the sidebar of the catalog. */
+/** `GET /go/categories`: the sidebar of the catalog. */
 export async function getGoCategories (): Promise<GoCategory[]> {
-  const { data } = await api.get<{ data: GoCategory[] }>('/community/go/categories')
+  const { data } = await api.get<{ data: GoCategory[] }>('/go/categories')
   return data.data
 }
 
-/** `GET /community/go/apps/{slug}`: the app with its details and how to install it. */
+/** `GET /go/apps/{slug}`: the app with its details and how to install it. */
 export interface GoAppDetails extends GoApp {
   headline?: string | null
   description?: string | null
@@ -55,14 +55,14 @@ export interface GoAppDetails extends GoApp {
   install?: GoInstall | null
 }
 
-/** `GET /community/go/categories`: a category of the published apps and how many apps it has, the largest first. */
+/** `GET /go/categories`: a category of the published apps and how many apps it has, the largest first. */
 export interface GoCategory {
   name: string
   apps: number
 }
 
 /**
- * The orders of `/community/go/apps` (`sort=`): most tried in the last 30 days, A to Z, most recently verified, most stars (unknown last).
+ * The orders of `/go/apps` (`sort=`): most tried in the last 30 days, A to Z, most recently verified, most stars (unknown last).
  * Apps that tie keep the site's order.
  */
 export const GO_SORTS = ['tried', 'name', 'verified', 'stars'] as const
@@ -81,7 +81,7 @@ export interface GoAppsPage {
   meta: { current_page?: number, last_page?: number, per_page?: number, total?: number }
 }
 
-/** `GET /community/go`: whether the panel is paired with the Hub and Go answers. */
+/** `GET /go`: whether the panel may read Go (paired with the Hub, or a licence Go accepts) and Go answers. */
 export interface GoStatus {
   connected: boolean
   available: boolean
@@ -89,7 +89,7 @@ export interface GoStatus {
   entitlements?: { catalog?: boolean, ready_images?: boolean } | null
 }
 
-/** Why a catalog call failed: the panel is not paired with the Hub, or Go (or the Hub) is down. */
+/** Why a catalog call failed: the panel may not read Go (not paired, or the licence refused), or Go (or the Hub) is down. */
 export type GoFailure = 'hub_not_connected' | 'go_unavailable'
 
 export const GO_APPS_PER_PAGE = 24
@@ -98,11 +98,11 @@ export const GO_APPS_PER_PAGE = 24
 export const GO_SEARCH_MIN_LENGTH = 2
 
 export async function getGoStatus (): Promise<GoStatus> {
-  const { data } = await api.get<GoStatus>('/community/go')
+  const { data } = await api.get<GoStatus>('/go')
   return data
 }
 
-/** `GET /community/go/apps`: one page, ranked like the search when `q` is given, of one category when `category` is given, in `sort` order. */
+/** `GET /go/apps`: one page, ranked like the search when `q` is given, of one category when `category` is given, in `sort` order. */
 export async function getGoApps (query: { q?: string, category?: string | null, sort?: GoSort | null, page?: number }): Promise<GoAppsPage> {
   const params: Record<string, string | number> = { page: query.page ?? 1, per_page: GO_APPS_PER_PAGE }
   if (query.q) {
@@ -114,17 +114,17 @@ export async function getGoApps (query: { q?: string, category?: string | null, 
   if (query.sort) {
     params.sort = query.sort
   }
-  const { data } = await api.get<GoAppsPage>('/community/go/apps', { params })
+  const { data } = await api.get<GoAppsPage>('/go/apps', { params })
   return data
 }
 
-/** `GET /community/go/apps/{slug}`: read at install time, so the recipe is never an old one. */
+/** `GET /go/apps/{slug}`: read at install time, so the recipe is never an old one. */
 export async function getGoApp (slug: string): Promise<GoAppDetails> {
-  const { data } = await api.get<{ data: GoAppDetails }>(`/community/go/apps/${encodeURIComponent(slug)}`)
+  const { data } = await api.get<{ data: GoAppDetails }>(`/go/apps/${encodeURIComponent(slug)}`)
   return data.data
 }
 
-/** The reason of a failed catalog call; anything but "not paired" counts as the catalog being unavailable. */
+/** The reason of a failed catalog call; anything but "not connected" (409) counts as the catalog being unavailable. */
 export function goFailure (error: unknown): GoFailure {
   if (isAxiosError(error) && error.response?.status === 409) {
     return 'hub_not_connected'

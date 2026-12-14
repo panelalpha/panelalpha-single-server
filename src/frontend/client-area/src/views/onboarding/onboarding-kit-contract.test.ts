@@ -48,7 +48,7 @@ describe('onboarding kit contract (kit-dialog-onboarding)', () => {
   })
 
   it('draws the option grid only in ChoiceCardGrid', () => {
-    expect(offenders(/class="selection-box"/, ['src/views/onboarding/ui/ChoiceCardGrid.vue'])).toEqual([])
+    expect(offenders(/class="selection-box"/, ['src/shared/ui/selection/ChoiceCardGrid.vue'])).toEqual([])
   })
 
   it('draws the progress card only in ProgressScreen', () => {

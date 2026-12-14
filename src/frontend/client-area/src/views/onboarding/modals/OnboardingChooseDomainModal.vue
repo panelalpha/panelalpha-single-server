@@ -107,7 +107,7 @@
               <v-expansion-panel-text>
                 <div
                   v-if="panelOpen === 1"
-                  class="d-flex align-center"
+                  class="d-flex align-center free-domain-row"
                 >
                   <validated-text-field
                     class="free-domain-name"
@@ -251,13 +251,13 @@
   // `_.debounce` is not in this app.
   import type { InstallationTypeKey, OnboardingService } from '@/views/onboarding/onboarding-service'
   import type { OnboardingTheme, ServiceDomain } from '@/views/onboarding/onboarding.api'
+  import type { DomainCreateRefusal } from '@/views/onboarding/onboarding.store'
   import type { FormRule } from '@/shared/ui/form/use-form-rules'
   import { useTranslation } from 'i18next-vue'
   import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue'
   import { validateServiceDomain } from '@/views/onboarding/onboarding.api'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import { useServiceDomains } from '@/views/onboarding/use-service-domains'
-  import { getErrorMessage } from '@/shared/api/error-message'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import { useFormRules } from '@/shared/ui/form/use-form-rules'
   import ValidatedTextField from '@/shared/ui/form/ValidatedTextField.vue'
@@ -267,6 +267,7 @@
     chooseDomainSecondary,
     composeFreeDomainName,
     domainNameOf,
+    domainRefusalMessage,
     isBlacklistedDomain,
     isContinueDisabled,
     typedDomainName,
@@ -286,11 +287,14 @@
     loading?: boolean
     /** The copy key of the overlay, empty for the availability check. */
     loadingText?: string | null
+    /** The service refused to create the picked domain: a new object for every refusal. */
+    createRefusal?: DomainCreateRefusal | null
   }>(), {
     theme: null,
     installationType: 'wordpress',
     loading: false,
     loadingText: null,
+    createRefusal: null,
   })
 
   const emit = defineEmits<{
@@ -554,14 +558,6 @@
     flushDebouncedDomainValidation()
   }
 
-  function getDomainValidationError (error: unknown): string {
-    const domainErrors = (error as { response?: { data?: { errors?: { domain?: unknown } } } })?.response?.data?.errors?.domain
-    if (Array.isArray(domainErrors) && domainErrors.length > 0) {
-      return String(domainErrors[0])
-    }
-    return getErrorMessage(error).replace(/^domain:\s*/i, '')
-  }
-
   /** The service's validate request for the current name. */
   async function validateDomainAvailability (): Promise<boolean> {
     const name = currentDomainName.value
@@ -593,7 +589,7 @@
       if (seq !== domainValidationSeq) {
         return false
       }
-      domainValidationError.value = getDomainValidationError(error)
+      domainValidationError.value = domainRefusalMessage(error)
       return false
     } finally {
       if (seq === domainValidationSeq) {
@@ -713,6 +709,29 @@
     }
   })
 
+  /**
+   * The create can still refuse a name the check passed (another tab created it in between). The refusal goes under the field and
+   * the pass is dropped: otherwise Continue stayed enabled and each click posted the same refused create again with nothing on screen.
+   * Typing a new name clears the message and checks again, as usual.
+   */
+  watch(() => props.createRefusal, refusal => {
+    if (!refusal || !props.modelValue) {
+      return
+    }
+    cancelDebouncedDomainValidation()
+    domainValidationSeq++
+    domainValidationLoading.value = false
+    domainValidationPassed.value = false
+    lastValidatedDomain.value = null
+    if (passedOwnDomain.value === refusal.domain) {
+      passedOwnDomain.value = null
+    }
+    if (passedFreeDomain.value === refusal.domain) {
+      passedFreeDomain.value = null
+    }
+    domainValidationError.value = refusal.message
+  })
+
   watch(subdomainBases, bases => {
     if (!freeDomainAffix.value || !bases.includes(freeDomainAffix.value)) {
       freeDomainAffix.value = bases[0] ?? ''
@@ -821,5 +840,23 @@
   // V4 splits the row evenly. Same rule as `.set-domain-subdomain-field` (ui-instance-set-domain); `0 1` lets it shrink on mobile.
   .free-domain-name {
     flex: 0 1 147px;
+  }
+
+  // At 375px the field, the dot and the select would share ~230px and cut both halves of the address to 3–4 characters.
+  // On a phone the field and the dot take the first row and the select the whole second row, as
+  // TextSelectInput does.
+  @media (max-width: 549px) {
+    .free-domain-row {
+      flex-wrap: wrap;
+    }
+
+    .free-domain-row .free-domain-name {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    .free-domain-row .v-select {
+      flex: 1 1 100%;
+    }
   }
 </style>

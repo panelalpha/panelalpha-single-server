@@ -174,6 +174,41 @@ describe('createDomain', () => {
     expect(store.loadingText).toBeNull()
   })
 
+  it('names the files source so the panel creates the project the uploads land in', async () => {
+    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
+    const store = useOnboardingStore()
+    store.selectedService = { id: 7 } as never
+    store.selectedDomainName = 'shop.pl'
+    store.selectedInstallationType = 'files'
+
+    await expect(store.createDomain()).resolves.toBe(true)
+
+    expect(createServiceDomain).toHaveBeenCalledWith(7, {
+      domain: 'shop.pl',
+      name: null,
+      delegated_user_email: null,
+      user_configurable_options: {},
+      source_type: 'files',
+    })
+  })
+
+  it('keeps the plain domain step for WordPress and git', async () => {
+    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
+    const store = useOnboardingStore()
+    store.selectedService = { id: 7 } as never
+    store.selectedDomainName = 'shop.pl'
+    store.selectedInstallationType = 'git'
+
+    await expect(store.createDomain()).resolves.toBe(true)
+
+    expect(createServiceDomain).toHaveBeenCalledWith(7, {
+      domain: 'shop.pl',
+      name: null,
+      delegated_user_email: null,
+      user_configurable_options: {},
+    })
+  })
+
   it('a failed request resolves false, alerts, and keeps the domain empty', async () => {
     vi.mocked(createServiceDomain).mockRejectedValue(new Error('taken'))
     const store = useOnboardingStore()
@@ -184,6 +219,31 @@ describe('createDomain', () => {
     expect(store.newDomain).toBeNull()
     expect(store.submitting).toBe(false)
     expect(useAlertsStore().activeAlerts).toHaveLength(1)
+  })
+
+  it('keeps every refusal for the domain field: the domain message of the bag, or the whole message of any other 422', async () => {
+    const store = useOnboardingStore()
+    store.selectedService = { id: 7 } as never
+    store.selectedDomainName = 'shop.example.com'
+
+    const taken = { response: { status: 422, data: { message: 'Domain is already in use.', errors: { domain: ['Domain is already in use.'] } } } }
+    vi.mocked(createServiceDomain).mockRejectedValue(taken)
+    await expect(store.createDomain()).resolves.toBe(false)
+    const first = store.domainCreateRefusal
+    expect(first).toEqual({ domain: 'shop.example.com', message: 'Domain is already in use.' })
+
+    // The same refusal again is a new object, so the field hears about it a second time.
+    await expect(store.createDomain()).resolves.toBe(false)
+    expect(store.domainCreateRefusal).toEqual(first)
+    expect(store.domainCreateRefusal).not.toBe(first)
+
+    vi.mocked(createServiceDomain).mockRejectedValue({ response: { status: 422, data: { message: 'The service has no free slot left.' } } })
+    await expect(store.createDomain()).resolves.toBe(false)
+    expect(store.domainCreateRefusal).toEqual({ domain: 'shop.example.com', message: 'The service has no free slot left.' })
+
+    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.example.com' })
+    await expect(store.createDomain()).resolves.toBe(true)
+    expect(store.domainCreateRefusal).toBeNull()
   })
 })
 

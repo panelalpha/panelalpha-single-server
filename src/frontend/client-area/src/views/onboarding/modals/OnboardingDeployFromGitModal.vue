@@ -21,11 +21,11 @@
 
         <v-divider class="mb-5" />
 
-        <div class="form-box">
-          <p class="caption text-gray-darken-1 mb-4">
-            {{ t('heading.onboarding.gitDeploy.repoUrl.protocolInfo') }}
-          </p>
+        <p class="p-2 text-gray-darken-2 mb-5 font-weight-light">
+          {{ t('heading.onboarding.gitDeploy.repoUrl.protocolInfo') }}
+        </p>
 
+        <div class="form-box">
           <div>
             <span
               class="text-gray-darken-1 mb-1"
@@ -160,20 +160,13 @@
         </div>
 
         <v-scale-transition>
-          <div
+          <AppMessage
             v-if="connecting && statusMessage"
-            class="status-box mt-5"
+            class="mt-5"
+            variant="info"
           >
-            <v-progress-circular
-              class="mr-3"
-              color="primary"
-              indeterminate
-              size="18"
-              width="2"
-            />
-
-            <span class="text-gray-darken-1">{{ statusMessage }}</span>
-          </div>
+            {{ statusMessage }}
+          </AppMessage>
         </v-scale-transition>
 
         <v-scale-transition>
@@ -233,7 +226,7 @@
 <script lang="ts" setup>
   import type { GitDeploy } from '@/views/onboarding/onboarding.store'
   // The connect sequence and its
-  // rules are in `git-deploy.ts`; the SSH (deploy key) branch is in `git-ssh-launch.ts`. This modal keeps the form, the spinner and the error box.
+  // rules are in `git-deploy.ts`; the SSH (deploy key) branch is in `git-ssh-launch.ts`. This modal keeps the form and the error box.
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, watch } from 'vue'
   import { canContinue, connectGitRepo, type GitConnectStatus } from '@/views/onboarding/git-deploy'
@@ -500,13 +493,9 @@
   })
 </script>
 
-<style lang="scss" scoped>
-  .form-box {
-    border: 1px solid var(--v-gray-lighten4);
-    border-radius: 8px;
-    padding: 16px;
-  }
+<style lang="scss" scoped src="@/views/onboarding/ui/onboarding-form-box.scss" />
 
+<style lang="scss" scoped>
   // V2 `.v-input` of the URL field is 50px (slot 40 + details), the V4 one 48px (`.v-input__details` net 0); the private switch row below
   // it is padded to 54px for that. Without the switch (an SSH address) the branch block carries the 2px: 16px (`mt-4`) + 2px.
   .ssh-branch {
@@ -518,14 +507,6 @@
     display: flex;
     align-items: center;
     height: 48px;
-  }
-
-  .status-box {
-    background-color: var(--v-gray-lighten5);
-    border-radius: 8px;
-    padding: 16px;
-    display: flex;
-    align-items: center;
   }
 
   // The outlined field stays white in both themes.

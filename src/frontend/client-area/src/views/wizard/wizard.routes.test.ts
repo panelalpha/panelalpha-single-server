@@ -18,21 +18,21 @@ describe('wizardRoutes', () => {
   it('opens the start page and both first steps to a guest', () => {
     const router = makeRouter()
     expect(router.resolve('/wizard').meta).toEqual({ requiresAuth: false, displayNavbar: false, hideShellFooter: true, forceLightTheme: true, title: 'setup' })
-    // The steps are open to a guest (Hub first, then the account or the server name) but, once the setup is done, only on a Free panel (the guard reads `freePanel`).
-    const guestStep = { requiresAuth: false, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' }
+    // The steps are open to a guest (Hub first, then the account or the server name) but, once the setup is done, only where /home offers the setup wizard (the guard reads `meta.capability`).
+    const guestStep = { requiresAuth: false, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' }
     expect(router.resolve('/wizard/general-config').meta).toEqual(guestStep)
     expect(router.resolve('/wizard/panelalpha-connect').meta).toEqual(guestStep)
   })
 
-  it('asks for the signed-in admin on a Free panel at Summary', () => {
+  it('asks for the signed-in admin, where /home offers the setup wizard, at Summary', () => {
     const router = makeRouter()
-    const meta = { requiresAuth: true, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' }
+    const meta = { requiresAuth: true, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' }
     expect(router.resolve('/wizard/summary').meta).toEqual(meta)
   })
 
-  it('asks for the signed-in admin on a Free panel at Connect AI', () => {
+  it('asks for the signed-in admin, where /home offers the setup wizard, at Connect AI', () => {
     const router = makeRouter()
-    const meta = { requiresAuth: true, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' }
+    const meta = { requiresAuth: true, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' }
     expect(router.resolve('/wizard/connect-ai').meta).toEqual(meta)
   })
 

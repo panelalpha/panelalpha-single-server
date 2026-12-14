@@ -7,7 +7,7 @@
       <img
         alt="PanelAlpha"
         class="wizard-sidebar__logo"
-        height="47"
+        height="48"
         :src="logoUrl"
         width="213"
       >
@@ -17,7 +17,7 @@
         aria-hidden="true"
         class="wizard-sidebar__logo wizard-sidebar__logo--short"
         height="56"
-        :src="logoShortUrl"
+        :src="markUrl"
         width="56"
       >
 
@@ -26,7 +26,7 @@
         aria-hidden="true"
         class="wizard-sidebar__logo wizard-sidebar__logo--bar"
         height="40"
-        :src="logoShortSmUrl"
+        :src="markUrl"
         width="40"
       >
 
@@ -110,12 +110,11 @@
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import { useSessionStore } from '@/shared/session/session.store'
+  import logoBlackUrl from '@/shared/ui/assets/brand/panelalpha-logo-black.svg'
+  import markUrl from '@/shared/ui/assets/brand/panelalpha-mark.svg'
   import FeatureCheckIcon from '@/shared/ui/feature-card/FeatureCheckIcon.vue'
   import sidebarIllustrationSmallUrl from './assets/img/configuration-sidebar-sm.svg'
   import sidebarIllustrationUrl from './assets/img/configuration-sidebar.svg'
-  import logoShortSmUrl from './assets/logo-short-sm.svg'
-  import logoShortUrl from './assets/logo-short.svg'
-  import logoWideUrl from './assets/logo-wide2.svg'
   import { canOpenStep, isSetupDone, isStepClosedBySetup, stepState, WIZARD_STEPS } from './wizard-steps'
 
   // Logo, the steps and an illustration at the bottom. A finished step shows a check,
@@ -136,8 +135,8 @@
   const access = computed(() => ({
     setupDone: isSetupDone(Boolean(session.user), session.home?.app?.setup_required),
   }))
-  // The wizard is always light (`meta.forceLightTheme`), so the logo has the dark lettering only (`#302F38`).
-  const logoUrl = logoWideUrl
+  // The wizard is always light (`meta.forceLightTheme`), so the logo is the black wordmark (`panelalpha-logo-black.svg`).
+  const logoUrl = logoBlackUrl
 
   function open (index: number): void {
     if (canOpenStep(index, props.maxStep, access.value)) {
@@ -176,11 +175,11 @@
   .wizard-sidebar__logo {
     display: block;
     width: 213px;
-    max-height: 47px;
+    height: auto;
     margin-bottom: 48px;
   }
 
-  // The short logos (`logo-short.svg` 56px, `logo-short-sm.svg` 40px) show in the rail and in the bar only.
+  // The mark (`panelalpha-mark.svg`, 56px in the rail, 40px in the bar) shows in the rail and in the bar only.
   .wizard-sidebar__logo--short,
   .wizard-sidebar__logo--bar {
     display: none;
@@ -321,6 +320,7 @@
       display: block;
       width: 56px;
       height: 56px;
+      max-height: 47px;
       margin-bottom: 28px;
     }
 

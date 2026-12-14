@@ -24,6 +24,14 @@
             <span v-if="!completed">{{ t('deployLogs.creatingProject') }}</span>
 
             <span
+              v-else-if="!error && deployWarned"
+              class="text-warning"
+              data-testid="onboarding-deploy-warned-title"
+            >
+              {{ t('heading.onboarding.installation.title.warnings', { defaultValue: 'Deployed with warnings' }) }}
+            </span>
+
+            <span
               v-else-if="!error"
               class="text-primary"
             >
@@ -53,46 +61,17 @@
           />
         </div>
 
-        <div class="d-flex justify-center align-center flex-wrap pt-8 mb-10">
+        <div class="custom-deploy__actions d-flex justify-center align-center flex-wrap pt-8 mb-10">
           <template v-if="!completed">
-            <AppButton
-              v-if="!confirmingCancel"
-              class="btn-xx-large"
-              :disabled="cancellingDeploy"
-              kind="danger"
+            <DeployCancelAction
+              v-model:confirming="confirmingCancel"
+              :cancelling="cancellingDeploy || createCancelling"
               size="x-large"
-              width="210px"
-              @click="confirmingCancel = true"
-            >
-              {{ t('deployLogs.cancelDeploy') }}
-            </AppButton>
-
-            <div
-              v-else
-              class="d-flex align-center flex-wrap"
-            >
-              <span class="text-error p-4 mr-2">{{ t('deployLogs.cancelConfirmTitle') }}</span>
-
-              <AppButton
-                color="error"
-                elevation="0"
-                :loading="cancellingDeploy"
-                @click="cancelDeploy"
-              >
-                {{ t('button.confirm') }}
-              </AppButton>
-
-              <AppButton
-                :disabled="cancellingDeploy"
-                variant="text"
-                @click="confirmingCancel = false"
-              >
-                {{ t('button.cancel') }}
-              </AppButton>
-            </div>
+              @confirm="cancelDeploy"
+            />
 
             <AppButton
-              class="btn-xx-large ml-6"
+              class="btn-xx-large"
               elevation="0"
               size="x-large"
               variant="outlined"
@@ -129,7 +108,7 @@
             </AppButton>
 
             <AppButton
-              class="btn-xx-large ml-6"
+              class="btn-xx-large"
               kind="primary"
               size="x-large"
               width="210px"
@@ -184,7 +163,7 @@
               v-else
               class="text-center"
             >
-              {{ t('heading.onboarding.installation.subtitle.failed') }}
+              {{ errorMessage || t('heading.onboarding.installation.subtitle.failed') }}
             </span>
           </template>
 
@@ -221,15 +200,29 @@
               class="success-box mt-8"
             >
               <p class="font-weight-600 mb-0">
-                <i18next :translation="t('heading.onboarding.installation.info.setDnsRecords')">
-                  <template #domain>
-                    <a
-                      class="font-weight-600"
-                      :href="installed?.url ?? undefined"
-                      target="_blank"
-                    >{{ installed?.domain }}</a>
-                  </template>
-                </i18next>
+                <template v-if="offersWordpressLogin">
+                  <i18next :translation="t('heading.onboarding.installation.info.setDnsRecords')">
+                    <template #domain>
+                      <a
+                        class="font-weight-600"
+                        :href="installed?.url ?? undefined"
+                        target="_blank"
+                      >{{ installed?.domain }}</a>
+                    </template>
+                  </i18next>
+                </template>
+
+                <template v-else>
+                  <i18next :translation="t('heading.onboarding.installation.info.setDnsRecordsProject', { defaultValue: 'Your project has been created on {domain}. To complete configuration, set the following DNS records:' })">
+                    <template #domain>
+                      <a
+                        class="font-weight-600"
+                        :href="installed?.url ?? undefined"
+                        target="_blank"
+                      >{{ installed?.domain }}</a>
+                    </template>
+                  </i18next>
+                </template>
               </p>
 
               <DnsOptions
@@ -260,7 +253,7 @@
               :class="mdAndDown ? 'flex-column' : ''"
             >
               <AppButton
-                v-if="!error"
+                v-if="!error && offersWordpressLogin"
                 class="btn-xx-large"
                 :class="mdAndDown ? 'mr-0' : ''"
                 :disabled="!completed || !installed"
@@ -301,9 +294,9 @@
 
               <template v-else>
                 <AppButton
-                  v-if="isSingleServer && !completed"
+                  v-if="offered.open_project && !completed"
                   class="btn-xx-large mb-10"
-                  :class="mdAndDown ? 'ml-0 mt-4' : 'ml-6'"
+                  :class="secondButtonClass"
                   elevation="0"
                   size="x-large"
                   variant="outlined"
@@ -316,11 +309,12 @@
                 <AppButton
                   v-else
                   class="btn-xx-large mb-10"
-                  :class="mdAndDown ? 'ml-0 mt-4' : 'ml-6'"
+                  :class="secondButtonClass"
                   :disabled="!completed || error || (!installed && !demo)"
                   elevation="0"
+                  :kind="offersWordpressLogin ? 'default' : 'primary'"
                   size="x-large"
-                  variant="outlined"
+                  :variant="offersWordpressLogin ? 'outlined' : 'elevated'"
                   width="210px"
                   @click="manageSite"
                 >
@@ -335,8 +329,8 @@
 
     <WpAdminSsoModal
       ref="ssoModal"
+      :preview-offered="offered.preview"
       :preview-provider-enabled="previewProviderEnabled"
-      :single-server="isSingleServer"
     />
   </OnboardingDialog>
 </template>
@@ -349,7 +343,7 @@
   import type { RawInstance } from '@/entities/project/instance-resource'
   import type { DeploySource } from '@/entities/project/ui/deploy/deploy-steps'
   import { useTranslation } from 'i18next-vue'
-  import { computed, ref, useTemplateRef, watch } from 'vue'
+  import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
   import { useDisplay } from 'vuetify'
   import checkUrl from '@/views/onboarding/assets/Check.svg'
   import failedUrl from '@/views/onboarding/assets/Failed.svg'
@@ -361,11 +355,12 @@
   import { verifyDomainResolving } from '@/entities/domain/verify-domain-resolving'
   import { createSsoUrl } from '@/entities/project/instance-actions.api'
   import { cdnDnsPending, toInstanceResource } from '@/entities/project/instance-resource'
+  import DeployCancelAction from '@/entities/project/ui/deploy/DeployCancelAction.vue'
   import WpAdminSsoModal from '@/entities/project/ui/WpAdminSsoModal.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
-  import { isSingleServerActive } from '@/shared/api/resource-paths'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import { useThemeStore } from '@/shared/theme/theme.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import BrandLogo from '@/shared/ui/logo/BrandLogo.vue'
@@ -378,6 +373,8 @@
     theme: OnboardingTheme | null
     completed?: boolean
     error?: boolean
+    /** What the server answered for the failure (a refused upload names the reason); the generic text without it. */
+    errorMessage?: string | null
     /** The installed project (the wrapper passes `newInstance`). */
     installedInstance?: Record<string, unknown> | null
     installedInstanceDnsMismatch?: boolean
@@ -385,21 +382,28 @@
     demo?: boolean
     /** The git and files installations show the live deploy logs instead of the standard progress. */
     customDeploy?: boolean
+    /** A project made from a backup can be of any type, so the WordPress login shows only once the project is known to be WordPress. */
+    fromBackup?: boolean
     /** The custom deploy's source (the git and files installations), for the step names of its live logs. */
     source?: DeploySource | null
     /** A files project's archive has not been uploaded by this browser yet: the deploy cannot continue in the background before that. */
     archivePending?: boolean
+    /** A cancelled files create is removing its project: the window says so until the removal answered. */
+    createCancelling?: boolean
     /** The id for the deploy logs: null until the install request returns the instance. */
     instanceId?: number | string | null
   }>(), {
     completed: false,
     error: false,
+    errorMessage: null,
     installedInstance: null,
     installedInstanceDnsMismatch: false,
     demo: false,
     customDeploy: false,
+    fromBackup: false,
     source: null,
     archivePending: false,
+    createCancelling: false,
     instanceId: null,
   })
 
@@ -412,6 +416,11 @@
     'manage-first-instance': []
     /** The user confirmed Cancel Deploy: a files create still uploading has to stop (there is no Engine deploy to cancel yet). */
     'cancel-deploy': []
+    /**
+     * The Engine accepted Cancel Deploy of the posted create deploy (git, or files after the upload): the create is over, and the
+     * wrapper removes its project and closes the progress, as a cancelled files create does.
+     */
+    'deploy-cancelled': [id: number | string]
   }>()
 
   const { t } = useTranslation()
@@ -427,12 +436,22 @@
   const cancellingDeploy = ref(false)
 
   /** The single-server dashboard is `/projects`, the button names it. */
-  const isSingleServer = computed(() => isSingleServerActive())
+  const offered = useCapabilities()
   const previewProviderEnabled = computed(() => Boolean(session.home?.app?.integrations?.preview_site_provider_enabled))
 
   const installed = computed<InstalledInstancePayload | null>(() => narrowInstalledInstance(props.installedInstance))
   const cdnPending = computed(() => installed.value ? cdnDnsPending(installed.value) : false)
   const showDnsBox = computed(() => props.installedInstanceDnsMismatch && props.completed && !props.error)
+
+  const offersWordpressLogin = computed(() => !props.fromBackup
+    || (installed.value?.app_type ?? installed.value?.type) === 'wordpress')
+
+  const secondButtonClass = computed(() => {
+    if (!offersWordpressLogin.value) {
+      return ''
+    }
+    return mdAndDown.value ? 'ml-0 mt-4' : 'ml-6'
+  })
 
   /** Bar status of the progress card (kit `ProgressCard`): working until the install completes, then success or failed. */
   const progressStatus = computed<'in-progress' | 'success' | 'failed'>(() => {
@@ -449,16 +468,40 @@
     return props.error ? t('heading.onboarding.installation.info.failed') : t('heading.onboarding.installation.info.completed')
   })
 
+  /**
+   * The Engine's terminal status of the custom deploy, once its log ended. A create can install and still end `partial`: the
+   * Engine finished the deploy with warnings (no application recognised in the files, a failed health check), so the site may serve
+   * the Engine's placeholder. That is no "Congratulations".
+   */
+  const deployStatus = ref<string | null>(null)
+  const deployWarned = computed(() => deployStatus.value === 'partial')
+
+  // Another project (a retry) starts with no result.
+  watch(() => props.instanceId, () => {
+    deployStatus.value = null
+  })
+
   /** The hint of the custom branch: the live hint while the deploy runs, then the result. */
   const customInfoText = computed(() => {
     if (!props.completed) {
+      if (props.createCancelling) {
+        return t('deployLogs.cancellingCreate', { defaultValue: 'Canceling… The project is being removed. This can take a minute.' })
+      }
       // A files project's archive is uploaded by this window: only after that does the deployment continue without it.
       if (props.source === 'files' && props.archivePending) {
         return t('deployLogs.uploadingFiles')
       }
       return t('deployLogs.liveHint')
     }
-    return props.error ? t('heading.onboarding.installation.info.failed') : t('heading.onboarding.installation.info.completed')
+    if (props.error) {
+      return props.errorMessage || t('heading.onboarding.installation.info.failed')
+    }
+    if (deployWarned.value) {
+      return t('heading.onboarding.installation.info.warnings', {
+        defaultValue: 'Your project was created, but the deploy finished with warnings and the site may not work yet. What the deploy reported is below.',
+      })
+    }
+    return t('heading.onboarding.installation.info.completed')
   })
 
   /** The host cancels, the row closes once it went through. */
@@ -467,18 +510,34 @@
     try {
       // The flow stops a files create whose archive it is still uploading; a posted deploy is the host's to cancel.
       emit('cancel-deploy')
+      await nextTick()
+      if (props.createCancelling) {
+        return
+      }
       const cancelled = await deployLogs.value?.cancel()
-      if (cancelled) {
+      // A files create being removed keeps the row busy until the removal answered (the watch below closes it).
+      if (cancelled && !props.createCancelling) {
         confirmingCancel.value = false
+        // The posted deploy was cancelled: nothing failed, the create ends here (the Engine already drops the project).
+        if (props.instanceId !== null && props.instanceId !== '') {
+          emit('deploy-cancelled', props.instanceId)
+        }
       }
     } finally {
       cancellingDeploy.value = false
     }
   }
 
-  /** The deploy reached a terminal status, so the cancel confirmation closes. */
-  function onDeployTerminal (): void {
+  watch(() => props.createCancelling, cancelling => {
+    if (!cancelling) {
+      confirmingCancel.value = false
+    }
+  })
+
+  /** The deploy reached a terminal status, so the cancel confirmation closes, and the result reads it. */
+  function onDeployTerminal (status: string): void {
     confirmingCancel.value = false
+    deployStatus.value = status
   }
 
   // The install result can arrive before the log's own terminal status.
@@ -500,8 +559,8 @@
   }
 
   /**
-    * Single server: the DNS is checked, the WP admin
-   * dialog opens for the one administrator, and the instance page opens. Multi server: the SSO link opens in this window.
+   * `admin_sso` `dialog`: the DNS is checked, the WP admin dialog opens for the one administrator, and the instance page opens.
+   * `direct`: the SSO link opens in this window.
    */
   async function logIn (): Promise<void> {
     const instance = installed.value
@@ -510,7 +569,7 @@
     }
     loggingIn.value = true
     try {
-      if (isSingleServer.value) {
+      if (offered.value.admin_sso === 'dialog') {
         const resource = toInstanceResource(instance as unknown as RawInstance, session.home)
         resource.setDnsResolveStatus(await verifyDomainResolving(installedDnsInput(instance)))
         void ssoModal.value?.open(resource, [{ label: '', value: 1 }])
@@ -540,6 +599,11 @@
   .custom-deploy {
     &__viewer {
       width: 100%;
+    }
+
+    &__actions {
+      column-gap: 24px;
+      row-gap: 16px;
     }
   }
 

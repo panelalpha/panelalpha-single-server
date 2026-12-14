@@ -74,10 +74,37 @@ describe('OnboardingDeployLogsHost', () => {
     wrapper.unmount()
   })
 
-  it('cancel without an instance id sends no request and resolves true at once (the confirm row closes)', async () => {
+  it('a cancel whose deploy request failed sends no request and resolves true', async () => {
     const wrapper = await mountHost({ instanceId: null })
-    await expect(hostVm(wrapper).cancel()).resolves.toBe(true)
+    const cancelled = hostVm(wrapper).cancel()
+    await wrapper.setProps({ active: false })
+    await expect(cancelled).resolves.toBe(true)
     expect(cancelDeploy).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('a cancel still waiting for its project resolves true when the host goes away', async () => {
+    const wrapper = await mountHost({ instanceId: null })
+    const cancelled = hostVm(wrapper).cancel()
+    wrapper.unmount()
+    await expect(cancelled).resolves.toBe(true)
+    expect(cancelDeploy).not.toHaveBeenCalled()
+  })
+
+  it('a cancel while the deploy request is on its way posts deploy-cancel once the request names the project', async () => {
+    const wrapper = await mountHost({ instanceId: null })
+    let settled = false
+    const cancelled = hostVm(wrapper).cancel().then(result => {
+      settled = true
+      return result
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(false)
+    expect(cancelDeploy).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ instanceId: 7 })
+    await expect(cancelled).resolves.toBe(true)
+    expect(cancelDeploy).toHaveBeenCalledExactlyOnceWith(7)
     wrapper.unmount()
   })
 

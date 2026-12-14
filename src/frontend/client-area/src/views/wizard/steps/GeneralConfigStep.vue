@@ -3,7 +3,7 @@
     v-if="hub"
     :description="t('setup.wizard.hub.description', { defaultValue: 'Last thing before your first deploy.' })"
     :step="stepNumber('general-config')"
-    :title="t('setup.wizard.hub.title', { defaultValue: 'Name your server' })"
+    :title="t('setup.wizard.hub.title', { defaultValue: 'Name Your Server' })"
   >
     <WizardHubAccount
       :email="accountEmail"
@@ -30,7 +30,7 @@
         autocomplete="off"
         :disabled="loadingSettings || loadError !== ''"
         :error-messages="fieldErrors"
-        :label="t('setup.wizard.hub.serverNameLabel', { defaultValue: 'Server name' })"
+        :label="t('setup.wizard.hub.serverNameLabel', { defaultValue: 'Server Name' })"
         name="server-name"
         :rules="serverNameFieldRules"
       />
@@ -63,7 +63,7 @@
   <WizardStepFrame
     v-else
     :step="stepNumber('general-config')"
-    :title="t('setup.wizard.hub.title', { defaultValue: 'Name your server' })"
+    :title="t('setup.wizard.hub.title', { defaultValue: 'Name Your Server' })"
   >
     <template #description>
       {{ t('setup.wizard.local.lead', { defaultValue: 'This account works on this server only.' }) }}
@@ -73,7 +73,7 @@
         data-testid="wizard-general-hub-link"
         :to="hubPath"
       >
-        {{ t('setup.wizard.local.hubLink', { defaultValue: 'Connect with Hub instead' }) }}
+        {{ t('setup.wizard.local.hubLink', { defaultValue: 'Connect with Hub Instead' }) }}
       </router-link>
     </template>
 
@@ -87,11 +87,11 @@
         <WizardLockedHint :active="readonly">
           <WizardTextField
             v-model="serverName"
-            :aria-label="t('setup.wizard.general.serverNameLabel', { defaultValue: 'Server name' })"
+            :aria-label="t('setup.wizard.general.serverNameLabel', { defaultValue: 'Server Name' })"
             autocomplete="off"
             :disabled="readonly"
             name="server-name"
-            :placeholder="t('setup.wizard.general.serverNameHeading', { defaultValue: 'Name your server' })"
+            :placeholder="t('setup.wizard.general.serverNameHeading', { defaultValue: 'Name Your Server' })"
             :rules="serverNameFieldRules"
           />
         </WizardLockedHint>
@@ -99,7 +99,7 @@
 
       <div class="general-config__sec">
         <h3 class="general-config__section">
-          {{ t('setup.wizard.general.accountHeading', { defaultValue: 'Your account' }) }}
+          {{ t('setup.wizard.general.accountHeading', { defaultValue: 'Your Account' }) }}
         </h3>
 
         <WizardLockedHint :active="readonly">
@@ -143,7 +143,7 @@
           <WizardPasswordField
             v-model="passwordConfirm"
             autocomplete="new-password"
-            :label="t('setup.wizard.general.confirmLabel', { defaultValue: 'Confirm password' })"
+            :label="t('setup.wizard.general.confirmLabel', { defaultValue: 'Confirm Password' })"
             name="confirm-password"
             :placeholder="t('setup.wizard.general.confirmPlaceholder', { defaultValue: 'Confirm your password' })"
             :rules="passwordConfirmRules"
@@ -272,7 +272,7 @@
     email.value = values.email
   } else {
     // The default name ("My server" on the screenshot) goes into an empty field only.
-    serverName.value = t('setup.wizard.general.serverNameDefault', { defaultValue: 'My server' })
+    serverName.value = t('setup.wizard.general.serverNameDefault', { defaultValue: 'My Server' })
   }
 
   async function submitHub (): Promise<void> {

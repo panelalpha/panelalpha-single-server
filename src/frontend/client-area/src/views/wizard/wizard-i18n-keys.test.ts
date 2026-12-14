@@ -28,7 +28,7 @@ const lite = flatten(JSON.parse(readFileSync(fixture, 'utf8')))
 const hasKey = (key: string) => key in lite || `${key}_one` in lite || `${key}_other` in lite
 
 const BENEFITS = ['monitoring', 'login', 'servers', 'go']
-const CARD_BENEFITS = ['remote', 'login', 'social', 'go']
+const POINTS = ['login', 'social', 'secure', 'go']
 const AI_CHECKS = ['projects', 'logs', 'revoke']
 const FAILURES = ['denied', 'expired', 'unreachable', 'unsupported', 'pending']
 
@@ -42,15 +42,16 @@ const WIZARD_KEYS = [
   'setup.wizard.checker.symbol',
   'setup.wizard.checker.title',
   'setup.wizard.checker.uppercase',
-  ...CARD_BENEFITS.map(key => `setup.wizard.connect.card.benefits.${key}`),
   'setup.wizard.connect.card.button',
   'setup.wizard.connect.card.flag',
+  'setup.wizard.connect.card.lead',
+  ...POINTS.flatMap(key => [`setup.wizard.connect.card.points.${key}.text`, `setup.wizard.connect.card.points.${key}.hint`]),
   'setup.wizard.connect.card.title',
   'setup.wizard.connect.checkAgain',
   'setup.wizard.connect.chooseHeading',
   'setup.wizard.connect.chooseSub',
   'setup.wizard.connect.completingTitle',
-  'setup.wizard.connect.diagram.alt',
+  'setup.wizard.connect.illustration.alt',
   ...FAILURES.map(key => `setup.wizard.connect.failure.${key}`),
   'setup.wizard.connect.localLink',
   'setup.wizard.connect.localPrompt',
@@ -88,19 +89,11 @@ const WIZARD_KEYS = [
   'setup.wizard.start.title',
   'setup.wizard.connectAi.card.flag',
   'setup.wizard.connectAi.card.flagConnected',
-  'setup.wizard.connectAi.card.title',
   ...AI_CHECKS.map(key => `setup.wizard.connectAi.card.checks.${key}`),
   'setup.wizard.connectAi.connected',
-  'setup.wizard.connectAi.createAnother',
-  'setup.wizard.connectAi.createToken',
   'setup.wizard.connectAi.description',
-  'setup.wizard.connectAi.diagram.assistant',
-  'setup.wizard.connectAi.diagram.link',
-  'setup.wizard.connectAi.diagram.server',
   'setup.wizard.connectAi.documentation',
   'setup.wizard.connectAi.later',
-  'setup.wizard.connectAi.serverAddress',
-  'setup.wizard.connectAi.skip',
   'setup.wizard.connectAi.title',
   'setup.wizard.steps.closedHint',
   'setup.wizard.steps.connectAi',
@@ -130,8 +123,19 @@ const WIZARD_KEYS = [
   'setup.wizard.summary.version',
 ]
 
-/** Keys the deploy does not have (the backend has no `setup.wizard.*` yet; fixture of 2026-10-30). All of them, with `defaultValue` in the view. */
-const MISSING_ON_DEPLOY = new Set<string>(WIZARD_KEYS)
+/** Keys base `feedback-2429` serves (ebf5204d) and the fixture has: the Hub pill in the navbar (`HubStatusMenu`) reads them. */
+const SERVED_BY_BACKEND = new Set<string>([
+  'setup.wizard.connect.card.button',
+  'setup.wizard.connect.checkAgain',
+  'setup.wizard.summary.editionCommunity',
+  'setup.wizard.summary.hub',
+  'setup.wizard.summary.hubAccount',
+  'setup.wizard.summary.hubConnected',
+  'setup.wizard.summary.hubNotConnected',
+])
+
+/** Keys the deploy does not have (the backend has no other `setup.wizard.*` yet; fixture of 2026-10-30). All of them, with `defaultValue` in the view. */
+const MISSING_ON_DEPLOY = new Set<string>(WIZARD_KEYS.filter(key => !SERVED_BY_BACKEND.has(key)))
 
 function sourceFiles (dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -143,7 +147,8 @@ function sourceFiles (dir: string): string[] {
   })
 }
 
-const sources = sourceFiles(here).map(path => ({ path, text: readFileSync(path, 'utf8') }))
+// The Hub benefits live in the entity, so their `t()` calls are scanned too.
+const sources = [...sourceFiles(here), join(here, '../../entities/hub/hub-benefits.ts')].map(path => ({ path, text: readFileSync(path, 'utf8') }))
 
 /** The text of the `t(…)` call that starts at `start` (the index of `t`), up to the matching `)`. */
 function callText (text: string, start: number): string {

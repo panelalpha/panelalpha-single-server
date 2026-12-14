@@ -14,7 +14,7 @@ export interface WizardStep {
 
 export const WIZARD_STEPS: readonly WizardStep[] = [
   { slug: 'panelalpha-connect', labelKey: 'setup.wizard.steps.signIn', defaultLabel: 'Sign in' },
-  { slug: 'general-config', labelKey: 'setup.wizard.steps.serverName', defaultLabel: 'Server name' },
+  { slug: 'general-config', labelKey: 'setup.wizard.steps.serverName', defaultLabel: 'Server Name' },
   { slug: 'connect-ai', labelKey: 'setup.wizard.steps.connectAi', defaultLabel: 'Connect AI' },
   { slug: 'summary', labelKey: 'setup.wizard.steps.done', defaultLabel: 'Done' },
 ]

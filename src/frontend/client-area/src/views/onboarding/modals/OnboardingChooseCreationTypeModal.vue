@@ -20,7 +20,7 @@
         <ChoiceCardGrid aria-labelledby="onboarding-creation-type-title">
           <CheckboxBig
             :checked="selectedType === 0"
-            class="pa-6"
+            class="creation-type__card"
             name="onboarding-creation-type"
             value="create"
             @check="selectedType = 0"
@@ -49,7 +49,7 @@
 
           <CheckboxBig
             :checked="selectedType === 1"
-            class="pa-6"
+            class="creation-type__card"
             name="onboarding-creation-type"
             value="import"
             @check="selectedType = 1"
@@ -94,11 +94,11 @@
 <script lang="ts" setup>
   import { useTranslation } from 'i18next-vue'
   import { ref, toRef, watch } from 'vue'
-  import ChoiceCardGrid from '@/views/onboarding/ui/ChoiceCardGrid.vue'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import OnboardingStepFooter from '@/views/onboarding/ui/OnboardingStepFooter.vue'
   import CheckboxBig from '@/shared/ui/buttons/CheckboxBig.vue'
   import OnboardingCard from '@/shared/ui/modal/OnboardingCard.vue'
+  import ChoiceCardGrid from '@/shared/ui/selection/ChoiceCardGrid.vue'
 
   const props = defineProps<{
     modelValue: boolean
@@ -121,6 +121,11 @@
 </script>
 
 <style lang="scss" scoped>
+  .creation-type__card {
+    --checkbox-big-padding-y: 24px;
+    --checkbox-big-padding-x: 24px;
+  }
+
   .onboarding-modal {
     .creation-type__custom {
       height: 100%;

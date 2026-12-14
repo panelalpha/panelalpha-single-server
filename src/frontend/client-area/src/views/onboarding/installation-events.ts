@@ -101,6 +101,11 @@ export interface InstallationEventDeps {
   setResult: (result: InstallationResult) => void
   /** The service the flow works on: its mode and post-installation action pick the branch. */
   service: () => OnboardingService | undefined
+  /**
+   * The flow deploys a custom project (Git, files, Go): no WordPress, so its progress is the standard one also in the simple mode
+   * (`installProgressStep`), and the super-quick redirect to WP Admin is not taken. Absent: not a custom deploy.
+   */
+  customDeploy?: () => boolean
   /** The super-quick redirect: the polling and the SSO settle the result themselves. */
   startSuperQuickRedirect: (instance: InstalledInstancePayload, service: OnboardingService) => void
   /** Set on every finished result. */
@@ -116,7 +121,8 @@ async function dnsMismatchOf (instance: InstalledInstancePayload, deps: Installa
 /**
  * The instance is kept. A super-quick service
  * (simple mode) takes its branch from `super_quick_post_installation_action`, read from the service and not from the payload: `redirect`
- * starts the SSO polling, `dns_verification` checks the DNS. Any other service checks the DNS only with verification methods. Both
+ * starts the SSO polling, `dns_verification` checks the DNS. A custom deploy and any other service check the DNS only with
+ * verification methods. Both
  * DNS checks and the redirect run only while the progress is the open step. Then the result is completed.
  */
 export async function applyInstallationFinished (payload: EntityPayload | null, deps: InstallationEventDeps): Promise<void> {
@@ -131,7 +137,7 @@ export async function applyInstallationFinished (payload: EntityPayload | null, 
   }
   const service = deps.service()
   let checkDns: boolean
-  if (service && isSuperQuick(service)) {
+  if (service && isSuperQuick(service) && deps.customDeploy?.() !== true) {
     const action = service.onboarding?.super_quick_post_installation_action
     if (progressOpen && action === 'redirect') {
       deps.startSuperQuickRedirect(instance, service)

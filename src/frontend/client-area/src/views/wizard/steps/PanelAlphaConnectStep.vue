@@ -2,7 +2,7 @@
   <WizardStepFrame
     :description="t('setup.wizard.connect.chooseSub', { defaultValue: 'Pick one. You\'ll set the server name on the next step.' })"
     :step="stepNumber('panelalpha-connect')"
-    :title="t('setup.wizard.connect.chooseHeading', { defaultValue: 'How do you want to sign in?' })"
+    :title="t('setup.wizard.connect.chooseHeading', { defaultValue: 'How Do You Want to Sign In?' })"
   >
     <div class="connect-choose">
 
@@ -47,7 +47,7 @@
             size="small"
             @click="mainAction"
           >
-            {{ retry ? t('setup.wizard.connect.checkAgain', { defaultValue: 'Check again' }) : t('setup.wizard.connect.tryAgain', { defaultValue: 'Try again' }) }}
+            {{ retry ? t('setup.wizard.connect.checkAgain', { defaultValue: 'Check Again' }) : t('setup.wizard.connect.tryAgain', { defaultValue: 'Try Again' }) }}
           </AppButton>
 
           <router-link
@@ -56,7 +56,7 @@
             data-testid="wizard-connect-use-local"
             :to="localPath"
           >
-            {{ t('setup.wizard.connect.useLocal', { defaultValue: 'Create a local account' }) }}
+            {{ t('setup.wizard.connect.useLocal', { defaultValue: 'Create a Local Account' }) }}
           </router-link>
         </div>
       </div>
@@ -74,7 +74,7 @@
           data-testid="wizard-connect-local"
           :to="localPath"
         >
-          {{ t('setup.wizard.connect.localLink', { defaultValue: 'Create a local account instead' }) }}
+          {{ t('setup.wizard.connect.localLink', { defaultValue: 'Create a Local Account Instead' }) }}
         </router-link>
       </p>
     </div>

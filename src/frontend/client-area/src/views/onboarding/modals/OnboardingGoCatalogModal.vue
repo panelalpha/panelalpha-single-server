@@ -130,7 +130,8 @@
                       :full-width-lg="false"
                       :full-width-search="false"
                       :keys="sortKeys"
-                      :search-placeholder="t('heading.onboarding.goCatalog.searchPlaceholder')"
+                      :search-aria-label="t('heading.onboarding.goCatalog.searchPlaceholder')"
+                      :search-placeholder="searchPlaceholder"
                       :search-term="catalog.searchTerm.value"
                       :show-search-term="true"
                       :sort-by="sortHeader"
@@ -153,7 +154,7 @@
                 </div>
 
                 <div
-                  v-else-if="catalog.failure.value === 'hub_not_connected'"
+                  v-else-if="catalog.failure.value === 'hub_not_connected' && hubConnect"
                   class="go-catalog__state go-catalog__notice"
                   data-testid="go-catalog-connect-hub"
                 >
@@ -166,6 +167,29 @@
                     @click="emit('connect-hub')"
                   >
                     {{ t('button.onboarding.goCatalog.connectHub') }}
+                  </AppButton>
+                </div>
+
+                <!-- A paid panel Go does not let in (its licence refused): no Hub to connect to here, the source is simply not available. -->
+                <div
+                  v-else-if="catalog.failure.value === 'hub_not_connected'"
+                  class="go-catalog__state go-catalog__notice"
+                  data-testid="go-catalog-not-available"
+                >
+                  <h3>{{ t('heading.onboarding.goCatalog.notAvailable.title', { defaultValue: 'PanelAlpha GO! is not available right now' }) }}</h3>
+
+                  <p>
+                    {{ t('heading.onboarding.goCatalog.notAvailable.text', {
+                      defaultValue: 'This panel cannot install apps from PanelAlpha GO! at the moment. Your other ways to create a project still work.',
+                    }) }}
+                  </p>
+
+                  <AppButton
+                    kind="secondary"
+                    size="large"
+                    @click="catalog.open"
+                  >
+                    {{ t('button.try') }}
                   </AppButton>
                 </div>
 
@@ -283,13 +307,16 @@
 
   // The PanelAlpha Go source: Go's verified apps, full page, laid out as the theme chooser of a WordPress project (the
   // owner's mockup): the GO! logo and title, the categories with Back on the left, the count and the search, the cards. Go
-  // only answers what a Git deploy needs (the repository and branch); the panel reads it with its Hub token. A panel not paired with the
-  // Hub gets the "connect" prompt, a Go outage the "unavailable" one. Install on a card, or in an app's details, hands the app (with the
-  // `install` Go answered for it) to the flow, which deploys its repository as a Git project.
+  // only answers what a Git deploy needs (the repository and branch); the panel reads it with its Hub pairing or its licence key. A
+  // Community panel not paired with the Hub gets the "connect" prompt, a paid panel Go does not let in the "not available" one, a Go
+  // outage the "unavailable" one. Install on a card, or in an app's details, hands the app (with the `install` Go answered for it) to
+  // the flow, which deploys its repository as a Git project.
   const props = defineProps<{
     modelValue: boolean
     /** The flow's deploy request runs (the progress opens right after). */
     deploying?: boolean
+    /** The panel connects to PanelAlpha Hub in its Client Area (the Community panel): not connected, it asks to. */
+    hubConnect?: boolean
   }>()
   const emit = defineEmits<{
     'deploy': [app: GoAppDetails]
@@ -306,11 +333,16 @@
   const sortKeys = GO_SORT_KEYS
 
   const { t } = useTranslation()
-  const { mobile, smAndDown, lgAndDown } = useDisplay()
+  const { mobile, smAndDown, lgAndDown, xlAndUp } = useDisplay()
   const theme = useTheme()
   const catalog = useGoCatalog()
 
   const isDark = computed(() => theme.global.current.value.dark)
+  // The full hint needs about 425 px of text room (the toolbar gives 455 px); narrower screens leave the search less room, so they show the short hint
+  // (base#411 note 616797). The field's accessible name stays the full hint on every screen.
+  const searchPlaceholder = computed(() => t(xlAndUp.value
+    ? 'heading.onboarding.goCatalog.searchPlaceholder'
+    : 'heading.onboarding.goCatalog.searchPlaceholderShort'))
   const catalogShown = computed(() => !catalog.loadingStatus.value && !catalog.failure.value)
   const categoryItems = computed<TemplateCategory[]>(() => catalog.categories.value.map(category => ({
     name: category.name,
@@ -489,9 +521,9 @@
       }
     }
 
-    // The sort menu, then the search (360 px), on the right.
+    // The sort menu, then the search, on the right: wide enough for the search's full hint.
     &__search {
-      flex: 0 1 560px;
+      flex: 0 1 680px;
       min-width: 0;
       margin-left: auto;
 

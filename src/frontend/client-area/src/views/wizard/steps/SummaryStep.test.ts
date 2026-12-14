@@ -8,6 +8,7 @@ import { getHubStatus } from '@/entities/hub/hub.api'
 import { listTokens } from '@/entities/mcp/mcp.api'
 import { clearAllCachedGet } from '@/shared/api/cached-get'
 import { emit } from '@/shared/events/app-events'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import SummaryStep from './SummaryStep.vue'
@@ -23,7 +24,7 @@ vi.mock('lottie-web', () => ({ default: { loadAnimation: vi.fn(() => ({ destroy:
 const session = {
   ensureHome: vi.fn(),
   refreshServices: vi.fn(),
-  home: { app: { single_server: { active: true }, name: 'Home name', community_panel: true } } as Record<string, unknown> | null,
+  home: { app: { single_server: { active: true }, name: 'Home name', ...editionApp('single-server-community'), community_panel: true } } as Record<string, unknown> | null,
   user: { email: 'jane@example.com' } as { email: string } | null,
 }
 
@@ -61,7 +62,7 @@ beforeEach(() => {
   vi.mocked(emit).mockReset()
   session.refreshServices.mockReset().mockResolvedValue(undefined)
   session.ensureHome.mockReset().mockResolvedValue({})
-  session.home = { app: { single_server: { active: true }, name: 'Home name', community_panel: true } }
+  session.home = { app: { single_server: { active: true }, name: 'Home name', ...editionApp('single-server-community'), community_panel: true } }
   session.user = { email: 'jane@example.com' }
   vi.mocked(getWizardSettings).mockReset().mockResolvedValue({ name: 'Saved name', default_language: 'en', default_date_format: 'DD/MM/YYYY' })
   vi.mocked(useSessionStore).mockReturnValue(session as unknown as ReturnType<typeof useSessionStore>)
@@ -72,13 +73,13 @@ describe('SummaryStep', () => {
     const { wrapper } = await mountStep()
     expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('You\'re all set.')
     expect(wrapper.text()).toContain('PanelAlpha is ready on this server.')
-    expect(wrapper.get('[data-testid="wizard-summary-server"]').text()).toBe('Server nameSaved name')
+    expect(wrapper.get('[data-testid="wizard-summary-server"]').text()).toBe('Server NameSaved name')
   })
 
   it('keeps the name of /home when the settings do not answer', async () => {
     vi.mocked(getWizardSettings).mockRejectedValue(new Error('offline'))
     const { wrapper } = await mountStep()
-    expect(wrapper.get('[data-testid="wizard-summary-server"]').text()).toBe('Server nameHome name')
+    expect(wrapper.get('[data-testid="wizard-summary-server"]').text()).toBe('Server NameHome name')
   })
 
   it('local account: the admin email, Hub not connected and the hint, no Hub list', async () => {
@@ -86,8 +87,8 @@ describe('SummaryStep', () => {
     expect(getHubStatus).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="wizard-summary-account"]').text()).toBe('Admin emailjane@example.com')
     expect(wrapper.find('[data-testid="wizard-summary-admin"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="wizard-summary-hub-status"]').text()).toBe('PanelAlpha HubNot connected')
-    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI assistantNot connected')
+    expect(wrapper.get('[data-testid="wizard-summary-hub-status"]').text()).toBe('PanelAlpha HubNot Connected')
+    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI AssistantNot Connected')
     const later = wrapper.get('[data-testid="wizard-summary-hub-later"]')
     expect(later.text()).toBe('You can connect PanelAlpha Hub later in Settings.')
     expect(later.get('a').attributes('href')).toBe('/settings')
@@ -121,19 +122,19 @@ describe('SummaryStep', () => {
     expect(wrapper.get('[data-testid="wizard-summary-address"]').text()).toContain(window.location.origin)
     expect(wrapper.get('[data-testid="wizard-summary-version"]').text()).toBe('VersionCommunity')
     expect(wrapper.get('[data-testid="wizard-summary-hub-status"]').text()).toBe('PanelAlpha HubConnected')
-    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI assistantConnected')
+    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI AssistantConnected')
   })
 
   it('a direct visit asks the tokens and takes an active one for connected', async () => {
     vi.mocked(listTokens).mockResolvedValue([{ id: 1, revoked_at: null }] as never)
     const { wrapper } = await mountStep()
-    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI assistantConnected')
+    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI AssistantConnected')
   })
 
   it('a token revoked since step 3 reads Not connected (impl-review F1)', async () => {
     vi.mocked(listTokens).mockResolvedValue([{ id: 1, revoked_at: '2026-01-01' }] as never)
     const { wrapper } = await mountStep({ connected: true, ai: true })
-    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI assistantNot connected')
+    expect(wrapper.get('[data-testid="wizard-summary-ai-status"]').text()).toBe('AI AssistantNot Connected')
   })
 
   it('leaves the AI row out when the tokens do not answer', async () => {
@@ -152,7 +153,7 @@ describe('SummaryStep', () => {
   it('links the documentation in a new tab', async () => {
     const { wrapper } = await mountStep()
     const link = wrapper.get('[data-testid="wizard-summary-docs"]')
-    expect(link.attributes('href')).toBe('https://www.panelalpha.com/documentation/single-server')
+    expect(link.attributes('href')).toBe('https://panelalpha.com/documentation/single-server-edition/')
     expect(link.attributes('target')).toBe('_blank')
     expect(link.attributes('rel')).toContain('noopener')
   })
@@ -177,13 +178,13 @@ describe('SummaryStep', () => {
   it('has only the finish button: the setup is saved, so there is no way back', async () => {
     const { wrapper } = await mountStep()
     expect(wrapper.find('[data-testid="wizard-previous"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="wizard-next"]').text()).toBe('Create your first project')
+    expect(wrapper.get('[data-testid="wizard-next"]').text()).toBe('Create Your First Project')
     expect(wrapper.text()).not.toContain('Open PanelAlpha')
   })
 
-  it('Create your first project finishes: cache, /home, /projects, services, then the onboarding', async () => {
+  it('Create your first project finishes: cache, /home, /projects and services, with no onboarding start', async () => {
     const { wrapper, router } = await mountStep()
-    expect(wrapper.get('[data-testid="wizard-next"]').text()).toBe('Create your first project')
+    expect(wrapper.get('[data-testid="wizard-next"]').text()).toBe('Create Your First Project')
 
     await wrapper.get('[data-testid="wizard-next"]').trigger('click')
 
@@ -191,17 +192,17 @@ describe('SummaryStep', () => {
     expect(clearAllCachedGet).toHaveBeenCalledTimes(1)
     expect(session.ensureHome).toHaveBeenCalledWith(true)
     expect(session.refreshServices).toHaveBeenCalledTimes(1)
-    expect(emit).toHaveBeenCalledWith('start-installation-process')
+    expect(emit).not.toHaveBeenCalledWith('start-installation-process')
     expect(emit).not.toHaveBeenCalledWith('after-login')
     expect(clearAllCachedGet.mock.invocationCallOrder[0]!).toBeLessThan(session.ensureHome.mock.invocationCallOrder[0]!)
-    expect(session.ensureHome.mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(emit).mock.invocationCallOrder[0]!)
+    expect(session.ensureHome.mock.invocationCallOrder[0]!).toBeLessThan(session.refreshServices.mock.invocationCallOrder[0]!)
   })
 
-  it('opens /instances on a panel that is not single-server', async () => {
-    session.home = { app: {} }
+  it('opens /projects on a multi-server panel too', async () => {
+    session.home = { app: { ...editionApp('multi-server-business'), single_server: { active: false } } }
     const { wrapper, router } = await mountStep()
     await wrapper.get('[data-testid="wizard-next"]').trigger('click')
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/instances'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/projects'))
   })
 
   it('a second click while the finish runs does nothing', async () => {

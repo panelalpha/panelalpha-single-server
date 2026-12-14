@@ -2,17 +2,18 @@ import type { GoAppDetails } from './go/go-catalog.api'
 import type { ImportUrlSelection } from './import-url'
 import type { DomainSequenceContext, DomainSequenceDeps, InstallContext, InstallDeps } from './install-sequence'
 import type { CascadeInput, CascadePath, CascadeResult, ImportMethod, OnboardingSource } from './onboarding-steps'
-import type { DeployGitSshBody, DeployInstanceBody, OnboardingTheme } from './onboarding.api'
+import type { DeployGitSshBody, DeployInstanceBody, OnboardingTheme, RestorableBackup } from './onboarding.api'
 import type { StandardFormValues } from './standard-form'
 import type { ShareUser } from '@/entities/project/ui/share-instance'
 import i18next from 'i18next'
 import { useRoute, useRouter } from 'vue-router'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
-import { isSingleServerActive } from '@/shared/api/resource-paths'
 import { emit as emitAppEvent, type FilesDropPayload } from '@/shared/events/app-events'
 import { beginFilesCreate, cancelFilesCreate, endFilesCreate, filesCreateCancelled, filesCreateUploadSignal, setFilesCreateProject } from '@/shared/files/files-create'
 import { uploadMaxBytes } from '@/shared/files/upload-limit'
+import { markProjectRemoved } from '@/shared/realtime/removed-projects'
+import { goSourceOffered } from '@/shared/session/home-access'
 import { useSessionStore } from '@/shared/session/session.store'
 import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
 import { isDemoAccount, scheduleDemoInstallation } from './demo'
@@ -20,9 +21,11 @@ import { type EnvVarsResult, gitEnvVarsContext, needsEnvVarsStep, sshEnvVarsCont
 import { type FilesDeployDeps, runFilesDeploy } from './files-deploy'
 import { resolveSshNextStep } from './git-ssh-launch'
 import { isCustomDeployType, runAfterDomain, runAfterSiteName, runAfterTransfer, runAfterVerification, startInstall } from './install-sequence'
+import { readInstallationInstance } from './installation-poll'
 import { armBackButton } from './onboarding-history'
 import {
   availableInstallationTypes,
+  backupServicesFor,
   canMigrateWordpress,
   getActiveServices,
   type InstallationTypeKey,
@@ -72,9 +75,9 @@ export function useOnboardingFlow () {
     return getActiveServices(session.services as OnboardingService[])
   }
 
-  /** The PanelAlpha Go source is offered on the Community panel, which reads PanelAlpha Go's catalog with its Hub token. */
+  /** The PanelAlpha Go source: where the panel reads Go's catalog (`app.go_catalog`), and always on the Community panel. */
   function typeOptions (): InstallationTypeOptions {
-    return { go: session.home?.app?.community_panel === true }
+    return { go: goSourceOffered(session.home) }
   }
 
   /** Every entry starts on the first active service. */
@@ -225,6 +228,29 @@ export function useOnboardingFlow () {
     await applyAfterService(resolveInstallationTypeSelected(input(), type), { newInstance: currentPath().kind === 'create' })
   }
 
+  /**
+   * "Create from backup": the picked backup, then the services that allow it and can take it (its own server, or another one
+   * it can be restored on). Several open the service choice with only those; one goes on to its limit and the domain step. The project is created after the domain (`domainSelected`).
+   */
+  async function backupSelected (backup: RestorableBackup): Promise<void> {
+    onboarding.selectedBackup = backup
+    const services = backupServicesFor(session.services as OnboardingService[], backup)
+    if (services.length > 1) {
+      onboarding.serviceChoices = services
+      onboarding.selectedService = services[0] ?? null
+      onboarding.show('choose-service')
+      return
+    }
+    onboarding.selectedService = services[0] ?? null
+    await apply(resolveAfterServiceChoice(input(), onboarding.selectedService ?? undefined, currentPath()))
+  }
+
+  /** "Create from backup" after the domain: the progress opens and the project is created from the backup. */
+  async function createFromBackup (): Promise<void> {
+    onboarding.show('install-progress')
+    await onboarding.createFromBackup()
+  }
+
   /** 0 = Create, 1 = Import. `after-login` marks the flow the sign-in opened. */
   async function creationTypeSelected (creationType: 0 | 1, options: { source?: OnboardingSource } = {}): Promise<void> {
     // A new cascade: what the previous one still loads stops at its run guard. After login `start` and this call run back to back;
@@ -360,6 +386,10 @@ export function useOnboardingFlow () {
       return
     }
     onboarding.selectedDomainName = domain
+    if (onboarding.selectedInstallationType === 'backup') {
+      await createFromBackup()
+      return
+    }
     await runAfterDomain(sequenceDeps(onboarding.run), sequenceContext())
   }
 
@@ -510,7 +540,7 @@ export function useOnboardingFlow () {
       // The Environment variables step is the create's last step: a cancel that landed while it was open stops its deploy too.
       if (filesCreateCancelled(onboarding.newDomain?.id as number | string | undefined)) {
         endFilesCreate()
-        onFilesCreateCancelled((onboarding.newDomain?.id as number | string | undefined) ?? null, () => true)
+        await onFilesCreateCancelled((onboarding.newDomain?.id as number | string | undefined) ?? null, () => true)
         return
       }
       await finishFilesDeploy(onboarding.remoteFilePaths, result.env_vars ?? {}, {
@@ -584,6 +614,7 @@ export function useOnboardingFlow () {
           onboarding.newDomain = domain
         }
       },
+      readInstance: id => readInstallationInstance(id),
       uploadFile: (file, contentType, query) => uploadDeployFile(file, contentType, query, filesCreateUploadSignal()),
       setRemoteFilePaths: paths => {
         if (inFlow()) {
@@ -601,11 +632,13 @@ export function useOnboardingFlow () {
       },
       finish: (remoteFilePaths, domainId) => finishFilesDeploy(remoteFilePaths, {}, { serviceId, domainId, sharedAccess, inFlow }),
       fail: error => {
+        const message = getErrorMessage(error)
         if (inFlow()) {
           onboarding.installationCompleted = true
           onboarding.installationError = true
+          onboarding.installationErrorMessage = message
         }
-        useAlertsStore().addAlert({ success: false, errorMessage: getErrorMessage(error) })
+        useAlertsStore().addAlert({ success: false, errorMessage: message })
       },
       setArchivePending: pending => {
         onboarding.filesArchiveUploadPending = pending
@@ -620,17 +653,45 @@ export function useOnboardingFlow () {
   }
 
   /**
-   * The files create was cancelled: nothing was uploaded and nothing deploys, so the project the domain step created stays
-   * waiting for its files, where its page offers Upload new version. An open flow closes on that page; a flow the user already
-   * closed only gets the alert.
+   * The files create was cancelled: nothing deploys, so the project the domain step created would stay in the list without a
+   * source and end as a failed one. It is removed, as the key step's project is. A removal that fails keeps the project and
+   * shows why; an open flow then closes on its page, where it can be deleted or given its files.
    */
-  function onFilesCreateCancelled (projectId: number | string | null, inFlow: () => boolean): void {
+  async function onFilesCreateCancelled (projectId: number | string | null, inFlow: () => boolean): Promise<void> {
     onboarding.filesArchiveUploadPending = false
-    useAlertsStore().addAlert({ success: true, successMessage: String(i18next.t('notification.instance.installation.cancelled')) })
-    if (!inFlow() || projectId === null || projectId === undefined) {
+    try {
+      await removeCancelledFilesProject(projectId, inFlow)
+    } finally {
+      onboarding.filesCreateCancelling = false
+    }
+  }
+
+  async function removeCancelledFilesProject (projectId: number | string | null, inFlow: () => boolean): Promise<void> {
+    if (projectId === null || projectId === '') {
+      useAlertsStore().addAlert({ success: true, successMessage: String(i18next.t('notification.instance.installation.cancelled')) })
       return
     }
-    gotoInstanceDetails(projectId)
+    try {
+      await removeAbandonedProject(projectId)
+    } catch (error) {
+      useAlertsStore().addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      if (inFlow()) {
+        gotoInstanceDetails(projectId)
+      }
+      return
+    }
+    useAlertsStore().addAlert({ success: true, successMessage: String(i18next.t('notification.instance.installation.cancelled')) })
+    emitAppEvent('instance-deleted', { id: projectId })
+    if (inFlow()) {
+      onboarding.resetInstallation()
+      onboarding.deactivateAll()
+      return
+    }
+    // A cancel from the project's own page (its Deploy Logs) would leave that page on a project that no longer exists.
+    const projectPath = spa.spaPath(projectId)
+    if (route.path === projectPath || route.path.startsWith(`${projectPath}/`)) {
+      void router.push({ path: '/' })
+    }
   }
 
   /**
@@ -638,7 +699,46 @@ export function useOnboardingFlow () {
    * cancel: the sequence stops itself instead, upload and deploy. A deploy that was already posted is the window's own to cancel.
    */
   function cancelDeploy (): void {
-    cancelFilesCreate()
+    if (cancelFilesCreate()) {
+      // The sequence stops at its next step and removes the project, which can take a minute: the progress says it is cancelling.
+      onboarding.filesCreateCancelling = true
+    }
+  }
+
+  /**
+   * The Engine cancelled the create's posted deploy (git, or files after the upload). It drops a project whose create deploy was
+   * cancelled; the panel removes it as well (a 404 means it is gone already), so nothing is left behind and the result is the
+   * neutral "cancelled", never the failed installation. While the removal runs the progress says it is cancelling. A removal that
+   * fails keeps the project and shows why; an open flow then closes on its page. A flow closed meanwhile only gets the alert.
+   */
+  async function createDeployCancelled (projectId: number | string): Promise<void> {
+    if (onboarding.createDeployCancelling) {
+      return
+    }
+    const run = onboarding.run
+    const inFlow = (): boolean => onboarding.run === run
+    onboarding.createDeployCancelling = true
+    // The cancelled deploy still ends with installation_failed a few seconds later: not a failure, and not a card to put back.
+    markProjectRemoved(projectId)
+    try {
+      try {
+        await removeAbandonedProject(projectId)
+      } catch (error) {
+        useAlertsStore().addAlert({ success: false, errorMessage: getErrorMessage(error) })
+        if (inFlow()) {
+          gotoInstanceDetails(projectId)
+        }
+        return
+      }
+      useAlertsStore().addAlert({ success: true, successMessage: String(i18next.t('notification.instance.installation.cancelled')) })
+      emitAppEvent('instance-deleted', { id: projectId })
+      if (inFlow()) {
+        onboarding.resetInstallation()
+        onboarding.deactivateAll()
+      }
+    } finally {
+      onboarding.createDeployCancelling = false
+    }
   }
 
   /**
@@ -864,6 +964,11 @@ export function useOnboardingFlow () {
     onboarding.selectedDomainName = null
     onboarding.newDomain = null
     resetSelectedService()
+    // "Create from backup" offers only the services that allow it and can take the picked backup.
+    if (onboarding.selectedInstallationType === 'backup') {
+      onboarding.serviceChoices = backupServicesFor(session.services as OnboardingService[], onboarding.selectedBackup)
+      onboarding.selectedService = onboarding.serviceChoices[0] ?? null
+    }
     onboarding.show('choose-service')
   }
 
@@ -878,11 +983,11 @@ export function useOnboardingFlow () {
     return service ? resolveAfterServiceChoice(input(), service, currentPath()) : null
   }
 
-  /** Closes the flow, clears what it left, and shows the list route (`/projects` on single server). */
+  /** Closes the flow, clears what it left, and shows the list route (`/projects` in every edition). */
   function gotoDashboard (): void {
     onboarding.deactivateAll()
     onboarding.resetInstallation()
-    const target = isSingleServerActive() ? '/projects' : '/instances'
+    const target = '/projects'
     if (route.path !== target) {
       void router.push(target)
     }
@@ -892,10 +997,15 @@ export function useOnboardingFlow () {
    * The progress' Try again with no arguments: the
    * installed instance's own `install_details` go straight to `retry-install`, with no form and no import branch. The open progress
    * goes back to in-progress; a failure shows the failed result with an alert.
+   *
+   * With no instance the create request itself was refused, so there is no install to retry: a WordPress install sends its
+   * request again (the refusal's alert says why when it fails again), a files deploy runs its sequence again with the files it
+   * holds, and another custom deploy, whose form values the flow no longer holds, closes the screen.
    */
   async function tryAgain (): Promise<void> {
     const instance = onboarding.newInstance
     if (!instance) {
+      await repeatRefusedCreate()
       return
     }
     const id = instance.id
@@ -904,6 +1014,41 @@ export function useOnboardingFlow () {
       typeof id === 'number' || typeof id === 'string' ? id : null,
       installDetails && typeof installDetails === 'object' ? installDetails as Record<string, unknown> : {},
     )
+  }
+
+  async function repeatRefusedCreate (): Promise<void> {
+    if (onboarding.submitting) {
+      return
+    }
+    if (onboarding.selectedInstallationType === 'files' && await repeatFilesDeploy()) {
+      return
+    }
+    if (isCustomDeployType(onboarding.selectedInstallationType) || !onboarding.selectedService) {
+      gotoDashboard()
+      return
+    }
+    onboarding.installationCompleted = false
+    onboarding.installationError = false
+    // The after-login order keeps the progress open while a missing domain is created, and shows its failure there.
+    await startInstall(installDeps(onboarding.run), { ...installContext(), afterLogin: true })
+  }
+
+  /**
+   * The files sequence once more with the files the flow still holds, on the project its first run created, so a failed upload is
+   * sent again. False when the flow holds no files or no service.
+   */
+  async function repeatFilesDeploy (): Promise<boolean> {
+    const uploadItems = onboarding.uploadItems.length > 0 ? onboarding.uploadItems : onboarding.pendingFilesDropPayload?.uploadItems ?? []
+    const service = onboarding.selectedService
+    if (uploadItems.length === 0 || !service) {
+      return false
+    }
+    await runFilesDeploy(filesDeployDeps(onboarding.run), {
+      serviceId: service.id as number | string,
+      existingDomainId: (onboarding.newDomain?.id as number | string | undefined) ?? null,
+      uploadItems,
+    })
+    return true
   }
 
   /**
@@ -941,7 +1086,7 @@ export function useOnboardingFlow () {
 
   /**
    * The progress' Manage site for the demo account: the event goes out
-   * (no consumer in this change), the flow closes, and the route stays where it is.
+   * (no consumer yet), the flow closes, and the route stays where it is.
    */
   function manageFirstInstance (): void {
     emitAppEvent('manage-first-instance')
@@ -1011,6 +1156,14 @@ export function useOnboardingFlow () {
    * the project of its key and the last SSH payload; otherwise it is the dashboard retry (`tryAgain`).
    */
   async function progressTryAgain (): Promise<void> {
+    // A project made from a backup has no install to run again: the backup step opens, so another backup or domain can be picked.
+    if (onboarding.selectedInstallationType === 'backup') {
+      onboarding.installationCompleted = false
+      onboarding.installationError = false
+      onboarding.newInstance = null
+      onboarding.show('choose-backup')
+      return
+    }
     const payload = onboarding.sshDeployPayload
     if (onboarding.sshProject && payload) {
       await deployFromGitSsh(payload)
@@ -1030,8 +1183,10 @@ export function useOnboardingFlow () {
     goToGitTab,
     progressTryAgain,
     cancelDeploy,
+    createDeployCancelled,
     startSync,
     installationTypeSelected,
+    backupSelected,
     creationTypeSelected,
     serviceSelected,
     themeSelected,

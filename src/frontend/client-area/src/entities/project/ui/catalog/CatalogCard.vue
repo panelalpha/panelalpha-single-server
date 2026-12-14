@@ -122,7 +122,7 @@
                 <Loader
                   v-if="installBusy"
                   class="mr-0"
-                  color="white"
+                  color="inherit"
                   no-margins
                   size="24"
                 />

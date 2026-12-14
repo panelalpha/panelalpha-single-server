@@ -77,10 +77,25 @@ describe('OnboardingDeployFromGitModal', () => {
   it('shows the protocol note above the repo url field', async () => {
     await mountModal()
 
-    const note = document.querySelector('.onboarding-modal .form-box > p')
+    const box = document.querySelector('.onboarding-modal .form-box')
+    const note = box?.previousElementSibling
 
+    expect(note?.tagName).toBe('P')
     expect(note?.textContent).toContain('heading.onboarding.gitDeploy.repoUrl.protocolInfo')
+    expect(box?.querySelector(':scope > p')).toBeNull()
     expect(note?.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows the connect status in an info message while connecting', async () => {
+    vi.mocked(testGitUrl).mockReturnValue(new Promise(() => {}))
+    await mountModal()
+    await typeUrl('https://example.com/repo.git')
+
+    continueButton().click()
+    await flushPromises()
+
+    const status = document.querySelector('.onboarding-modal .app-message--info')
+    expect(status?.textContent).toContain('heading.onboarding.gitDeploy.status.connecting')
   })
 
   it('keeps continue disabled until a repo url is typed', async () => {

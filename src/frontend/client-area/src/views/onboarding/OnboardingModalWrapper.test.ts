@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
+import { api, resetUnauthorizedRedirect } from '@/shared/api/client'
 import { emit as emitAppEvent, on, resetAppEvents } from '@/shared/events/app-events'
 import { DEMO_EMAIL } from '@/shared/session/demo-mode'
 import { useSessionStore } from '@/shared/session/session.store'
@@ -193,6 +194,37 @@ describe('OnboardingModalWrapper (entry part)', () => {
     expect(leave()).toEqual([])
     onboarding.submitting = true
     expect(leave()).toEqual(['Installation is in progress. Leaving the page may cause the process to fail.'])
+  })
+
+  it('does not ask before leaving when a 401 sends the page to the sign-in page (PA-759 F13)', async () => {
+    signIn('user@example.test')
+    await mountWrapper()
+    const onboarding = useOnboardingStore()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, pathname: '/instances', search: '', assign, origin: window.location.origin })
+
+    function leave (): string[] {
+      const messages: string[] = []
+      const event = new Event('beforeunload', { cancelable: true })
+      Object.defineProperty(event, 'returnValue', { set: (value: string) => messages.push(value), get: () => '' })
+      window.dispatchEvent(event)
+      return messages
+    }
+
+    try {
+      // The create request of the flow answers 401 (the session expired) while the flow is submitting.
+      onboarding.submitting = true
+      const handlers = (api.interceptors.response as unknown as {
+        handlers: Array<{ rejected?: (error: unknown) => Promise<unknown> }>
+      }).handlers
+      await handlers.find(handler => handler.rejected)?.rejected?.({ response: { status: 401 } }).catch(() => undefined)
+
+      expect(assign).toHaveBeenCalledWith('/login?redirect=%2Finstances')
+      expect(leave()).toEqual([])
+    } finally {
+      resetUnauthorizedRedirect()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('also asks before leaving while a files archive is still uploading', async () => {

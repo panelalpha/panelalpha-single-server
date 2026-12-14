@@ -52,8 +52,18 @@ describe('onboarding step chrome (kit-dialog-onboarding)', () => {
     wrapper.unmount()
   })
 
-  it('import method: the footer shows the step, Continue sends the picked card, Cancel and the X close the step', async () => {
+  it('import method: the plugin card alone while the FTP import is not offered', async () => {
     const wrapper = await mountStep(OnboardingChooseImportMethodModal, { modelValue: true, maxSteps: 4 })
+
+    expect(choiceCards()).toHaveLength(1)
+    expect(document.body.textContent).not.toContain('heading.onboarding.chooseImportMethod.advanced.title')
+    await clickOn(buttonWith('button.continue'))
+    expect(wrapper.emitted('import-method-selected')?.[0]).toEqual(['plugin'])
+    wrapper.unmount()
+  })
+
+  it('import method: the footer shows the step, Continue sends the picked card, Cancel and the X close the step', async () => {
+    const wrapper = await mountStep(OnboardingChooseImportMethodModal, { modelValue: true, maxSteps: 4, ftpOffered: true })
     const indicator = wrapper.findComponent(StepIndicator)
     expect(indicator.props('currentStep')).toBe(3)
     expect(indicator.props('maxSteps')).toBe(4)

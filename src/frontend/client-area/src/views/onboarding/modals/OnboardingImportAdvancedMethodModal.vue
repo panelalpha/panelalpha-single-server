@@ -337,10 +337,10 @@
   ]
   const portRules: FieldRule[] = [
     requiredRule('form.label.serverPort'),
-    value => (Number(value) > 0 && Number(value) < 65_536) || t('form.validation.integer', {
+    value => (Number(value) > 0 && Number(value) < 65_536) || t('form.validation.between', {
       field: t('form.label.serverPort'),
       firstNumber: 1,
-      secondNumber: 65_536,
+      secondNumber: 65_535,
     }),
     value => Number(value) % 1 === 0 || t('form.validation.integer', { field: t('form.label.serverPort') }),
   ]
@@ -493,12 +493,11 @@
   })
 </script>
 
+<style lang="scss" scoped src="@/views/onboarding/ui/onboarding-form-box.scss" />
+
 <style lang="scss" scoped>
   // A two-column grid, `.full` spans both columns.
   .form-box {
-    border: 1px solid var(--v-gray-lighten4);
-    border-radius: 8px;
-    padding: 16px;
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     grid-gap: 16px 12px;

@@ -44,6 +44,7 @@ export type ScopedStep
     | 'deploy-zip'
     | 'env-vars'
     | 'go-catalog'
+    | 'choose-backup'
 
 export type OnboardingStep = ScopedStep
 
@@ -70,6 +71,13 @@ export type TailResult = 'import-method' | 'standard-form' | 'domain' | 'site-na
 
 /** The import method the user picks on the method step: the plugin (simple) or FTP (advanced). */
 export type ImportMethod = 'plugin' | 'ftp'
+
+/**
+ * Whether the method step offers the FTP / SFTP import. The panel refuses every FTP import (`FTP_NOT_AVAILABLE`): the Engine has no
+ * import over FTP. While that stands the step offers the plugin only, and the FTP form is never opened. The form and its rules stay,
+ * for the day the import is back.
+ */
+export const FTP_IMPORT_OFFERED = false
 
 /** Where the flow started: a Create / Add new click (`start`) or the `-redirect` key after sign-in (`after-login`). */
 export type OnboardingSource = 'start' | 'after-login'
@@ -133,6 +141,11 @@ export function resolveStart (services: readonly OnboardingService[], options: I
 export function resolveInstallationTypeSelected (input: CascadeInput, type: InstallationTypeKey): CascadeResult {
   const active = getActiveServices(input.services)
 
+  // "Create from backup" picks the backup first; the services that allow it follow.
+  if (type === 'backup') {
+    return 'choose-backup'
+  }
+
   if (type === 'wordpress') {
     if (canMigrateWordpress(active)) {
       return 'choose-creation-type'
@@ -185,6 +198,11 @@ export function resolveAfterService (input: CascadeInput, service: OnboardingSer
     return canChooseTheme(service) ? 'choose-template' : resolveAfterTheme(input, service)
   }
 
+  // A project made from a backup takes only its domain; it is shared like any project afterwards.
+  if (path.type === 'backup') {
+    return 'domain'
+  }
+
   if (canShareAccess(input, service)) {
     return 'share-access'
   }
@@ -217,6 +235,9 @@ export function resolveAfterServiceChoice (input: CascadeInput, service: Onboard
   }
   if (serviceLimitReached(service)) {
     return 'limit'
+  }
+  if (path.type === 'backup') {
+    return 'domain'
   }
   if (canShareAccess(input, service)) {
     return 'share-access'
@@ -314,16 +335,17 @@ export function resolveAfterImportUrl (input: CascadeInput, service: OnboardingS
 }
 
 /**
- * The plugin opens the simple form, anything else the advanced one.
+ * The plugin opens the simple form, FTP the advanced one. With the FTP import not offered (`FTP_IMPORT_OFFERED`) every method
+ * opens the simple form.
  */
-export function resolveImportMethod (method: ImportMethod): 'import-simple' | 'import-advanced' {
-  return method === 'plugin' ? 'import-simple' : 'import-advanced'
+export function resolveImportMethod (method: ImportMethod, ftpOffered: boolean = FTP_IMPORT_OFFERED): 'import-simple' | 'import-advanced' {
+  return method === 'ftp' && ftpOffered ? 'import-advanced' : 'import-simple'
 }
 
 /**
  * After the options: import method, standard form
- * for advanced onboarding, domain, site name, demo, then the install itself. Replaces the copies of this chain that every
- * transition used to end with `'domain'`. `input` keeps the signature the other transitions share.
+ * for advanced onboarding, domain, site name, demo, then the install itself, in one place for every transition that ends with
+ * `'domain'`. `input` keeps the signature the other transitions share.
  */
 export function resolveInstallTail (input: CascadeInput, service: OnboardingService | undefined, path: CascadePath, flags: TailFlags): TailResult {
   if (path.kind === 'import') {
@@ -338,7 +360,14 @@ export function resolveInstallTail (input: CascadeInput, service: OnboardingServ
   if (asksForSiteName(service)) {
     return 'site-name'
   }
-  return flags.isDemo ? 'demo' : 'install'
+  if (flags.isDemo) {
+    return 'demo'
+  }
+  // A new WordPress project is never made on a name the user did not see: a
+  // plan that asks neither the domain nor the site name still gets the domain
+  // step ("Map your own domain" or "Use a free subdomain"). Legacy created it on
+  // a generated name (appNNNN.<subdomain domain>) at once. A ready site has its domain already.
+  return path.kind === 'create' && service?.ready_site !== true ? 'domain' : 'install'
 }
 
 /** The tail of the Create path: share access, then the options or the install tail. */
@@ -380,6 +409,14 @@ export function shareAccessActionLabelKey (service: OnboardingService | undefine
     return 'button.continue'
   }
   return asksForSiteName(service) ? 'button.website.set' : 'button.website.create'
+}
+
+/**
+ * Whether the Custom Privileges list of the share access step shows the WordPress group. A backup can
+ * hold either project type, so it shows every group; git, files and go never make a WordPress project.
+ */
+export function onboardingShowsWordpressPrivileges (installationType: InstallationTypeKey): boolean {
+  return installationType === 'wordpress' || installationType === 'backup'
 }
 
 /** The primary button of the options step: the domain or site name step follows. */

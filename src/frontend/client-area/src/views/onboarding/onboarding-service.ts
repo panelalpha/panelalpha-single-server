@@ -1,5 +1,6 @@
 import type { HomeService } from '@/shared/session/session.api'
 import type { DnsSettings } from '@/entities/domain/verify-domain-resolving'
+import { backupFitsService, type BackupPlacement } from '@/entities/project/other-server-restore'
 
 /**
  * The fields of a `/home` service that the onboarding reads. The rest of the service stays opaque on `HomeService`.
@@ -16,6 +17,8 @@ export interface OnboardingService extends HomeService {
   choose_theme?: boolean
   ask_for_domain?: boolean
   ask_for_site_name?: boolean
+  /** The first WordPress site of the service is made already (a pre-created trial account), so the create flow asks nothing. */
+  ready_site?: boolean
   plan_default_theme?: unknown
   plan_upgrade_link?: string
   is_installed_from_template?: boolean
@@ -28,6 +31,8 @@ export interface OnboardingService extends HomeService {
   standard_force_template?: boolean
   ask_for_wordpress_version?: boolean
   onboarding?: OnboardingServiceConfig
+  /** The owner may create a project of this service from a backup (the plan's switch). */
+  create_instance_from_backup_enabled?: boolean
 }
 
 export interface OnboardingServiceConfig {
@@ -51,13 +56,29 @@ export interface OnboardingServiceConfig {
   ask_for_wordpress_version?: boolean
 }
 
-/** Legacy order of the installation types: the first enabled one is preselected. */
-export const INSTALLATION_TYPE_KEYS = ['wordpress', 'git', 'files', 'go'] as const
+/**
+ * Legacy order of the installation types: the first enabled one is preselected. `backup` ("Create from backup") is last: a
+ * service offers it with its own switch (`create_instance_from_backup_enabled`), not in `onboarding.installation_type`.
+ */
+export const INSTALLATION_TYPE_KEYS = ['wordpress', 'git', 'files', 'go', 'backup'] as const
 export type InstallationTypeKey = (typeof INSTALLATION_TYPE_KEYS)[number]
 
 /** Only the services with `status == 'active'`. */
 export function getActiveServices (services: readonly OnboardingService[]): OnboardingService[] {
   return services.filter(service => service.status === 'active')
+}
+
+/**
+ * Why the user has no active service, when it is not "no plan": a suspended service first (the provider can lift it),
+ * then a cancelled one; null otherwise (no service at all, or another status), which keeps the "No Active Plans" text.
+ */
+export function zeroDataServiceKey (
+  services: readonly OnboardingService[],
+): 'heading.onboarding.serviceSuspended.title' | 'heading.onboarding.serviceCancelled.title' | null {
+  if (services.some(service => service.status === 'suspended')) {
+    return 'heading.onboarding.serviceSuspended.title'
+  }
+  return services.some(service => service.status === 'cancelled') ? 'heading.onboarding.serviceCancelled.title' : null
 }
 
 /**
@@ -70,32 +91,50 @@ export function hasLimitReached (services: readonly OnboardingService[]): boolea
 
 export interface InstallationTypeOptions {
   /**
-   * The panel reads PanelAlpha Go's catalog (`/api/free/go`, the Community panel). Without it `go` stays hidden as before
-   * (legacy LITE showed an inert "coming soon" card), so it does not count towards the choice either.
+   * The panel reads PanelAlpha Go's catalog (`/api/go`: `app.go_catalog`, or the Community panel). Without it `go` stays hidden as
+   * before (legacy LITE showed an inert "coming soon" card), so it does not count towards the choice either.
    */
   go?: boolean
 }
 
 /**
  * The enabled types of the given services, in `INSTALLATION_TYPE_KEYS` order. `go` ("Deploy with
- * Go!") only when `options.go` says the panel can read Go's catalog.
+ * Go!") only when `options.go` says the panel can read Go's catalog, and only from a service with `git`: a Go app deploys as a Git
+ * project (`POST /instances/deploy`, `source_type: git`), which a plan without Git projects refuses (every plan sends `go: true`).
  */
 export function availableInstallationTypes (services: readonly OnboardingService[], options: InstallationTypeOptions = {}): InstallationTypeKey[] {
   const enabled = new Set<InstallationTypeKey>()
 
   for (const service of services) {
+    if (service.create_instance_from_backup_enabled === true) {
+      enabled.add('backup')
+    }
     const types = service.onboarding?.installation_type
     if (!types) {
       continue
     }
     for (const key of INSTALLATION_TYPE_KEYS) {
-      if (types[key] === true) {
+      if (key !== 'backup' && types[key] === true && (key !== 'go' || types.git === true)) {
         enabled.add(key)
       }
     }
   }
 
   return INSTALLATION_TYPE_KEYS.filter(key => enabled.has(key) && (key !== 'go' || options.go === true))
+}
+
+/** The active services a project can be created from a backup on (the plan's switch, an owned service). */
+export function backupServices (services: readonly OnboardingService[]): OnboardingService[] {
+  return getActiveServices(services).filter(service => service.create_instance_from_backup_enabled === true)
+}
+
+/**
+ * Those of them that can take the given backup: on the backup's own server, on another server the backup can be restored on, or
+ * of an unknown server (`backupFitsService`).
+ */
+export function backupServicesFor (services: readonly OnboardingService[], backup: BackupPlacement | null | undefined): OnboardingService[] {
+  const allowed = backupServices(services)
+  return backup ? allowed.filter(service => backupFitsService(backup, service)) : allowed
 }
 
 /** WordPress with the migrations option on any service. */

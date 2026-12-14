@@ -29,7 +29,7 @@
                 id="onboarding-process-title"
                 class="onboarding-process-card__heading"
               >
-                Choose Onboarding Process
+                {{ t('heading.onboarding.process.title') }}
               </h1>
 
               <ModalCloseButton
@@ -42,7 +42,7 @@
 
             <v-card-text>
               <p class="mb-8">
-                The end-customer using PanelAlpha will have two onboarding options.
+                {{ t('heading.onboarding.process.intro') }}
               </p>
 
               <ChoiceCardGrid aria-labelledby="onboarding-process-title">
@@ -57,17 +57,17 @@
                       class="text-left onboarding-fill"
                     >
                       <h5 class="p-1 mb-4">
-                        Quick Onboarding
+                        {{ t('heading.onboarding.process.quick.title') }}
                       </h5>
 
                       <p class="p-2 font-weight-thin base--text">
                         <b>
-                          Optimized for the user experience, similar to popular website builders.
+                          {{ t('heading.onboarding.process.quick.lead') }}
                         </b>
                       </p>
 
                       <p class="p-2 font-weight-thin base--text">
-                        After purchasing a simple plan without a domain, the user will be presented with a quick choice of a theme and a site name. Their site will then be created under a temporary subdomain, which they can change later with a simple CNAME setup.
+                        {{ t('heading.onboarding.process.quick.text') }}
                       </p>
                     </div>
                   </template>
@@ -84,15 +84,15 @@
                       class="text-left onboarding-fill"
                     >
                       <h5 class="p-1 mb-4">
-                        Classic Onboarding
+                        {{ t('heading.onboarding.process.classic.title') }}
                       </h5>
 
                       <p class="p-2 font-weight-thin base--text">
-                        <b>Providing full control over the process for more advanced users.</b>
+                        <b>{{ t('heading.onboarding.process.classic.lead') }}</b>
                       </p>
 
                       <p class="p-2 font-weight-thin base--text">
-                        The user will create their instance using a more detailed form, that includes the domain, template choice or cloning their site. They can optionally choose the theme first.
+                        {{ t('heading.onboarding.process.classic.text') }}
                       </p>
                     </div>
                   </template>
@@ -108,7 +108,7 @@
                 @click="emit('demo-onboarding-selected', selectedType === 1)"
               >
                 <span class="font-weight-600">
-                  Try It Out!
+                  {{ t('heading.onboarding.process.button') }}
                   <v-icon
                     icon="$arrowright"
                     size="24"
@@ -131,15 +131,16 @@
 <script lang="ts" setup>
   // Ported with its English copy: the demo account
   // picks the quick (`false`) or the classic (`true`) onboarding. The X shows only once the shell is ready (not during the autostart).
+  import { useTranslation } from 'i18next-vue'
   import { ref } from 'vue'
   import radioLinesUrl from '@/views/onboarding/assets/radio-lines.svg'
-  import ChoiceCardGrid from '@/views/onboarding/ui/ChoiceCardGrid.vue'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import { useThemeStore } from '@/shared/theme/theme.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import CheckboxBig from '@/shared/ui/buttons/CheckboxBig.vue'
   import BrandLogo from '@/shared/ui/logo/BrandLogo.vue'
   import ModalCloseButton from '@/shared/ui/modal/ModalCloseButton.vue'
+  import ChoiceCardGrid from '@/shared/ui/selection/ChoiceCardGrid.vue'
 
   withDefaults(defineProps<{
     modelValue: boolean
@@ -155,6 +156,7 @@
     'remove-modal': []
   }>()
 
+  const { t } = useTranslation()
   const themeStore = useThemeStore()
   /** 0 = quick, 1 = classic. Legacy keeps the choice across opens, so it is not reset here. */
   const selectedType = ref<0 | 1>(0)

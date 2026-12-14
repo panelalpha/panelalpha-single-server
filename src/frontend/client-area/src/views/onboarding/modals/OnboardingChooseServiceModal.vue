@@ -60,6 +60,13 @@
             <span>{{ t('heading.onboarding.chooseProduct.product.fullServiceAlert') }}</span>
           </AppMessage>
         </v-scale-transition>
+
+        <OtherServerRestoreNote
+          v-if="otherServerRestore"
+          class="mb-5"
+          data-testid="service-other-server-note"
+          :message="t('heading.instance.otherServerRestore.restore')"
+        />
       </v-card-text>
 
       <v-card-actions class="d-flex flex-column pb-4 px-10 pt-2">
@@ -113,6 +120,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
+  import OtherServerRestoreNote from '@/entities/project/ui/OtherServerRestoreNote.vue'
   import { serviceLabel, serviceLimitReached } from '@/entities/service/service-display'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
@@ -126,6 +134,8 @@
     selectedService: OnboardingService | null
     /** The copy key of the primary button (`serviceActionLabelKey`). */
     actionKey: string
+    /** "Create from backup": the picked backup would be restored on another server than its own in the selected service. */
+    otherServerRestore?: boolean
   }>()
   const emit = defineEmits<{
     'update:selected-service': [service: OnboardingService]

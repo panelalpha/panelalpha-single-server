@@ -40,19 +40,18 @@
           <Loader
             v-if="actionBusy"
             class="mr-0"
-            color="white"
+            color="inherit"
             no-margins
             size="24"
           />
 
           <span
             v-else
-            class="font-weight-bold text-white"
+            class="font-weight-bold"
           >
             <v-icon
               v-if="actionIcon"
               class="mr-1"
-              color="white"
               :icon="actionIcon"
               size="16px"
             />
@@ -160,6 +159,12 @@
   backdrop-filter: blur(8px);
   border-radius: 8px 8px 0 0;
   overflow: hidden;
+}
+
+.instance-actions__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .data-iterator-card:hover .instance-actions {

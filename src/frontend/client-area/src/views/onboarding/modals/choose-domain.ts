@@ -1,8 +1,21 @@
 import type { InstallationTypeKey, OnboardingService } from '@/views/onboarding/onboarding-service'
 import { asksForSiteName, canTransferDomain, hasEagerDnsVerification } from '@/views/onboarding/onboarding-service'
 import { canChooseTheme } from '@/views/onboarding/onboarding-steps'
+import { getErrorMessage } from '@/shared/api/error-message'
 
 // The pure rules of the domain modal. The modal keeps the state and the requests; these rules decide.
+
+/**
+ * What the domain field says about a refusal of the service (the availability check or the create): the `domain`
+ * message of the error bag when there is one, otherwise the whole message, without a `domain: ` prefix.
+ */
+export function domainRefusalMessage (error: unknown): string {
+  const domainErrors = (error as { response?: { data?: { errors?: { domain?: unknown } } } })?.response?.data?.errors?.domain
+  if (Array.isArray(domainErrors) && domainErrors.length > 0) {
+    return String(domainErrors[0])
+  }
+  return getErrorMessage(error).replace(/^domain:\s*/i, '')
+}
 
 /** The name of a combobox value (a domain of the list, or the typed text), trimmed. */
 export function domainNameOf (value: unknown): string {

@@ -1,20 +1,28 @@
 import type { InstallationTypeKey, OnboardingService } from './onboarding-service'
 import type { ImportMethod, OnboardingSource, OnboardingStep } from './onboarding-steps'
-import type { DeployGitSshBody, DeployInstanceBody, EnvExamplePreview, EnvVariable, ImportInstanceResponse, InstallInstanceBody, OnboardingTheme } from './onboarding.api'
+import type { CreateServiceDomainBody, DeployGitSshBody, DeployInstanceBody, EnvExamplePreview, EnvVariable, ImportInstanceResponse, InstallInstanceBody, OnboardingTheme, RestorableBackup } from './onboarding.api'
 import type { StandardFormPrefill } from './standard-form'
 import type { ServiceInstanceOptions } from '@/entities/project/instance-actions.api'
 import type { ShareUser } from '@/entities/project/ui/share-instance'
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { type DomainVerification, verifyDomain } from '@/entities/domain/domain-verification.api'
 import { verifyDomainResolving } from '@/entities/domain/verify-domain-resolving'
 import { getServiceInstanceOptions, retryInstall as retryInstallRequest } from '@/entities/project/instance-actions.api'
+import { restoreNoteOf, showRestoreNote } from '@/entities/project/other-server-restore'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
 import { emit as emitAppEvent, type FilesDropPayload } from '@/shared/events/app-events'
 import { propagationInput } from './domain-dns'
+import { domainRefusalMessage } from './modals/choose-domain'
 import { disarmBackButton } from './onboarding-history'
-import { createImportDomain as createImportDomainRequest, createServiceDomain, deployGitSsh, deployInstance, importInstance as importInstanceRequest, installServiceInstance } from './onboarding.api'
+import { createImportDomain as createImportDomainRequest, createInstanceFromBackup, createServiceDomain, deployGitSsh, deployInstance, importInstance as importInstanceRequest, installServiceInstance } from './onboarding.api'
+
+/** A refused domain create: the name and what the domain field says about it (`domainRefusalMessage`). */
+export interface DomainCreateRefusal {
+  domain: string | null
+  message: string
+}
 
 /** The git deploy the git form hands on: the repo, its branches and the example env preview. */
 export interface GitDeploy {
@@ -139,12 +147,24 @@ export const useOnboardingStore = defineStore('onboarding', () => {
   const delegatedUserEmail = ref<string | null>(null)
   /** The domain the create request returned (or the existing one), kept for the install request. */
   const newDomain = ref<Record<string, unknown> | null>(null)
+  /**
+   * The last refusal of the domain create, for the domain step's field. A new object each time, so the same message refused twice
+   * still reaches the field. The alert alone was easy to miss while the step looked unchanged.
+   */
+  const domainCreateRefusal = ref<DomainCreateRefusal | null>(null)
   /** The instance the install request returned; the progress modal follows it. */
   const newInstance = ref<Record<string, unknown> | null>(null)
   /** The progress modal shows its result (success, failure or DNS mismatch). */
   const installationCompleted = ref(false)
   /** The result is a failure. */
   const installationError = ref(false)
+  /** The server's reason for the failure, shown in the progress window; cleared with the failure. */
+  const installationErrorMessage = ref<string | null>(null)
+  watch(installationError, failed => {
+    if (!failed) {
+      installationErrorMessage.value = null
+    }
+  })
   /** The installed site does not resolve to the server yet. */
   const dnsMismatch = ref(false)
   /** The DNS record the transfer step asks the user to set. */
@@ -179,12 +199,26 @@ export const useOnboardingStore = defineStore('onboarding', () => {
    * keeps it), so neither `resetInstallation` nor `deactivateAll` clears it.
    */
   const filesArchiveUploadPending = ref(false)
+  /**
+   * The user confirmed Cancel Deploy of a files create and the sequence is removing its project. The domain step may still be creating
+   * it and the delete takes tens of seconds, so until both answered the progress says so instead of offering the cancel again. The
+   * files sequence owns the flag, as it does `filesArchiveUploadPending`.
+   */
+  const filesCreateCancelling = ref(false)
+  /**
+   * The Engine accepted Cancel Deploy of a posted create deploy (git, files after its upload) and the flow is removing the project.
+   * The progress says "Cancelling…" until that answered, and the installation-failed event the cancelled deploy can still bring is
+   * not shown as a failure. The flow owns the flag.
+   */
+  const createDeployCancelling = ref(false)
   /** A files drop on the project list started the flow, so the service step is not the first. */
   const filesDropLaunch = ref(false)
   /** The dropped files, kept until the flow's files sequence runs. */
   const pendingFilesDropPayload = ref<FilesDropPayload | null>(null)
   /** For the service modal: the services the files drop offers, `null` for the active ones. */
   const serviceChoices = ref<OnboardingService[] | null>(null)
+  /** "Create from backup": the backup the new project is made from. */
+  const selectedBackup = ref<RestorableBackup | null>(null)
 
   /** Opens one step. The source stays what the flow set (legacy keeps it until the flow is reset). */
   function show (next: OnboardingStep): void {
@@ -217,6 +251,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     domainTransferDnsRecord.value = {}
     newInstanceStandardForm.value = {}
     newDomain.value = null
+    domainCreateRefusal.value = null
     gitDeploy.value = null
     envVarsContext.value = null
     sshProject.value = null
@@ -227,6 +262,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     filesDropLaunch.value = false
     pendingFilesDropPayload.value = null
     serviceChoices.value = null
+    selectedBackup.value = null
     source.value = 'start'
     selectedInstallationType.value = 'wordpress'
   }
@@ -266,7 +302,8 @@ export const useOnboardingStore = defineStore('onboarding', () => {
 
   /**
    * The domain the flow installs on, under the "create
-   * domain" overlay. A failure becomes an alert and resolves false; the flow stays on its step.
+   * domain" overlay. A failure becomes an alert and the domain step's field message (`domainCreateRefusal`), and resolves false;
+   * the flow stays on its step.
    */
   async function createDomain (): Promise<boolean> {
     const serviceId = selectedService.value?.id
@@ -276,14 +313,23 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     submitting.value = true
     loadingText.value = 'button.onboarding.create-domain'
     try {
-      newDomain.value = await createServiceDomain(serviceId, {
+      const body: CreateServiceDomainBody = {
         domain: selectedDomainName.value,
         name: selectedSiteName.value,
         delegated_user_email: delegatedUserEmail.value,
         user_configurable_options: selectedUserConfigurableOptions.value,
-      })
+      }
+      // The files source's domain step creates the container project the
+      // uploads land in, marked in files onboarding; every other path keeps the
+      // plain domain step (a classic project a git deploy replaces).
+      if (selectedInstallationType.value === 'files') {
+        body.source_type = 'files'
+      }
+      newDomain.value = await createServiceDomain(serviceId, body)
+      domainCreateRefusal.value = null
       return true
     } catch (error) {
+      domainCreateRefusal.value = { domain: selectedDomainName.value, message: domainRefusalMessage(error) }
       useAlertsStore().addAlert({ success: false, errorMessage: getErrorMessage(error) })
       return false
     } finally {
@@ -359,6 +405,44 @@ export const useOnboardingStore = defineStore('onboarding', () => {
       }
       if (siteDescription) {
         clearSiteDescription()
+      }
+    } catch (error) {
+      if (run.value === startRun) {
+        installationCompleted.value = true
+        installationError.value = true
+      }
+      useAlertsStore().addAlert({ success: false, errorMessage: getErrorMessage(error) })
+    }
+  }
+
+  /**
+   * "Create from backup": `POST /projects/from-backup` with the picked service, backup and domain, under the progress the flow
+   * opened. The new project is kept for the progress, which follows its restore, and the API's note of a restore onto another
+   * server is shown; a refusal is the progress' failure with an alert (nothing was created). A flow closed or restarted during the request keeps the next flow's state (run guard).
+   */
+  async function createFromBackup (): Promise<void> {
+    const backup = selectedBackup.value
+    const serviceId = selectedService.value?.id
+    if (!backup || serviceId === undefined || serviceId === null) {
+      return
+    }
+    const startRun = run.value
+    try {
+      const { data: instance, meta } = await createInstanceFromBackup({
+        service_id: serviceId,
+        instance_id: backup.instance_id,
+        backup_id: backup.id,
+        domain: selectedDomainName.value,
+        name: selectedSiteName.value,
+      })
+      emitAppEvent('instance-created', instance)
+      if (run.value === startRun) {
+        newInstance.value = instance
+      }
+      // A backup restored onto another server: the API says what the new project does not carry.
+      const note = restoreNoteOf(meta?.note)
+      if (note) {
+        showRestoreNote(note)
       }
     } catch (error) {
       if (run.value === startRun) {
@@ -507,9 +591,11 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     nameservers,
     delegatedUserEmail,
     newDomain,
+    domainCreateRefusal,
     newInstance,
     installationCompleted,
     installationError,
+    installationErrorMessage,
     dnsMismatch,
     domainTransferDnsRecord,
     newInstanceStandardForm,
@@ -525,9 +611,12 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     uploadItems,
     remoteFilePaths,
     filesArchiveUploadPending,
+    filesCreateCancelling,
+    createDeployCancelling,
     filesDropLaunch,
     pendingFilesDropPayload,
     serviceChoices,
+    selectedBackup,
     show,
     resetInstallation,
     deactivateAll,
@@ -536,6 +625,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     checkDomainAvailability,
     checkDnsPropagation,
     installInstance,
+    createFromBackup,
     createImportDomain,
     importInstance,
     retryInstallInstance,

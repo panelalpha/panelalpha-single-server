@@ -1,8 +1,10 @@
 // The custom deploy branch of the progress modal.
+import type * as AppCredentialsApi from '@/entities/project/app-credentials.api'
 import type { DeployLogsLive } from '@/entities/project/instance-deploy-logs.api'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { revealAppCredentials } from '@/entities/project/app-credentials.api'
 import { cancelDeploy, getDeployLog, getDeployLogsLive, listDeployLogs } from '@/entities/project/instance-deploy-logs.api'
 import { mountKit } from '@/test/mount-kit'
 import OnboardingInstallationInProgressModal from './OnboardingInstallationInProgressModal.vue'
@@ -15,6 +17,18 @@ vi.mock('@/entities/project/instance-deploy-logs.api', () => ({
   downloadDeployLog: vi.fn(),
 }))
 vi.mock('@/shared/realtime/echo-client', () => ({ echoClient: { connection: null } }))
+vi.mock('@/entities/project/app-credentials.api', async importOriginal => ({
+  ...await importOriginal<typeof AppCredentialsApi>(),
+  revealAppCredentials: vi.fn(),
+}))
+
+/** The finished project's pointer of SilverBullet's generated login (never a value). */
+const appLogin = {
+  available: true,
+  login_url: 'https://notes.example.com/.dashboard/login',
+  fields: [{ kind: 'username' }, { kind: 'password' }],
+  revealable: true,
+}
 
 function live (data: unknown): DeployLogsLive {
   return data as DeployLogsLive
@@ -34,12 +48,15 @@ let host: HTMLDivElement | undefined
 
 interface ModalProps {
   customDeploy?: boolean
+  fromBackup?: boolean
   instanceId?: number | string | null
   completed?: boolean
   error?: boolean
+  errorMessage?: string | null
   installedInstance?: Record<string, unknown> | null
   source?: 'files' | 'git' | null
   archivePending?: boolean
+  createCancelling?: boolean
 }
 
 async function mountModal (props: ModalProps = {}) {
@@ -146,7 +163,33 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     wrapper.unmount()
   })
 
-  it('cancel without an instance id sends no request, and the confirmation row closes (the work carries on)', async () => {
+  it('the Cancel button and its confirm row are the shared x-large ones, laid out in the button row', async () => {
+    const wrapper = await mountModal()
+    await vi.advanceTimersByTimeAsync(0)
+    const cancel = button('deployLogs.cancelDeploy')
+    expect(cancel?.classList.contains('v-btn--size-x-large')).toBe(true)
+    expect(cancel?.classList.contains('btn-xx-large')).toBe(true)
+
+    cancel?.click()
+    await nextTick()
+    const question = q(CONFIRM_ROW)
+    expect(question?.classList.contains('deploy-cancel-action__question')).toBe(true)
+    const group = question?.parentElement
+    expect(group?.classList.contains('deploy-cancel-action--x-large')).toBe(true)
+    expect(group?.parentElement?.classList.contains('justify-center')).toBe(true)
+    expect(group?.parentElement?.classList.contains('custom-deploy__actions')).toBe(true)
+    expect(button('button.dashboard.back')?.classList.contains('ml-6')).toBe(false)
+
+    const confirm = q('[data-testid="deploy-logs-cancel-confirm"]')
+    expect(confirm?.classList.contains('v-btn--size-x-large')).toBe(true)
+    expect(confirm?.classList.contains('btn-xx-large')).toBe(true)
+    const back = button('button.cancel')
+    expect(back?.classList.contains('v-btn--size-x-large')).toBe(true)
+    expect(back?.classList.contains('v-btn--variant-outlined')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('cancel without an instance id sends no request yet and keeps the confirmation row busy', async () => {
     const wrapper = await mountModal({ instanceId: null })
     clickButton('deployLogs.cancelDeploy')
     await nextTick()
@@ -155,7 +198,8 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     clickButton('button.confirm')
     await vi.advanceTimersByTimeAsync(0)
     expect(cancelDeploy).not.toHaveBeenCalled()
-    expect(q(CONFIRM_ROW)).toBeNull()
+    expect(text(CONFIRM_ROW)).toBe('deployLogs.cancelConfirmTitle')
+    expect(q<HTMLButtonElement>('[data-testid="deploy-logs-cancel-confirm"]')?.classList.contains('v-btn--loading')).toBe(true)
     wrapper.unmount()
   })
 
@@ -171,6 +215,25 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     wrapper.unmount()
   })
 
+  it('says it is cancelling and offers no second Cancel Deploy while a cancelled files create removes its project (PA-586 note 5)', async () => {
+    const wrapper = await mountModal({ instanceId: null, source: 'files', archivePending: true })
+    clickButton('deployLogs.cancelDeploy')
+    await nextTick()
+    clickButton('button.confirm')
+    // The flow took the cancel: its project is being removed.
+    await wrapper.setProps({ archivePending: false, createCancelling: true })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(text('.custom-deploy > p')).toContain('Canceling')
+    expect(text('.custom-deploy > p')).not.toContain('deployLogs.liveHint')
+    expect(button('deployLogs.cancelDeploy')).toBeUndefined()
+    expect(q<HTMLButtonElement>('[data-testid="deploy-logs-cancel-confirm"]')?.classList.contains('v-btn--loading')).toBe(true)
+
+    await wrapper.setProps({ createCancelling: false })
+    expect(q(CONFIRM_ROW)).toBeNull()
+    wrapper.unmount()
+  })
+
   it('cancel with an instance id posts deploy-cancel for it and closes the confirmation row', async () => {
     const wrapper = await mountModal()
     clickButton('deployLogs.cancelDeploy')
@@ -180,6 +243,48 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     expect(cancelDeploy).toHaveBeenCalledWith(7)
     expect(q(CONFIRM_ROW)).toBeNull()
     expect(button('deployLogs.cancelDeploy')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('a cancelled posted deploy hands its project to the wrapper, which ends the create (PA-628 F3)', async () => {
+    const wrapper = await mountModal({ source: 'git' })
+    clickButton('deployLogs.cancelDeploy')
+    await nextTick()
+    clickButton('button.confirm')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cancelDeploy).toHaveBeenCalledWith(7)
+    expect(wrapper.emitted('deploy-cancelled')).toEqual([[7]])
+    wrapper.unmount()
+  })
+
+  it('a cancel whose deploy request then failed hands nothing over', async () => {
+    const wrapper = await mountModal({ instanceId: null, source: 'git' })
+    clickButton('deployLogs.cancelDeploy')
+    await nextTick()
+    clickButton('button.confirm')
+    await vi.advanceTimersByTimeAsync(0)
+    await wrapper.setProps({ completed: true, error: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cancelDeploy).not.toHaveBeenCalled()
+    expect(wrapper.emitted('deploy-cancelled')).toBeUndefined()
+    expect(q(CONFIRM_ROW)).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('a cancel confirmed while the deploy request is on its way cancels the deploy once the request names the project', async () => {
+    const wrapper = await mountModal({ instanceId: null, source: 'files' })
+    clickButton('deployLogs.cancelDeploy')
+    await nextTick()
+    clickButton('button.confirm')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cancelDeploy).not.toHaveBeenCalled()
+    expect(q<HTMLButtonElement>('[data-testid="deploy-logs-cancel-confirm"]')?.classList.contains('v-btn--loading')).toBe(true)
+
+    await wrapper.setProps({ instanceId: 7, installedInstance: { id: 7 } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cancelDeploy).toHaveBeenCalledExactlyOnceWith(7)
+    expect(wrapper.emitted('deploy-cancelled')).toEqual([[7]])
+    expect(q(CONFIRM_ROW)).toBeNull()
     wrapper.unmount()
   })
 
@@ -239,7 +344,8 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     await wrapper.setProps({ completed: true, installedInstance: { id: 7 } })
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(text('.custom-deploy h1')).toBe('heading.onboarding.installation.title.completed')
+    // `partial` is a deploy the Engine finished with warnings: no "Congratulations".
+    expect(text('.custom-deploy h1')).toBe('Deployed with warnings')
     expect(q('.deploy-steps__step--progress')).toBeNull()
     expect([...document.body.querySelectorAll('.deploy-steps__step--done')]).toHaveLength(2)
     expect([...document.body.querySelectorAll('.deploy-steps__step--skipped')]).toHaveLength(1)
@@ -304,6 +410,42 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     wrapper.unmount()
   })
 
+  it('a deploy the Engine finished with warnings says so and shows what the Engine reported, not "Congratulations" (PA-683)', async () => {
+    const warning = 'The site answers, but it is serving the PanelAlpha placeholder rather than your application.'
+    vi.mocked(getDeployLogsLive).mockResolvedValue(live({
+      panel: { id: 31 },
+      engine: { status: 'partial', stage: 'running', stages: [], lines: [{ msg: 'Detected project type: Unknown' }], next_offset: 2, warning },
+    }))
+    const wrapper = await mountModal({ source: 'files' })
+    await vi.advanceTimersByTimeAsync(0)
+    await wrapper.setProps({ completed: true, installedInstance: { id: 7 } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(text('.custom-deploy h1')).toBe('Deployed with warnings')
+    expect(q('[data-testid="onboarding-deploy-warned-title"]')?.classList.contains('text-warning')).toBe(true)
+    expect(text('.custom-deploy > p')).toContain('the deploy finished with warnings')
+    expect(text('[data-testid="deploy-logs-viewer-warning"]')).toBe(warning)
+    // The project exists and can be opened to fix it.
+    expect(button(DETAILS)).toBeDefined()
+    expect(button('button.try')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('a clean deploy keeps "Congratulations"', async () => {
+    vi.mocked(getDeployLogsLive).mockResolvedValue(live({
+      panel: { id: 31 },
+      engine: { status: 'success', stage: 'running', stages: [], lines: [], next_offset: 1 },
+    }))
+    const wrapper = await mountModal()
+    await vi.advanceTimersByTimeAsync(0)
+    await wrapper.setProps({ completed: true, installedInstance: { id: 7 } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(text('.custom-deploy h1')).toBe('heading.onboarding.installation.title.completed')
+    expect(text('.custom-deploy > p')).toBe('heading.onboarding.installation.info.completed')
+    wrapper.unmount()
+  })
+
   it('on success it shows the details button only', async () => {
     const wrapper = await mountModal({ completed: true, error: false })
     await nextTick()
@@ -327,11 +469,66 @@ describe('OnboardingInstallationInProgressModal custom deploy', () => {
     wrapper.unmount()
   })
 
+  it('on failure it says what the server answered, so a refused archive can be replaced', async () => {
+    const wrapper = await mountModal({ completed: true, error: true, errorMessage: 'The uploaded file is not a valid .zip archive.' })
+    await nextTick()
+    expect(text('.custom-deploy')).toContain('The uploaded file is not a valid .zip archive.')
+    expect(text('.custom-deploy')).not.toContain('heading.onboarding.installation.info.failed')
+    wrapper.unmount()
+  })
+
   it('the details button emits go-to-details with the instance id on success', async () => {
     const wrapper = await mountModal({ completed: true, error: false })
     await nextTick()
     clickButton(DETAILS)
     expect(wrapper.emitted('go-to-details')).toEqual([[7]])
+    wrapper.unmount()
+  })
+
+  it('shows no access details on the success screen: the popup of "Open Project" offers them', async () => {
+    const wrapper = await mountModal({ completed: true, error: false, installedInstance: { id: 7, app_credentials: appLogin } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(q('[data-testid="app-access-details"]')).toBeNull()
+    expect(revealAppCredentials).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('OnboardingInstallationInProgressModal from a backup', () => {
+  const backup = { customDeploy: false, fromBackup: true, completed: true }
+
+  it('offers no WordPress login for a container project: Project Details is the main button', async () => {
+    const wrapper = await mountModal({ ...backup, installedInstance: { id: 7, type: 'custom', app_type: 'custom' } })
+    await nextTick()
+    expect(button('button.ssoLogin')).toBeUndefined()
+    const details = button(DETAILS)
+    expect(details?.disabled).toBe(false)
+    expect(details?.classList.contains('v-btn--variant-outlined')).toBe(false)
+    details?.click()
+    expect(wrapper.emitted('go-to-details')).toEqual([[7]])
+    wrapper.unmount()
+  })
+
+  it('offers no WordPress login while the restored project is not known yet', async () => {
+    const wrapper = await mountModal({ ...backup, completed: false, installedInstance: null })
+    await nextTick()
+    expect(button('button.ssoLogin')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('keeps the WordPress login for a restored WordPress project', async () => {
+    const wrapper = await mountModal({ ...backup, installedInstance: { id: 7, type: 'wordpress', app_type: 'wordpress' } })
+    await nextTick()
+    expect(button('button.ssoLogin')).toBeDefined()
+    expect(button(DETAILS)).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('keeps the WordPress login of a new WordPress install whose type is not refined yet', async () => {
+    const wrapper = await mountModal({ customDeploy: false, completed: true, installedInstance: { id: 7, type: 'custom' } })
+    await nextTick()
+    expect(button('button.ssoLogin')).toBeDefined()
     wrapper.unmount()
   })
 })

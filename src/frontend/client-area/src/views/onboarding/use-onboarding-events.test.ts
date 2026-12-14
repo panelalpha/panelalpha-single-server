@@ -1,8 +1,11 @@
+import type * as InstallationPoll from './installation-poll'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type EffectScope, effectScope } from 'vue'
+import { createSsoUrl } from '@/entities/project/instance-actions.api'
 import { emit, resetAppEvents } from '@/shared/events/app-events'
 import { useSessionStore } from '@/shared/session/session.store'
+import { INSTALLATION_POLL_INTERVAL_MS, readInstallationInstance } from './installation-poll'
 import { getDomainResolved, getSslCertificateDetected } from './onboarding.api'
 import { useOnboardingStore } from './onboarding.store'
 import { useOnboardingEvents } from './use-onboarding-events'
@@ -16,6 +19,11 @@ vi.mock('@/entities/project/instance-actions.api', () => ({
   createSsoUrl: vi.fn(),
   getServiceInstanceOptions: vi.fn(),
   retryInstall: vi.fn(),
+}))
+
+vi.mock('./installation-poll', async importOriginal => ({
+  ...await importOriginal<typeof InstallationPoll>(),
+  readInstallationInstance: vi.fn(),
 }))
 
 vi.mock('./onboarding.api', () => ({
@@ -52,6 +60,8 @@ describe('useOnboardingEvents', () => {
     vi.useFakeTimers()
     vi.mocked(getSslCertificateDetected).mockReset()
     vi.mocked(getDomainResolved).mockReset()
+    vi.mocked(readInstallationInstance).mockReset()
+    vi.mocked(readInstallationInstance).mockResolvedValue({ async_status: { installation: 'in_progress' } })
     scope = effectScope()
     scope.run(() => useOnboardingEvents())
   })
@@ -104,6 +114,49 @@ describe('useOnboardingEvents', () => {
     expect(onboarding.installationCompleted).toBe(false)
   })
 
+  it('ends the open progress from the project when no push arrives (no websocket)', async () => {
+    const onboarding = useOnboardingStore()
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 9 }
+    vi.mocked(readInstallationInstance).mockResolvedValue({ id: 9, domain: 'shop.pl', async_status: { installation: 'finished' } })
+
+    await vi.advanceTimersByTimeAsync(INSTALLATION_POLL_INTERVAL_MS)
+
+    expect(readInstallationInstance).toHaveBeenCalledWith(9)
+    expect(onboarding.newInstance).toEqual({ id: 9, domain: 'shop.pl', async_status: { installation: 'finished' } })
+    expect(onboarding.installationCompleted).toBe(true)
+    expect(onboarding.installationError).toBe(false)
+  })
+
+  it('shows the failure from the project when no push arrives', async () => {
+    const onboarding = useOnboardingStore()
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 9 }
+    vi.mocked(readInstallationInstance).mockResolvedValue({ id: 9, async_status: { installation: 'failed' } })
+
+    await vi.advanceTimersByTimeAsync(INSTALLATION_POLL_INTERVAL_MS)
+
+    expect(onboarding.installationCompleted).toBe(true)
+    expect(onboarding.installationError).toBe(true)
+  })
+
+  it('reads no project once the push ended the progress, nor after the flow closed', async () => {
+    const onboarding = useOnboardingStore()
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 9 }
+    emit('instance-installation-finished', { id: 9, domain: 'shop.pl' })
+    await vi.advanceTimersByTimeAsync(INSTALLATION_POLL_INTERVAL_MS * 3)
+    expect(readInstallationInstance).not.toHaveBeenCalled()
+
+    onboarding.deactivateAll()
+    onboarding.resetInstallation()
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 10 }
+    onboarding.deactivateAll()
+    await vi.advanceTimersByTimeAsync(INSTALLATION_POLL_INTERVAL_MS * 3)
+    expect(readInstallationInstance).not.toHaveBeenCalled()
+  })
+
   it('completes the open progress and keeps the instance on instance-installation-finished', async () => {
     const onboarding = useOnboardingStore()
     onboarding.show('install-progress')
@@ -127,6 +180,18 @@ describe('useOnboardingEvents', () => {
     expect(onboarding.newInstance).toEqual({ id: 9 })
     expect(onboarding.installationCompleted).toBe(true)
     expect(onboarding.installationError).toBe(true)
+  })
+
+  it('shows no failure for the create deploy the flow is cancelling (PA-628 F3)', () => {
+    const onboarding = useOnboardingStore()
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 9 }
+    onboarding.createDeployCancelling = true
+
+    emit('instance-installation-failed', { id: 9 })
+
+    expect(onboarding.installationCompleted).toBe(false)
+    expect(onboarding.installationError).toBe(false)
   })
 
   it('completes the sync progress, with the failure on the failed event', () => {
@@ -200,6 +265,22 @@ describe('useOnboardingEvents', () => {
 
     expect(getSslCertificateDetected).toHaveBeenCalledTimes(calls)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('completes a Git deploy on a redirect service without asking WordPress for an SSO link', async () => {
+    const onboarding = useOnboardingStore()
+    onboarding.selectedService = redirectService as never
+    onboarding.selectedInstallationType = 'git'
+    onboarding.show('install-progress')
+    onboarding.newInstance = { id: 9 }
+
+    emit('instance-installation-finished', { id: 9, domain: 'repo.pl', service_id: 3 })
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(getSslCertificateDetected).not.toHaveBeenCalled()
+    expect(createSsoUrl).not.toHaveBeenCalled()
+    expect(onboarding.installationCompleted).toBe(true)
+    expect(onboarding.installationError).toBe(false)
   })
 
   it('leaves the store as it is for a finished event of another project', async () => {

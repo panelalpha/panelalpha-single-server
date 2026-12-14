@@ -9,7 +9,7 @@ import WizardView from './WizardView.vue'
 vi.mock('./wizard.api', () => ({
   createFreeSetup: vi.fn(),
   // Summary reads the saved name of the server.
-  getWizardSettings: vi.fn().mockResolvedValue({ name: 'My server', default_language: 'en', default_date_format: 'DD/MM/YYYY' }),
+  getWizardSettings: vi.fn().mockResolvedValue({ name: 'My Server', default_language: 'en', default_date_format: 'DD/MM/YYYY' }),
 }))
 vi.mock('@/entities/hub/hub.api', () => ({
   getHubStatus: vi.fn().mockResolvedValue({ paired: false }),
@@ -57,7 +57,7 @@ describe('WizardView', () => {
   it('lists the four steps with the current one marked and the later ones locked', async () => {
     const { wrapper } = await mountAt('/wizard/panelalpha-connect')
     const steps = wrapper.findAll('.wizard-step')
-    expect(steps.map(step => step.text())).toEqual(['1Sign in', '2Server name', '3Connect AI', '4Done'])
+    expect(steps.map(step => step.text())).toEqual(['1Sign in', '2Server Name', '3Connect AI', '4Done'])
     expect(steps[0]!.classes()).toContain('wizard-step--current')
     expect(steps[0]!.classes()).toContain('wizard-step--active')
     expect(steps[0]!.attributes('aria-current')).toBe('step')
@@ -92,7 +92,7 @@ describe('WizardView', () => {
 
   it('titles the container of each step', async () => {
     const connect = await mountAt('/wizard/panelalpha-connect')
-    expect(connect.wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('How do you want to sign in?')
+    expect(connect.wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('How Do You Want to Sign In?')
     const connectAi = await mountAt('/wizard/connect-ai')
     expect(connectAi.wrapper.get('[data-testid="wizard-step-frame-3"]').exists()).toBe(true)
     const summary = await mountAt('/wizard/summary')

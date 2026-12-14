@@ -96,11 +96,11 @@ describe('HubConnection', () => {
     const card = wrapper.get('.hub-connected')
     expect(card.classes()).toContain('feature-card--ok')
     expect(card.get('.feature-flag').text()).toBe('settings.hub.connected')
-    expect(card.get('h2').text()).toBe('This server is connected to PanelAlpha Hub')
+    expect(card.get('h2').text()).toBe('This Server Is Connected to PanelAlpha Hub')
     expect(card.get('.feature-card__lead').text()).toBe('Linked to the account Acme.')
     expect(card.findAll('.feature-checks li')).toHaveLength(4)
     expect(card.get('[data-testid="hub-diagram"]').classes()).toContain('hub-diagram--ok')
-    expect(card.get('[data-testid="hub-diagram"] img').attributes('src')).toContain('hub-diagram-ok')
+    expect(card.find('[data-testid="hub-diagram"] svg[role="img"]').exists()).toBe(true)
     expect(card.get('[data-testid="hub-disconnect"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="hub-status"]').exists()).toBe(false)
     expect(wrapper.find('.hub-connect').exists()).toBe(false)
@@ -124,7 +124,7 @@ describe('HubConnection', () => {
     expect(wrapper.findAll('.feature-checks li')).toHaveLength(4)
     expect(wrapper.find('[data-testid="hub-status"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="hub-note"]').text()).toBe('You sign in on PanelAlpha Hub and come straight back here.')
-    expect(wrapper.get('[data-testid="hub-diagram"] img').attributes('alt')).toBe('This server joins your PanelAlpha Hub account')
+    expect(wrapper.get('[data-testid="hub-diagram"] svg').attributes('aria-label')).toBe('This server joins your PanelAlpha Hub account')
     expect(wrapper.get('[data-testid="hub-diagram"]').classes()).not.toContain('hub-diagram--ok')
     expect(wrapper.get('.feature-flag').text()).toBe('Free')
     expect(wrapper.get('.feature-card').classes()).toContain('feature-card--wide')
@@ -147,11 +147,11 @@ describe('HubConnection', () => {
 
       const card = wrapper.get('[data-testid="hub-offer"]')
       expect(card.get('.feature-flag').text()).toBe('Free')
-      expect(card.get('h2').text()).toBe('Connect this server to PanelAlpha Hub')
+      expect(card.get('h2').text()).toBe('Connect This Server to PanelAlpha Hub')
       expect(card.get('.feature-card__lead').text()).toBe('Free and optional. This server keeps working on its own either way.')
       expect(card.findAll('.feature-checks li').map(item => item.text())).toEqual([
         'App monitoring · Live status of every app on this server.',
-        'Reusable integrations · Link a service once, every server uses it.',
+        'Reusable integrations · Link a service once and every server can use it.',
         'One login · One PanelAlpha Hub account for all your servers.',
         'PanelAlpha GO! · Install verified apps from the GO! catalog.',
       ])
@@ -167,7 +167,7 @@ describe('HubConnection', () => {
 
       const card = wrapper.get('[data-testid="hub-connected"]')
       expect(card.get('.feature-flag').text()).toBe('Connected')
-      expect(card.get('h2').text()).toBe('This server is connected to PanelAlpha Hub')
+      expect(card.get('h2').text()).toBe('This Server Is Connected to PanelAlpha Hub')
       expect(card.get('.feature-card__lead').text()).toBe('Linked to the account Acme.')
       expect(card.get('[data-testid="hub-disconnect"]').text()).toBe('Disconnect')
       expect(card.text()).not.toMatch(/PanelAlpha(?! Hub| GO!)/)
@@ -189,7 +189,7 @@ describe('HubConnection', () => {
       const { wrapper, alerts } = await mountSection('/settings?state=abc&result=approved')
 
       const card = wrapper.get('[data-testid="hub-offer"]')
-      expect(card.get('[data-testid="hub-check-again"]').text()).toBe('Check again')
+      expect(card.get('[data-testid="hub-check-again"]').text()).toBe('Check Again')
       expect(card.get('[data-testid="hub-note"]').text()).toBe('PanelAlpha Hub has not confirmed the connection yet. Check again in a moment.')
       expect(card.text()).not.toMatch(/PanelAlpha(?! Hub| GO!)/)
       expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['PanelAlpha Hub has not confirmed the connection yet. Check again in a moment.'])

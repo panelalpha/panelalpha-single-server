@@ -2,12 +2,11 @@ import type { OnboardingService } from './onboarding-service'
 import type { OnboardingSource } from './onboarding-steps'
 import { clearControlPanelUpgradeToken } from '@/shared/session/control-panel-upgrade-token'
 import { redirectStorageKey } from '@/shared/session/login-storage-keys'
-import { getActiveServices, hasLimitReached } from './onboarding-service'
+import { hasLimitReached } from './onboarding-service'
 
 export type AfterLoginRedirect = 'new-site' | 'new-import' | 'control-panel-upgrade'
 
-/** `force-install`: no `-redirect` key, but an active service with `force_install` and no instance yet. */
-export type AfterLoginResult = AfterLoginRedirect | 'force-install'
+export type AfterLoginResult = AfterLoginRedirect
 
 export interface AfterLoginDeps {
   /** `window.location.origin`: the `-redirect` and `-token` keys are prefixed with it. */
@@ -28,8 +27,9 @@ export interface AfterLoginDeps {
  * quick-register page opens the onboarding on its path, but only while an active service still has room. The key is removed
  * on every path, also when the storage throws. Returns the redirect that was acted on, or null.
  *
- * Without a `-redirect` key (null or empty) the forced install applies: an active service with `force_install` and `instance_count === 0` opens Create. An unknown non-empty value
- * blocks it, as in legacy.
+ * Without a `-redirect` key (null or empty) nothing opens: a sign-in never starts a project on its own. The legacy forced install (an active
+ * service with `force_install` and no instance opened Create, which on a plan that asks nothing created a project with a generated domain) is
+ * gone; a client without projects sees the empty state and creates the first one through the create flow.
  */
 export function handleAfterLogin (deps: AfterLoginDeps): AfterLoginResult | null {
   const { storage } = deps
@@ -41,12 +41,7 @@ export function handleAfterLogin (deps: AfterLoginDeps): AfterLoginResult | null
   try {
     const redirect = storage.getItem(redirectKey)
     if (!redirect) {
-      if (hasLimitReached(deps.services) || !shouldForceInstallAfterLogin(deps.services)) {
-        return null
-      }
-      deps.startInstallation()
-      deps.creationTypeSelected(0, { source: 'after-login' })
-      return 'force-install'
+      return null
     }
 
     if (!isAfterLoginRedirect(redirect) || hasLimitReached(deps.services)) {
@@ -69,11 +64,6 @@ export function handleAfterLogin (deps: AfterLoginDeps): AfterLoginResult | null
   } finally {
     storage.removeItem(redirectKey)
   }
-}
-
-/** An active service that forces the install and has no instance yet. */
-function shouldForceInstallAfterLogin (services: readonly OnboardingService[]): boolean {
-  return getActiveServices(services).some(service => service.force_install === true && service.instance_count === 0)
 }
 
 const AFTER_LOGIN_REDIRECTS = new Set<string>(['new-site', 'new-import', 'control-panel-upgrade'])

@@ -65,24 +65,25 @@ beforeEach(() => {
 describe('PanelAlphaConnectStep', () => {
   it('shows the title, the choice of the sign-in, the Hub card and the local link', async () => {
     const { wrapper } = await mountStep()
-    expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('How do you want to sign in?')
+    expect(wrapper.get('[data-testid="wizard-step-title"]').text()).toBe('How Do You Want to Sign In?')
     expect(wrapper.text()).toContain('Pick one. You\'ll set the server name on the next step.')
 
     const card = wrapper.get('[data-testid="wizard-hub-card"]')
     expect(card.text()).toContain('Recommended')
     expect(card.get('h3').text()).toBe('Connect with PanelAlpha Hub')
     expect(card.findAll('li').map(item => item.text())).toEqual([
-      'Account stored in Hub, not on this server',
-      'One login for many servers',
+      'One login for all your servers',
       'Sign in with GitHub or Google',
-      'Install verified apps from the PanelAlpha GO! catalog',
+      'Two-step verification for your account',
+      'Quick install apps from PanelAlpha GO!',
     ])
+    expect(card.findAll('.feature-checks__hint')).toHaveLength(4)
+    expect(card.get('.feature-card__lead').text()).toBe('Sign in to this panel with your PanelAlpha Hub account.')
     expect(wrapper.get('[data-testid="wizard-connect-button"]').text()).toBe('Connect with Hub')
-    // The diagram: the animation of the Hub account over the servers, with one alt for the texts it draws.
-    const diagram = wrapper.get('[data-testid="wizard-hub-diagram"] img')
-    expect(diagram.attributes('alt')).toBe('This server joins your Hub account')
-    expect(diagram.attributes('src')).toContain('hub-diagram')
-    expect(wrapper.get('[data-testid="wizard-connect-local"]').text()).toBe('Create a local account instead')
+    // The picture of the Hub account over the servers, with one label for all of it.
+    const diagram = wrapper.get('[data-testid="wizard-hub-diagram"] svg')
+    expect(diagram.attributes('aria-label')).toBe('Your Hub account connected to this server and to your other servers')
+    expect(wrapper.get('[data-testid="wizard-connect-local"]').text()).toBe('Create a Local Account Instead')
     // The old dashboard preview and the footer buttons are gone: the step moves on by the card or the link.
     expect(wrapper.text()).not.toContain('Connect dashboard preview')
     expect(wrapper.find('[data-testid="wizard-footer"]').exists()).toBe(false)
@@ -122,7 +123,7 @@ describe('PanelAlphaConnectStep', () => {
     await wrapper.get('[data-testid="wizard-connect-button"]').trigger('click')
 
     await vi.waitFor(() => expect(wrapper.get('[data-testid="wizard-connect-error"]').text()).toBe('Hub is down'))
-    expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Try again')
+    expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Try Again')
     expect(wrapper.find('[data-testid="wizard-hub-card"]').exists()).toBe(true)
     expect(assignLocation).not.toHaveBeenCalled()
 
@@ -234,7 +235,7 @@ describe('PanelAlphaConnectStep', () => {
 
     await vi.waitFor(() => expect(wrapper.find('[data-testid="wizard-connect-error"]').exists()).toBe(true))
     expect(wrapper.get('[data-testid="wizard-connect-error"]').text()).toBe('Not connected. The request was denied on PanelAlpha.')
-    expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Try again')
+    expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Try Again')
     expect(wrapper.find('[data-testid="wizard-connect-use-local"]').exists()).toBe(false)
     expect(wizard.hubConnected).toBe(false)
   })
@@ -253,11 +254,11 @@ describe('PanelAlphaConnectStep', () => {
     vi.mocked(completeHub).mockResolvedValueOnce({ status: 'pending' })
     const { wrapper } = await mountStep('/wizard/panelalpha-connect?state=s1&result=r1')
 
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Check again'))
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Check Again'))
 
     vi.mocked(completeHub).mockRejectedValueOnce({ response: { status: 422, data: {} } })
     await wrapper.get('[data-testid="wizard-connect-retry"]').trigger('click')
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Try again'))
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="wizard-connect-retry"]').text()).toBe('Try Again'))
     expect(completeHub).toHaveBeenLastCalledWith({ state: 's1', result: 'r1' })
     expect(wrapper.get('[data-testid="wizard-connect-error"]').text()).toContain('The link expired')
   })

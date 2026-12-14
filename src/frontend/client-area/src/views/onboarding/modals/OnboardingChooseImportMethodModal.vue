@@ -23,7 +23,7 @@
         <ChoiceCardGrid aria-labelledby="onboarding-import-method-title">
           <CheckboxBig
             :checked="selectedMethod === 'plugin'"
-            class="pa-6"
+            class="import-method__card"
             name="onboarding-import-method"
             value="plugin"
             @check="selectedMethod = 'plugin'"
@@ -50,8 +50,9 @@
           </CheckboxBig>
 
           <CheckboxBig
+            v-if="ftpOffered"
             :checked="selectedMethod === 'ftp'"
-            class="pa-6"
+            class="import-method__card"
             name="onboarding-import-method"
             value="ftp"
             @check="selectedMethod = 'ftp'"
@@ -87,23 +88,27 @@
 </template>
 
 <script lang="ts" setup>
-  // The copy and the layout are the same as in legacy. No API, no loading and no error state: the method is only picked here.
-  import type { ImportMethod } from '@/views/onboarding/onboarding-steps'
   import { useTranslation } from 'i18next-vue'
   import { ref, toRef, watch } from 'vue'
-  import ChoiceCardGrid from '@/views/onboarding/ui/ChoiceCardGrid.vue'
+  // The copy and the layout are the same as in legacy. No API, no loading and no error state: the method is only picked here.
+  // The FTP card shows only while the FTP import is offered (`FTP_IMPORT_OFFERED`): the panel refuses every FTP import for now.
+  import { FTP_IMPORT_OFFERED, type ImportMethod } from '@/views/onboarding/onboarding-steps'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import OnboardingStepFooter from '@/views/onboarding/ui/OnboardingStepFooter.vue'
   import { vSafeHtml } from '@/shared/html/v-safe-html'
   import CheckboxBig from '@/shared/ui/buttons/CheckboxBig.vue'
   import OnboardingCard from '@/shared/ui/modal/OnboardingCard.vue'
+  import ChoiceCardGrid from '@/shared/ui/selection/ChoiceCardGrid.vue'
 
   const props = withDefaults(defineProps<{
     modelValue: boolean
     /** The step count of the import flow. */
     maxSteps?: number
+    /** Whether the FTP card is offered; `FTP_IMPORT_OFFERED` unless a test says otherwise. */
+    ftpOffered?: boolean
   }>(), {
     maxSteps: 0,
+    ftpOffered: FTP_IMPORT_OFFERED,
   })
   const emit = defineEmits<{
     'import-method-selected': [method: ImportMethod]
@@ -122,6 +127,11 @@
 </script>
 
 <style lang="scss" scoped>
+  .import-method__card {
+    --checkbox-big-padding-y: 24px;
+    --checkbox-big-padding-x: 24px;
+  }
+
 .onboarding-fill {
   height: 100%;
 }

@@ -65,7 +65,7 @@
       <share-custom-privileges
         v-else
         :custom-privileges-user="customPrivilegesUser"
-        :single-server="isSingleServerActive()"
+        :show-wordpress="onboardingShowsWordpressPrivileges(installationType)"
         @cancel="closeCustomPrivilegesMenu"
         @save="saveCustomPrivileges"
       />
@@ -139,7 +139,7 @@
   import type { InvitationSuggestion } from '@/entities/project/share-instance.api'
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, watch } from 'vue'
-  import { canChooseTheme, shareAccessActionLabelKey } from '@/views/onboarding/onboarding-steps'
+  import { canChooseTheme, onboardingShowsWordpressPrivileges, shareAccessActionLabelKey } from '@/views/onboarding/onboarding-steps'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import OnboardingStepFooter from '@/views/onboarding/ui/OnboardingStepFooter.vue'
   import { fetchInvitationSuggestions } from '@/entities/project/share-instance.api'
@@ -150,7 +150,6 @@
   import ShareInviteForm from '@/entities/project/ui/ShareInviteForm.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
-  import { isSingleServerActive } from '@/shared/api/resource-paths'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import OnboardingCard from '@/shared/ui/modal/OnboardingCard.vue'
@@ -286,7 +285,7 @@
       }
       if (assignedUsers.value.length > 0) {
         // The raw copy is the key: the translation of the key is the text the user sees.
-        alerts.addAlert({ success: false, errorMessage: t('Only one user can be initialy added.') })
+        alerts.addAlert({ success: false, errorMessage: t('message.onboarding.shareAccess.oneUserOnly') })
         continue
       }
       assignedUsers.value.push({

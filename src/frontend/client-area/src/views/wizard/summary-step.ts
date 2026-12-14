@@ -55,12 +55,7 @@ export async function loadSummaryAi (
   }
 }
 
-/** The edition row: only the Community panel is known (`community_panel`); any other panel shows no row. */
-export function panelEdition (app: { community_panel?: boolean } | null | undefined): 'community' | null {
-  return app?.community_panel === true ? 'community' : null
-}
+export const DOCUMENTATION_URL = 'https://panelalpha.com/documentation/single-server-edition/'
 
-export const DOCUMENTATION_URL = 'https://www.panelalpha.com/documentation/single-server'
-
-/** The guide of step 3, Connect AI (the page comes later, the link already points at it). */
-export const CONNECT_AI_DOCUMENTATION_URL = `${DOCUMENTATION_URL}/connect-ai`
+/** The guide of step 3, Connect AI. */
+export const CONNECT_AI_DOCUMENTATION_URL = `${DOCUMENTATION_URL}the-panel/connect-ai/`

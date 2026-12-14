@@ -113,6 +113,7 @@
   import { computed, ref } from 'vue'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
+  import { characterLength } from '@/shared/ui/form/use-form-rules'
   import ValidatedTextField from '@/shared/ui/form/ValidatedTextField.vue'
   import OnboardingCard from '@/shared/ui/modal/OnboardingCard.vue'
 
@@ -141,7 +142,7 @@
   /** Required, and at most 25 characters. */
   const siteNameRules = computed(() => [
     (value: string) => !!value || t('form.validation.required', { field: t('form.label.siteName') }),
-    (value: string) => (!!value && value.length <= 25) || t('form.validation.maxLength', { field: t('form.label.siteName'), length: 25 }),
+    (value: string) => (!!value && characterLength(value) <= 25) || t('form.validation.maxLength', { field: t('form.label.siteName'), length: 25 }),
   ])
 
   function closeModal (): void {

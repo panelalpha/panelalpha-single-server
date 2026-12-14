@@ -193,6 +193,14 @@ describe('applyInstallationFinished, super-quick branches', () => {
     expect(d.verifyDnsResolving).not.toHaveBeenCalled()
   })
 
+  it('never redirects a custom deploy to WP Admin: a Git project completes with no WordPress call', async () => {
+    const d = deps({ service: () => superQuickService('redirect'), customDeploy: () => true })
+    await applyInstallationFinished(payload(), d)
+    expect(d.startSuperQuickRedirect).not.toHaveBeenCalled()
+    expect(d.setResult).toHaveBeenCalledWith({ completed: true, error: false })
+    expect(d.setShowStartCreatingButton).toHaveBeenCalledWith(true)
+  })
+
   it('does not redirect when the progress is closed, but still completes', async () => {
     const d = deps({ service: () => superQuickService('redirect'), progressOpen: () => false })
     await applyInstallationFinished(payload(), d)

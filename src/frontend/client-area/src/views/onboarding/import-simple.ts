@@ -1,8 +1,7 @@
 import type { WordpressConnectionBody, WordpressConnectionResult } from './onboarding.api'
-import { apiBaseUrl } from '@/shared/api/client'
 
-// The WordPress admin login form of the plugin
-// import. The modal keeps the state and the DOM; this module holds the rules that do not need them.
+// The WordPress admin login form of the plugin import, its only method: the Engine logs in and installs PanelAlpha Migrator
+// on the old site itself. The modal keeps the state and the DOM; this module holds the rules that do not need them.
 
 /** The path legacy appends to a bare site url. */
 const LOGIN_PATH = '/wp-login.php'
@@ -62,11 +61,11 @@ export function normalizeLoginUrl (value: string): string {
 }
 
 /**
- * The plugin shape of `POST /instances/import/test-wordpress-connection`. Every value is
- * trimmed as legacy trims it; `using_admin_login_credentials` is true only while the admin login panel is the open one. `ip_address`
- * goes only when the import data holds one.
+ * The plugin shape of `POST /instances/import/test-wordpress-connection`. Every value is trimmed as legacy trims it;
+ * `using_admin_login_credentials` is always true (the admin login is the only method). `ip_address` goes only when the import
+ * data holds one.
  */
-export function buildPluginTestBody (values: PluginFormValues, serviceId: number | string, panelOpen: number | null | undefined): WordpressConnectionBody {
+export function buildPluginTestBody (values: PluginFormValues, serviceId: number | string): WordpressConnectionBody {
   const ipAddress = (values.importIp ?? '').trim()
   return {
     type: 'plugin',
@@ -75,24 +74,15 @@ export function buildPluginTestBody (values: PluginFormValues, serviceId: number
     login_url: values.loginUrl.trim(),
     username: values.username,
     password: values.password,
-    using_admin_login_credentials: panelOpen === 0,
+    using_admin_login_credentials: true,
     ...(ipAddress ? { ip_address: ipAddress } : {}),
   }
 }
 
-/** The API base plus the plugin download path. */
-export function pluginDownloadUrl (): string {
-  return `${apiBaseUrl()}/instances/import/download-plugin`
-}
-
 /**
  * What the import step receives from a successful connection test: the answer's `import_details` (the site's own url and login url)
- * plus the password typed here, which the panel never echoes back. The manual plugin method has no password.
+ * plus the password typed here, which the panel never echoes back.
  */
 export function handOnDetails (result: WordpressConnectionResult, password: string): Record<string, unknown> {
-  const details: Record<string, unknown> = { ...result.import_details }
-  if (details.using_admin_login_credentials === true) {
-    details.password = password
-  }
-  return details
+  return { ...result.import_details, using_admin_login_credentials: true, password }
 }

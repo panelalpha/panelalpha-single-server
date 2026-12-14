@@ -22,19 +22,16 @@ function deps (overrides: Partial<Parameters<typeof finishWizard>[0]> = {}) {
       refreshServices: vi.fn(async () => {
         calls.push('refreshServices')
       }),
-      startOnboarding: vi.fn(() => {
-        calls.push('startOnboarding')
-      }),
       ...overrides,
     },
   }
 }
 
 describe('finishWizard', () => {
-  it('drops the cache, reads /home, opens the start page, closes the flow, reads the services and starts the onboarding, in that order', async () => {
+  it('drops the cache, reads /home, opens the start page, closes the flow, and reads the services, in that order, with no onboarding start', async () => {
     const { calls, deps: d } = deps()
     expect(await finishWizard(d)).toEqual([])
-    expect(calls).toEqual(['clearCache', 'ensureHome', 'openStart', 'clearFlow', 'refreshServices', 'startOnboarding'])
+    expect(calls).toEqual(['clearCache', 'ensureHome', 'openStart', 'clearFlow', 'refreshServices'])
   })
 
   it('closes the wizard flow of the tab only once the panel is open', async () => {
@@ -54,7 +51,6 @@ describe('finishWizard', () => {
     expect(calls).toEqual(['clearCache'])
     expect(d.openStart).not.toHaveBeenCalled()
     expect(d.clearFlow).not.toHaveBeenCalled()
-    expect(d.startOnboarding).not.toHaveBeenCalled()
   })
 
   it('returns the messages when the move to the start page throws', async () => {
@@ -63,21 +59,18 @@ describe('finishWizard', () => {
     }) })
     expect((await finishWizard(d)).length).toBeGreaterThan(0)
     expect(d.clearFlow).not.toHaveBeenCalled()
-    expect(d.startOnboarding).not.toHaveBeenCalled()
   })
 
-  it('does not read the services nor start the onboarding when the navigation did not end on the start page', async () => {
+  it('does not read the services when the navigation did not end on the start page', async () => {
     const { deps: d } = deps({ openStart: vi.fn(async () => false) })
     expect(await finishWizard(d)).toEqual([])
     expect(d.refreshServices).not.toHaveBeenCalled()
-    expect(d.startOnboarding).not.toHaveBeenCalled()
   })
 
-  it('returns nothing and does not start the onboarding when the services cannot be read after the move', async () => {
+  it('returns nothing when the services cannot be read after the move', async () => {
     const { deps: d } = deps({ refreshServices: vi.fn(async () => {
       throw new Error('Home failed')
     }) })
     expect(await finishWizard(d)).toEqual([])
-    expect(d.startOnboarding).not.toHaveBeenCalled()
   })
 })

@@ -41,8 +41,12 @@ async function mountModal (props: Record<string, unknown> = {}, uploadMaxBytes?:
   })
 }
 
-function file (name: string): File {
-  return new File(['x'], name)
+function file (name: string, relativePath?: string): File {
+  const created = new File(['x'], name)
+  if (relativePath) {
+    Object.defineProperty(created, 'webkitRelativePath', { value: relativePath })
+  }
+  return created
 }
 
 function fileEntry (name: string): FileSystemEntry {
@@ -80,9 +84,9 @@ function dropOn (entries: FileSystemEntry[]): void {
   zone.dispatchEvent(event)
 }
 
-/** A pick in the file input, as the picker hands it over. */
-function pick (files: File[]): void {
-  const input = document.querySelector<HTMLInputElement>('[data-testid="onboarding-deploy-zip-input"]')
+/** A pick in the file input (or the folder input), as the picker hands it over. */
+function pick (files: File[], testid = 'onboarding-deploy-zip-input'): void {
+  const input = document.querySelector<HTMLInputElement>(`[data-testid="${CSS.escape(testid)}"]`)
   if (!input) {
     throw new Error('file input not found')
   }
@@ -133,7 +137,11 @@ function continueButton (): HTMLButtonElement {
 }
 
 function selectionLabels (): string[] {
-  return [...document.querySelectorAll('.drop-zone__file span.text-truncate')].map(span => span.textContent?.trim() ?? '')
+  return [...document.querySelectorAll('.selection-list span.text-truncate')].map(span => span.textContent?.trim() ?? '')
+}
+
+function removeButtons (): HTMLButtonElement[] {
+  return [...document.querySelectorAll<HTMLButtonElement>('.selection-list button')]
 }
 
 /** The error box is on screen. Its copy is a slot of the translation, which the test translation does not render. */
@@ -158,7 +166,10 @@ describe('OnboardingDeployFromZipModal', () => {
 
     expect(document.querySelector('[data-testid="onboarding-deploy-zip-drop-zone"]')?.textContent).toContain('heading.onboarding.zipDeploy.dropZone.title')
     expect(document.querySelector('.what-can-upload')?.textContent).toContain('heading.onboarding.zipDeploy.whatCanIUpload.title')
-    expect(document.querySelectorAll('.what-can-upload__row')).toHaveLength(1)
+    // The folder (or files) to pack, and one archive.
+    expect(document.querySelectorAll('.what-can-upload__row')).toHaveLength(2)
+    expect(document.querySelector('.what-can-upload')?.textContent).toContain('heading.onboarding.zipDeploy.whatCanIUpload.folder.title')
+    expect(document.querySelector('[data-testid="onboarding-deploy-zip-folder"]')?.textContent).toContain('heading.onboarding.zipDeploy.file.selectFolder')
     expect(document.querySelector('.selection-list')).toBeNull()
     expect(continueButton().disabled).toBe(true)
   })
@@ -189,62 +200,107 @@ describe('OnboardingDeployFromZipModal', () => {
     expect(continueButton().disabled).toBe(false)
   })
 
-  it('the picker takes archives only, one at a time', async () => {
+  it('the picker takes any file, several at a time, and the folder picker a whole folder', async () => {
     await mountModal()
 
-    expect(inputElement().accept).toBe('.zip,.tar.gz,application/zip,application/x-zip-compressed,application/gzip,application/x-gzip')
-    expect(inputElement().multiple).toBe(false)
+    expect(inputElement().accept).toBe('')
+    expect(inputElement().multiple).toBe(true)
+    const folderInput = document.querySelector<HTMLInputElement>('[data-testid="onboarding-deploy-zip-folder-input"]')
+    expect(folderInput?.webkitdirectory).toBe(true)
   })
 
-  it('limit reached: the hints go away and a second archive is refused', async () => {
+  it('an archive is taken only on its own: the hints and add-more go, and a second pick is refused', async () => {
     const m = await mountModal()
 
     pick([file('one.tar.gz')])
     await flushPromises()
 
     expect(document.querySelector('.what-can-upload')).toBeNull()
+    expect(document.querySelector('.drop-zone__add-more')).toBeNull()
 
-    pick([file('extra.zip')])
+    pick([file('extra.txt')])
     await flushPromises()
 
     expect(selectionLabels()).toEqual(['one.tar.gz'])
-    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.maxSelections')
+    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.archiveAlone')
   })
 
-  it('a picked database file or other type is refused with the invalid-type error and adds nothing', async () => {
+  it('takes up to five files and folders, then refuses a sixth', async () => {
     const m = await mountModal()
 
-    for (const name of ['notes.txt', 'dump.sql', 'dump.sql.gz', 'data.sqlite', 'data.db']) {
+    pick([file('a.txt'), file('b.txt'), file('c.txt')])
+    await flushPromises()
+    expect(document.querySelector('.drop-zone__add-more')).not.toBeNull()
+    pick([file('d.txt'), file('e.txt')])
+    await flushPromises()
+
+    expect(selectionLabels()).toEqual(['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'])
+    expect(document.querySelector('.drop-zone__add-more')).toBeNull()
+    expect(document.querySelector('.what-can-upload')).toBeNull()
+    expect(errorKey(m)).toBeNull()
+  })
+
+  it('a picked database dump is refused with the database error and adds nothing', async () => {
+    const m = await mountModal()
+
+    for (const name of ['dump.sql', 'dump.sql.gz', 'data.sqlite', 'data.db']) {
       pick([file(name)])
       await flushPromises()
 
       expect(selectionLabels()).toEqual([])
       expect(errorBox()).not.toBeNull()
-      expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.invalidType')
+      expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.databaseDump')
     }
     expect(continueButton().disabled).toBe(true)
   })
 
-  it('a batch of two archives is refused with the max-selections error and adds nothing', async () => {
+  it('a batch of two archives is refused and adds nothing', async () => {
     const m = await mountModal()
 
     pick([file('a.zip'), file('b.zip')])
     await flushPromises()
 
     expect(selectionLabels()).toEqual([])
-    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.maxSelections')
+    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.archiveAlone')
   })
 
-  it('a dropped folder is refused with the invalid-type error and nothing is read from it', async () => {
+  it('a dropped folder is read: one row with its name and file count, and its files go on with their paths', async () => {
+    recordTranslations()
     const m = await mountModal()
 
-    dropOn([directoryEntry('site', [fileEntry('index.php')])])
+    dropOn([directoryEntry('site', [fileEntry('index.php'), fileEntry('app.css')])])
     await flushPromises()
 
-    expect(errorBox()).not.toBeNull()
-    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.invalidType')
+    expect(errorKey(m)).toBeNull()
+    expect(selectionLabels()).toEqual(['heading.onboarding.zipDeploy.selection.folderSummary'])
+    expect(translationOptions('heading.onboarding.zipDeploy.selection.folderSummary')).toEqual({ name: 'site', count: 2 })
+
+    continueButton().click()
+    await flushPromises()
+    const payload = m.emitted('next')?.[0]?.[0] as { uploadItems: File[] }
+    expect(payload.uploadItems.map(item => item.webkitRelativePath)).toEqual(['site/index.php', 'site/app.css'])
+  })
+
+  it('a folder pick is one row for the folder', async () => {
+    recordTranslations()
+    const m = await mountModal()
+
+    pick([file('index.php', 'shop/index.php'), file('a.css', 'shop/css/a.css')], 'onboarding-deploy-zip-folder-input')
+    await flushPromises()
+
+    expect(errorKey(m)).toBeNull()
+    expect(selectionLabels()).toHaveLength(1)
+    expect(translationOptions('heading.onboarding.zipDeploy.selection.folderSummary')).toEqual({ name: 'shop', count: 2 })
+  })
+
+  it('an empty dropped folder is refused', async () => {
+    const m = await mountModal()
+
+    dropOn([directoryEntry('empty', [])])
+    await flushPromises()
+
+    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.emptyFolder')
     expect(selectionLabels()).toEqual([])
-    expect(continueButton().disabled).toBe(true)
   })
 
   it('emits the one archive', async () => {
@@ -265,7 +321,7 @@ describe('OnboardingDeployFromZipModal', () => {
 
     pick([file('a.zip')])
     await flushPromises()
-    document.querySelector<HTMLButtonElement>('.drop-zone__file button')?.click()
+    removeButtons()[0]?.click()
     await flushPromises()
 
     expect(selectionLabels()).toEqual([])
@@ -308,7 +364,8 @@ describe('OnboardingDeployFromZipModal', () => {
     await flushPromises()
     await m.setProps({ loading: true })
 
-    expect([...document.querySelectorAll<HTMLButtonElement>('.drop-zone__file button')].every(button => button.disabled)).toBe(true)
+    expect(removeButtons().length).toBeGreaterThan(0)
+    expect(removeButtons().every(button => button.disabled)).toBe(true)
   })
 
   it('reading a drop: the spinner and the reading class stay until the entries are read', async () => {

@@ -1,8 +1,10 @@
 import type { OnboardingService } from './onboarding-service'
 import { describe, expect, it } from 'vitest'
 import {
+  FTP_IMPORT_OFFERED,
   hasUserConfigurableOptions,
   importStepCount,
+  onboardingShowsWordpressPrivileges,
   resolveAfterImportUrl,
   resolveAfterService,
   resolveAfterServiceChoice,
@@ -55,8 +57,9 @@ describe('resolveStart', () => {
   })
 
   it('offers the choice with the PanelAlpha Go source when the panel reads the Go catalog', () => {
-    const services = [service({ onboarding: { installation_type: { wordpress: true, go: true } } })]
+    const services = [service({ onboarding: { installation_type: { git: true, go: true } } })]
 
+    expect(resolveStart(services)).toBe('installation-type-selected')
     expect(resolveStart(services, { go: true })).toBe('choose-installation-type')
   })
 
@@ -84,7 +87,7 @@ describe('resolveInstallationTypeSelected', () => {
   })
 
   it('goes on to Create without the choice when WordPress cannot migrate', () => {
-    expect(resolveInstallationTypeSelected(input([service()]), 'wordpress')).toBe('install')
+    expect(resolveInstallationTypeSelected(input([service()]), 'wordpress')).toBe('domain')
     expect(resolveInstallationTypeSelected(input([service({ ask_for_domain: true })]), 'wordpress')).toBe('domain')
   })
 
@@ -242,7 +245,7 @@ describe('resolveAfterService', () => {
 
   it('offers the template step on the Create path only when the mode allows themes', () => {
     expect(resolveAfterService(input, service({ onboarding_mode: 'advanced' }), { kind: 'create' })).toBe('choose-template')
-    expect(resolveAfterService(input, service({ onboarding_mode: 'simple' }), { kind: 'create' })).toBe('install')
+    expect(resolveAfterService(input, service({ onboarding_mode: 'simple' }), { kind: 'create' })).toBe('domain')
   })
 
   it('goes from the template to the options step when the service has user options', () => {
@@ -284,7 +287,7 @@ describe('resolveAfterShare', () => {
   })
 
   it('goes to the install tail for WordPress without options', () => {
-    expect(resolveAfterShare(input, { kind: 'create' }, service())).toBe('install')
+    expect(resolveAfterShare(input, { kind: 'create' }, service())).toBe('domain')
   })
 
   it('opens the Go catalog after the share access of the PanelAlpha Go source', () => {
@@ -319,9 +322,15 @@ describe('resolveInstallTail (legacy userConfigurableOptionsSelected tail, LITE 
     expect(resolveInstallTail(input, service({ ask_for_domain: true }), { kind: 'create' }, { isDemo: true })).toBe('domain')
   })
 
-  it('goes to the install action when nothing else is asked', () => {
-    expect(resolveInstallTail(input, service(), { kind: 'create' }, flags)).toBe('install')
-    expect(resolveInstallTail(input, undefined, { kind: 'create' }, flags)).toBe('install')
+  it('goes to the domain step on the create path when the plan asks nothing (no project on a name the user did not see)', () => {
+    expect(resolveInstallTail(input, service(), { kind: 'create' }, flags)).toBe('domain')
+    expect(resolveInstallTail(input, undefined, { kind: 'create' }, flags)).toBe('domain')
+  })
+
+  it('installs at once when a ready site waits for the service', () => {
+    expect(resolveInstallTail(input, service({ ready_site: true }), { kind: 'create' }, flags)).toBe('install')
+    expect(resolveInstallationTypeSelected({ services: [service({ ready_site: true })], isReseller: false }, 'wordpress')).toBe('install')
+    expect(resolveInstallTail(input, service({ ready_site: true, ask_for_domain: true }), { kind: 'create' }, flags)).toBe('domain')
   })
 
   it('goes to the import method step on the import path (the URL step is the first import step, never the tail)', () => {
@@ -365,9 +374,15 @@ describe('import sequence: URL, share access, user options, then the method (leg
     }
   })
 
-  it('maps the method to the plugin (simple) or the FTP (advanced) step, plugin by default', () => {
+  it('maps the method to the plugin (simple) or, while FTP is offered, the FTP (advanced) step', () => {
+    expect(resolveImportMethod('plugin', true)).toBe('import-simple')
+    expect(resolveImportMethod('ftp', true)).toBe('import-advanced')
+  })
+
+  it('opens the plugin form for every method while the FTP import is not offered (the panel refuses it)', () => {
+    expect(FTP_IMPORT_OFFERED).toBe(false)
     expect(resolveImportMethod('plugin')).toBe('import-simple')
-    expect(resolveImportMethod('ftp')).toBe('import-advanced')
+    expect(resolveImportMethod('ftp')).toBe('import-simple')
   })
 })
 
@@ -376,7 +391,7 @@ describe('resolveAfterUserOptions', () => {
     const input = { services: [service()], isReseller: false }
 
     expect(resolveAfterUserOptions(input, service({ ask_for_domain: true }), { kind: 'create' })).toBe('domain')
-    expect(resolveAfterUserOptions(input, service(), { kind: 'create' })).toBe('install')
+    expect(resolveAfterUserOptions(input, service(), { kind: 'create' })).toBe('domain')
     expect(resolveAfterUserOptions({ ...input, isDemo: true }, service(), { kind: 'create' })).toBe('demo')
   })
 })
@@ -400,7 +415,7 @@ describe('share access and user options in the cascade', () => {
 
   it('skips share access and goes to the options step (or the install tail) without a reseller', () => {
     expect(resolveAfterTheme(input([withOptions()]), withOptions())).toBe('user-options')
-    expect(resolveAfterTheme(input([service()]), service())).toBe('install')
+    expect(resolveAfterTheme(input([service()]), service())).toBe('domain')
     expect(resolveAfterTheme(input([service({ ask_for_domain: true })]), service({ ask_for_domain: true }))).toBe('domain')
   })
 
@@ -438,6 +453,18 @@ describe('shareAccessActionLabelKey', () => {
     expect(shareAccessActionLabelKey(service(), 'git')).toBe('button.continue')
     expect(shareAccessActionLabelKey(service({ ask_for_site_name: true }), 'files')).toBe('button.continue')
     expect(shareAccessActionLabelKey(service({ ask_for_domain: true }), 'git')).toBe('button.domain.set')
+  })
+})
+
+describe('onboardingShowsWordpressPrivileges', () => {
+  it.each([
+    ['wordpress', true],
+    ['backup', true],
+    ['git', false],
+    ['files', false],
+    ['go', false],
+  ] as const)('%s shows the WordPress privilege group: %s', (type, expected) => {
+    expect(onboardingShowsWordpressPrivileges(type)).toBe(expected)
   })
 })
 

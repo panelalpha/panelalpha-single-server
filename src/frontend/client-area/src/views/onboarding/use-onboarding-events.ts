@@ -8,9 +8,12 @@ import { createSsoUrl } from '@/entities/project/instance-actions.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
 import { emit as emitAppEvent, useAppEvent } from '@/shared/events/app-events'
+import { echoClient } from '@/shared/realtime/echo-client'
 import { useSessionStore } from '@/shared/session/session.store'
 import { handleAfterLogin } from './after-login'
+import { isCustomDeployType } from './install-sequence'
 import { applyInstallationFailed, applyInstallationFinished, applySyncFailed, applySyncFinished, hasInstanceId, PROGRESS_STEPS, sameInstanceId } from './installation-events'
+import { type InstallationPoll, readInstallationInstance, startInstallationPoll } from './installation-poll'
 import { useOnboardingFlow } from './onboarding-flow'
 import { getDomainResolved, getSslCertificateDetected } from './onboarding.api'
 import { useOnboardingStore } from './onboarding.store'
@@ -102,6 +105,7 @@ export function useOnboardingEvents (): void {
       onboarding.installationError = error
     },
     service: () => onboarding.selectedService ?? undefined,
+    customDeploy: () => isCustomDeployType(onboarding.selectedInstallationType),
     startSuperQuickRedirect,
     setShowStartCreatingButton: show => {
       onboarding.showStartCreatingButton = show
@@ -118,6 +122,10 @@ export function useOnboardingEvents (): void {
   }
 
   function handleInstallationEvent (failed: boolean, payload: EntityPayload | null): void {
+    // A create deploy the user cancelled can still end in installation_failed: the flow is removing that project, nothing failed.
+    if (failed && onboarding.createDeployCancelling) {
+      return
+    }
     if (payload && hasNoInstanceYet() && hasInstanceId(payload.id)) {
       earlyEvents = [...earlyEvents, { failed, payload }].slice(-MAX_EARLY_EVENTS)
       return
@@ -145,6 +153,35 @@ export function useOnboardingEvents (): void {
   watch(() => onboarding.run, () => {
     earlyEvents = []
   })
+
+  // Without the push (no websocket, or a missed event) the progress would spin forever: while it waits for this flow's project,
+  // the project is read until it reports a final state, and that result goes through the push's own handler.
+  let installationPoll: InstallationPoll | null = null
+  watch(
+    [
+      () => onboarding.run,
+      () => onboarding.step !== null && PROGRESS_STEPS.has(onboarding.step),
+      () => onboarding.newInstance?.id,
+      () => onboarding.installationCompleted,
+    ],
+    ([run, open, id, completed]) => {
+      installationPoll?.stop()
+      installationPoll = null
+      if (!open || completed || !hasInstanceId(id)) {
+        return
+      }
+      installationPoll = startInstallationPoll(id, {
+        readInstance: readInstallationInstance,
+        realtimeConnected: () => echoClient.connection?.state === 'connected',
+        stillWaiting: () => onboarding.run === run
+          && onboarding.step !== null && PROGRESS_STEPS.has(onboarding.step)
+          && !onboarding.installationCompleted
+          && sameInstanceId(onboarding.newInstance?.id, id),
+        onOutcome: (failed, instance) => handleInstallationEvent(failed, instance),
+      })
+    },
+    { immediate: true },
+  )
 
   useAppEvent('instance-installation-finished', payload => {
     handleInstallationEvent(false, payload ?? null)

@@ -1,4 +1,5 @@
 import type { OnboardingService } from './onboarding-service'
+import { WP_LANGUAGES } from '@/entities/wordpress/wp-languages'
 import { cryptoRandom, type RandomSource } from '@/shared/ui/modal/generate-password'
 
 // The pure part of the standard form modal: the form's
@@ -11,12 +12,8 @@ export type InstallType = (typeof INSTALL_TYPES)[number]
 
 export const DOMAIN_PROTOCOLS: readonly string[] = ['https://', 'http://']
 
-/** The languages of the Advanced tab, in legacy order; the label of each is `languages.<code>` (37 entries). */
-export const STANDARD_LANGUAGES: readonly string[] = [
-  'en', 'ar', 'sq', 'bg_BG', 'ca', 'zh_CN', 'zh_TW', 'hr', 'cs_CZ', 'da_DK', 'nl_NL', 'fi', 'fr_FR', 'de_DE', 'el', 'he_IL', 'hu_HU',
-  'id_ID', 'it_IT', 'ja', 'ko_KR', 'nb_NO', 'fa_IR', 'pl_PL', 'pt_PT', 'pt_BR', 'ro_RO', 'ru_RU', 'sl_SI', 'sk_SK', 'es_ES', 'sv_SE',
-  'th', 'tr_TR', 'uk', 'vi', 'zh_HK',
-]
+/** The languages of the Advanced tab, in legacy order; the label of each is `languages.<code>` (37 entries). The list lives in the WordPress entity. */
+export const STANDARD_LANGUAGES: readonly string[] = WP_LANGUAGES
 
 /** 10 letters and digits (not the BasicModal generator, which adds symbols). */
 export const STANDARD_PASSWORD_LENGTH = 10

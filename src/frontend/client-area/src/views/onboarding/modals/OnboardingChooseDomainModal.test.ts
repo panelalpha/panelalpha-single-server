@@ -397,3 +397,89 @@ describe('OnboardingChooseDomainModal domain format message', () => {
     wrapper.unmount()
   })
 })
+
+// Two tabs on one wizard: the second Create Project posts a name the first tab created after this tab's check passed. The
+// create's 422 must reach the field, and Continue must stop re-posting the refused name until the user changes it.
+describe('OnboardingChooseDomainModal refused create', () => {
+  afterEach(() => {
+    host?.remove()
+    host = undefined
+    vi.useRealTimers()
+  })
+
+  beforeEach(() => {
+    validateServiceDomain.mockReset()
+    validateServiceDomain.mockResolvedValue(undefined)
+  })
+
+  const button = () => document.querySelector<HTMLButtonElement>('[data-testid="onboarding-domain-continue"]')
+
+  it('shows the refusal under the field, disables Continue, and checks again once the name changes', async () => {
+    vi.useFakeTimers()
+    getServiceDomains.mockResolvedValue([])
+    host = document.createElement('div')
+    document.body.append(host)
+    const service = { id: 7, onboarding: {} } as unknown as OnboardingService
+    const wrapper = await mountKit(OnboardingChooseDomainModal, {
+      props: { modelValue: false, service, services: [service] },
+      attachTo: host,
+      global: { plugins: [createPinia()] },
+    })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+
+    const combobox = wrapper.getComponent(VCombobox)
+    await combobox.vm.$emit('update:search', 'shop.example.com')
+    vi.advanceTimersByTime(500)
+    await flushPromises()
+    expect(button()?.disabled).toBe(false)
+
+    button()?.click()
+    await flushPromises()
+    expect(wrapper.emitted('domain-selected')).toEqual([[{ domain: 'shop.example.com' }]])
+
+    // The flow's create was refused.
+    await wrapper.setProps({ createRefusal: { domain: 'shop.example.com', message: 'Domain is already in use.' } })
+    await flushPromises()
+    expect(combobox.props('errorMessages')).toEqual(['Domain is already in use.'])
+    expect(button()?.disabled).toBe(true)
+
+    button()?.click()
+    await flushPromises()
+    expect(wrapper.emitted('domain-selected')).toHaveLength(1)
+
+    await combobox.vm.$emit('update:search', 'shop2.example.com')
+    await flushPromises()
+    expect(combobox.props('errorMessages')).toEqual([])
+    vi.advanceTimersByTime(500)
+    await flushPromises()
+    expect(validateServiceDomain).toHaveBeenLastCalledWith(7, 'shop2.example.com')
+    expect(button()?.disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the refusal in the own-domain row of a service with free subdomains', async () => {
+    vi.useFakeTimers()
+    getServiceDomains.mockResolvedValue([])
+    host = document.createElement('div')
+    document.body.append(host)
+    const service = { id: 7, onboarding: { subdomain_bases: ['panelalpha.online'] } } as unknown as OnboardingService
+    const wrapper = await mountKit(OnboardingChooseDomainModal, {
+      props: { modelValue: false, service, services: [service] },
+      attachTo: host,
+      global: { plugins: [createPinia()] },
+    })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    await wrapper.getComponent(VCombobox).vm.$emit('update:search', 'shop.example.com')
+    vi.advanceTimersByTime(500)
+    await flushPromises()
+
+    await wrapper.setProps({ createRefusal: { domain: 'shop.example.com', message: 'The service has no free slot left.' } })
+    await flushPromises()
+
+    expect(wrapper.getComponent(VCombobox).props('errorMessages')).toEqual(['The service has no free slot left.'])
+    expect(button()?.disabled).toBe(true)
+    wrapper.unmount()
+  })
+})

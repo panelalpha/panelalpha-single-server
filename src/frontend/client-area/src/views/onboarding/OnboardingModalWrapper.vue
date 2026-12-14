@@ -23,6 +23,7 @@
   import type { OnboardingStep } from './onboarding-steps'
   import type { Component, ShallowRef } from 'vue'
   import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+  import { isRedirectingAfterUnauthorized } from '@/shared/api/client'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import { useSessionStore } from '@/shared/session/session.store'
   import { preloadSocialIcons } from '@/shared/ui/icons/socials/lazy-socials'
@@ -46,6 +47,7 @@
     'choose-installation-type',
     'choose-onboarding-process',
     'choose-creation-type',
+    'choose-backup',
     'choose-service',
     'deploy-git',
     'go-catalog',
@@ -176,7 +178,8 @@
   // project's archive is uploaded by this browser once its domain exists: leaving before that upload is done would leave the project waiting
   // for its files for ever, so that window asks too.
   function handleBeforeUnload (event: BeforeUnloadEvent): string | undefined {
-    if (!onboarding.submitting && !onboarding.filesArchiveUploadPending) {
+    // A 401 sends the page to the sign-in page: no prompt, or the page stays without a session.
+    if ((!onboarding.submitting && !onboarding.filesArchiveUploadPending) || isRedirectingAfterUnauthorized()) {
       return undefined
     }
     const message = onboarding.filesArchiveUploadPending

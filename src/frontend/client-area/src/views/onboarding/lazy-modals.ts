@@ -67,9 +67,9 @@ export function resetLoadedModals (): void {
 }
 
 /**
- * The step the modals render. The modals used to be mounted while the step was `null` (also after the language change remounts
- * `v-app`: a flow is never open then), so every open was a change from closed to open: the dialogs ran their enter transition and
- * their `watch` on the open prop. A chunk that mounts with a step already set would skip both, so it shows `null` for one tick and
+ * The step the modals render. Mounted while the step is `null` (also after the language change remounts `v-app`: a flow is never
+ * open then), every open is a change from closed to open: the dialogs run their enter transition and their `watch` on the open
+ * prop. A chunk that mounts with a step already set would skip both, so it shows `null` for one tick and
  * then the real step. This holds for every mount of the chunk, not only the first one.
  */
 export function useRevealedStep (current: () => OnboardingStep | null): ComputedRef<OnboardingStep | null> {

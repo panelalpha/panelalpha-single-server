@@ -6,10 +6,13 @@ import {
   ensureFilesDeployDomain,
   FILES_DOMAIN_LEGACY_POLL_DELAYS_MS,
   FILES_DOMAIN_POLL_DELAYS_MS,
+  FILES_PROJECT_WAIT_MAX_MS,
   findRecoverableFilesDeployDomain,
   isTransportError,
+  projectNameFromArchive,
   runFilesDeploy,
   sourceBaseFromUploadName,
+  waitForFilesProject,
 } from './files-deploy'
 
 const TRANSPORT = { code: 'ERR_NETWORK' }
@@ -46,6 +49,7 @@ function deps (patch: Partial<FilesDeployDeps> = {}): FilesDeployDeps {
     createCancelled: vi.fn(),
     endCreate: vi.fn(),
     uploadSignal: vi.fn(() => undefined),
+    readInstance: vi.fn(async () => ({ async_status: { installation: null } })),
     uploadFile: vi.fn(async (_file: File, _type: string, query: UploadDeployFileQuery) => `remote/${query.filename}`),
     setRemoteFilePaths: vi.fn(),
     previewEnvExample: vi.fn(async () => ({ has_example: false, variables: [] })),
@@ -299,6 +303,17 @@ describe('ensureFilesDeployDomain', () => {
   })
 })
 
+describe('projectNameFromArchive', () => {
+  it.each([
+    ['backup.tar', 'backup'],
+    ['site.tar.gz', 'site'],
+    ['readme.md', 'readme.md'],
+    ['.zip', '.zip'],
+  ])('%s gives %s', (name, expected) => {
+    expect(projectNameFromArchive(name)).toBe(expected)
+  })
+})
+
 describe('runFilesDeploy', () => {
   it('opens the progress first, then deploys with no env vars when the first file has no example', async () => {
     const order: string[] = []
@@ -326,7 +341,21 @@ describe('runFilesDeploy', () => {
 
     await runFilesDeploy(d, { serviceId: 10, existingDomainId: null, uploadItems: [file('Shop Site.zip')] })
 
-    expect(d.createFilesDomain).toHaveBeenCalledWith(10, 'Shop Site.zip')
+    expect(d.createFilesDomain).toHaveBeenCalledWith(10, 'Shop Site')
+  })
+
+  // The server derives the username and the domain from the name: `hunt-acct-files.zip` became `huntacctfileszi`.
+  it.each([
+    ['hunt-acct-files.zip', 'hunt-acct-files'],
+    ['site.tar.gz', 'site'],
+    ['Site.TGZ', 'Site'],
+    ['shop.v2.zip', 'shop.v2'],
+  ])('names the project after the archive %s without its extension', async (name, sent) => {
+    const d = deps()
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: null, uploadItems: [file(name)] })
+
+    expect(d.createFilesDomain).toHaveBeenCalledWith(10, sent)
   })
 
   it('takes the flow domain without a create request when the flow already holds one', async () => {
@@ -337,6 +366,66 @@ describe('runFilesDeploy', () => {
     expect(d.createFilesDomain).not.toHaveBeenCalled()
     expect(d.setNewDomain).not.toHaveBeenCalled()
     expect(d.uploadFile).toHaveBeenCalledWith(expect.any(File), 'application/zip', { service_id: 10, domain_id: 5, filename: 'shop.zip' }, undefined)
+  })
+
+  it('waits for the panel to finish creating the project before it uploads', async () => {
+    // The panel answers the domain step once the Engine accepted the create, which the Engine may queue for minutes.
+    const order: string[] = []
+    const reads = [
+      { id: 7, async_status: { installation: 'in_progress' } },
+      { id: 7, async_status: { installation: 'in_progress' } },
+      { id: 7, async_status: { installation: null } },
+    ]
+    const d = deps({
+      readInstance: vi.fn(async (id: number | string) => {
+        order.push(`read:${id}`)
+        return reads.shift() ?? null
+      }),
+      sleep: vi.fn(async (ms: number) => {
+        order.push(`sleep:${ms}`)
+      }),
+      uploadFile: vi.fn(async (_file: File, _type: string, query: UploadDeployFileQuery) => {
+        order.push('upload')
+        return `remote/${query.filename}`
+      }),
+    })
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: null, uploadItems: [file('shop.zip')] })
+
+    expect(order).toEqual(['read:7', 'sleep:2000', 'read:7', 'sleep:2000', 'read:7', 'upload'])
+    expect(d.finish).toHaveBeenCalledWith(['remote/shop.zip'], 7)
+    expect(d.fail).not.toHaveBeenCalled()
+  })
+
+  it('a project that cannot be read ends the wait: the upload goes and answers in the server\'s words', async () => {
+    const d = deps({
+      readInstance: vi.fn(async () => {
+        throw new Error('Network Error')
+      }),
+    })
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [file('shop.zip')] })
+
+    expect(d.readInstance).toHaveBeenCalledOnce()
+    expect(d.uploadFile).toHaveBeenCalledOnce()
+  })
+
+  it('a cancel while the project is being created stops the sequence before the upload', async () => {
+    let cancelled = false
+    const d = deps({
+      isCancelled: vi.fn(() => cancelled),
+      readInstance: vi.fn(async () => ({ id: 7, async_status: { installation: 'in_progress' } })),
+      sleep: vi.fn(async () => {
+        cancelled = true
+      }),
+    })
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: null, uploadItems: [file('a.zip')] })
+
+    expect(d.readInstance).toHaveBeenCalledOnce()
+    expect(d.createCancelled).toHaveBeenCalledWith(7)
+    expect(d.uploadFile).not.toHaveBeenCalled()
+    expect(d.fail).not.toHaveBeenCalled()
   })
 
   it('sends the archive name as the filename', async () => {
@@ -351,6 +440,22 @@ describe('runFilesDeploy', () => {
     }, undefined)
   })
 
+  // The upload takes `[A-Za-z0-9._-]` only: a browser name went as it was and was refused after the project existed.
+  it.each([
+    ['my site (1).zip', 'my-site-1.zip'],
+    ['Café ünï.zip', 'Cafe-uni.zip'],
+    ['a+b#c%.tar.gz', 'a-b-c.tar.gz'],
+    ['site..v2.tgz', 'site.v2.tgz'],
+    ['😀.zip', 'project.zip'],
+    [`${'a'.repeat(300)}.zip`, `${'a'.repeat(200)}.zip`],
+  ])('sends the browser file name %s in the form the upload takes', async (name, sent) => {
+    const d = deps()
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [file(name)] })
+
+    expect(d.uploadFile).toHaveBeenCalledWith(expect.any(File), expect.any(String), expect.objectContaining({ filename: sent }), undefined)
+  })
+
   it('keeps the browser file type when there is one', async () => {
     const d = deps()
 
@@ -361,8 +466,9 @@ describe('runFilesDeploy', () => {
 
   it.each([
     ['a database file', [file('dump.sql')]],
-    ['a folder file', [file('index.html', { relativePath: 'site/index.html' })]],
+    ['an archive with another file', [file('a.zip'), file('readme.md')]],
     ['two archives', [file('a.zip'), file('b.zip')]],
+    ['six picks', ['a', 'b', 'c', 'd', 'e', 'f'].map(name => file(`${name}.txt`))],
   ])('%s fails before the project is created', async (_name, items) => {
     const d = deps({ translate: (key: string) => `t:${key}` })
 
@@ -374,15 +480,60 @@ describe('runFilesDeploy', () => {
     expect(d.finish).not.toHaveBeenCalled()
   })
 
-  it('a file of a type that is not allowed fails before the project is created', async () => {
+  it('a 0-byte archive fails before the project is created (PA-975 #3)', async () => {
     const d = deps({ translate: (key: string) => `t:${key}` })
+    const zero = file('zero.zip')
+    Object.defineProperty(zero, 'size', { value: 0 })
 
-    await runFilesDeploy(d, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [file('notes.txt')] })
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: null, uploadItems: [zero] })
 
     expect(d.createFilesDomain).not.toHaveBeenCalled()
     expect(d.uploadFile).not.toHaveBeenCalled()
-    expect(d.fail).toHaveBeenCalledWith(new Error('t:heading.onboarding.zipDeploy.file.invalidType'))
+    expect(d.fail).toHaveBeenCalledWith(new Error('t:heading.onboarding.zipDeploy.file.emptyArchive'))
     expect(d.finish).not.toHaveBeenCalled()
+  })
+
+  it('a database dump fails before the project is created: a deploy imports no database', async () => {
+    const d = deps({ translate: (key: string) => `t:${key}` })
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [file('dump.sql.gz')] })
+
+    expect(d.createFilesDomain).not.toHaveBeenCalled()
+    expect(d.uploadFile).not.toHaveBeenCalled()
+    expect(d.fail).toHaveBeenCalledWith(new Error('t:heading.onboarding.zipDeploy.file.databaseDump'))
+    expect(d.finish).not.toHaveBeenCalled()
+  })
+
+  it('packs a folder and files into one zip: the domain is named after it, and the one archive uploads and deploys', async () => {
+    const d = deps()
+    const items = [
+      file('index.html', { relativePath: 'shop/index.html' }),
+      file('app.css', { relativePath: 'shop/css/app.css' }),
+      file('README.md'),
+    ]
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: null, uploadItems: items })
+
+    expect(d.createFilesDomain).toHaveBeenCalledWith(10, 'shop')
+    expect(d.uploadFile).toHaveBeenCalledOnce()
+    const [uploaded, type, query] = vi.mocked(d.uploadFile).mock.calls[0]!
+    expect(uploaded.name).toBe('shop.zip')
+    expect(type).toBe('application/zip')
+    expect(query).toEqual({ service_id: 10, domain_id: 7, filename: 'shop.zip' })
+    expect(d.finish).toHaveBeenCalledWith(['remote/shop.zip'], 7)
+    expect(d.fail).not.toHaveBeenCalled()
+  })
+
+  it('refuses packed files over the panel limit by the size of the zip they become', async () => {
+    const translate = vi.fn((key: string) => key)
+    const big = file('a.bin')
+    Object.defineProperty(big, 'size', { value: 1000 })
+    const d = deps({ translate, uploadMaxBytes: 1000 })
+
+    await runFilesDeploy(d, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [big, file('b.txt')] })
+
+    expect(d.uploadFile).not.toHaveBeenCalled()
+    expect(translate).toHaveBeenCalledWith('heading.onboarding.zipDeploy.file.tooLarge', { size: '1000 B' })
   })
 
   it('an empty selection fails with the empty copy', async () => {
@@ -506,7 +657,7 @@ describe('runFilesDeploy', () => {
 
   it('marks no archive pending when the files are refused or the upload fails', async () => {
     const refused = deps({ translate: (key: string) => `t:${key}` })
-    await runFilesDeploy(refused, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [file('notes.txt')] })
+    await runFilesDeploy(refused, { serviceId: 10, existingDomainId: existingDomain.id, uploadItems: [file('dump.sql')] })
     expect(refused.setArchivePending).toHaveBeenLastCalledWith(false)
 
     const failed = deps({ uploadFile: vi.fn(async () => {
@@ -610,5 +761,29 @@ describe('runFilesDeploy', () => {
     expect(d.openEnvVars).not.toHaveBeenCalled()
     expect(d.finish).not.toHaveBeenCalled()
     expect(d.createCancelled).toHaveBeenCalledWith(existingDomain.id)
+  })
+})
+
+describe('waitForFilesProject', () => {
+  it('reads quickly five times, then every 10 s, and stops when the panel\'s own follow would have ended', async () => {
+    const sleep = vi.fn(async (_ms: number) => {})
+    const readInstance = vi.fn(async () => ({ async_status: { installation: 'in_progress' } }))
+
+    await waitForFilesProject({ readInstance, sleep, isCancelled: () => false }, 7)
+
+    const delays = sleep.mock.calls.map(([ms]) => ms)
+    expect(delays.slice(0, 6)).toEqual([2000, 2000, 2000, 2000, 2000, 10_000])
+    expect(delays.reduce((sum, ms) => sum + ms, 0)).toBe(FILES_PROJECT_WAIT_MAX_MS)
+    expect(readInstance).toHaveBeenCalledTimes(delays.length)
+  })
+
+  it('does not wait for a project that is not being created', async () => {
+    const sleep = vi.fn(async (_ms: number) => {})
+    const readInstance = vi.fn(async () => ({ async_status: { installation: 'failed' } }))
+
+    await waitForFilesProject({ readInstance, sleep, isCancelled: () => false }, 7)
+
+    expect(readInstance).toHaveBeenCalledOnce()
+    expect(sleep).not.toHaveBeenCalled()
   })
 })

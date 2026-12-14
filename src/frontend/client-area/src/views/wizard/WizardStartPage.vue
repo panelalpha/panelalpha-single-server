@@ -9,7 +9,7 @@
           <img
             alt="PanelAlpha"
             class="wizard-start__logo"
-            height="60"
+            height="61"
             :src="logoUrl"
             width="270"
           >
@@ -40,12 +40,16 @@
       </div>
 
       <div class="wizard-start__illustration">
-        <img
-          alt=""
+        <div
           aria-hidden="true"
           class="wizard-start__picture"
-          :src="startIllustrationUrl"
         >
+          <img
+            alt=""
+            class="wizard-start__picture-img"
+            :src="startIllustrationUrl"
+          >
+        </div>
 
         <img
           alt=""
@@ -63,10 +67,10 @@
 <script lang="ts" setup>
   import { useTranslation } from 'i18next-vue'
   import { useRouter } from 'vue-router'
+  import logoBlackUrl from '@/shared/ui/assets/brand/panelalpha-logo-black.svg'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import startIllustrationUrl from './assets/img/configuration-start.svg'
   import topBackgroundUrl from './assets/img/top-background.svg'
-  import logoWideUrl from './assets/logo-wide2.svg'
   import WizardArrowRightIcon from './icons/WizardArrowRightIcon.vue'
   import { pathOfSlug } from './wizard-steps'
   import WizardLanguage from './WizardLanguage.vue'
@@ -75,8 +79,8 @@
   // ported (`v-if="!isAppSingleServer"`).
   const { t } = useTranslation()
   const router = useRouter()
-  // The wizard is always light (`meta.forceLightTheme`), so the logo has the dark lettering only (`#302F38`).
-  const logoUrl = logoWideUrl
+  // The wizard is always light (`meta.forceLightTheme`), so the logo is the black wordmark (`panelalpha-logo-black.svg`).
+  const logoUrl = logoBlackUrl
 
   function start (): void {
     void router.push(pathOfSlug('panelalpha-connect'))
@@ -151,11 +155,11 @@
     }
   }
 
-  // `v-img` 270x60 with `mb-12`.
+  // 270 px wide wordmark, height from the art, with `mb-12`.
   .wizard-start__logo {
     display: block;
     width: 270px;
-    max-height: 60px;
+    height: auto;
     margin-bottom: 48px;
   }
 
@@ -248,7 +252,6 @@
     left: 0;
     width: 462px;
     height: 347px;
-    object-fit: contain;
 
     @media (max-width: $below-lg) {
       width: 417px;
@@ -265,6 +268,13 @@
       right: -150px;
       bottom: -60px;
     }
+  }
+
+  .wizard-start__picture-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
   }
 
   .wizard-start__blob {

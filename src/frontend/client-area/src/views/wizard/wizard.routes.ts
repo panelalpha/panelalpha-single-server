@@ -25,29 +25,29 @@ export const wizardRoutes: RouteRecordRaw[] = [
     path: '/wizard/general-config',
     name: 'wizard-general-config',
     component: WizardView,
-    // `freePanel` only matters once the setup is done (the guard returns first while it is required): a signed-in user of a paid panel
+    // `capability` only matters once the setup is done (the guard returns first while it is required): a signed-in user of a paid panel
     // must not see the read-only step 1 there.
-    meta: { requiresAuth: false, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' },
+    meta: { requiresAuth: false, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' },
   },
   {
     path: '/wizard/panelalpha-connect',
     name: 'wizard-panelalpha-connect',
     component: WizardView,
     // Step 1 is open to a guest: the guest signs in through Hub or opens the local form. Once the setup is done the guard
-    // sends a guest to /login (`freePanel` as for step 2).
-    meta: { requiresAuth: false, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' },
+    // sends a guest to /login (`capability` as for step 2).
+    meta: { requiresAuth: false, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' },
   },
   {
     path: '/wizard/connect-ai',
     name: 'wizard-connect-ai',
     component: WizardView,
-    meta: { requiresAuth: true, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' },
+    meta: { requiresAuth: true, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' },
   },
   {
     path: '/wizard/summary',
     name: 'wizard-summary',
     component: WizardView,
-    meta: { requiresAuth: true, displayNavbar: false, freePanel: true, hideShellFooter: true, forceLightTheme: true, title: 'setup' },
+    meta: { requiresAuth: true, displayNavbar: false, capability: 'setup_wizard', hideShellFooter: true, forceLightTheme: true, title: 'setup' },
   },
   // Links and bookmarks of the old setup lead to the wizard.
   { path: '/setup', redirect: '/wizard' },

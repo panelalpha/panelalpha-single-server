@@ -13,8 +13,8 @@
     <template #append-inner>
       <button
         :aria-label="visible
-          ? t('setup.wizard.general.hidePassword', { defaultValue: 'Hide password' })
-          : t('setup.wizard.general.showPassword', { defaultValue: 'Show password' })"
+          ? t('setup.wizard.general.hidePassword', { defaultValue: 'Hide Password' })
+          : t('setup.wizard.general.showPassword', { defaultValue: 'Show Password' })"
         :aria-pressed="visible"
         class="wizard-password-toggle"
         type="button"

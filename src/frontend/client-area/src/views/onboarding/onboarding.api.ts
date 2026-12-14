@@ -1,7 +1,7 @@
 import { cachedGet } from '@/shared/api/cached-get'
 import { api, apiBaseUrl } from '@/shared/api/client'
 
-// The theme chooser's calls of the onboarding. Every path starts at `/instances/`, so the client rewrites it to `/projects` under single server. The screenshot
+// The theme chooser's calls of the onboarding. Every path starts at `/instances/`, so the client rewrites it to `/projects` (every edition). The screenshot
 // is loaded by the browser, not by the client, so it keeps `/instances`.
 
 /** A theme category from `/instances/onboarding/theme-categories`. Dividers are added by the view. */
@@ -136,6 +136,13 @@ export interface CreateServiceDomainBody {
   name: string | null
   delegated_user_email: string | null
   user_configurable_options: Record<string, unknown>
+  /**
+   * The files source's domain step: the panel creates the container project the
+   * uploads land in and marks it in files onboarding (without it the step left
+   * a classic project and `upload-files` answered 422 "This project is not in
+   * files onboarding").
+   */
+  source_type?: 'files'
 }
 
 /** `POST /services/{id}/domains`: the created domain, which the install request then names by its id. */
@@ -163,6 +170,62 @@ export interface InstallInstanceBody {
 export async function installServiceInstance (body: InstallInstanceBody): Promise<Record<string, unknown>> {
   const { data } = await api.post<{ data: Record<string, unknown> }>('/instances/install', body)
   return data.data
+}
+
+/**
+ * One backup a new project can be made from (`GET /backups/restorable`): the backup's `id`, its live project (`instance_id`,
+ * `domain`, `name`), its date (ISO 8601), size (bytes) and kind, the server it belongs to (`server_id`) and the other servers it
+ * can be restored on (`other_server_ids`: empty for a backup kept on the server's own disk). A deleted project's backups are
+ * never listed: only an administrator restores them, in the Admin Area.
+ */
+export interface RestorableBackup {
+  [key: string]: unknown
+  id: number
+  instance_id: number
+  domain: string | null
+  name: string | null
+  created_at: string
+  size: number | null
+  type: 'manual' | 'automatic'
+  note: string | null
+  server_id?: number | null
+  other_server_ids?: number[]
+}
+
+/** `GET /backups/restorable`: the backups of the user's projects that a new project can be made from, newest first. */
+export async function getRestorableBackups (): Promise<RestorableBackup[]> {
+  const { data } = await api.get<{ data: RestorableBackup[] }>('/backups/restorable')
+  return data.data
+}
+
+/** The body of `POST /projects/from-backup`. */
+export interface CreateFromBackupBody {
+  service_id: number | string
+  instance_id: number
+  backup_id: number
+  domain: string | null
+  name: string | null
+}
+
+/** The `meta` of `POST /projects/from-backup`, sent only when the backup was restored onto another server than its own. */
+export interface CreateFromBackupMeta {
+  restored_on_other_server?: boolean
+  /** What the restore did not carry (`extra_domains`, `certificates`, `cron_jobs`, `ftp_logins`, `php`, `site_password`, `access_rules`). */
+  not_restored?: string[]
+  /** The same as a ready sentence. */
+  note?: string
+}
+
+/** The answer of `POST /projects/from-backup`: the new project under `data`. */
+export interface CreateFromBackupResponse {
+  data: Record<string, unknown>
+  meta?: CreateFromBackupMeta
+}
+
+/** `POST /projects/from-backup`: the new project and the `meta`; its restore is followed by the Echo events, as an install's. */
+export async function createInstanceFromBackup (body: CreateFromBackupBody): Promise<CreateFromBackupResponse> {
+  const { data } = await api.post<CreateFromBackupResponse>('/projects/from-backup', body)
+  return data
 }
 
 // The standard form's loaders. They go through
@@ -234,7 +297,10 @@ export async function getDomainResolved (serviceId: number | string, domain: str
 // The import path's calls. The request
 // fields keep their legacy names. `ip_address` is sent only where legacy sends it (the URL test and the plugin test).
 
-/** `GET /instances/import/test-wordpress-url`: whether a WordPress site answers at the url. */
+/**
+ * `GET /instances/import/test-wordpress-url`: the address check. The panel checks the address only; whether WordPress answers
+ * there is the connection test's, which logs in.
+ */
 export interface WordpressUrlTest {
   wordpress_detected?: boolean
   error_message?: string | null
@@ -261,6 +327,8 @@ export interface WordpressConnectionResult {
   message?: string
   success?: boolean
   import_details?: Record<string, unknown>
+  /** The Engine's cause of a failed plugin test (`plugin_outdated`, `login_failed`, ...), which the Client Area may word itself. */
+  reason?: string | null
 }
 
 /** The connection test body: the plugin or the FTP shape, picked by `type`, with the legacy field names. */

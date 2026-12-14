@@ -168,18 +168,18 @@ describe('handleAfterLogin', () => {
     expect(storage.data.has(`${ORIGIN}-redirect`)).toBe(false)
   })
 
-  describe('forced install (LITE shouldForceInstallAfterLogin)', () => {
+  describe('a first login creates nothing (no forced install)', () => {
     const forced: OnboardingService[] = [{ id: 1, status: 'active', force_install: true, instance_count: 0, instance_limit: 2 }]
     const forcedNoRoom: OnboardingService[] = [{ id: 1, status: 'active', force_install: true, instance_count: 0, instance_limit: 0 }]
 
-    it('opens Create with the after-login source when no redirect is stored and the service forces the install', () => {
+    it('opens nothing for a client without projects, even when the plan used to force the install', () => {
       const storage = makeStorage()
       const deps = makeDeps({ services: forced }, storage)
 
-      expect(handleAfterLogin(deps)).toBe('force-install')
+      expect(handleAfterLogin(deps)).toBeNull()
 
-      expect(deps.startInstallation).toHaveBeenCalledTimes(1)
-      expect(deps.creationTypeSelected).toHaveBeenCalledWith(0, { source: 'after-login' })
+      expect(deps.startInstallation).not.toHaveBeenCalled()
+      expect(deps.creationTypeSelected).not.toHaveBeenCalled()
       expect(deps.startSync).not.toHaveBeenCalled()
     })
 
@@ -187,8 +187,8 @@ describe('handleAfterLogin', () => {
       const storage = makeStorage({ [`${ORIGIN}-redirect`]: '' })
       const deps = makeDeps({ services: forced }, storage)
 
-      expect(handleAfterLogin(deps)).toBe('force-install')
-      expect(deps.creationTypeSelected).toHaveBeenCalledWith(0, { source: 'after-login' })
+      expect(handleAfterLogin(deps)).toBeNull()
+      expect(deps.creationTypeSelected).not.toHaveBeenCalled()
       expect(storage.removeItem).toHaveBeenCalledWith(`${ORIGIN}-redirect`)
       expect(storage.data.has(`${ORIGIN}-redirect`)).toBe(false)
     })
@@ -256,16 +256,12 @@ describe('handleAfterLogin', () => {
       expect(storage.data.has(`${ORIGIN}-redirect`)).toBe(false)
     })
 
-    it('removes the key on the forced path even when the flow throws', () => {
+    it('removes an empty key and starts nothing', () => {
       const storage = makeStorage({ [`${ORIGIN}-redirect`]: '' })
-      const deps = makeDeps({
-        services: forced,
-        creationTypeSelected: vi.fn(() => {
-          throw new Error('boom')
-        }),
-      }, storage)
+      const deps = makeDeps({ services: forced }, storage)
 
-      expect(() => handleAfterLogin(deps)).toThrow('boom')
+      expect(handleAfterLogin(deps)).toBeNull()
+      expect(deps.creationTypeSelected).not.toHaveBeenCalled()
       expect(storage.removeItem).toHaveBeenCalledWith(`${ORIGIN}-redirect`)
     })
   })

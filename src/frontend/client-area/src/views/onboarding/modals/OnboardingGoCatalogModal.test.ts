@@ -1,6 +1,7 @@
 import type * as GoCatalogApi from '@/views/onboarding/go/go-catalog.api'
 import type { GoAppDetails } from '@/views/onboarding/go/go-catalog.api'
 import { flushPromises } from '@vue/test-utils'
+import { AxiosError, AxiosHeaders } from 'axios'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getGoApp, getGoApps, getGoCategories, getGoStatus } from '@/views/onboarding/go/go-catalog.api'
@@ -34,11 +35,12 @@ const memos: GoAppDetails = {
 
 let host: HTMLDivElement
 
-async function mountModal () {
+/** `hubConnect`: the Community panel, which connects to the Hub in its Client Area; a paid panel has no such connect. */
+async function mountModal ({ hubConnect = false }: { hubConnect?: boolean } = {}) {
   host = document.createElement('div')
   document.body.append(host)
   const wrapper = mountKit(OnboardingGoCatalogModal, {
-    props: { modelValue: true },
+    props: { modelValue: true, hubConnect },
     attachTo: host,
     global: { plugins: [createPinia()] },
   })
@@ -77,6 +79,38 @@ afterEach(() => {
 })
 
 describe('OnboardingGoCatalogModal', () => {
+  // The search's hint has to fit its field (base#411 note 616797): the full hint from `xl` (1200 px) on, where the
+  // toolbar gives the search the room for it, the short one below; the accessible name is the full hint on every screen.
+  it.each([
+    [1600, 'heading.onboarding.goCatalog.searchPlaceholder'],
+    [1200, 'heading.onboarding.goCatalog.searchPlaceholder'],
+    [1199, 'heading.onboarding.goCatalog.searchPlaceholderShort'],
+    [390, 'heading.onboarding.goCatalog.searchPlaceholderShort'],
+  ])('at %i px wide the search hint is %s', async (width, hint) => {
+    const before = window.innerWidth
+    window.innerWidth = width
+    try {
+      await mountModal()
+      // The search field, not the sort menu's select (its own input comes first).
+      const input = el('go-catalog-search')?.querySelector('.v-text-field:not(.v-select) input')
+      expect(input?.getAttribute('placeholder')).toBe(hint)
+      expect(input?.getAttribute('aria-label')).toBe('heading.onboarding.goCatalog.searchPlaceholder')
+    } finally {
+      window.innerWidth = before
+    }
+  })
+
+  it('reads the GO! status only when the catalog opens, never while it is closed', async () => {
+    const wrapper = await mountKit(OnboardingGoCatalogModal, { props: { modelValue: false }, global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(getGoStatus).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    expect(getGoStatus).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('shows the catalog as the theme chooser: logo, title, categories, count, search and cards', async () => {
     await mountModal()
 
@@ -206,16 +240,56 @@ describe('OnboardingGoCatalogModal', () => {
     expect(el('go-app-stars-memos')).toBeNull()
   })
 
-  it('asks to connect to PanelAlpha Hub when the panel is not paired', async () => {
+  it('asks to connect to PanelAlpha Hub when the Community panel is not paired', async () => {
     vi.mocked(getGoStatus).mockResolvedValue({ connected: false, available: false })
-    const wrapper = await mountModal()
+    const wrapper = await mountModal({ hubConnect: true })
 
     expect(el('go-catalog-connect-hub')).not.toBeNull()
+    expect(el('go-catalog-not-available')).toBeNull()
     expect(el('go-catalog-search')).toBeNull()
     expect(catalogBack()).not.toBeNull()
 
     el('go-catalog-connect-hub')?.querySelector('button')?.click()
     expect(wrapper.emitted('connect-hub')).toHaveLength(1)
+  })
+
+  it('says GO! is not available, with no Hub prompt, when Go does not let a paid panel in', async () => {
+    vi.mocked(getGoStatus).mockResolvedValue({ connected: false, available: false })
+    const wrapper = await mountModal()
+
+    const notice = el('go-catalog-not-available')
+    expect(notice?.textContent).toContain('PanelAlpha GO! is not available right now')
+    expect(notice?.textContent).toContain('Your other ways to create a project still work.')
+    expect(el('go-catalog-connect-hub')).toBeNull()
+    expect(document.body.textContent).not.toContain('button.onboarding.goCatalog.connectHub')
+    expect(document.body.textContent).not.toContain('heading.onboarding.goCatalog.connectHub')
+    expect(el('go-catalog-search')).toBeNull()
+    expect(catalogBack()).not.toBeNull()
+    expect(getGoApps).not.toHaveBeenCalled()
+
+    // Try again reads the status again; once Go lets the panel in, the catalog shows.
+    vi.mocked(getGoStatus).mockResolvedValue({ connected: true, available: true })
+    buttonIn(notice, 'button.try')?.click()
+    await flushPromises()
+
+    expect(getGoStatus).toHaveBeenCalledTimes(2)
+    expect(el('go-catalog-not-available')).toBeNull()
+    expect(el('go-app-card-memos')).not.toBeNull()
+    expect(wrapper.emitted('connect-hub')).toBeUndefined()
+  })
+
+  it('says GO! is not available when an install on a paid panel is refused as not connected', async () => {
+    vi.mocked(getGoApp).mockRejectedValue(new AxiosError('failed', 'ERR', undefined, undefined, {
+      status: 409, statusText: '', headers: new AxiosHeaders(), config: { headers: new AxiosHeaders() }, data: {},
+    }))
+    const wrapper = await mountModal()
+
+    buttonIn(el('go-app-card-memos'), 'button.onboarding.goCatalog.install')?.click()
+    await flushPromises()
+
+    expect(wrapper.emitted('deploy')).toBeUndefined()
+    expect(el('go-catalog-not-available')).not.toBeNull()
+    expect(el('go-catalog-connect-hub')).toBeNull()
   })
 
   it('says the catalog is unavailable when Go is down', async () => {

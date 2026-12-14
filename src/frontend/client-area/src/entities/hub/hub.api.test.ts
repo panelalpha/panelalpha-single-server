@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
-import { completeHub, disconnectHub, getHubStatus, startHub } from './hub.api'
+import { cachedHubStatus, rememberHubStatus } from './hub-status-cache'
+import { completeHub, disconnectHub, getHubStatus, startHub, startUpgrade } from './hub.api'
 
 vi.mock('@/shared/api/client', () => ({
   api: { get: vi.fn(), post: vi.fn() },
@@ -9,6 +10,22 @@ vi.mock('@/shared/api/client', () => ({
 describe('hub.api', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    sessionStorage.clear()
+  })
+
+  it('getHubStatus keeps the answer for the tab session; complete and disconnect drop it', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { paired: true, account_name: 'Acme' } })
+    await getHubStatus()
+    expect(cachedHubStatus()).toEqual({ paired: true, account_name: 'Acme' })
+
+    vi.mocked(api.post).mockResolvedValue({ data: { status: 'connected' } })
+    await completeHub({ state: 's', result: 'approved' })
+    expect(cachedHubStatus()).toBeNull()
+
+    rememberHubStatus({ paired: true })
+    vi.mocked(api.post).mockResolvedValue({ data: { paired: false } })
+    await disconnectHub()
+    expect(cachedHubStatus()).toBeNull()
   })
 
   it('getHubStatus reads GET /community/hub and returns the flat body', async () => {
@@ -45,5 +62,12 @@ describe('hub.api', () => {
 
     await expect(disconnectHub()).resolves.toEqual({ paired: false, account_name: null })
     expect(api.post).toHaveBeenCalledWith('/community/hub/disconnect')
+  })
+
+  it('startUpgrade posts to /community/upgrade/start without a body and returns the link', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { url: 'https://hub.test/upgrade/t' } })
+
+    await expect(startUpgrade()).resolves.toEqual({ url: 'https://hub.test/upgrade/t' })
+    expect(api.post).toHaveBeenCalledWith('/community/upgrade/start')
   })
 })
