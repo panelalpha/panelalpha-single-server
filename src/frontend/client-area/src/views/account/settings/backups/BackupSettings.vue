@@ -134,6 +134,7 @@
 
 <script lang="ts" setup>
   import type { FreeBackupDefaults } from './free-backups.api'
+  import type { Translate } from '@/shared/i18n/translate'
   // The default schedule for new projects: its fields belong to the form of the
   // Settings page's Backups tab, which validates and saves them with its own button, through `payload()`.
   // It reports whether they differ from the stored ones with `changed`.
@@ -153,7 +154,6 @@
     monthDayOptions,
     toLocalForm,
     toUtcPayload,
-    type Translate,
     weekdayOptions,
   } from './backup-defaults'
 

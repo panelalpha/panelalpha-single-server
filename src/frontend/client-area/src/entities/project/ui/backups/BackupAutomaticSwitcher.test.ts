@@ -27,10 +27,35 @@ async function mountSwitcher (settings: AutomaticBackupSettings, { free = false,
   const pinia = createPinia()
   setActivePinia(pinia)
   return mountKit(BackupAutomaticSwitcher, {
-    props: { instance: makeInstance(usesOwn), settings, editable: true, freePanel: free, storeHint },
+    props: { instance: makeInstance(usesOwn), settings, editable: true, storeSetup: free, storeHint },
     global: { plugins: [pinia], stubs: { RouterLink: RouterLinkStub } },
   })
 }
+
+describe('BackupAutomaticSwitcher status', () => {
+  // The backend answers a cron the dialog cannot rebuild (here hourly) as `custom` (BackupService::frequencyOf).
+  const hourly: AutomaticBackupSettings = {
+    frequency: 'custom',
+    cron_frequency: '34 * * * *',
+    cron_minute: '34',
+    cron_hour: '*',
+    cron_day_of_month: '*',
+    cron_day_of_week: '*',
+  }
+
+  it('says Enabled, not Disabled, for a custom (hourly) schedule with the switch on', async () => {
+    const wrapper = await mountSwitcher(hourly)
+    expect(wrapper.find('.text-success').text()).toBe('message.status.enabled')
+    expect(wrapper.text()).not.toContain('message.status.disabled')
+    expect(wrapper.find('.v-switch input').attributes('checked')).toBeDefined()
+  })
+
+  it('says Disabled with the switch off', async () => {
+    const wrapper = await mountSwitcher({ frequency: 'never' })
+    expect(wrapper.find('.text-error').text()).toBe('message.status.disabled')
+    expect(wrapper.find('.v-switch input').attributes('checked')).toBeUndefined()
+  })
+})
 
 describe('BackupAutomaticSwitcher store_configured', () => {
   it('says Unavailable (warning), not Disabled, when no store is set and backups are off', async () => {
@@ -48,7 +73,7 @@ describe('BackupAutomaticSwitcher store_configured', () => {
     expect(hint.text()).toContain('No backup store is set up.')
     const link = hint.findComponent(RouterLinkStub)
     expect(link.props('to')).toEqual({ path: '/settings', query: { tab: 'backups' } })
-    expect(link.text()).toBe('Set up store')
+    expect(link.text()).toBe('Set Up Store')
     expect(wrapper.find('.v-switch').exists()).toBe(false)
   })
 

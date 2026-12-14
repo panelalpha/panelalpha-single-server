@@ -73,8 +73,9 @@
           <span class="p-3 ml-2 mt-1">{{ t(BACKUP_STORE_MISSING_STATUS.key, { defaultValue: BACKUP_STORE_MISSING_STATUS.defaultValue }) }}</span>
         </span>
 
+        <!-- Only an off schedule is Disabled: a custom or hourly cron is on but has no sentence (`scheduleMessage`), so it says Enabled. -->
         <span
-          v-else-if="!instance.server_settings?.uses_own_backup_system"
+          v-else-if="!computedEnabled && !instance.server_settings?.uses_own_backup_system"
           class="text-error font-weight-bold d-flex align-center"
         >
           <v-icon
@@ -108,7 +109,7 @@
         {{ t(BACKUP_STORE_MISSING_HINT.key, { defaultValue: BACKUP_STORE_MISSING_HINT.defaultValue }) }}
 
         <router-link
-          v-if="freePanel"
+          v-if="storeSetup"
           class="text-info font-weight-bold"
           :to="{ path: '/settings', query: { tab: 'backups' } }"
         >
@@ -222,7 +223,7 @@
     asButton?: boolean
     editable?: boolean
     // The host reads the session and passes it (the kit does not read it).
-    freePanel?: boolean
+    storeSetup?: boolean
     // Without a backup store: the reason under the status. Off where the page shows `BackupStoreMissingNotice` already.
     storeHint?: boolean
   }>(), {
@@ -230,7 +231,7 @@
     small: false,
     asButton: false,
     editable: false,
-    freePanel: false,
+    storeSetup: false,
     storeHint: true,
   })
 

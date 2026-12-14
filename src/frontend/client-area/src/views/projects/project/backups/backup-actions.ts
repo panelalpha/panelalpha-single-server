@@ -1,6 +1,6 @@
 import type { BackupItem } from './backups-list'
+import type { Translate } from '@/shared/i18n/translate'
 import type { DateValue } from '@/shared/time/date-format'
-import type { Translate } from '@/shared/ui/modal/action-modal'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
 import type { ActionModal } from '@/entities/project/action-modal'
 import type { BackupItemFile, RestoreBackupBody } from '@/entities/project/instance-backups.api'
@@ -42,10 +42,10 @@ export function restoreModal (item: Pick<BackupItem, 'database' | 'directory' | 
   if (custom) {
     // A project with its own containers: data first, then code (the order of the legacy fields), both unticked, no delete-existing-files.
     if (hasData(item)) {
-      fields.push({ label: t('form.label.restoreData', { defaultValue: 'Restore data (volumes and databases)' }), name: 'restoreDatabase', type: 'checkbox' })
+      fields.push({ label: t('form.label.restoreData', { defaultValue: 'Restore Data (Volumes and Databases)' }), name: 'restoreDatabase', type: 'checkbox' })
     }
     if (hasCode(item)) {
-      fields.push({ label: t('form.label.restoreCode', { defaultValue: 'Restore code' }), name: 'restoreDirectory', type: 'checkbox' })
+      fields.push({ label: t('form.label.restoreCode', { defaultValue: 'Restore Code' }), name: 'restoreDirectory', type: 'checkbox' })
     }
   } else {
     if (item.database) {
@@ -147,14 +147,15 @@ export function hasRestoreTarget (values: Record<string, unknown>): boolean {
 
 /**
  * A request without a part to restore is not sent, the alert names it and the dialog stays open. A success
- * closes the dialog (the caller does); a failure keeps it open, as legacy did.
+ * closes the dialog (the caller does); a failure keeps it open, as legacy did. A 404 is `gone`: the backup was deleted meanwhile
+ * (another tab), so the caller closes the dialog and reloads the list instead of keeping a row nothing can restore.
  */
 export async function runRestore (
   instanceId: number,
   item: Pick<BackupItem, 'id'>,
   values: Record<string, unknown>,
   deps: BackupActionDeps,
-): Promise<'success' | 'error' | 'nothing'> {
+): Promise<'success' | 'error' | 'gone' | 'nothing'> {
   if (!hasRestoreTarget(values)) {
     deps.addErrorAlert(deps.t('notification.instance.backup.restore.error'))
     return 'nothing'
@@ -163,7 +164,7 @@ export async function runRestore (
     await deps.restoreBackup(instanceId, item.id, restoreBody(values))
   } catch (error) {
     deps.addErrorAlert(deps.getErrorMessage(error))
-    return 'error'
+    return (error as { response?: { status?: number } } | null)?.response?.status === 404 ? 'gone' : 'error'
   }
   deps.addSuccessAlert(deps.t('notification.instance.backup.restore.success'))
   return 'success'
@@ -186,13 +187,20 @@ export interface MassDeleteDeps extends BackupActionDeps {
  * No confirm checkbox, the Delete button is active at once (the single delete keeps
  * its checkbox, which legacy has too). The copy is the plural one; the count is the number of selected rows.
  */
-export function massDeleteModal (items: ReadonlyArray<Pick<BackupItem, 'id'>>, t: Translate): ActionModal {
+export function massDeleteModal (
+  items: ReadonlyArray<Pick<BackupItem, 'id'> & Partial<Pick<BackupItem, 'date'>>>,
+  t: Translate,
+  formatDate?: (value: DateValue) => string,
+): ActionModal {
   const count = items.length
+  // The one-backup text names the backup; the many-backups text has no name.
+  const [only] = items
+  const name = count === 1 && only?.date !== undefined && formatDate ? backupName(only.date, formatDate) : ''
   return {
     type: 'backup-mass-delete',
     props: {
       title: t('heading.instance.backups.delete.title', { count }),
-      message: t('heading.instance.backups.delete.message', { count }),
+      message: t('heading.instance.backups.delete.message', { count, name }),
       // The mass delete sets neither an icon nor a colour; only the single delete has both.
       icon: '',
       buttons: [{ id: 'submit', label: t('button.delete'), color: 'error' }, cancelButton(t)],
@@ -259,12 +267,18 @@ export async function runDelete (
   return 'success'
 }
 
-/** The parts the file holds. The `Item #id` fallback is legacy's own text, kept as it is. */
+/**
+ * The parts the file holds. The `Item #id` fallback is legacy's own text, kept as it is. The Engine's
+ * `manifest` item (what the backup holds; legacy backups had none) is named, not shown as `Item #id`.
+ */
 export function backupItemLabel (
   file: Pick<BackupItemFile, 'id' | 'directory' | 'database'> & Partial<Pick<BackupItemFile, 'type' | 'name'>>,
   t: Translate,
   options?: { custom?: boolean },
 ): string {
+  if (file.type === 'manifest') {
+    return t('form.label.backupItem.manifest', { defaultValue: 'Manifest' })
+  }
   if (options?.custom) {
     if (file.type === 'files') {
       return t('form.label.backupItem.code', { defaultValue: 'Code' })

@@ -7,8 +7,10 @@ import * as backupsApi from '@/entities/project/instance-backups.api'
 import ActionModalHost from '@/entities/project/ui/ActionModalHost.vue'
 import BackupAutomaticSwitcher from '@/entities/project/ui/backups/BackupAutomaticSwitcher.vue'
 import CreateBackupModal from '@/entities/project/ui/backups/CreateBackupModal.vue'
+import { useDatabaseTransfer } from '@/entities/wordpress/use-database-transfer'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { emit as emitEvent } from '@/shared/events/app-events'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import BasicModal from '@/shared/ui/modal/BasicModal.vue'
 import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
@@ -28,6 +30,8 @@ vi.mock('@/entities/project/instance-backups.api', () => ({
   restoreBackup: vi.fn(),
   deleteBackup: vi.fn(),
 }))
+
+vi.mock('@/entities/wordpress/use-database-transfer', () => ({ useDatabaseTransfer: vi.fn() }))
 
 const DESKTOP_WIDTH = 1400
 const MOBILE_WIDTH = 900
@@ -62,6 +66,9 @@ function makeInstance (overrides: Record<string, unknown> = {}): InstanceResourc
     server_settings: { uses_own_backup_system: false },
     automatic_backups_editable: true,
     hasManageAutoBackupPrivilege: () => true,
+    hasManageBackupsPrivilege: () => true,
+    hasManageConfigPrivilege: () => false,
+    hasManageFileManagerPrivilege: () => false,
     has_automatic_backup: null,
     setBackupDetails: vi.fn(),
     setAutomaticBackup: vi.fn(),
@@ -74,12 +81,12 @@ function listResolves (data: BackupRow[], usage: BackupsUsage = {}) {
   vi.mocked(backupsApi.getBackups).mockResolvedValue({ data, usage })
 }
 
-async function mountView (instance = makeInstance(), { singleServer = false } = {}) {
+// `/home` of a panel of that edition: the view reads `capabilities.backups` (`plan_limits`, `store_setup`). The default is a client
+// of a panel with plans, whose limits show and block.
+async function mountView (instance = makeInstance(), { edition = 'multi-server-business', backups }: { edition?: string, backups?: { plan_limits: boolean, store_setup: boolean } } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  if (singleServer) {
-    useSessionStore().home = { app: { single_server: { active: true } } } as never
-  }
+  useSessionStore().home = { app: editionApp(edition, backups ? { backups } : {}) } as never
   const wrapper = await mountKit(BackupsView, { props: { instance }, global: { plugins: [pinia] } })
   await flushPromises()
   return { wrapper, instance }
@@ -89,6 +96,7 @@ describe('BackupsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(backupsApi.getAutomaticBackupSettings).mockResolvedValue({ frequency: 'never' })
+    vi.mocked(useDatabaseTransfer).mockReturnValue({ busy: { value: false }, download: vi.fn().mockResolvedValue(true), importFile: vi.fn() } as never)
     setWidth(DESKTOP_WIDTH)
   })
 
@@ -188,6 +196,8 @@ describe('BackupsView', () => {
 
     const chips = wrapper.findAllComponents(BackupsUsageItem)
     expect(chips.map(chip => chip.props('item').name)).toEqual(['manual_backups_number', 'backups_size'])
+    // On a phone the counters wrap instead of widening the page.
+    expect(wrapper.get('[data-testid="backups-usage-chips"]').classes()).toContain('flex-wrap')
   })
 
   it('shows no usage chips for WP Cloud usage', async () => {
@@ -209,6 +219,15 @@ describe('BackupsView', () => {
     expect(wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeDefined()
   })
 
+  it('offers no create action to a collaborator without wordpress.manage_backups', async () => {
+    listResolves([], { manual_backups_number: { total: 1, max: 3 } })
+
+    const { wrapper } = await mountView(makeInstance({ hasManageBackupsPrivilege: () => false }))
+
+    expect(wrapper.find('[data-testid="backups-add-new"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="backups-empty-add"]').exists()).toBe(false)
+  })
+
   it('enables Add new below the limit', async () => {
     listResolves([], { manual_backups_number: { total: 1, max: 3 } })
 
@@ -217,29 +236,51 @@ describe('BackupsView', () => {
     expect(wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('shows no usage chips on single-server', async () => {
+  it('shows no usage chips on the Community panel', async () => {
     listResolves([], { manual_backups_number: { total: 1, max: 3 }, backups_size: { total: '0.10', max: 1 } })
 
-    const { wrapper } = await mountView(makeInstance(), { singleServer: true })
+    const { wrapper } = await mountView(makeInstance(), { edition: 'single-server-community' })
 
     expect(wrapper.findAllComponents(BackupsUsageItem)).toHaveLength(0)
   })
 
-  it('does not block Add new on a reached plan limit on single-server', async () => {
+  it('does not block Add new on a reached limit on the Community panel', async () => {
     listResolves([], { manual_backups_number: { total: 3, max: 3 }, backups_size: { total: '1.00', max: 1 } })
 
-    const { wrapper } = await mountView(makeInstance(), { singleServer: true })
+    const { wrapper } = await mountView(makeInstance(), { edition: 'single-server-community' })
 
     expect(wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('still blocks Add new without a backup store on single-server', async () => {
+  it('still blocks Add new without a backup store on the Community panel', async () => {
     listResolves([], { manual_backups_number: { total: 0, max: 3 } })
     vi.mocked(backupsApi.getAutomaticBackupSettings).mockResolvedValue({ frequency: 'never', store_configured: false })
 
-    const { wrapper } = await mountView(makeInstance(), { singleServer: true })
+    const { wrapper } = await mountView(makeInstance(), { edition: 'single-server-community' })
 
     expect(wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeDefined()
+  })
+
+  // Legacy single-server showed the plan's usage and blocked Add new on a reached limit (views/instance/Backups.vue:11-15, :444).
+  it.each(['single-server-pro', 'single-server-business', 'multi-server-business'])('shows the plan usage chips and blocks Add new on a reached limit where plans limit backups: %s', async edition => {
+    listResolves([], { manual_backups_number: { total: 3, max: 3 }, backups_size: { total: '0.10', max: 1 } })
+
+    const { wrapper } = await mountView(makeInstance(), { edition })
+
+    expect(wrapper.findAllComponents(BackupsUsageItem).map(chip => chip.props('item').name)).toEqual(['manual_backups_number', 'backups_size'])
+    expect(wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('follows the capability, not the edition name: plan limits on a panel named Community, none on one named Multi', async () => {
+    listResolves([], { manual_backups_number: { total: 3, max: 3 }, backups_size: { total: '0.10', max: 1 } })
+
+    const limited = await mountView(makeInstance(), { edition: 'single-server-community', backups: { plan_limits: true, store_setup: true } })
+    expect(limited.wrapper.findAllComponents(BackupsUsageItem)).toHaveLength(2)
+    expect(limited.wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeDefined()
+
+    const free = await mountView(makeInstance(), { edition: 'multi-server-business', backups: { plan_limits: false, store_setup: false } })
+    expect(free.wrapper.findAllComponents(BackupsUsageItem)).toHaveLength(0)
+    expect(free.wrapper.get('[data-testid="backups-add-new"]').attributes('disabled')).toBeUndefined()
   })
 
   it('blocks creating a backup and explains why when no backup store is set up', async () => {
@@ -625,5 +666,35 @@ describe('BackupsView', () => {
     expect(wordpress.wrapper.text()).not.toContain('Code')
     expect(wordpress.wrapper.text()).toContain('table.header.database')
     wordpress.wrapper.unmount()
+  })
+
+  describe('Download database', () => {
+    const allowed = { type: 'wordpress', isContainer: false, domain: 'shop.example', hasManageConfigPrivilege: () => true, hasManageFileManagerPrivilege: () => true }
+
+    it('shows the button for a WordPress project on PHP hosting with both privileges and starts the download into its domain folder', async () => {
+      listResolves([])
+      const { wrapper } = await mountView(makeInstance({ id: 31, ...allowed }))
+
+      const button = wrapper.get('[data-testid="backups-download-database"]')
+      expect(button.text()).toContain('button.databaseDownload')
+      await button.trigger('click')
+
+      expect(vi.mocked(useDatabaseTransfer).mock.results[0]!.value.download).toHaveBeenCalledWith(31, 'shop.example')
+      wrapper.unmount()
+    })
+
+    it.each([
+      ['a container project', { isContainer: true }],
+      ['a project that is not WordPress', { type: 'custom' }],
+      ['no config privilege', { hasManageConfigPrivilege: () => false }],
+      ['no file manager privilege', { hasManageFileManagerPrivilege: () => false }],
+      ['no main domain', { domain: undefined }],
+    ])('hides the button for %s', async (_name, overrides) => {
+      listResolves([])
+      const { wrapper } = await mountView(makeInstance({ ...allowed, ...overrides }))
+
+      expect(wrapper.find('[data-testid="backups-download-database"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 })

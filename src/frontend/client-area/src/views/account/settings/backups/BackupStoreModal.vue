@@ -119,8 +119,8 @@
 </template>
 
 <script lang="ts" setup>
-  import type { Translate } from '@/views/account/settings/settings-general'
   import type { FreeBackups, FreeBackupsChange, FreeBackupStore } from './free-backups.api'
+  import type { Translate } from '@/shared/i18n/translate'
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   // `PUT /community/backups/store`; the fields depend on the driver. Deviations:
   // a 422 keeps the `key: ` prefix of `getErrorMessages`; the card-overlay of a saving modal is

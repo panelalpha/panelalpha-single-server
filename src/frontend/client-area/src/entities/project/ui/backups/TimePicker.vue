@@ -6,7 +6,7 @@
     variant="outlined"
   >
     <template #item="{ props: itemProps }">
-      <v-list-item v-bind="itemProps">
+      <v-list-item v-bind="itemProps" :title="undefined">
         <div class="input-dropdown-item">
           <span>{{ itemProps.title }}</span>
 

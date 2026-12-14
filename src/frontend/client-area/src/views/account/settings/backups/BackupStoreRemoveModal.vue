@@ -30,7 +30,7 @@
               <b>{{ t('message.confirmAction') }}</b>
             </p>
 
-            <label class="base--text checkbox-label d-flex align-center p-2">
+            <div class="base--text checkbox-label d-flex align-center p-2">
               <checkbox
                 color="primary"
                 data-testid="store-remove-confirm-check"
@@ -38,7 +38,7 @@
                 :model-value="confirmed"
                 @update:model-value="confirmed = $event"
               />
-            </label>
+            </div>
           </div>
         </v-form>
 

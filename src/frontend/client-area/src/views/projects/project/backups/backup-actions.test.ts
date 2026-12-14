@@ -162,6 +162,24 @@ describe('runRestore', () => {
     expect(d.addErrorAlert).toHaveBeenCalledWith('api error')
     expect(d.addSuccessAlert).not.toHaveBeenCalled()
   })
+
+  it('answers gone for a backup deleted meanwhile (404), with the API message, so the dialog closes and the list reloads (PA-1149 F13)', async () => {
+    const notFound = { isAxiosError: true, response: { status: 404, data: { message: 'Backup not found' } } }
+    const d = deps({ restoreBackup: vi.fn().mockRejectedValue(notFound), getErrorMessage: vi.fn(() => 'Backup not found') })
+
+    const outcome = await runRestore(9, { id: 3 }, { restoreDatabase: true }, d)
+
+    expect(outcome).toBe('gone')
+    expect(d.addErrorAlert).toHaveBeenCalledWith('Backup not found')
+    expect(d.addSuccessAlert).not.toHaveBeenCalled()
+  })
+
+  it('keeps any other refusal an error (the dialog stays open)', async () => {
+    const refused = { isAxiosError: true, response: { status: 422, data: { message: 'busy' } } }
+    const d = deps({ restoreBackup: vi.fn().mockRejectedValue(refused) })
+
+    expect(await runRestore(9, { id: 3 }, { restoreDatabase: true }, d)).toBe('error')
+  })
 })
 
 describe('deleteModal', () => {
@@ -216,10 +234,17 @@ describe('massDeleteModal', () => {
 
     expect(modal.type).toBe('backup-mass-delete')
     expect(modal.props.title).toBe('heading.instance.backups.delete.title{"count":2}')
-    expect(modal.props.message).toBe('heading.instance.backups.delete.message{"count":2}')
+    expect(modal.props.message).toBe('heading.instance.backups.delete.message{"count":2,"name":""}')
     expect(modal.props.buttons[0]).toMatchObject({ id: 'submit', label: 'button.delete', color: 'error' })
     expect(modal.props.confirmRequired).toBe(false)
     expect(modal.fields).toEqual([])
+  })
+
+  it('names the backup when only one is selected, so the text has no empty {{name}}', () => {
+    const modal = massDeleteModal([{ id: 1, date: '2026-01-02 03:04:05' }], t, () => '2 Jan 2026')
+
+    expect(modal.props.message).toContain('"count":1')
+    expect(modal.props.message).toContain('2 Jan 2026')
   })
 })
 
@@ -295,6 +320,13 @@ describe('backupItemLabel', () => {
 
   it('falls back to the item number when the file holds neither part', () => {
     expect(backupItemLabel({ id: 5, directory: false, database: null }, t)).toBe('Item #5')
+  })
+
+  it('names the Engine manifest item instead of its number, in every project type', () => {
+    const manifest = { id: 36, directory: false, database: false, type: 'manifest', name: 'manifest' }
+    const label = 'form.label.backupItem.manifest' + JSON.stringify({ defaultValue: 'Manifest' })
+    expect(backupItemLabel(manifest, t)).toBe(label)
+    expect(backupItemLabel(manifest, t, { custom: true })).toBe(label)
   })
 })
 

@@ -70,6 +70,11 @@ describe('decorateBackup', () => {
     expect(item.database).toBe(true)
   })
 
+  it('keeps the reason the server stored for a failed action', () => {
+    expect(decorateBackup(row({ async_status: { restore: 'failed' }, error: 'Checksum mismatch' }))).toMatchObject({ error: 'Checksum mismatch' })
+    expect(decorateBackup(row())).toMatchObject({ error: null })
+  })
+
   it('shows a zero size for a backup without a size', () => {
     const item = decorateBackup(row({ size: null }))
 
@@ -225,7 +230,7 @@ describe('sortBackups', () => {
   })
 
   it('sorts size by its formatted text, as legacy localeCompare does', () => {
-    // '1 KB' (1024) < '2 KB' (2048) < '512 Bytes' (512) by localeCompare on the formatted strings.
+    // '1 KB' (1024) < '2 KB' (2048) < '512 B' (512) by localeCompare on the formatted strings.
     expect(sortBackups(items, bySize, false).map(i => i.id)).toEqual([3, 1, 2])
   })
 

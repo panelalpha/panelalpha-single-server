@@ -28,6 +28,8 @@ export interface BackupItem {
   async_status: BackupAsyncStatus
   items: BackupItemFile[]
   parts?: BackupParts | null
+  /** Why the last action failed; `null` when the server stored no reason. */
+  error: string | null
 }
 
 /** The row as the table shows it. */
@@ -51,6 +53,7 @@ export function decorateBackup (row: BackupRow): BackupItem {
     async_status: row.async_status ?? {},
     items: row.items ?? [],
     parts: row.parts,
+    error: typeof row.error === 'string' && row.error !== '' ? row.error : null,
   }
 }
 

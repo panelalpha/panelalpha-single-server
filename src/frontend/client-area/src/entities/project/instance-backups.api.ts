@@ -1,6 +1,6 @@
 import { api, apiBaseUrl } from '@/shared/api/client'
 
-// Paths start at `/instances/` so the client rewrites them to `/projects` under single server. The download URL is opened by the browser,
+// Paths start at `/instances/` so the client rewrites them to `/projects` (every edition). The download URL is opened by the browser,
 // outside axios, so it keeps `/instances/` (app-lite's API serves both segments).
 
 /** What a backup holds (WP Cloud and `custom` projects). `volumes` and `databases` are names. */
@@ -73,21 +73,40 @@ export interface AutomaticBackupSettings {
   store_configured?: boolean
 }
 
+/** How long a read of a project's schedule is shared by the parts of a page that ask for it. */
+const AUTOMATIC_BACKUP_SHARE_MS = 5000
+
+const automaticBackupReads = new Map<number, { at: number, result: Promise<AutomaticBackupSettings> }>()
+
 /**
  * A failed GET is swallowed without an alert, so the switch shows the disabled state. The caller reads
  * an empty object as "no frequency".
+ *
+ * The top bar and the Backups page both read the schedule when the page opens: a read started in the
+ * last few seconds is shared instead of sent again. A save drops it.
  */
 export async function getAutomaticBackupSettings (instanceId: number): Promise<AutomaticBackupSettings> {
-  try {
-    const { data } = await api.get<{ data: AutomaticBackupSettings }>(`/instances/${encodeURIComponent(String(instanceId))}/wordpress/automatic-backup`)
-    return data.data ?? {}
-  } catch {
-    return {}
+  const shared = automaticBackupReads.get(instanceId)
+  if (shared && Date.now() - shared.at < AUTOMATIC_BACKUP_SHARE_MS) {
+    return shared.result
   }
+  const result = (async (): Promise<AutomaticBackupSettings> => {
+    try {
+      const { data } = await api.get<{ data: AutomaticBackupSettings }>(`/instances/${encodeURIComponent(String(instanceId))}/wordpress/automatic-backup`)
+      return data.data ?? {}
+    } catch {
+      // A failed read is not shared: the next caller asks again.
+      automaticBackupReads.delete(instanceId)
+      return {}
+    }
+  })()
+  automaticBackupReads.set(instanceId, { at: Date.now(), result })
+  return result
 }
 
 /** `PUT /instances/{id}/wordpress/automatic-backup`. A `*` weekday or month day is sent as `0` or `1`, as legacy did. Errors reject. */
 export async function saveAutomaticBackupSettings (instanceId: number, settings: AutomaticBackupSettings): Promise<void> {
+  automaticBackupReads.delete(instanceId)
   await api.put(`/instances/${encodeURIComponent(String(instanceId))}/wordpress/automatic-backup`, {
     ...settings,
     cron_day_of_week: settings.cron_day_of_week === '*' ? '0' : settings.cron_day_of_week,

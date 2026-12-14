@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
-import { backupDownloadUrl, deleteBackup, getBackups, restoreBackup } from './instance-backups.api'
+import { backupDownloadUrl, deleteBackup, getAutomaticBackupSettings, getBackups, restoreBackup, saveAutomaticBackupSettings } from './instance-backups.api'
 
 vi.mock('@/shared/api/client', () => ({
   api: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -96,5 +96,49 @@ describe('instance-backups.api getBackups', () => {
     vi.mocked(api.delete).mockRejectedValueOnce(new Error('delete failed'))
 
     await expect(deleteBackup(9, 3)).rejects.toThrow('delete failed')
+  })
+})
+
+describe('instance-backups.api getAutomaticBackupSettings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useRealTimers()
+  })
+
+  // The top bar and the Backups page both read the schedule when the page opens.
+  it('shares a read started a moment ago, and a save drops it', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { frequency: 'daily' } } })
+
+    const [first, second] = await Promise.all([getAutomaticBackupSettings(41), getAutomaticBackupSettings(41)])
+    expect(first).toEqual({ frequency: 'daily' })
+    expect(second).toEqual({ frequency: 'daily' })
+    expect(api.get).toHaveBeenCalledTimes(1)
+
+    // Another project is its own read.
+    await getAutomaticBackupSettings(42)
+    expect(api.get).toHaveBeenCalledTimes(2)
+
+    vi.mocked(api.put).mockResolvedValue({ data: {} })
+    await saveAutomaticBackupSettings(41, { frequency: 'weekly' })
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { frequency: 'weekly' } } })
+    expect(await getAutomaticBackupSettings(41)).toEqual({ frequency: 'weekly' })
+    expect(api.get).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads again once the shared read is a few seconds old', async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { frequency: 'daily' } } })
+    await getAutomaticBackupSettings(43)
+    vi.advanceTimersByTime(6000)
+    await getAutomaticBackupSettings(43)
+    expect(api.get).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
+
+  it('does not share a failed read', async () => {
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('down')).mockResolvedValue({ data: { data: { frequency: 'monthly' } } })
+    expect(await getAutomaticBackupSettings(44)).toEqual({})
+    expect(await getAutomaticBackupSettings(44)).toEqual({ frequency: 'monthly' })
+    expect(api.get).toHaveBeenCalledTimes(2)
   })
 })

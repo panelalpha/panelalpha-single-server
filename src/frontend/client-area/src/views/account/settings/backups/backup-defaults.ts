@@ -1,4 +1,5 @@
 import type { FreeBackupDefaults } from './free-backups.api'
+import type { Translate } from '@/shared/i18n/translate'
 // The pure half of the default backup schedule form.
 // The panel stores the Engine's UTC hour and days; the owner sees local time.
 import { localScheduleToUtcCron, utcCronScheduleToLocal } from '@/entities/project/ui/backups/automatic-backup'
@@ -10,8 +11,6 @@ export const FREQUENCIES = ['daily', 'weekly', 'monthly'] as const
 
 // The backend takes days 1-28 (UTC) so a monthly backup runs in every month.
 export const MAX_DAY_OF_MONTH = 28
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 export interface BackupDefaultsForm {
   autoEnable: boolean

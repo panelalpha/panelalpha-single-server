@@ -164,6 +164,17 @@ describe('scheduleMessage', () => {
     expect(message).toMatch(/^message\.backup\.everyMonth\|/)
   })
 
+  it('has no daily sentence for an hourly cron the API reports as daily (PA-1136 #3)', () => {
+    expect(scheduleMessage({ frequency: 'daily', cron_hour: '*', cron_minute: '34' }, t)).toBe(false)
+    expect(scheduleMessage({ frequency: 'daily', cron_hour: '*/2', cron_minute: 0 }, t)).toBe(false)
+    expect(scheduleMessage({ frequency: 'weekly', cron_hour: 10, cron_minute: 0, cron_day_of_week: '*' }, t)).toBe(false)
+    expect(scheduleMessage({ frequency: 'daily', cron_hour: '10', cron_minute: '34' }, t)).toMatch(/^message\.backup\.everyDay\|/)
+  })
+
+  it('says the stored UTC time, whatever the browser\'s zone', () => {
+    expect(scheduleMessage({ frequency: 'daily', cron_hour: '8', cron_minute: '0' }, t)).toBe('message.backup.everyDay|{"time":"8:00 general.am UTC"}')
+  })
+
   it('has no sentence when the backup is off', () => {
     expect(scheduleMessage({ frequency: 'never' }, t)).toBe(false)
     expect(scheduleMessage({}, t)).toBe(false)
@@ -171,10 +182,10 @@ describe('scheduleMessage', () => {
 })
 
 describe('MONTH_DAYS', () => {
-  it('offers the days 1 to 31', () => {
-    expect(MONTH_DAYS).toHaveLength(31)
+  it('offers the days 1 to 28, which every month has', () => {
+    expect(MONTH_DAYS).toHaveLength(28)
     expect(MONTH_DAYS[0]).toBe(1)
-    expect(MONTH_DAYS[30]).toBe(31)
+    expect(MONTH_DAYS[27]).toBe(28)
   })
 })
 

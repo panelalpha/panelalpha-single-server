@@ -8,6 +8,11 @@ import { normalizeHtml } from '@/test/normalize-html'
 import BackupStoreModal from './BackupStoreModal.vue'
 import * as api from './free-backups.api'
 
+/** The element an `aria-labelledby` names. */
+function labelOf (id: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
+}
+
 vi.mock('./free-backups.api', () => ({
   getFreeBackups: vi.fn(),
   updateFreeBackups: vi.fn(),
@@ -237,6 +242,28 @@ describe('BackupStoreModal labels (kit-form-fields)', () => {
     for (const label of others) {
       expect(controlAfterLabel(root, label, '.store-field')).not.toBeNull()
     }
+    wrapper.unmount()
+  })
+
+  it('names every SFTP field and the driver select by its label', async () => {
+    const { wrapper } = await mountModal({ currentStore: { ...STORE, driver: 'sftp' } })
+    const controls = [...document.querySelectorAll<HTMLElement>('.store-driver [aria-labelledby], .store-field [aria-labelledby]')]
+    expect(controls.length).toBe(8)
+    for (const control of controls) {
+      const label = labelOf(control.getAttribute('aria-labelledby') ?? '')
+      expect(label?.classList.contains('labeled-field__label')).toBe(true)
+      expect(label?.getAttribute('for')).toBe(control.id)
+    }
+    expect(controls.map(control => labelOf(control.getAttribute('aria-labelledby')!)!.textContent)).toEqual([
+      'settings.backups.driver',
+      'settings.backups.fields.host',
+      'settings.backups.fields.port',
+      'settings.backups.fields.username',
+      'settings.backups.fields.password',
+      'settings.backups.fields.privateKey',
+      'settings.backups.fields.passphrase',
+      'settings.backups.fields.remotePath',
+    ])
     wrapper.unmount()
   })
 })

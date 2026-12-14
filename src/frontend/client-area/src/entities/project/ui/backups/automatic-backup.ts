@@ -1,8 +1,7 @@
+import type { Translate } from '@/shared/i18n/translate'
 import type { AutomaticBackupSettings } from '@/entities/project/instance-backups.api'
 
 // Pure schedule logic of the automatic backup switch and modal (display text, time labels, the time setter, initial values). No Vue, no store, no HTTP.
-
-export type Translate = (key: string, params?: Record<string, unknown>) => string
 
 const REF_YEAR = 2000
 const REF_MONTH = 0 // January: no DST change in mid-month reference dates for most zones
@@ -159,15 +158,20 @@ export function ordinalDay (day: number): string {
   return `${day}th`
 }
 
-/** The schedule's UTC time as local `h:mm AM|PM`. */
+/**
+ * The schedule's time as `h:mm AM|PM` in UTC, the zone the panel stores and runs it in. The browser's offset is not applied: it
+ * would differ per zone and DST switch, and a save would bake it into the stored hour.
+ */
 export function displayTime (settings: AutomaticBackupSettings, t: Translate): string {
-  const local = utcCronScheduleToLocal({
-    hour: settings.cron_hour,
-    minute: settings.cron_minute,
-    dayOfWeek: settings.frequency === 'weekly' ? settings.cron_day_of_week : undefined,
-    dayOfMonth: settings.frequency === 'monthly' ? settings.cron_day_of_month : undefined,
-  })
-  return formatLocalTime(local.hour, local.minute, t)
+  return formatLocalTime(parseIntSafe(settings.cron_hour), parseIntSafe(settings.cron_minute), t)
+}
+
+// A cron field holding one number (or not set): `34`, `'34'`, `undefined`; not `*`, `*/2` or `1,13`.
+function isSingleCronValue (value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return true
+  }
+  return typeof value === 'number' ? Number.isInteger(value) : /^\d+$/.test(String(value).trim())
 }
 
 /**
@@ -175,17 +179,27 @@ export function displayTime (settings: AutomaticBackupSettings, t: Translate): s
  * when the schedule has no frequency that the sentence covers.
  */
 export function scheduleMessage (settings: AutomaticBackupSettings, t: Translate): string | false {
-  const time = displayTime(settings, t)
+  // A field that is no single value (`*`, `*/2`, `1,13`) is a schedule the sentence cannot say: an hourly `34 * * * *` read as
+  // `every day at 12:34 AM`. A missing field is read as 0.
+  const fields = [settings.cron_hour, settings.cron_minute]
+  if (settings.frequency === 'weekly') {
+    fields.push(settings.cron_day_of_week)
+  }
+  if (settings.frequency === 'monthly') {
+    fields.push(settings.cron_day_of_month)
+  }
+  if (fields.some(field => !isSingleCronValue(field))) {
+    return false
+  }
+  const time = `${displayTime(settings, t)} UTC`
   if (settings.frequency === 'daily') {
     return t('message.backup.everyDay', { time })
   }
   if (settings.frequency === 'weekly') {
-    const local = utcCronScheduleToLocal({ hour: settings.cron_hour, minute: settings.cron_minute, dayOfWeek: settings.cron_day_of_week })
-    return t('message.backup.everyWeek', { day: t(`general.day.${WEEKDAY_KEYS[local.dayOfWeek ?? 0]}`), time })
+    return t('message.backup.everyWeek', { day: t(`general.day.${WEEKDAY_KEYS[parseIntSafe(settings.cron_day_of_week) % 7]}`), time })
   }
   if (settings.frequency === 'monthly') {
-    const local = utcCronScheduleToLocal({ hour: settings.cron_hour, minute: settings.cron_minute, dayOfMonth: settings.cron_day_of_month })
-    return t('message.backup.everyMonth', { day: ordinalDay(local.dayOfMonth ?? 1), time })
+    return t('message.backup.everyMonth', { day: ordinalDay(parseIntSafe(settings.cron_day_of_month, 1)), time })
   }
   return false
 }
@@ -230,5 +244,5 @@ export function parseTimeLabel (value: string, pmLabel: string): { hour: number,
   return { hour, minute }
 }
 
-/** The month days the monthly picker offers. */
-export const MONTH_DAYS: readonly number[] = Array.from({ length: 31 }, (_, index) => index + 1)
+/** The month days the monthly picker offers: a backup on the 29th to 31st would skip every month without that day. */
+export const MONTH_DAYS: readonly number[] = Array.from({ length: 28 }, (_, index) => index + 1)

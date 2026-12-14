@@ -86,6 +86,21 @@ describe('CreateBackupModal', () => {
     expect(backupsApi.createBackup).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the dialog open with the server message when the create ends in a 503', async () => {
+    vi.mocked(backupsApi.createBackup).mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 503, data: { message: 'The server did not answer in time. Please try again in a moment.' } },
+    })
+    const { wrapper } = await mountModal()
+
+    await wrapper.setProps({ modelValue: true })
+    await clickCreate(wrapper)
+
+    expect(wrapper.findComponent(BasicModal).props('error')).toBe('The server did not answer in time. Please try again in a moment.')
+    expect(document.querySelector('[data-testid="modal-error"]')?.textContent).toContain('The server did not answer in time.')
+    expect(wrapper.props('modelValue')).toBe(true)
+  })
+
   it('opens through v-model with the directory and database fields and sends no branch ids', async () => {
     const { wrapper } = await mountModal()
 

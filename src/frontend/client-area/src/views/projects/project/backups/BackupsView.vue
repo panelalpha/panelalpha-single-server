@@ -9,8 +9,9 @@
     >
       <template #title-append>
         <div
-          v-if="!itemsLoading && !singleServer"
-          class="d-flex ml-4"
+          v-if="!itemsLoading && !noPlanLimits"
+          class="backups-usage-chips d-flex flex-wrap ml-4"
+          data-testid="backups-usage-chips"
         >
           <backups-usage-item
             v-for="chip in chips"
@@ -25,11 +26,11 @@
           v-if="!usesOwnBackupSystem"
           class="mr-4"
           :editable="instance.automatic_backups_editable"
-          :free-panel="freePanel"
           :instance="instance"
           :loading="automaticLoading"
           :settings="automaticSettings"
           :store-hint="false"
+          :store-setup="storeSetup"
           @reload-settings="loadAutomaticSettings"
         />
 
@@ -40,7 +41,18 @@
           @update:search-term="handleSearchTermChange"
         />
 
+        <PageAddButton
+          v-if="showDatabaseDownload"
+          class="mr-4"
+          data-testid="backups-download-database"
+          icon="$downloadcloud"
+          :label="t('button.databaseDownload')"
+          :loading="databaseTransfer.busy.value"
+          @click="onDownloadDatabase"
+        />
+
         <v-tooltip
+          v-if="canManageBackups"
           content-class="backups-limit-tooltip"
           :disabled="canCreate"
           location="bottom"
@@ -72,7 +84,7 @@
           <backup-store-missing-notice
             v-if="storeMissing"
             class="mb-4"
-            :free-panel="freePanel"
+            :store-setup="storeSetup"
           />
 
           <div :class="checkedItems.length > 0 ? 'pb-15' : ''">
@@ -80,6 +92,7 @@
               :all-selected="allSelected"
               :checked-items="checkedItems"
               :create-disabled="!canCreate"
+              :create-hidden="!canManageBackups"
               :custom="isCustom"
               :headers="headers"
               :items="pageItems"
@@ -151,11 +164,12 @@
   // (`ActionModalHost`); the Echo events update the rows, the usage and the frame chip. The selection (`use-backup-selection.ts`), its snackbar
   // and the mass delete with its progress log are here too. Download opens the
   // file in a new window, or the file choice when a backup has more than one file.
-  import type { Translate } from '@/shared/ui/modal/action-modal'
+  import type { Translate } from '@/shared/i18n/translate'
   import type { AutomaticBackupSettings, BackupsUsage } from '@/entities/project/instance-backups.api'
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, ref, useTemplateRef } from 'vue'
+  import { canTransferDatabase } from '@/views/projects/project/wp-database-gate'
   import { isContainerProject } from '@/entities/project/container-project'
   import { deleteBackup, getAutomaticBackupSettings, getBackups, restoreBackup } from '@/entities/project/instance-backups.api'
   import ActionModalHost from '@/entities/project/ui/ActionModalHost.vue'
@@ -164,11 +178,14 @@
   import BackupAutomaticSwitcher from '@/entities/project/ui/backups/BackupAutomaticSwitcher.vue'
   import BackupStoreMissingNotice from '@/entities/project/ui/backups/BackupStoreMissingNotice.vue'
   import CreateBackupModal from '@/entities/project/ui/backups/CreateBackupModal.vue'
+  import { useDatabaseTransfer } from '@/entities/wordpress/use-database-transfer'
+  import { databaseTransferFolder } from '@/entities/wordpress/wp-database-transfer'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { useAppEvent } from '@/shared/events/app-events'
+  import { capability } from '@/shared/session/capabilities'
   import { isDemoMode } from '@/shared/session/demo-mode'
-  import { isSingleServer } from '@/shared/session/home-access'
+  import { projectHostingSections } from '@/shared/session/home-access'
   import { useSessionStore } from '@/shared/session/session.store'
   import { EMPTY_DATE, formatTime } from '@/shared/time/date-format'
   import { useDateFormat } from '@/shared/time/use-date-format'
@@ -196,6 +213,17 @@
 
   const { t } = useTranslation()
   const session = useSessionStore()
+
+  // "Download database": a WordPress project on PHP hosting that may run the export tool and use the file manager (`canTransferDatabase`).
+  const databaseTransfer = useDatabaseTransfer()
+  const showDatabaseDownload = computed(() => canTransferDatabase(props.instance, projectHostingSections(session.home)))
+
+  function onDownloadDatabase (): void {
+    const folder = databaseTransferFolder(props.instance.domain)
+    if (folder !== null) {
+      void databaseTransfer.download(props.instance.id, folder)
+    }
+  }
 
   // The whole list. Filter, sort and page are computed from it, so a change to a row (Echo) lands in this one collection.
   const allItems = ref<BackupItem[]>([])
@@ -236,18 +264,21 @@
   const chips = computed(() => usageChips(usage.value))
   // No backup store: the server refuses a create, so "Add new" is blocked first. Unknown (loading, failed GET) blocks nothing.
   const storeMissing = computed(() => isBackupStoreMissing(automaticSettings.value, usesOwnBackupSystem.value))
-  const freePanel = computed(() => Boolean(session.home?.app?.community_panel))
-  // Single-server (Free panel): the plan limits are not the owner's to set, so there are no usage chips and no limit blocks Add new.
-  // The missing store still blocks it.
-  const singleServer = computed(() => isSingleServer(session.home))
-  const canCreate = computed(() => (singleServer.value || canCreateManualBackup(usage.value)) && !storeMissing.value)
+  const backupOffer = computed(() => capability(session.home, 'backups'))
+  const storeSetup = computed(() => backupOffer.value.store_setup)
+  // Without plan limits (`capabilities.backups.plan_limits` off) there are no usage chips and no limit blocks Add new; with them the
+  // plan's limits show and a reached one blocks Add new. The missing store still blocks it.
+  const noPlanLimits = computed(() => !backupOffer.value.plan_limits)
+  const canCreate = computed(() => (noPlanLimits.value || canCreateManualBackup(usage.value)) && !storeMissing.value)
+  // Without `wordpress.manage_backups` (a view-only collaborator) the server refuses a create, so there is no create action.
+  const canManageBackups = computed(() => props.instance.hasManageBackupsPrivilege())
   // The missing store wins over a reached limit: it is the one the user has to fix first.
   const limitTooltip = computed<{ text: string, strong?: boolean }[]>(() => {
     if (storeMissing.value) {
-      return backupStoreMissingTooltip('create', freePanel.value)
+      return backupStoreMissingTooltip('create', storeSetup.value)
         .map(line => ({ text: t(line.key, { defaultValue: line.defaultValue }), strong: line.strong }))
     }
-    const key = singleServer.value ? null : addNewLimitKey(usage.value)
+    const key = noPlanLimits.value ? null : addNewLimitKey(usage.value)
     return key ? [{ text: t(key) }] : []
   })
 
@@ -390,6 +421,9 @@
           if (outcome === 'success') {
             markPending(target, 'restore')
             ctx.close()
+          } else if (outcome === 'gone') {
+            ctx.close()
+            void reloadBackups()
           }
         } finally {
           restoreInFlight = false
@@ -476,7 +510,7 @@
       return
     }
     massIds = ids
-    openModal(massDeleteModal(ids.map(id => ({ id })), translate), null)
+    openModal(massDeleteModal(ids.map(id => ({ id, date: allItems.value.find(item => item.id === id)?.date })), translate, formatDate), null)
   }
 
   // Plain create (the Add new button and the empty state). Takes no argument, so a click event never reaches the modal as an id.
@@ -551,14 +585,34 @@
 </script>
 
 <style lang="scss" scoped>
+// Kept to one line, the three counters widen the page to 542 px at 375 px. They wrap in the room the title leaves.
+.backups-usage-chips {
+  flex: 1 1 0;
+  min-width: 0;
+  row-gap: 4px;
+}
+
+// At 320px the title, its 16px start margin and the widest counter ("0 / 100 Automatic") do not fit in one row: the counter
+// would run 30px off the page and paint over the tab strip. Below 360px the counters take their own row under the title.
+@media (max-width: 359.98px) {
+  .instance-backups :deep(.page-title__title-box) {
+    flex-wrap: wrap;
+  }
+
+  .instance-backups .backups-usage-chips {
+    flex-basis: 100%;
+    margin-left: 0 !important;
+  }
+}
+
 // The V2 search field shrank to its icon (54px: the 30px icon column and the 12px field padding on each side) when the row is full; the
 // V4 field keeps the 32px of its input column, so the neighbouring switcher lost that room instead.
 .data-iterator-filter-controls :deep(.v-input) {
   min-width: 54px;
 }
 
-// The Add button keeps its label on a phone, and the switcher, the search and the button no longer fit in one row (375px: the row
-// ended 60px off the screen). Below `sm` the button drops to a second row.
+// The Add button keeps its label on a phone, and the switcher, the search and the button do not fit in one row (375px: the row
+// would end 60px off the screen). Below `sm` the button drops to a second row.
 @media (max-width: 575.98px) {
   .instance-backups :deep(.page-title__filter-controls) {
     flex-wrap: wrap;

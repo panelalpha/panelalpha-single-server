@@ -54,7 +54,10 @@
           <backups-table-illustration />
         </template>
 
-        <template #action>
+        <template
+          v-if="!createHidden"
+          #action
+        >
           <PageAddButton
             data-testid="backups-empty-add"
             :disabled="createDisabled"
@@ -172,15 +175,51 @@
 
           <b class="nowrap">
             {{ t(asyncView(row)?.key ?? '') }}
-
-            <span
-              v-if="asyncView(row)?.failed"
-              class="try-again"
-              @click="emit('action-button-repeat', asRow(row))"
-            >
-              {{ t('button.try') }}
-            </span>
           </b>
+
+          <span
+            v-if="asyncView(row)?.reason"
+            class="ml-2 text-error"
+            data-testid="backups-row-failed-reason"
+          >{{ asyncView(row)?.reason }}</span>
+
+          <!-- A failed action keeps its message and gets a real button that opens the action again (create, delete or restore). It was a
+            text span, easy to miss and not reachable by keyboard. -->
+          <AppButton
+            v-if="asyncView(row)?.failed"
+            class="try-again ml-3"
+            data-testid="backups-row-retry"
+            kind="secondary"
+            size="x-small"
+            @click="emit('action-button-repeat', asRow(row))"
+          >
+            <span class="font-weight-bold">{{ t('button.try') }}</span>
+          </AppButton>
+
+          <!-- A failed restore or delete leaves the backup as it was: it can still be downloaded, and a failed restore's backup deleted.
+            Only Try Again was left, so neither was reachable. -->
+          <AppButton
+            v-if="asyncView(row)?.downloadable"
+            :aria-label="t('button.backup.download')"
+            class="ml-2"
+            data-testid="backups-row-failed-download"
+            kind="row-action"
+            :tooltip="t('button.backup.download')"
+            @click="emit('action-button-download', asRow(row))"
+          >
+            <v-icon icon="$update" />
+          </AppButton>
+
+          <AppButton
+            v-if="asyncView(row)?.deletable && !(usesOwnBackupSystem && asRow(row).type !== 'Manual')"
+            :aria-label="t('button.deleteBackup')"
+            data-testid="backups-row-failed-delete"
+            kind="row-action"
+            :tooltip="t('button.deleteBackup')"
+            @click="emit('action-button-delete', asRow(row))"
+          >
+            <v-icon icon="$thrash" />
+          </AppButton>
         </div>
       </template>
     </template>
@@ -266,6 +305,8 @@
     loadError?: string | null
     /** The empty-state create button is off (no backup store, or the manual limit is reached). */
     createDisabled?: boolean
+    /** No empty-state create button: the user may not create backups. */
+    createHidden?: boolean
     checkedItems?: number[]
     allSelected?: boolean
     canBeSelected?: boolean
@@ -285,6 +326,7 @@
     usesOwnBackupSystem: false,
     loadError: null,
     createDisabled: false,
+    createHidden: false,
     checkedItems: () => [],
     allSelected: false,
     canBeSelected: true,
@@ -319,13 +361,22 @@
   }
 
   // The status line of a row whose action is in progress or failed: the message key, and whether the action failed (the `try` link).
-  // `null` for a row without a blocking action, which shows its buttons.
-  function asyncView (item: unknown): { key: string, failed: boolean } | null {
+  // After a failed restore or delete the backup is intact: it stays downloadable, and after a failed restore deletable (a failed delete
+  // has Try Again for that). `null` for a row without a blocking action, which shows its buttons.
+  function asyncView (item: unknown): { key: string, failed: boolean, reason: string | null, downloadable: boolean, deletable: boolean } | null {
     const state = asyncState(asRow(item))
     if (!state) {
       return null
     }
-    return { key: asyncMessageKey(state), failed: state.status === 'failed' }
+    const failed = state.status === 'failed'
+    return {
+      key: asyncMessageKey(state),
+      failed,
+      // A corrupt backup fails every retry; the stored reason tells the user why.
+      reason: failed ? asRow(item).error || null : null,
+      downloadable: failed && state.action !== 'create',
+      deletable: failed && state.action === 'restore',
+    }
   }
 
   // The date in the configured format, then `HH:mm`. An empty or

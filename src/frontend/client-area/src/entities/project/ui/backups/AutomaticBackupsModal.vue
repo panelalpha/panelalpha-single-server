@@ -54,7 +54,7 @@
                 name="automatic-backups-frequency"
                 :title="t('form.option.frequency.weekly')"
                 value="weekly"
-                @check="data.frequency = 'weekly'"
+                @check="chooseWeekly"
               >
                 <WeeklyBackupIllustration />
               </CheckboxBig>
@@ -76,7 +76,7 @@
             class="d-flex flex-column"
           >
             <label class="base--text mb-2 p-2 font-weight-600">
-              {{ t('form.label.chooseTime') }}
+              {{ t('form.label.chooseTime') }} (UTC)
               <FormHelpIcon :text="t('tooltip.automatic_backup.choose_time')" />
             </label>
 
@@ -102,17 +102,17 @@
             >
               <CheckboxBig
                 v-for="weekday in WEEKDAYS"
-                :key="weekday.localDay"
-                :checked="isWeekdaySelected(weekday.localDay)"
+                :key="weekday.day"
+                :checked="isWeekdaySelected(weekday.day)"
                 name="automatic-backups-weekday"
                 :title="t(`form.option.days.${weekday.key}`)"
                 :value="weekday.key"
-                @check="setLocalDayOfWeek(weekday.localDay)"
+                @check="data.cron_day_of_week = weekday.day"
               />
             </div>
 
             <label class="base--text p-2 pb-2 font-weight-600 mt-6">
-              {{ t('form.label.chooseTime') }}
+              {{ t('form.label.chooseTime') }} (UTC)
               <FormHelpIcon :text="t('tooltip.automatic_backup.choose_time')" />
             </label>
 
@@ -135,7 +135,7 @@
               variant="outlined"
             >
               <template #item="{ props: itemProps }">
-                <v-list-item v-bind="itemProps">
+                <v-list-item v-bind="itemProps" :title="undefined">
                   <div class="input-dropdown-item">
                     <span>{{ itemProps.title }}</span>
 
@@ -149,7 +149,7 @@
             </v-autocomplete>
 
             <label class="base--text mb-2 p-2 font-weight-600">
-              {{ t('form.label.chooseTime') }}
+              {{ t('form.label.chooseTime') }} (UTC)
               <FormHelpIcon :text="t('tooltip.automatic_backup.choose_time')" />
             </label>
 
@@ -170,7 +170,7 @@
         >
           <template #loader>
             <Loader
-              color="white"
+              color="inherit"
               :size="24"
             />
           </template>
@@ -212,10 +212,8 @@
     displayTime,
     formatLocalTime,
     initialSchedule,
-    localScheduleToUtcCron,
     MONTH_DAYS,
     parseTimeLabel,
-    utcCronScheduleToLocal,
   } from './automatic-backup'
   import DailyBackupIllustration from './illustrations/DailyBackupIllustration.vue'
   import MonthlyBackupIllustration from './illustrations/MonthlyBackupIllustration.vue'
@@ -246,81 +244,55 @@
   /** The project's stored time, which the picker keeps on offer when its minute is not a quarter-hour. */
   const savedTime = computed(() => displayTime(props.settings, (key: string) => String(t(key))))
 
-  // The legacy weekday order of the checkboxes: Monday first, Sunday last; `localDay` is the JS weekday (0 = Sunday).
+  // The legacy weekday order of the checkboxes: Monday first, Sunday last; `day` is the cron weekday (0 = Sunday).
   const WEEKDAYS = [
-    { key: 'monday', localDay: 1 },
-    { key: 'tuesday', localDay: 2 },
-    { key: 'wednesday', localDay: 3 },
-    { key: 'thursday', localDay: 4 },
-    { key: 'friday', localDay: 5 },
-    { key: 'saturday', localDay: 6 },
-    { key: 'sunday', localDay: 0 },
+    { key: 'monday', day: 1 },
+    { key: 'tuesday', day: 2 },
+    { key: 'wednesday', day: 3 },
+    { key: 'thursday', day: 4 },
+    { key: 'friday', day: 5 },
+    { key: 'saturday', day: 6 },
+    { key: 'sunday', day: 0 },
   ] as const
 
   watch(() => props.open, () => {
     data.value = initialSchedule(props.settings)
   })
 
-  function localOf (fields: AutomaticBackupSettings) {
-    return utcCronScheduleToLocal({
-      hour: fields.cron_hour,
-      minute: fields.cron_minute,
-      dayOfWeek: fields.frequency === 'weekly' ? fields.cron_day_of_week : undefined,
-      dayOfMonth: fields.frequency === 'monthly' ? fields.cron_day_of_month : undefined,
-    })
+  function cronNumber (value: unknown, fallback = 0): number {
+    const n = Number.parseInt(String(value), 10)
+    return Number.isNaN(n) ? fallback : n
   }
 
-  /** The picked time, shown in local time. */
+  // The picker shows and sets the UTC time the schedule is stored and run in, as its labels say.
   const time = computed<string>({
-    get: () => {
-      const local = localOf(data.value)
-      return formatLocalTime(local.hour, local.minute, (key: string) => String(t(key)))
-    },
+    get: () => formatLocalTime(cronNumber(data.value.cron_hour), cronNumber(data.value.cron_minute), (key: string) => String(t(key))),
     set: (value: string) => {
       const parsed = parseTimeLabel(value, t('general.pm'))
       if (!parsed) {
         return
       }
-      const current = localOf(data.value)
-      const utc = localScheduleToUtcCron({
-        hour: parsed.hour,
-        minute: parsed.minute,
-        dayOfWeek: data.value.frequency === 'weekly' ? current.dayOfWeek : undefined,
-        dayOfMonth: data.value.frequency === 'monthly' ? current.dayOfMonth : undefined,
-      })
-      data.value.cron_hour = utc.cron_hour
-      data.value.cron_minute = utc.cron_minute
-      if (utc.cron_day_of_week !== undefined) {
-        data.value.cron_day_of_week = utc.cron_day_of_week
-      }
-      if (utc.cron_day_of_month !== undefined) {
-        data.value.cron_day_of_month = utc.cron_day_of_month
+      data.value.cron_hour = parsed.hour
+      data.value.cron_minute = parsed.minute
+    },
+  })
+
+  /** The picked month day; a stored day the picker does not offer (29 to 31) shows as none. */
+  const parsedMonth = computed<number | null>({
+    get: () => {
+      const day = cronNumber(data.value.cron_day_of_month, 1)
+      return MONTH_DAYS.includes(day) ? day : null
+    },
+    set: (value: number | null) => {
+      if (value !== null) {
+        data.value.cron_day_of_month = value
       }
     },
   })
 
-  /** The picked month day, in local time. */
-  const parsedMonth = computed<number>({
-    get: () => localOf(data.value).dayOfMonth ?? 1,
-    set: (value: number) => {
-      const local = localOf(data.value)
-      const utc = localScheduleToUtcCron({ hour: local.hour, minute: local.minute, dayOfMonth: value })
-      data.value.cron_day_of_month = utc.cron_day_of_month
-      data.value.cron_hour = utc.cron_hour
-      data.value.cron_minute = utc.cron_minute
-    },
-  })
-
-  function isWeekdaySelected (localDay: number): boolean {
-    return localOf(data.value).dayOfWeek === localDay
-  }
-
-  function setLocalDayOfWeek (localDay: number): void {
-    const local = localOf(data.value)
-    const utc = localScheduleToUtcCron({ hour: local.hour, minute: local.minute, dayOfWeek: localDay })
-    data.value.cron_day_of_week = utc.cron_day_of_week
-    data.value.cron_hour = utc.cron_hour
-    data.value.cron_minute = utc.cron_minute
+  function isWeekdaySelected (day: number): boolean {
+    const stored = data.value.cron_day_of_week
+    return stored !== undefined && stored !== null && stored !== '*' && cronNumber(stored) % 7 === day
   }
 
   async function submitSettings (): Promise<void> {
@@ -337,6 +309,14 @@
     emit('reload-settings')
     emit('modal-close')
     submitting.value = false
+  }
+
+  // A weekly schedule needs a day the dialog shows as picked; the daily or monthly one it starts from has none.
+  function chooseWeekly (): void {
+    data.value.frequency = 'weekly'
+    if ([undefined, null, '', '*'].includes(data.value.cron_day_of_week as string)) {
+      data.value.cron_day_of_week = 1
+    }
   }
 </script>
 

@@ -244,7 +244,7 @@ describe('BackupsTable', () => {
     expect(wrapper.find('.try-again').exists()).toBe(false)
   })
 
-  it('shows the failed message and the try link, which emits the repeat action with the row', async () => {
+  it('shows the failed message and the try button, which emits the repeat action with the row', async () => {
     const items = [decorateBackup(row({ id: 4, async_status: { create: 'failed' } }))]
     const wrapper = await mountTable(items)
 
@@ -252,6 +252,62 @@ describe('BackupsTable', () => {
     await wrapper.get('.try-again').trigger('click')
 
     expect(wrapper.emitted('action-button-repeat')?.[0]?.[0]).toMatchObject({ id: 4 })
+  })
+
+  // After a failed restore the row offers more than a text span.
+  it('keeps the error of a failed restore beside a real Try Again button', async () => {
+    const items = [decorateBackup(row({ id: 6, async_status: { restore: 'failed' } }))]
+    const wrapper = await mountTable(items)
+
+    const retry = wrapper.get('[data-testid="backups-row-retry"]')
+    expect(retry.element.tagName).toBe('BUTTON')
+    expect(retry.attributes('type')).toBe('button')
+    expect(retry.text()).toBe('button.try')
+    expect(wrapper.find('.actions-row').text()).toContain('message.status.backup.restore.failed')
+
+    await retry.trigger('click')
+    expect(wrapper.emitted('action-button-repeat')?.[0]?.[0]).toMatchObject({ id: 6 })
+  })
+
+  // A failed restore must not leave only Try Again: the intact backup can still be downloaded or deleted.
+  it('keeps Download and Delete beside Try Again after a failed restore', async () => {
+    const wrapper = await mountTable([decorateBackup(row({ id: 7, async_status: { restore: 'failed' } }))])
+
+    await wrapper.get('[data-testid="backups-row-failed-download"]').trigger('click')
+    await wrapper.get('[data-testid="backups-row-failed-delete"]').trigger('click')
+
+    expect(wrapper.emitted('action-button-download')?.[0]?.[0]).toMatchObject({ id: 7 })
+    expect(wrapper.emitted('action-button-delete')?.[0]?.[0]).toMatchObject({ id: 7 })
+    expect(wrapper.find('[data-testid="backups-row-retry"]').exists()).toBe(true)
+  })
+
+  it('shows why a restore failed, as the server stored it', async () => {
+    const wrapper = await mountTable([decorateBackup(row({ id: 8, async_status: { restore: 'failed' }, error: 'Checksum mismatch' }))])
+
+    expect(wrapper.get('[data-testid="backups-row-failed-reason"]').text()).toBe('Checksum mismatch')
+  })
+
+  it('shows no reason for a failed restore the server gave none for', async () => {
+    const wrapper = await mountTable([decorateBackup(row({ id: 8, async_status: { restore: 'failed' } }))])
+
+    expect(wrapper.find('.actions-row').text()).toContain('message.status.backup.restore.failed')
+    expect(wrapper.find('[data-testid="backups-row-failed-reason"]').exists()).toBe(false)
+  })
+
+  it('keeps Download beside Try Again after a failed delete', async () => {
+    const wrapper = await mountTable([decorateBackup(row({ id: 9, async_status: { delete: 'failed' } }))])
+
+    await wrapper.get('[data-testid="backups-row-failed-download"]').trigger('click')
+
+    expect(wrapper.emitted('action-button-download')?.[0]?.[0]).toMatchObject({ id: 9 })
+    expect(wrapper.find('[data-testid="backups-row-failed-delete"]').exists()).toBe(false)
+  })
+
+  it('offers neither for a failed create, which left no backup', async () => {
+    const wrapper = await mountTable([decorateBackup(row({ id: 10, async_status: { create: 'failed' } }))])
+
+    expect(wrapper.find('[data-testid="backups-row-failed-download"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="backups-row-failed-delete"]').exists()).toBe(false)
   })
 
   it('keeps the buttons for a row with a finished or null async status', async () => {

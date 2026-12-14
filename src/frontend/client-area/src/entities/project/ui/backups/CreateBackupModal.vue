@@ -21,6 +21,7 @@
       :buttons="buttons"
       class="create-backup-modal"
       data-testid="create-backup-modal"
+      :error="refusal ?? undefined"
       icon="$update"
       :message="infoMessage"
       :submitting="submitting"
@@ -82,6 +83,8 @@
   const alerts = useAlertsStore()
 
   const submitting = ref(false)
+  /** Why the last create was refused, kept in the dialog: a toast is lost behind the dialog's overlay. */
+  const refusal = ref<string | null>(null)
   const values = ref<Record<string, unknown>>({})
   // Set by `open()` and cleared when the dialog closes.
   const retryId = ref<number | null>(null)
@@ -166,6 +169,7 @@
   }
 
   watch(opened, value => {
+    refusal.value = null
     if (value) {
       resetValues()
     } else {
@@ -205,6 +209,7 @@
       return
     }
     submitting.value = true
+    refusal.value = null
     // Legacy: a WP Cloud `backupType` turns into the directory or database flag the API reads.
     const body: CreateBackupBody = { ...values.value }
     if (body.backupType === 'directory') {
@@ -227,7 +232,8 @@
       opened.value = false
       emit('created')
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      refusal.value = getErrorMessage(error)
+      alerts.addAlert({ success: false, errorMessage: refusal.value })
     } finally {
       submitting.value = false
     }

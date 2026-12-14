@@ -7,7 +7,7 @@
 
     <template #action>
       <AppButton
-        v-if="freePanel"
+        v-if="storeSetup"
         class="backup-store-missing-notice__link font-weight-bold"
         kind="secondary"
         size="small"
@@ -21,16 +21,16 @@
 
 <script lang="ts" setup>
   // Shown where a backup would be created while no backup store exists (`isBackupStoreMissing`). The store is set in Settings, which only
-  // a Free panel has, so other panels get the text without the button (same rule as `BackupAutomaticSwitcher`). The host passes `freePanel`.
+  // a user who sets the store up has (`capabilities.backups.store_setup`), so anyone else gets the text without the button (same rule as `BackupAutomaticSwitcher`). The host passes `storeSetup`.
   import { useTranslation } from 'i18next-vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import { BACKUP_STORE_SET_UP } from './backup-store-missing'
 
   withDefaults(defineProps<{
-    freePanel?: boolean
+    storeSetup?: boolean
   }>(), {
-    freePanel: false,
+    storeSetup: false,
   })
 
   const { t } = useTranslation()
