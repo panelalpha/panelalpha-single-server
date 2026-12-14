@@ -338,6 +338,18 @@ describe('BasicModal', () => {
     expect(wrapper.findAll('.v-card-actions > div')).toHaveLength(2)
     wrapper.unmount()
   })
+
+  it('shows a refused submit in the dialog, and nothing without one', async () => {
+    const wrapper = await mountKit(BasicModal, { props: { title: 'T', buttons } })
+    expect(wrapper.find('[data-testid="modal-error"]').exists()).toBe(false)
+
+    await wrapper.setProps({ error: 'Cannot remove instance with existing staging instance.' })
+
+    const message = wrapper.get('[data-testid="modal-error"]')
+    expect(message.classes()).toContain('app-message--error')
+    expect(message.text()).toBe('Cannot remove instance with existing staging instance.')
+    wrapper.unmount()
+  })
 })
 
 describe('BasicModal.scss, the title wraps between words', () => {

@@ -45,7 +45,7 @@ describe('TokenCreatedPanel', () => {
     expect(input.disabled).toBe(true)
     expect(input.readOnly).toBe(true)
     expect(input.value).toBe('CI')
-    expect(wrapper.get('.well.well--gray ul.record-box-list .record-box-copy-element > span').text()).toBe('9|secret')
+    expect((wrapper.get('.copy-field input').element as HTMLInputElement).value).toBe('9|secret')
     expect(wrapper.get('.app-message--error .test-warning').text()).toBe('Warning text')
     expect(wrapper.find('.modal-divider').exists()).toBe(true)
     wrapper.unmount()
@@ -54,41 +54,26 @@ describe('TokenCreatedPanel', () => {
   it('puts the test ids and the hook class only where given', async () => {
     const wrapper = await mountPanel({ nameTestid: 'n-id', tokenTestid: 't-id', confirmTestid: 'c-id', nameClass: 'hook-class' })
     expect(wrapper.get('[data-testid="n-id"]').classes()).toEqual(expect.arrayContaining(['v-input--md', 'mb-4', 'token-created-panel__name', 'hook-class']))
-    expect(wrapper.get('[data-testid="t-id"]').element.tagName).toBe('LI')
+    expect((wrapper.get('[data-testid="t-id"] input').element as HTMLInputElement).value).toBe('9|secret')
+    expect(wrapper.get('[data-testid="t-id-copy"]').element.tagName).toBe('BUTTON')
     expect(wrapper.find('[data-testid="c-id"] input').exists()).toBe(true)
     wrapper.unmount()
 
     const bare = await mountPanel()
     expect(bare.get('.token-created-panel__name').attributes('data-testid')).toBeUndefined()
     expect(bare.get('.token-created-panel__name').classes()).not.toContain('hook-class')
-    expect(bare.get('li.record-box-list-item').attributes('data-testid')).toBeUndefined()
+    expect(bare.get('.copy-field button').attributes('data-testid')).toBeUndefined()
     expect(bare.get('.checkbox').attributes('data-testid')).toBeUndefined()
     bare.unmount()
   })
 
-  it('copies the token on click, with Enter and with Space, and shows Copied', async () => {
+  it('copies the token with its button and shows Copied', async () => {
     const wrapper = await mountPanel({ tokenTestid: 't-id' })
-    const value = wrapper.get('.record-box-copy-element')
-    expect(value.attributes('role')).toBe('button')
-    expect(value.attributes('aria-label')).toBe('tooltip.copy: 9|secret')
-
-    await wrapper.get('[data-testid="t-id"]').trigger('click')
+    await wrapper.get('[data-testid="t-id-copy"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith('9|secret')
     // The tooltip is teleported out of the wrapper.
     expect(document.body.textContent).toContain('tooltip.copied')
-
-    await value.trigger('blur')
-    writeText.mockClear()
-    await value.trigger('keydown', { key: 'Enter' })
-    await flushPromises()
-    expect(writeText).toHaveBeenCalledWith('9|secret')
-
-    await value.trigger('blur')
-    writeText.mockClear()
-    await value.trigger('keydown', { key: ' ' })
-    await flushPromises()
-    expect(writeText).toHaveBeenCalledWith('9|secret')
     wrapper.unmount()
   })
 

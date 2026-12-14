@@ -262,7 +262,7 @@
   }
 
   &__step--progress &__meta {
-    color: rgb(var(--v-theme-primary));
+    color: var(--v-primary-darken1);
   }
 }
 

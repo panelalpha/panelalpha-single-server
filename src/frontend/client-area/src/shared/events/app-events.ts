@@ -1,3 +1,4 @@
+import type { ProFeatureKey } from '@/shared/pro-features/pro-features'
 import { onScopeDispose } from 'vue'
 
 /**
@@ -13,6 +14,22 @@ export interface FilesDropPayload {
   uploadItems: File[]
 }
 
+/**
+ * One AI Console realtime event (package `panelalpha/ai-console`, on `user.{gravatar_hash}`). `name` is the broadcast name without the
+ * leading dot: a laravel/ai stream event under its own `type` (`text_delta`, `tool_call`, ..., `stream_failed`; it carries
+ * `invocation_id` but no `conversation_id`), or a console event `ai_console.<type>` (`turn_started`, `turn_finished`, ...; it carries both
+ * ids). `event` is the broadcast body as it is; the AI Console store routes it to its conversation by the invocation id.
+ */
+export interface AiConsoleEventPayload {
+  name: string
+  event: {
+    [key: string]: unknown
+    type?: string
+    invocation_id?: string | null
+    conversation_id?: string | null
+  }
+}
+
 export interface AppEvents {
   // Shell
   'start-installation-process': void
@@ -20,6 +37,8 @@ export interface AppEvents {
   'app-ready-to-render': boolean
   // next-only (legacy called `updateDocumentTitle` directly): the title inputs changed (instance name, app name); the frame recomputes the tab title.
   'document-title-update': void
+  // next-only: a locked control or "Upgrade" of the Community panel; the shell's `ProFeatureModal` opens the teaser of that feature.
+  'pro-feature-open': ProFeatureKey
   // Style Manager drawer (legacy `$root` events). Only `style-manager-open` has an emitter in
   // legacy; the other three are listened to but never emitted there.
   'style-manager-open': void
@@ -70,6 +89,8 @@ export interface AppEvents {
   'instance-redeploy-finished': EntityPayload
   'instance-redeploy-failed': EntityPayload
   'deploy-log-updated': EntityPayload
+  // next-only: AI Console turn events
+  'ai-console-event': AiConsoleEventPayload
 }
 
 export type AppEventName = keyof AppEvents

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 const SRC = join(import.meta.dirname, '..', '..', '..')
 const ROOT = join(SRC, '..')
-const CLEAN_DIRS = ['views/hosting', 'views/account', 'views/auth', 'views/reseller', 'views/connect-ai', 'entities/mcp', 'app/shell', 'views/onboarding']
+const CLEAN_DIRS = ['views/hosting', 'views/account', 'views/auth', 'views/reseller', 'views/connect-ai', 'entities/mcp', 'views/ai-console', 'app/shell', 'views/onboarding']
   .map(directory => join(SRC, ...directory.split('/')))
 const RAW_DIALOG = /<v-dialog\b|<VDialog\b/
 

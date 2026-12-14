@@ -5,6 +5,7 @@ import type { DeploySteps } from '@/entities/project/ui/deploy/deploy-skip'
 import { skipPayload } from '@/entities/project/ui/deploy/deploy-skip'
 import { redeployFailureKey } from '@/entities/project/use-issue-resolve'
 import { getErrorMessage, isApiError } from '@/shared/api/error-message'
+import { isAllowedStandaloneFile } from '@/shared/files/drop-files'
 import { formatBytes } from '@/shared/format/format-bytes'
 
 // The state of the "upload a new version" modal (archive, staging option,
@@ -113,10 +114,9 @@ export function canSubmitUpload (form: UploadVersionForm, instance: Pick<Instanc
   return Boolean(form.selectedFile) && !form.submitting && !deployRunning && phase === 'form'
 }
 
-/** A `.tar.gz` or `.zip` name, case-insensitive. */
+/** A `.zip`, `.tar.gz` or `.tgz` name, case-insensitive: the archives the Engine unpacks. */
 export function isAllowedArchive (file: Pick<File, 'name'> | null | undefined): boolean {
-  const name = (file?.name || '').toLowerCase()
-  return name.endsWith('.tar.gz') || name.endsWith('.zip')
+  return file ? isAllowedStandaloneFile(file) : false
 }
 
 /** Result of `acceptFile`: the file was taken, or the i18n key (with its parameters) of the refusal. */

@@ -59,6 +59,7 @@
       <add-new-label
         v-if="addNewLabelView"
         :error="addLabelError"
+        :initial-title="newLabelTitle"
         @change-view="changeView"
         @close="closeMenu"
         @create-label="onCreateLabel"
@@ -144,6 +145,7 @@
   const menuOpen = ref(false)
   const addNewLabelView = ref(false)
   const addLabelError = ref('')
+  const newLabelTitle = ref('')
 
   const checkIfHasLabels = computed(() => props.labels.length > 0)
 
@@ -208,7 +210,9 @@
     }, 200)
   }
 
-  function changeView (): void {
+  // The Assign panel hands over what was typed in its search, so the Add panel opens with that name.
+  function changeView (title = ''): void {
+    newLabelTitle.value = title
     addNewLabelView.value = !addNewLabelView.value
   }
 

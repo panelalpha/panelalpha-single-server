@@ -22,4 +22,18 @@ describe('Loader', () => {
     expect(circular.exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('takes the parent color with color="inherit" (a loader in a brand button follows on-primary)', async () => {
+    const wrapper = await mountKit(Loader, { props: { color: 'inherit' } })
+    const circular = wrapper.find('.v-progress-circular')
+    expect(circular.classes().some(name => name.startsWith('text-'))).toBe(false)
+    expect(circular.attributes('style') ?? '').not.toContain('color')
+    wrapper.unmount()
+  })
+
+  it('keeps the primary color by default', async () => {
+    const wrapper = await mountKit(Loader)
+    expect(wrapper.find('.v-progress-circular').classes()).toContain('text-primary')
+    wrapper.unmount()
+  })
 })

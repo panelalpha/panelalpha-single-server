@@ -1,4 +1,5 @@
 import type { GitConnectPayload } from './git.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { StatusLabelStatus } from '@/shared/ui/status-label/status-label'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import { isSshRepoUrl } from '@/entities/project/git-ssh-url'
@@ -17,6 +18,8 @@ export interface GitStatus {
   last_deployed_commit_hash: string | null
   last_deployed_commit_message: string | null
   last_deployed_commit_at: string | null
+  /** When the panel last deployed the checkout (its git operation log); null once the row is pruned. */
+  last_deployed_at?: string | null
   has_synced_once?: boolean | null
   drift_status?: string | null
   commits_behind: number | null
@@ -189,8 +192,6 @@ export interface ConnectFieldErrors {
   patToken: string[]
   branch: string[]
 }
-
-type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /**
  * A not-connected page, no reuse of the pair's repository, and an SSH address. The connect

@@ -93,34 +93,7 @@
         <v-list-item-title>{{ t('button.manage') }}</v-list-item-title>
       </v-list-item>
 
-      <!-- app (multi server): the "WP Admin" item. Single server: one item per project kind, "WP Admin" for WordPress and "Admin Area"
-           for a custom app (app-lite says "Admin Area" for both). -->
-      <v-list-item
-        v-if="!isSingleServer && instance.hasCreateSsoLinkPrivilege()"
-        class="text-info"
-        data-testid="instance-menu-wp-admin"
-        @click="loginAction('wp-admin')"
-      >
-        <v-icon
-          v-if="!checkingWpLogin"
-          class="mr-4 text-info"
-          icon="$wordpress"
-          size="20"
-        />
-
-        <loader
-          v-else
-          class="mr-4"
-          color="info"
-          no-margins
-          :size="20"
-        />
-
-        <v-list-item-title class="text-info">
-          {{ t('button.wpAdmin') }}
-        </v-list-item-title>
-      </v-list-item>
-
+      <!-- One item per project kind: "WP Admin" for WordPress and "Admin Area" for a custom app. -->
       <v-list-item
         v-if="showWpAdminArea"
         class="text-info"
@@ -222,9 +195,10 @@
         <v-list-item-title>{{ t('button.staging') }}</v-list-item-title>
       </v-list-item>
 
-      <!-- Single server has no Copy (app-lite shows it like app). -->
+      <!-- Copy in every edition where the plan allows it and the user may (old `InstanceItemMenu.vue:51` of the multi-server app,
+           `:64` of app-lite). The Community panel's payload says `copy_instance_allowed: false`. -->
       <v-list-item
-        v-if="!isSingleServer && instance.plan_settings?.copy_instance_allowed && instance.hasCopyInstancePrivilege()"
+        v-if="instance.plan_settings?.copy_instance_allowed && instance.hasCopyInstancePrivilege()"
         class="text-primary"
         data-testid="instance-menu-copy"
         @click="act('copy', subinstance)"
@@ -364,7 +338,7 @@
   }>()
 
   const { t } = useTranslation()
-  const { isSingleServer, managePath } = useSpaResourcePath()
+  const { managePath } = useSpaResourcePath()
 
   const open = ref(false)
 
@@ -384,10 +358,10 @@
   // app-lite: "Admin Area" needs `supports_admin_sso`.
   // Lite `hasManageUsersPrivilege` is `general.manage_users` (`hasManageGeneralUsersPrivilege` in the privileges module).
   const showWpAdminArea = computed(() =>
-    isSingleServer.value && !!props.instance.supports_admin_sso && !isCustom.value && props.instance.hasCreateSsoLinkPrivilege(),
+    !!props.instance.supports_admin_sso && !isCustom.value && props.instance.hasCreateSsoLinkPrivilege(),
   )
   const showAppAdminArea = computed(() =>
-    isSingleServer.value && !!props.instance.supports_admin_sso && isCustom.value && props.instance.hasManageGeneralUsersPrivilege(),
+    !!props.instance.supports_admin_sso && isCustom.value && props.instance.hasManageGeneralUsersPrivilege(),
   )
 
   function close (): void {

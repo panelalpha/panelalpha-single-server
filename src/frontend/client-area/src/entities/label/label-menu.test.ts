@@ -46,6 +46,11 @@ describe('validateNewLabel', () => {
     expect(validateNewLabel({ title: 'a'.repeat(19), color: '#EB6464' })).toBe('max-length')
   })
 
+  // The server counts characters, not UTF-16 units: an emoji is one character.
+  it('counts an emoji in the title as one character', () => {
+    expect(validateNewLabel({ title: `${'a'.repeat(16)}😀🚀`, color: '#EB6464' })).toBeNull()
+  })
+
   it('requires a colour once the title is valid', () => {
     expect(validateNewLabel({ title: 'abc', color: '' })).toBe('color-required')
     expect(validateNewLabel({ title: 'abc' })).toBe('color-required')

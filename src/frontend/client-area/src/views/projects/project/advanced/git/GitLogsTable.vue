@@ -116,7 +116,7 @@
               class="mb-0 text--gray-darken1 text-right d-block"
               v-bind="activatorProps"
             >
-              {{ fromNow(asLog(item).created_at) }}
+              {{ fromNow(asLog(item).created_at, now) }}
             </span>
           </template>
 
@@ -218,7 +218,7 @@
               class="mb-0 text--gray-darken1"
               v-bind="activatorProps"
             >
-              {{ fromNow(asLog(item).created_at) }}
+              {{ fromNow(asLog(item).created_at, now) }}
             </span>
           </template>
 
@@ -231,11 +231,12 @@
 
 <script lang="ts" setup>
   import type { GitLog } from './git-status'
+  import type { Translate } from '@/shared/i18n/translate'
   // Labels and the error tooltip come from `git-status.ts`.
   import type { DataTableHeader } from '@/shared/ui/data-table/data-table'
-  import type { Translate } from '@/shared/ui/modal/action-modal'
   import i18next from 'i18next'
   import { useTranslation } from 'i18next-vue'
+  import { onUnmounted, ref } from 'vue'
   import { fromNow } from '@/shared/time/from-now'
   import { useDateFormat } from '@/shared/time/use-date-format'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
@@ -268,6 +269,18 @@
     'update:page': [value: number]
     'update:per-page': [value: number]
   }>()
+
+  // The relative date is read against a clock this page advances: a poll that
+  // answers the same rows does not re-render them, so "a few seconds ago" would
+  // stay as it is while a Pull runs.
+  const NOW_TICK_MS = 30_000
+  const now = ref(new Date())
+  const ticker = setInterval(() => {
+    now.value = new Date()
+  }, NOW_TICK_MS)
+  onUnmounted(() => {
+    clearInterval(ticker)
+  })
 
   const { t: translateKey } = useTranslation()
   const t: Translate = (key, options) => String(translateKey(key, options as never))

@@ -1,7 +1,8 @@
 import type { InstanceResource } from '@/entities/project/instance-resource'
+import { capability } from '@/shared/session/capabilities'
 
 // The gates of the General cards: Site details and Loading speed show on
-// `page_speed_enabled` or under single server; Installation only for WordPress (`hasInstallationDetails`). The order is the legacy
+// `page_speed_enabled` or in a single-server edition (old `General.vue:217` of both editions); Installation only for WordPress (`hasInstallationDetails`). The order is the legacy
 // order of the `v-row` children; the Security card is added by `withSecurityCard`.
 
 export type GeneralCardKey = 'siteDetails' | 'installation' | 'gitSource' | 'filesSource' | 'security' | 'loadingSpeed'
@@ -10,7 +11,8 @@ export type GeneralCardKey = 'siteDetails' | 'installation' | 'gitSource' | 'fil
 export interface GeneralHome {
   app?: {
     page_speed_enabled?: boolean
-    single_server?: { active?: boolean } | null
+    /** `app.capabilities` of `/home`; `loading_speed` is read through `@/shared/session/capabilities`. */
+    capabilities?: unknown
   } | null
 }
 
@@ -19,9 +21,9 @@ export const GENERAL_SKELETON_VARIANTS = ['installation', 'siteDetails', 'securi
 
 export const GENERAL_SKELETON_CARD_COUNT = GENERAL_SKELETON_VARIANTS.length
 
-/** `page_speed_enabled` or single server. */
+/** `page_speed_enabled` (the old PageSpeed integration) or the panel's own loading speed cards (`capabilities.loading_speed`). */
 export function speedCardsEnabled (home: GeneralHome | null | undefined): boolean {
-  return home?.app?.page_speed_enabled === true || home?.app?.single_server?.active === true
+  return home?.app?.page_speed_enabled === true || capability(home, 'loading_speed')
 }
 
 /** The cards of the General grid for a loaded instance, in legacy order. */

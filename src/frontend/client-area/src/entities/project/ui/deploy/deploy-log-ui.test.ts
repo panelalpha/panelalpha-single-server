@@ -1,4 +1,6 @@
+import type { DateFormatter } from '@/shared/time/date-format'
 import { describe, expect, it } from 'vitest'
+import { formatDate } from '@/shared/time/date-format'
 import {
   formatDuration,
   formatLineTimestamp,
@@ -49,22 +51,28 @@ describe('pickDefaultDeployLog', () => {
 
 describe('formatters', () => {
   it('formats a select date', () => {
-    expect(formatSelectDate('2026-08-20 14:01:02')).toBe('2026-08-20 14:01')
+    expect(formatSelectDate('2026-08-20 14:01:02', formatDate)).toBe('2026-08-20 14:01')
   })
 
   it('formats a date-only and an ISO-local select date as local time', () => {
-    expect(formatSelectDate('2026-08-20')).toBe('2026-08-20 00:00')
-    expect(formatSelectDate('2026-08-20T14:01:02')).toBe('2026-08-20 14:01')
+    expect(formatSelectDate('2026-08-20', formatDate)).toBe('2026-08-20 00:00')
+    expect(formatSelectDate('2026-08-20T14:01:02', formatDate)).toBe('2026-08-20 14:01')
   })
 
   it('formats a unix line timestamp', () => {
-    expect(formatLineTimestamp(1_755_691_262)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    expect(formatLineTimestamp(1_755_691_262, formatDate)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  })
+
+  it('follows the date format of the caller', () => {
+    const dotted: DateFormatter = (value, options) => formatDate(value, { ...options, format: 'DD.MM.YYYY' })
+    expect(formatSelectDate('2026-08-20 14:01:02', dotted)).toBe('20.08.2026 14:01')
+    expect(formatLineTimestamp(1_755_691_262, dotted)).toMatch(/^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}$/)
   })
 
   it('uses em dash for missing values', () => {
-    expect(formatSelectDate(null)).toBe('—')
-    expect(formatLineTimestamp(0)).toBe('—')
-    expect(formatLineTimestamp(null)).toBe('—')
+    expect(formatSelectDate(null, formatDate)).toBe('—')
+    expect(formatLineTimestamp(0, formatDate)).toBe('—')
+    expect(formatLineTimestamp(null, formatDate)).toBe('—')
   })
 
   it('formats duration as at least 1s', () => {

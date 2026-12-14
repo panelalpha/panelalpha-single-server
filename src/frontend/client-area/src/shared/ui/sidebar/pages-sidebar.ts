@@ -1,3 +1,5 @@
+import type { ProPlan } from '@/shared/pro-features/pro-features'
+
 // Pure logic of the page sidebar pattern (`PagesSidebar.vue`): the items the screens pass in, the
 // groups that render, the flat tab list and the selected tab of a strip without routes.
 
@@ -10,6 +12,8 @@ export interface PagesSidebarItem {
   active?: boolean
   /** Name of the red dot after the title, used in its test id (`<prefix>-sidebar-<dot>-dot`); no dot when missing. */
   dot?: string
+  /** A PRO badge after the title: the page is a Community teaser of that plan. */
+  badge?: ProPlan
 }
 
 /** A block of the desktop list with an optional subheader. The tab strip shows the items of every group in order. */

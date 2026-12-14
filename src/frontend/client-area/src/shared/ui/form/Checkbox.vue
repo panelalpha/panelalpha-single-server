@@ -1,9 +1,5 @@
 <template>
-  <div
-    :class="['checkbox', dark ? 'checkbox--dark' : '']"
-    @mouseleave="hover = false"
-    @mouseover="hover = true"
-  >
+  <div :class="['checkbox', dark ? 'checkbox--dark' : '']">
     <v-checkbox
       v-model="checked"
       :aria-label="ariaLabel"
@@ -14,7 +10,7 @@
       ]"
       :disabled="disabled"
       hide-details
-      :indeterminate="hover || indeterminate"
+      :indeterminate="indeterminate"
       indeterminate-icon="$check"
       :ripple="false"
       :rules="rules"
@@ -35,7 +31,6 @@
 
 <script lang="ts" setup>
   import type { FieldRule } from './field-rule'
-  import { ref } from 'vue'
   import FormHelpIcon from './FormHelpIcon.vue'
 
   const checked = defineModel<boolean>({ default: false })
@@ -63,8 +58,6 @@
     color: undefined,
     dark: false,
   })
-
-  const hover = ref(false)
 </script>
 
 <style lang="scss" scoped>

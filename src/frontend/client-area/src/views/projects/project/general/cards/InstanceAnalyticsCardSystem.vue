@@ -90,6 +90,8 @@
     color: chartColor('bandwidth'),
     categories: props.metric.series.labels,
     yFormatter: formatBandwidthTick,
+    // Bytes are whole: without it an empty week drew 0.5, 1 and 1.5 B.
+    integerMax: Math.max(0, ...(props.metric.series.datasets[0] ?? [])),
   }))
   // Legacy series name `Total` (shown in the tooltip only); not translated in legacy either.
   const series = computed(() => [{

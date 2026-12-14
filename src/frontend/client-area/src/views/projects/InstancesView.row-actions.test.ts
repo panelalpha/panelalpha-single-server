@@ -9,6 +9,7 @@ import * as actionsApi from '@/entities/project/instance-actions.api'
 import { type RawInstance, toInstanceResource } from '@/entities/project/instance-resource'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { on, resetAppEvents } from '@/shared/events/app-events'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import * as instancesApi from './instances.api'
@@ -83,7 +84,7 @@ async function mountTable (items: RawInstance[]) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSessionStore()
-  session.hydrateHome({ app: { integrations: {}, single_server: { active: false } }, user: { name: 'Jane', services } })
+  session.hydrateHome({ app: { integrations: {}, ...editionApp('multi-server-business'), single_server: { active: false } }, user: { name: 'Jane', services } })
   const ensureHome = vi.spyOn(session, 'ensureHome').mockResolvedValue(session.home!)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
   const host = document.createElement('div')
@@ -196,6 +197,28 @@ describe('InstancesView row kebab', () => {
     expect(vi.mocked(instancesApi.deleteInstance).mock.calls.map(call => call[0])).toEqual([1])
     wrapper.unmount()
   })
+
+  it('keeps the staging refusal in the delete dialog with the hint to Delete Staging', async () => {
+    vi.mocked(instancesApi.deleteInstance).mockRejectedValue(Object.assign(new Error('staging'), {
+      response: { status: 422, data: { errors: { 0: ['Cannot remove instance with existing staging instance.'] } } },
+    }))
+    const { wrapper } = await mountTable([raw(1)])
+
+    await pickMenuItem(1, 'instance-menu-delete')
+    for (const checkbox of bodyQueryAll('[data-testid="instances-modal"] .v-card-text .checkbox input')) {
+      checkbox.click()
+    }
+    await flushPromises()
+    submit().click()
+    await flushPromises()
+
+    const modal = bodyQuery('[data-testid="instances-modal"]')!
+    expect(modal.textContent).toContain('message.instance.delete.stagingFirst')
+    // The dialog stays open on the refusal, with the same text as the toast.
+    expect(bodyQuery('[data-testid="instances-modal"]')?.closest('.v-overlay--active')).toBeTruthy()
+    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['message.instance.delete.stagingFirst'])
+    wrapper.unmount()
+  })
   it('loads the updates, shows the version dialog and sends the chosen version', async () => {
     vi.mocked(actionsApi.getWordpressUpdates).mockResolvedValue({ wp_version: '6.4.0', available_updates: ['6.4.2', '6.5.0'] })
     vi.mocked(actionsApi.updateWordpress).mockResolvedValue(undefined)
@@ -281,7 +304,7 @@ describe('InstancesView push to live', () => {
     submit().click()
     await flushPromises()
 
-    expect(vi.mocked(actionsApi.pushToLive).mock.calls).toEqual([[41, { overwrite_files: false, push_db: false, structural_change_tables: null, datachange_tables: null }]])
+    expect(vi.mocked(actionsApi.pushToLive).mock.calls).toEqual([[41, { overwrite_files: true, push_db: false, structural_change_tables: null, datachange_tables: null }]])
     expect(useAlertsStore().activeAlerts.map(alert => alert.successMessage)).toEqual(['notification.instance.modal.pushToLive.success'])
     expect(store.items[0]!.subInstances[0]!.async_status.push_to_live).toBe('in_progress')
     expect(store.items[0]!.async_status.pull_from_staging).toBe('in_progress')
@@ -341,6 +364,19 @@ describe('InstancesView push to live', () => {
     expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Broken.'])
     expect(bodyQuery('[data-testid="instances-modal"]')!.closest('.v-overlay--active')).toBeTruthy()
     expect(useInstancesStore().items[0]!.subInstances[0]!.async_status.push_to_live).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('shows the API refusal of the push inside the dialog', async () => {
+    vi.mocked(actionsApi.getPushToLiveDiff).mockResolvedValue({ tables_structure_diff: [], tables_data_diff: [] })
+    vi.mocked(actionsApi.pushToLive).mockRejectedValue(Object.assign(new Error('no'), { response: { status: 422, data: { message: 'Refused.', errors: { tables: ['Refused.'] } } } }))
+    const { wrapper } = await mountTable([withStaging()])
+
+    await pickMenuItem(41, 'instance-menu-push-to-live')
+    submit().click()
+    await flushPromises()
+
+    expect(bodyQuery('[data-testid="instances-modal"] [data-testid="modal-error"]')?.textContent).toContain('Refused.')
     wrapper.unmount()
   })
 })

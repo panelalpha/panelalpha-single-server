@@ -101,6 +101,39 @@ describe('CancelInstallationDialog', () => {
     wrapper.unmount()
   })
 
+  it('Resume Import on a failed import closes and asks the host to retry the import', async () => {
+    const wrapper = await mountDialog({ instance: raw({ import_details: { steps: {} }, async_status: { installation: 'failed' } }) })
+
+    bodyQuery('[data-testid="cancel-install-resume"]')!.click()
+    await flushPromises()
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+    expect(wrapper.emitted('resume')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('Resume Import on a running import only closes', async () => {
+    const wrapper = await mountDialog({ instance: raw({ import_details: { steps: {} }, async_status: { installation: 'in_progress' } }) })
+
+    bodyQuery('[data-testid="cancel-install-resume"]')!.click()
+    await flushPromises()
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+    expect(wrapper.emitted('resume')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('Resume Installation on a failed installation only closes', async () => {
+    const wrapper = await mountDialog()
+
+    bodyQuery('[data-testid="cancel-install-resume"]')!.click()
+    await flushPromises()
+
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.emitted('resume')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('locks both buttons and the X while the request runs, and ignores a close', async () => {
     const wrapper = await mountDialog({ loading: true })
 

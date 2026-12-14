@@ -1,0 +1,53 @@
+// Shared rules of the inline editors (`EditableHeader.vue`, `EditableSelect.vue`): the pencil reveal, the icon colours and the 24px
+// icon buttons of the form. Field-specific rules stay in each component.
+// Legacy icon box is 24px; the glyph stays 24px. The global x-small icon button (`.v-btn.v-btn--icon.v-btn--size-x-small`, 32px, `legacy/_buttons.scss`)
+// has specificity (0,3,0), so the form class lifts this rule above it. The global 16px side padding (`!important`) is lowered with its own hook.
+.info-panel__input .v-btn.edit-icon {
+  --v-btn-padding-x: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.edit-icon {
+  cursor: pointer;
+
+  // Only the pencil is a bare icon; the save and cancel buttons take their colour from the button rules.
+  &--edit {
+    color: var(--v-gray-darken1);
+  }
+
+  // Cancel at rest copies the top bar: the legacy icon colour in light, the theme text colour in dark.
+  .v-theme--light &--cancel:not(:hover) {
+    color: var(--v-icon-btn-color);
+  }
+
+  &--submit:hover {
+    color: var(--v-primary-base);
+  }
+
+  &--cancel:hover {
+    color: var(--v-error-base);
+  }
+}
+
+.info-panel__data {
+  .v-icon {
+    opacity: 0;
+    margin-left: 8px;
+    transition: opacity 0.24s ease;
+  }
+
+  &:hover,
+  &:focus-visible {
+    .v-icon {
+      opacity: 1;
+    }
+  }
+
+  // Touch screens cannot hover, so the pencil stays visible there.
+  @media (hover: none) {
+    .v-icon {
+      opacity: 1;
+    }
+  }
+}

@@ -1,9 +1,9 @@
-const UNITS = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB']
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB']
 
 /**
  * Base 1024, up to two decimals with
  * trailing zeros dropped (`1.5 GB`, not `1.50 GB`). `0` and `null` are `'0 B'`; a value under one byte keeps one decimal and the
- * long unit (`0.5 Bytes`). Not the same as the private `formatBytes` of `instances.mapper.ts`, which rounds differently.
+ * short unit (`0.5 B`). Not the same as the private `formatBytes` of `instances.mapper.ts`, which rounds differently.
  */
 export function formatBytes (bytes: number | string | null, decimals = 2): string {
   if (bytes === null || [0, '0'].includes(bytes)) {
@@ -11,7 +11,7 @@ export function formatBytes (bytes: number | string | null, decimals = 2): strin
   }
   const value = Number(bytes)
   if (value < 1) {
-    return `${value.toFixed(1)} Bytes`
+    return `${value.toFixed(1)} B`
   }
 
   const k = 1024

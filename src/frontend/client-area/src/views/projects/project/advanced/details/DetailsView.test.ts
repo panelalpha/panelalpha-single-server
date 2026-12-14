@@ -1,9 +1,11 @@
 import type { VueWrapper } from '@vue/test-utils'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import { flushPromises } from '@vue/test-utils'
+import i18next from 'i18next'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerMetricsCurrent } from '@/views/hosting/hosting.api'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import DetailsView from './DetailsView.vue'
@@ -55,12 +57,14 @@ vi.mock('@/views/hosting/hosting.api', () => ({
 }))
 
 interface Options {
+  config?: boolean
   container?: boolean
   source?: 'git' | 'files' | null
   redeploy?: boolean
+  manageLimits?: boolean
 }
 
-function makeInstance ({ container = true, source = 'git', redeploy: canRedeploy = true }: Options = {}): InstanceResource {
+function makeInstance ({ config = false, container = true, source = 'git', redeploy: canRedeploy = true, manageLimits = true }: Options = {}): InstanceResource {
   return {
     id: 7,
     title: 'Site',
@@ -77,20 +81,28 @@ function makeInstance ({ container = true, source = 'git', redeploy: canRedeploy
     hasGitSource: () => source === 'git',
     hasFilesSource: () => source === 'files',
     hasRedeployPrivilege: () => canRedeploy,
-    hasManageLimitsPrivilege: () => true,
+    hasManageLimitsPrivilege: () => manageLimits,
+    hasManageConfigPrivilege: () => config,
     hasViewInstallationDetailsPrivilege: () => false,
   } as unknown as InstanceResource
 }
 
-async function mountView (instance: InstanceResource, singleServer = false): Promise<VueWrapper> {
+// Renders only the card's Limits row, for the tests of its link.
+const LIMITS_ROW_CARD = { template: '<div><slot name="limits" /></div>' }
+
+// Renders only the card's site name slot, for the rename field.
+const SITE_NAME_CARD = { template: '<div><slot name="site-name" /></div>' }
+
+async function mountView (instance: InstanceResource, singleServer = false, edition?: string, card?: object): Promise<VueWrapper> {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().home = { app: { single_server: { active: singleServer } }, user: { services: [] } } as never
+  const app = editionApp(edition ?? (singleServer ? 'single-server-pro' : 'multi-server-business'))
+  useSessionStore().home = { app: { ...app, single_server: { active: singleServer } }, user: { services: [] } } as never
   const wrapper = await mountKit(DetailsView, {
     props: { instance },
     global: {
       plugins: [pinia],
-      stubs: { SiteDetailsCard: true, ProjectUsageCards: true, InstallationDetailsCard: true, InstanceCardImgNotAvailable: true },
+      stubs: { SiteDetailsCard: card ?? (edition ? LIMITS_ROW_CARD : true), ProjectUsageCards: true, InstallationDetailsCard: true, InstanceCardImgNotAvailable: true },
     },
   })
   await flushPromises()
@@ -139,15 +151,6 @@ describe('DetailsView after a limits Save', () => {
     await byTestId(wrapper, REDEPLOY).trigger('click')
     expect(redeploy.files).toHaveBeenCalledOnce()
     expect(redeploy.git).not.toHaveBeenCalled()
-  })
-
-  it('shows only the note for a classic project, and mounts no redeploy modal', async () => {
-    const wrapper = await mountView(makeInstance({ container: false }))
-    await saveLimits(wrapper)
-
-    expect(byTestId(wrapper, NOTE).exists()).toBe(true)
-    expect(byTestId(wrapper, REDEPLOY).exists()).toBe(false)
-    expect(wrapper.findComponent({ name: 'GitRedeployModal' }).exists()).toBe(false)
   })
 
   it('shows no Redeploy now without the redeploy privilege', async () => {
@@ -225,5 +228,96 @@ describe('DetailsView server size for the usage rings', () => {
     const wrapper = await mountView(unlimitedDisk(), true)
 
     expect(wrapper.findComponent({ name: 'ProjectUsageCards' }).props('server')).toBeNull()
+  })
+})
+
+describe('DetailsView site language row', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function languageRow (wrapper: VueWrapper): unknown {
+    return wrapper.findComponent({ name: 'SiteDetailsCard' }).props('languageRow')
+  }
+
+  it('shows the row for a WordPress project with the config privilege', async () => {
+    expect(languageRow(await mountView(makeInstance({ container: false, config: true })))).toBe(true)
+  })
+
+  it('hides the row without the config privilege', async () => {
+    expect(languageRow(await mountView(makeInstance({ container: false, config: false })))).toBe(false)
+  })
+
+  it('hides the row for a project that is not WordPress', async () => {
+    expect(languageRow(await mountView(makeInstance({ container: true, config: true })))).toBe(false)
+  })
+})
+
+// `general.manage_limits` is the server's answer: Community's owner has it, a client of a panel with an Admin Area never does.
+describe('DetailsView Limits link', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('offers Manage, and the editable modal, to a user who may change the limits (Community)', async () => {
+    const wrapper = await mountView(makeInstance(), true, 'single-server-community')
+
+    expect(byTestId(wrapper, 'project-limits-summary').text()).toBe('2 GB RAM · 1 core CPU · 10 GB disk')
+    expect(byTestId(wrapper, 'project-limits-manage').text()).toBe('heading.instance.advanced.siteDetails.card.site.limits.manage')
+    expect(wrapper.findComponent({ name: 'ProjectLimitsModal' }).vm.$attrs['read-only']).toBe(false)
+  })
+
+  it('shows no Limits row and mounts no limits modal for a client of a paid panel (Pro)', async () => {
+    const wrapper = await mountView(makeInstance({ manageLimits: false }), true)
+
+    expect(wrapper.findComponent({ name: 'SiteDetailsCard' }).props('limitsRow')).toBe(false)
+    expect(wrapper.findComponent({ name: 'ProjectLimitsModal' }).exists()).toBe(false)
+  })
+})
+
+describe('DetailsView resources of a project without containers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('shows the RAM, CPU and disk cards for a container project', async () => {
+    const wrapper = await mountView(makeInstance())
+
+    expect(wrapper.findComponent({ name: 'ProjectUsageCards' }).exists()).toBe(true)
+  })
+
+  it('shows no RAM, CPU and disk cards for a WordPress project', async () => {
+    const wrapper = await mountView(makeInstance({ container: false }))
+
+    expect(wrapper.findComponent({ name: 'ProjectUsageCards' }).exists()).toBe(false)
+  })
+
+  it('shows no Limits row and mounts no limits or redeploy modal for a WordPress project', async () => {
+    const wrapper = await mountView(makeInstance({ container: false }))
+
+    expect(wrapper.findComponent({ name: 'SiteDetailsCard' }).props('limitsRow')).toBe(false)
+    expect(wrapper.findComponent({ name: 'ProjectLimitsModal' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'GitRedeployModal' }).exists()).toBe(false)
+  })
+
+  it('does not ask for the server size for a WordPress project', async () => {
+    const instance = makeInstance({ container: false })
+    instance.resources = { ...instance.resources!, disk: { total_bytes: 1024, limit_bytes: -1, measured_at: null } }
+    await mountView(instance, true)
+
+    expect(getServerMetricsCurrent).not.toHaveBeenCalled()
+  })
+})
+
+// base#411: the rename field's message named the field "Site Name"; it renames the project.
+describe('DetailsView rename field', () => {
+  it('names the project in the message for a name longer than 25 characters', async () => {
+    const instance = { ...makeInstance(), hasUpdateSiteNamePrivilege: () => true } as unknown as InstanceResource
+    const wrapper = await mountView(instance, true, 'single-server-community', SITE_NAME_CARD)
+    i18next.addResource('en', 'translation', 'form.validation.maxLength', '{{field}} | {{length}}')
+
+    const rules = wrapper.findComponent({ name: 'EditableHeader' }).props('rules') as ((v: unknown) => true | string)[]
+    expect(rules.map(rule => rule('x'.repeat(26)))).toContain('form.label.projectName | 25')
+    expect(rules.map(rule => rule('x'.repeat(25)))).toEqual([true, true])
   })
 })

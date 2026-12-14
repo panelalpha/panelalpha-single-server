@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLoggedInFlag, loggedInStorageKey, setLoggedInFlag } from '@/shared/session/session.gate'
 import { useSessionStore } from '@/shared/session/session.store'
-import { api, isBareLoginRedirectPath, resetUnauthorizedRedirect } from './client'
+import { api, isBareLoginRedirectPath, isRedirectingAfterUnauthorized, resetUnauthorizedRedirect } from './client'
 
 describe('api', () => {
   beforeEach(() => {
@@ -73,6 +73,26 @@ describe('api', () => {
     window.dispatchEvent(new Event('pageshow'))
     await rejected!({ response: { status: 401 } }).catch(() => undefined)
     expect(assign).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells the page it is leaving for the sign-in page after a 401 (PA-759 F13)', async () => {
+    vi.stubGlobal('location', {
+      ...window.location,
+      pathname: '/instances',
+      search: '',
+      assign: vi.fn(),
+      origin: window.location.origin,
+    })
+    const handlers = (api.interceptors.response as unknown as {
+      handlers: Array<{ rejected?: (error: unknown) => Promise<unknown> }>
+    }).handlers
+    const rejected = handlers.find(handler => handler.rejected)?.rejected
+
+    expect(isRedirectingAfterUnauthorized()).toBe(false)
+    await rejected!({ response: { status: 422 } }).catch(() => undefined)
+    expect(isRedirectingAfterUnauthorized()).toBe(false)
+    await rejected!({ response: { status: 401 } }).catch(() => undefined)
+    expect(isRedirectingAfterUnauthorized()).toBe(true)
   })
 
   it('on 401 at /sso-login redirects to a bare /login without redirect-back', async () => {
@@ -157,7 +177,9 @@ describe('api', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
-  describe('resource path rewrite (app-lite single server)', () => {
+  // The v1 backend serves the Client Area under `/projects/...` in every edition, so the rewrite does not read
+  // the edition (Multi sends `single_server.active: false` and would otherwise ask for `/instances/...`, which answers 404).
+  describe('resource path rewrite (every edition)', () => {
     type RequestHandlers = { handlers: Array<{ fulfilled?: (config: InternalAxiosRequestConfig) => InternalAxiosRequestConfig }> }
 
     function rewrite (url: string): string | undefined {
@@ -167,31 +189,25 @@ describe('api', () => {
       return fulfilled!({ url, headers: {} } as InternalAxiosRequestConfig).url
     }
 
-    function homeWith (singleServer: { active: boolean } | undefined) {
+    function homeWith (edition: string) {
       setActivePinia(createPinia())
-      useSessionStore().hydrateHome({ app: { single_server: singleServer }, user: {} } as never)
+      useSessionStore().hydrateHome({ app: { edition, single_server: { active: !edition.startsWith('multi') } }, user: {} } as never)
     }
 
-    it('reads instances as projects in every request path when single_server.active', () => {
-      homeWith({ active: true })
+    it.each(['single-server-community', 'single-server-pro', 'multi-server-business', 'multi'])('reads instances as projects in every request path in %s', edition => {
+      homeWith(edition)
       expect(rewrite('/instances')).toBe('/projects')
       expect(rewrite('/instances/5/deploy-logs/live?offset=3')).toBe('/projects/5/deploy-logs/live?offset=3')
       expect(rewrite('/instances?page=1')).toBe('/projects?page=1')
+      expect(rewrite('/instances/5/clear-cache')).toBe('/projects/5/clear-cache')
       expect(rewrite('/server-accounts/3/instances')).toBe('/server-accounts/3/projects')
       expect(rewrite('/labels')).toBe('/labels')
       expect(rewrite('/instances-other')).toBe('/instances-other')
     })
 
-    it('leaves the multi-server paths as they are', () => {
-      homeWith({ active: false })
-      expect(rewrite('/instances/5/clear-cache')).toBe('/instances/5/clear-cache')
-      homeWith(undefined)
-      expect(rewrite('/instances')).toBe('/instances')
-    })
-
-    it('leaves the path as it is while Pinia holds no home yet', () => {
+    it('reads instances as projects while Pinia holds no home yet', () => {
       setActivePinia(createPinia())
-      expect(rewrite('/instances')).toBe('/instances')
+      expect(rewrite('/instances')).toBe('/projects')
     })
   })
 })

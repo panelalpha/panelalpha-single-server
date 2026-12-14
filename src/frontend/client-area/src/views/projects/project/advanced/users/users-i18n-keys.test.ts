@@ -36,6 +36,9 @@ const hasKey = (flat: Flat, key: string) => key in flat || `${key}_one` in flat 
 const PAGE_KEYS = [
   'heading.instance.advanced.users.title',
   'heading.instance.advanced.users.noData',
+  // The notice of an app whose user script cannot manage its users.
+  'heading.instance.advanced.users.unsupported',
+  'heading.instance.advanced.users.unsupportedTitle',
   'heading.instance.advanced.users.modal.create.title',
   'heading.instance.advanced.users.modal.resetPassword.title',
   'heading.instance.advanced.users.modal.delete.title',
@@ -76,12 +79,26 @@ const PAGE_KEYS = [
   'table.footer.user',
 ]
 
+/**
+ * Page keys that the lite deploy does not have. The view passes their copy as `defaultValue`. Do not hide a gap by removing the key
+ * from `PAGE_KEYS`.
+ */
+const MISSING_ON_DEPLOY = new Set<string>([
+  // Added with the notice of an app whose user script cannot manage its users (the old panel listed nothing there).
+  'heading.instance.advanced.users.unsupported',
+])
+
 describe('users page i18n keys', () => {
   it('lists each key used by the page without duplicates', () => {
     expect(new Set(PAGE_KEYS).size).toBe(PAGE_KEYS.length)
   })
 
-  it.each(PAGE_KEYS)('%s exists in the lite fixture', key => {
+  it.each(PAGE_KEYS.filter(key => !MISSING_ON_DEPLOY.has(key)))('%s exists in the lite fixture', key => {
     expect(hasKey(fixtures.lite, key)).toBe(true)
+  })
+
+  it.each([...MISSING_ON_DEPLOY])('%s is listed as missing on deploy and is really absent', key => {
+    expect(PAGE_KEYS).toContain(key)
+    expect(hasKey(fixtures.lite, key)).toBe(false)
   })
 })

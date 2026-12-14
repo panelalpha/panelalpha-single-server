@@ -54,7 +54,7 @@
             class="language-dropdown__search"
             density="compact"
             hide-details
-            placeholder="Search"
+            :placeholder="t('form.placeholder.searchShort')"
             variant="outlined"
           >
             <template #prepend-inner>

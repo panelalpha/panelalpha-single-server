@@ -1,7 +1,7 @@
 import type { GitLog, GitStatus } from './git-status'
 import { api } from '@/shared/api/client'
 
-// Paths start at `/instances/` so the client rewrites them to `/projects` under single server (`client.ts`). Mutations return nothing, because
+// Paths start at `/instances/` so the client rewrites them to `/projects` (every edition) (`client.ts`). Mutations return nothing, because
 // the page refetches the status after them; only the calls whose legacy handler reads `data` return it.
 
 /** Body of `POST git/connect`: the reuse of the pair's repository, or a manual URL with an optional PAT. */

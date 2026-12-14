@@ -6,6 +6,8 @@
         :model-value="activeKey"
         next-icon="$chevronright"
         prev-icon="$chevronleft"
+        scroll-snap="start"
+        show-arrows
         @vue:mounted="centerActiveTabOnMount"
       >
         <v-tab
@@ -16,7 +18,7 @@
           :data-testid="`instance-tab-${tab.key}`"
           :to="tab.to"
           :value="tab.key"
-        >{{ t(tab.labelKey) }}<InstanceStatusTabAlert
+        >{{ t(tab.labelKey, { defaultValue: tab.labelDefault }) }}<InstanceStatusTabAlert
           v-if="tab.key === 'general'"
           :key="instance.id"
           :instance="instance"
@@ -54,26 +56,6 @@
         </v-tab>
       </v-tabs>
 
-      <div
-        v-if="hostingLinkVisible"
-        class="d-flex align-center"
-      >
-        <router-link
-          class="d-flex align-center"
-          :to="hostingLink"
-        >
-          <span class="p-1 link-text d-flex align-center">
-            <v-icon
-              class="mr-2 link-text"
-              color="info"
-              icon="$externallink"
-              :size="16"
-            />
-            {{ t('general.hosting') }}
-          </span>
-        </router-link>
-      </div>
-
       <ReportProviderTrackingCodeModal
         v-model="codeModalOpen"
         :instance="instance"
@@ -90,16 +72,15 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, watch } from 'vue'
   import { useRoute } from 'vue-router'
-  import { useDisplay } from 'vuetify'
   import {
     activeInstanceTab,
     buildInstanceTabs,
-    hostingLinkTo,
-    showHostingLink,
   } from '@/views/projects/project/instance-tabs'
   import { checkPrivilege, PRIVILEGES } from '@/entities/privileges/privileges'
   import { getAutomaticBackupSettings } from '@/entities/project/instance-backups.api'
+  import { isOnEngine } from '@/entities/project/server-type'
   import { isBackupStoreMissing } from '@/entities/project/ui/backups/automatic-backup'
+  import { capability } from '@/shared/session/capabilities'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import StatusLabel from '@/shared/ui/status-label/StatusLabel.vue'
@@ -114,7 +95,6 @@
   const { t } = useTranslation()
   const route = useRoute()
   const session = useSessionStore()
-  const { smAndDown } = useDisplay()
 
   // No backup store: the Backups chip says so. Asked only when the chip warns anyway (a working schedule with a recent
   // backup needs no warning) and the server does not run its own backups; an older Engine or a failed GET keeps the legacy tooltip.
@@ -127,6 +107,7 @@
     const instance = props.instance
     const usesOwnBackupSystem = instance.server_settings?.uses_own_backup_system === true
     if (usesOwnBackupSystem
+      || !isOnEngine(instance)
       || !checkPrivilege(instance.privileges, PRIVILEGES.MANAGE_BACKUPS)
       || (instance.hasAutomaticBackup() && instance.hasRecentBackup())) {
       return
@@ -138,20 +119,13 @@
   }, { immediate: true })
 
   const tabs = computed(() => buildInstanceTabs(props.instance, props.instance.privileges, {
-    spaBase: preferredSpaBase(session.home),
+    spaBase: preferredSpaBase(),
     reportProviderEnabled: session.home?.app.integrations?.report_provider_enabled === true,
     backupStoreMissing: backupStoreMissing.value,
-    freePanel: Boolean(session.home?.app?.community_panel),
+    storeSetup: capability(session.home, 'backups').store_setup,
   }))
 
   const activeKey = computed(() => activeInstanceTab(route.path, tabs.value))
-
-  const hostingLinkVisible = computed(() => showHostingLink(
-    smAndDown.value,
-    props.instance.hasAnyHostingPrivilege(),
-    session.home?.app.single_server?.active === true,
-  ))
-  const hostingLink = computed(() => hostingLinkTo(props.instance.service_id))
 
   const codeModalOpen = ref(false)
 

@@ -1,9 +1,8 @@
+import type { Translate } from '@/shared/i18n/translate'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import { fromNow } from '@/shared/time/from-now'
 
 // The clock is a parameter: the functions never read `new Date()` themselves.
-
-export type Translate = (key: string) => string
 
 export type TrialInstance = Pick<InstanceResource, 'service_is_trial' | 'service_trial_expiry_at' | 'plan_upgrade_link'>
 

@@ -17,7 +17,6 @@ const CONSUMERS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ['views/hosting/email-addresses/EmailAddressesView.vue', ['message.emptyTable.emailAddress.title', 'message.emptyTable.emailAddress.description', 'button.emailAddress.add', 'email-addresses-empty', 'email-addresses-empty-add', 'openAddModal']],
   ['views/hosting/email-forwarders/EmailForwardersView.vue', ['message.emptyTable.emailForwarders.title', 'message.emptyTable.emailForwarders.description', 'button.emailForwarder.add', 'email-forwarders-empty', 'email-forwarders-empty-add', 'openAddModal']],
   ['views/hosting/containers/ContainersEmpty.vue', ['message.emptyTable.containers.title', 'message.emptyTable.containers.description', 'containers-empty', '<EmptyState']],
-  ['views/hosting/summary/HostingInstancesCard.vue', ['message.emptyTable.instances.title', 'message.emptyTable.projects.subtitle', 'button.addNew', 'summary-instances-empty', 'summary-instances-add', 'startInstallation']],
   ['views/hosting/NoAvailableHostingView.vue', ['general.instancesSuspended', 'general.instancesSuspendedDescription', 'hosting-suspended-card', 'hosting-suspended-upgrade', 'hosting-suspended-support']],
   ['views/projects/project/advanced/env-file/EnvFileView.vue', ['heading.instance.advanced.envFile.empty.title', 'heading.instance.advanced.envFile.empty.description', 'heading.instance.advanced.envFile.import', 'heading.instance.advanced.envFile.addVariable', 'env-empty', 'env-empty-import', 'env-empty-add', 'showImportModal', 'showAddModal']],
   ['views/projects/project/advanced/users/UsersView.vue', ['heading.instance.advanced.users.noData', 'users-empty']],
@@ -32,21 +31,21 @@ const CONSUMERS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ['views/projects/project/plugins/PluginsView.vue', ['message.emptyTable.plugin.title', 'message.emptyTable.plugin.description', 'heading.instance.plugin.add.empty.title', 'heading.instance.plugin.add.empty.text', 'button.back', 'button.addNew', 'closeAddNew', 'openAddNew']],
   ['views/projects/project/monitoring/MonitoringView.vue', ['message.emptyTable.monitoring.title', 'message.emptyTable.monitoring.description']],
   ['views/projects/project/backups/BackupsTable.vue', ['message.emptyTable.backups.title', 'message.emptyTable.backups.description', 'button.createBackup', 'backups-empty', 'backups-empty-add', 'createDisabled', 'emit(\'add-new\')']],
-  ['views/projects/InstanceNoData.vue', ['general.greeting', 'message.emptyTable.instances.title', 'message.emptyTable.projects.subtitle', 'button.instance.create', 'instances-no-data', 'instances-no-data-card', 'instances-no-data-title', 'instances-no-data-create', 'loadServices']],
+  ['views/projects/InstancesView.vue', ['message.emptyTable.instances.title', 'message.emptyTable.projects.description', 'button.instance.create', 'instances-no-data', 'instances-no-data-title', 'instances-no-data-create', 'startInstallation']],
   ['views/account/profile/DevicesTable.vue', ['message.emptyTable.activeDevices.title', 'message.emptyTable.activeDevices.description', 'account-devices-empty']],
   ['views/account/services/ServicesTable.vue', ['message.emptyTable.services.title', 'services-empty']],
   ['views/account/tasks/TasksView.vue', ['tasks.empty.title', 'tasks.empty.description', 'tasks-empty']],
-  ['views/account/billing/NoAvailableInvoicesView.vue', ['heading.billing.noData.title', 'heading.billing.noData.text', 'button.dashboard.back', 'billing-empty', 'billing-empty-back', 'preferredSpaBase(session.home)']],
-  ['views/reseller/api/ApiTokensTable.vue', ['reseller.apiTokens.noTokens', 'reseller.apiTokens.noTokensDesc', 'button.apiToken.create', 'reseller-api-empty', 'reseller-api-create-empty', 'createModal?.open()']],
-  ['views/reseller/users/UsersTable.vue', ['reseller.logs.noLogs', 'reseller.logs.noLogsDesc', 'reseller-users-empty']],
+  ['views/account/billing/NoAvailableInvoicesView.vue', ['heading.billing.noData.title', 'heading.billing.noData.text', 'button.dashboard.back', 'billing-empty', 'billing-empty-back', 'preferredSpaBase()']],
+  ['views/reseller/api/ApiTokensTable.vue', ['reseller.apiTokens.noTokens', 'reseller.apiTokens.noTokensDesc', 'reseller-api-empty']],
+  ['views/reseller/users/UsersTable.vue', ['reseller.user.noUsers', 'reseller.user.noUsersDesc', 'reseller-users-empty']],
   ['views/reseller/logs/LogsTable.vue', ['reseller.logs.noLogs', 'reseller.logs.noLogsDesc', 'reseller-logs-empty']],
   ['views/connect-ai/McpActivityLog.vue', ['heading.connectAi.noActivityLogsTitle', 'heading.connectAi.noActivityLogs', 'connect-ai-logs-empty']],
-  ['views/connect-ai/McpTokensSection.vue', ['heading.connectAi.noTokens', 'heading.connectAi.noTokensHint', 'connect-ai-tokens-empty']],
+  ['entities/mcp/ui/McpTokensSection.vue', ['heading.connectAi.noTokens', 'heading.connectAi.noTokensHint', 'connect-ai-tokens-empty']],
 ]
 
 describe('empty state consumers', () => {
-  it('lists the 34 files of the family', () => {
-    expect(CONSUMERS).toHaveLength(34)
+  it('lists the 33 files of the family', () => {
+    expect(CONSUMERS).toHaveLength(33)
   })
 
   it.each(CONSUMERS)('%s keeps its empty-state copy, test ids and handlers', (file, needles) => {

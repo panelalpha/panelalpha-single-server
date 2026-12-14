@@ -120,7 +120,6 @@
         >
           <v-icon
             class="mr-1"
-            color="white"
             icon="$filetext"
             size="16"
           />
@@ -137,7 +136,6 @@
           @click.stop.prevent="emit('download-deploy-logs', instance)"
         >
           <v-icon
-            color="white"
             icon="$downloadcloud"
             size="16"
           />
@@ -222,7 +220,6 @@
           >
             <v-icon
               class="mr-1"
-              color="white"
               icon="$filetext"
               size="16"
             />
@@ -291,7 +288,10 @@
         <span class="font-weight-bold">{{ t('button.import.details') }}</span>
       </AppButton>
 
+      <!-- A project's deploy is cancelled with Cancel Deploy above; Cancel Installation (which deletes the project) is the
+           WordPress install's and the import's only, not a deploying container card's. -->
       <AppButton
+        v-if="!isCustom"
         class="cancel-installation-btn mt-4"
         color="error"
         data-testid="instance-cancel-install"
@@ -319,6 +319,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, ref } from 'vue'
   import { useRouter } from 'vue-router'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import Loader from '@/shared/ui/loader/Loader.vue'
@@ -357,21 +358,21 @@
 
   const { t } = useTranslation()
   const router = useRouter()
-  const { isSingleServer, managePath } = useSpaResourcePath()
+  const { managePath } = useSpaResourcePath()
+  const offered = useCapabilities()
 
   const manageSiteLoading = ref(false)
 
   const isImport = computed(() => props.instance.import_details !== null)
 
   // A project, not a WordPress site ("Manage", "Open project").
-  const isCustomProject = computed(() => isSingleServer.value && props.isCustom)
+  const isCustomProject = computed(() => props.isCustom)
 
-  // Single server: a WordPress site with wp-admin SSO logs in to wp-admin ("WP Admin"), any other
-  // project opens ("Open Project"). The legacy lite card opened every single-server project.
-  const opensProject = computed(() => isSingleServer.value && (props.isCustom || !props.instance.supports_admin_sso
+  // A WordPress site with wp-admin SSO logs in to wp-admin ("WP Admin"), any other project opens ("Open Project"), where the panel
+  // offers Open Project (`open_project`).
+  const opensProject = computed(() => offered.value.open_project && (props.isCustom || !props.instance.supports_admin_sso
     || !props.instance.hasCreateSsoLinkPrivilege()))
 
-  // Multi server logs in (WP Admin, or Log In of a custom project).
   function onOpenLogin (): void {
     if (opensProject.value) {
       emit('open-project', props.instance)
@@ -382,7 +383,7 @@
     }
   }
 
-  /** Shows the button loader, then goes to the instance (`/instances/:id`, which redirects to `general`). */
+  /** Shows the button loader, then goes to the project (`/projects/:id`, which redirects to `general`). */
   function manageSite (): void {
     manageSiteLoading.value = true
     void router.push({ path: managePath(props.instance.id) })
@@ -442,6 +443,13 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
+    }
+  }
+
+  // Touch screens cannot hover: the overlay stays shown (`InstanceItem.vue`), so its buttons sit where a hover puts them.
+  @media (hover: none) {
+    .instance-actions__content {
+      transform: translateY(0px);
     }
   }
 }

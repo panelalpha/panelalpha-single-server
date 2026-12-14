@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { expectLegacyClasses } from '@/test/legacy-classes'
 import { mountKit } from '@/test/mount-kit'
 import { skeletonLoader, skeletonShape } from '@/test/skeleton-shape'
-import ConfigTableItemSkeletonMobile from './ConfigTableItemSkeletonMobile.vue'
-import ConfigTableSkeletonItem from './ConfigTableSkeletonItem.vue'
-import ConfigTableSkeletonSort from './ConfigTableSkeletonSort.vue'
 import LogsTableItemSkeletonMobile from './LogsTableItemSkeletonMobile.vue'
 import LogsTableSkeletonItem from './LogsTableSkeletonItem.vue'
 import LogsTableSortSkeleton from './LogsTableSortSkeleton.vue'
@@ -53,46 +50,6 @@ describe('LogsTableItemSkeletonMobile', () => {
     }
     // `type="text@2"` repeats the text bone (third group, second loader)
     expect(groups[2]!.findAll('.v-skeleton-loader')[1]!.findAll('.v-skeleton-loader__text')).toHaveLength(2)
-    wrapper.unmount()
-  })
-})
-
-describe('ConfigTableSkeletonSort', () => {
-  it('renders thead.item.sort with three skeleton cells and an empty one', async () => {
-    const wrapper = await mountKit(ConfigTableSkeletonSort)
-    expect(wrapper.element.tagName).toBe('THEAD')
-    expectLegacyClasses(wrapper.element, ['item', 'sort'])
-    const cells = wrapper.findAll('th')
-    expect(cells).toHaveLength(4)
-    expect(wrapper.findAll('th .v-skeleton-loader')).toHaveLength(3)
-    expect(cells[3]!.find('.v-skeleton-loader').exists()).toBe(false)
-    wrapper.unmount()
-  })
-})
-
-describe('ConfigTableSkeletonItem', () => {
-  it('renders tbody.item with 5 rows of three text cells and an avatar cell', async () => {
-    const wrapper = await mountKit(ConfigTableSkeletonItem)
-    expect(wrapper.element.tagName).toBe('TBODY')
-    expectLegacyClasses(wrapper.element, ['item'])
-    expect(wrapper.findAll('tr')).toHaveLength(5)
-    expect(wrapper.findAll('td')).toHaveLength(20)
-    expect(wrapper.findAll('.v-skeleton-loader.bg-text')).toHaveLength(15)
-    expect(wrapper.findAll('.v-skeleton-loader.avatar')).toHaveLength(5)
-    expect(wrapper.findAll('.v-skeleton-loader.avatar .v-skeleton-loader__avatar')).toHaveLength(5)
-    wrapper.unmount()
-  })
-})
-
-describe('ConfigTableItemSkeletonMobile', () => {
-  it('renders .mobile-item with six groups and the actions avatars', async () => {
-    const wrapper = await mountKit(ConfigTableItemSkeletonMobile)
-    expectLegacyClasses(wrapper.element, ['mobile-item'])
-    expect(wrapper.findAll('.mobile-item > .pb-3')).toHaveLength(6)
-    const actions = wrapper.get('.actions-container')
-    expectLegacyClasses(actions.element, ['d-flex', 'justify-start', 'align-center'])
-    expectLegacyClasses(actions.get('.v-skeleton-loader').element, ['actions'])
-    expect(actions.findAll('.v-skeleton-loader__avatar')).toHaveLength(2)
     wrapper.unmount()
   })
 })
@@ -156,49 +113,6 @@ describe('Logs presets keep their DOM', () => {
     expect(wrapper.element.tagName).toBe(tag)
     expect(wrapper.element.classList.contains('extra-class')).toBe(true)
     expect(wrapper.element.dataset.testid).toBe('skeleton-root')
-    wrapper.unmount()
-  })
-})
-
-// Characterisation of the `Config*` presets.
-describe('Config presets keep their DOM', () => {
-  it('ConfigTableSkeletonSort: thead.item.sort with three header cells and an empty one', async () => {
-    const wrapper = await mountKit(ConfigTableSkeletonSort)
-    expect(skeletonShape(wrapper)).toEqual([
-      'thead.item.sort',
-      '  tr',
-      ...Array.from({ length: 3 }, () => ['    th', ...loader(3)]).flat(),
-      '    th',
-    ])
-    wrapper.unmount()
-  })
-
-  it('ConfigTableSkeletonItem: tbody.item with 5 rows of three text cells and an avatar cell', async () => {
-    const wrapper = await mountKit(ConfigTableSkeletonItem)
-    const row = [
-      '  tr',
-      ...Array.from({ length: 3 }, () => ['    td', ...loader(3, { classes: '.bg-text' })]).flat(),
-      '    td',
-      ...loader(3, { classes: '.avatar', kind: 'avatar' }),
-    ]
-    expect(skeletonShape(wrapper)).toEqual(['tbody.item', ...Array.from({ length: 5 }, () => row).flat()])
-    wrapper.unmount()
-  })
-
-  it('ConfigTableItemSkeletonMobile: div.mobile-item with six groups and the actions avatars', async () => {
-    const wrapper = await mountKit(ConfigTableItemSkeletonMobile)
-    const group = (valueWidth: string) => [
-      '  div.pb-3',
-      ...loader(2, { width: '25%' }),
-      ...loader(2, { width: valueWidth }),
-    ]
-    expect(skeletonShape(wrapper)).toEqual([
-      'div.mobile-item',
-      ...group('30%'),
-      ...Array.from({ length: 5 }, () => group('60%')).flat(),
-      '  div.actions-container.align-center.d-flex.justify-start',
-      ...loader(2, { classes: '.actions', kind: 'avatar', bones: 2 }),
-    ])
     wrapper.unmount()
   })
 })

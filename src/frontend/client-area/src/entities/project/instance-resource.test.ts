@@ -1,6 +1,7 @@
 import type { RawInstance } from './instance-resource'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { collectInstanceIssues } from '@/entities/project/ui/status-issues/collect-instance-issues'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { buildScreenshotUrl, planHasCdn, toInstanceResource } from './instance-resource'
 
 const NOW = new Date('2026-10-05T12:00:00.000Z')
@@ -59,9 +60,16 @@ describe('toInstanceResource', () => {
     expect(instance.colorScheme).toBe('primary')
     expect(instance.subinstanceLabel).toBe('live')
     expect(instance.labels).toEqual([{ title: 'Prod', color: '#07C07E' }])
-    expect(instance.screenshot_url).toBe(`/api/instances/7/screenshot.jpg?time=${UNIX_NOW - 60}`)
+    expect(instance.screenshot_url).toBe(`/api/projects/7/screenshot.jpg?time=${UNIX_NOW - 60}`)
     expect(instance.ssl_order_status).toBe('none')
     expect(instance.info.ssl).toBe(true)
+  })
+
+  // Legacy app `Instances.js:192`: `report_provider_tag_disabled: app.report_provider_tag_disabled ?? false`.
+  it('reads the report provider tag opt-out, false when the API leaves it out', () => {
+    expect(toInstanceResource(raw()).report_provider_tag_disabled).toBe(false)
+    expect(toInstanceResource(raw({ report_provider_tag_disabled: true })).report_provider_tag_disabled).toBe(true)
+    expect(toInstanceResource(raw({ report_provider_tag_disabled: false })).report_provider_tag_disabled).toBe(false)
   })
 
   it('has no screenshot url without screenshot_time', () => {
@@ -69,21 +77,21 @@ describe('toInstanceResource', () => {
   })
 
   it('rewrites the screenshot path to projects under single server', () => {
-    const home = { app: { single_server: { active: true } } }
+    const home = { app: { ...editionApp('single-server-pro'), single_server: { active: true } } }
     expect(toInstanceResource(raw(), home).screenshot_url).toBe(`/api/projects/7/screenshot.jpg?time=${UNIX_NOW - 60}`)
-    expect(buildScreenshotUrl('/api', 3, 9)).toBe('/api/instances/3/screenshot.jpg?time=9')
+    expect(buildScreenshotUrl('/api', 3, 9)).toBe('/api/projects/3/screenshot.jpg?time=9')
   })
 
   it('formats the stats like legacy', () => {
     const { info } = toInstanceResource(raw())
-    expect(info.visitors).toEqual({ current: 1280, delta: '28%' })
+    expect(info.visitors).toEqual({ current: 1280, delta: '28%', measured: true })
     expect(info.bandwidth).toEqual({ current: '5 GB', max: '100 GB' })
     expect(info.storage).toEqual({ current: '1 GB', max: '∞' })
   })
 
   it('shows dashes without stats', () => {
     const { info } = toInstanceResource(raw({ stats: null }))
-    expect(info.visitors).toEqual({ current: '-', delta: '-' })
+    expect(info.visitors).toEqual({ current: '-', delta: '-', measured: false })
     expect(info.bandwidth).toEqual({ current: '-', max: '-' })
     expect(info.storage).toEqual({ current: '-', max: '-' })
   })
@@ -291,7 +299,14 @@ describe('toInstanceResource', () => {
       const instance = toInstanceResource(raw({ screenshot_time: null }))
       instance.refreshScreenshot()
       expect(instance.screenshot_time).toBe(UNIX_NOW)
-      expect(instance.screenshot_url).toBe(`/api/instances/7/screenshot.jpg?time=${UNIX_NOW}`)
+      expect(instance.screenshot_url).toBe(`/api/projects/7/screenshot.jpg?time=${UNIX_NOW}`)
+    })
+
+    it('refreshes the screenshot with the time the backend took it', () => {
+      const instance = toInstanceResource(raw({ screenshot_time: null }))
+      instance.refreshScreenshot(1_700_000_123)
+      expect(instance.screenshot_time).toBe(1_700_000_123)
+      expect(instance.screenshot_url).toBe('/api/projects/7/screenshot.jpg?time=1700000123')
     })
 
     it('replaces and removes backups and sub-instances', () => {

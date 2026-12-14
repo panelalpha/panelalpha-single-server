@@ -1,47 +1,26 @@
 <template>
-  <v-dialog
+  <AppDialog
     :model-value="isOpen"
-    @update:model-value="onDialogModel"
+    scroll-lock="mobile"
+    transition="custom-dialog-transition"
+    @close="close"
   >
-    <v-card
-      class="deploy-logs-modal"
+    <BasicModal
+      close-testid="deploy-logs-close-icon"
+      custom-class="deploy-logs-modal"
       data-testid="deploy-logs-modal"
+      :title="t('deployLogs.title')"
+      title-testid="deploy-logs-title"
       width="680px"
+      @modal-close="close"
     >
-      <v-card-title class="d-flex justify-space-between align-start pb-2">
-        <div>
-          <h6
-            class="heading--text d-flex align-center"
-            data-testid="deploy-logs-title"
-          >
-            {{ t('deployLogs.title') }}
+      <template #title-suffix>
+        <DeployLogsLiveBadge v-if="running" />
+      </template>
 
-            <span
-              v-if="running"
-              class="deploy-logs-modal__live-badge"
-              data-testid="deploy-logs-live"
-            >
-              <span class="deploy-logs-modal__live-dot" />
+      <template #custom>
+        <DeployLogsLiveHint v-if="live && running" />
 
-              {{ t('deployLogs.live') }}
-            </span>
-          </h6>
-
-          <p
-            v-if="live && running"
-            class="deploy-logs-modal__sub mb-0 mt-2"
-          >
-            {{ t('deployLogs.liveHint') }}
-          </p>
-        </div>
-
-        <ModalCloseButton
-          data-testid="deploy-logs-close-icon"
-          @click="close"
-        />
-      </v-card-title>
-
-      <v-card-text>
         <!-- Until the deploy is read (history: the log is looked up, then read; live: the first answer of the engine) the steps
              and the console are skeletons, not a spinner and not the "no lines" / "preparing" text of the empty console. -->
         <deploy-logs-skeleton v-if="loadingContent" />
@@ -78,77 +57,22 @@
           :status="status"
           :warning="warning"
         />
-      </v-card-text>
+      </template>
 
-      <v-card-actions class="px-6 pb-5">
-        <template v-if="live && running">
-          <AppButton
-            v-if="!confirmingCancel"
-            data-testid="deploy-logs-cancel"
-            :disabled="cancelling"
-            kind="danger"
-            @click="confirmingCancel = true"
-          >
-            {{ t('deployLogs.cancelDeploy') }}
-          </AppButton>
-
-          <div
-            v-else
-            class="d-flex align-center flex-wrap"
-          >
-            <span class="text-error p-4 mr-2">
-              {{ t('deployLogs.cancelConfirmTitle') }}
-            </span>
-
-            <AppButton
-              data-testid="deploy-logs-cancel-confirm"
-              kind="danger"
-              :loading="cancelling"
-              size="small"
-              @click="emit('cancel-deploy')"
-            >
-              {{ t('button.confirm') }}
-            </AppButton>
-
-            <AppButton
-              :disabled="cancelling"
-              kind="text"
-              size="small"
-              @click="confirmingCancel = false"
-            >
-              {{ t('button.cancel') }}
-            </AppButton>
-          </div>
-        </template>
-
-        <v-spacer />
-
-        <AppButton
-          v-if="downloadLogId"
-          data-testid="deploy-logs-download"
-          kind="link"
-          :loading="downloading"
-          @click="emit('download')"
-        >
-          <v-icon
-            class="mr-1"
-            icon="$downloadcloud"
-            size="16"
-          />
-
-          {{ t('deployLogs.downloadLog') }}
-        </AppButton>
-
-        <AppButton
-          data-testid="deploy-logs-close"
-          kind="text"
-          @click="close"
-        >
-          {{ t('button.close') }}
-        </AppButton>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+      <template #actions>
+        <DeployLogsActions
+          v-model:confirming="confirmingCancel"
+          :cancelling="cancelling"
+          :download-log-id="downloadLogId"
+          :downloading="downloading"
+          :running="live && running"
+          @cancel-deploy="emit('cancel-deploy')"
+          @close="close"
+          @download="emit('download')"
+        />
+      </template>
+    </BasicModal>
+  </AppDialog>
 </template>
 
 <script lang="ts" setup>
@@ -158,10 +82,12 @@
   // layer of the viewer (polling, websocket push, history load, cancel, download) stays with the screen that opens the modal,
   // which feeds the viewer state in and acts on `cancel-deploy` / `download`.
   import { useTranslation } from 'i18next-vue'
-  import { computed, toRef, watch } from 'vue'
-  import AppButton from '@/shared/ui/buttons/AppButton.vue'
-  import { useMobileScrollLock } from '@/shared/ui/modal/mobile-scroll-lock'
-  import ModalCloseButton from '@/shared/ui/modal/ModalCloseButton.vue'
+  import { computed, watch } from 'vue'
+  import AppDialog from '@/shared/ui/modal/AppDialog.vue'
+  import BasicModal from '@/shared/ui/modal/BasicModal.vue'
+  import DeployLogsActions from './DeployLogsActions.vue'
+  import DeployLogsLiveBadge from './DeployLogsLiveBadge.vue'
+  import DeployLogsLiveHint from './DeployLogsLiveHint.vue'
   import DeployLogsSkeleton from './DeployLogsSkeleton.vue'
   import DeployLogsViewer from './DeployLogsViewer.vue'
 
@@ -210,9 +136,6 @@
     contentLoading: false,
   })
 
-  // V2 `v-dialog` under 768px shifted the page by 16px (`html.overflow-y-hidden`, `_dialog.scss`).
-  useMobileScrollLock(toRef(props, 'isOpen'))
-
   const emit = defineEmits<{
     'close': []
     'cancel-deploy': []
@@ -247,70 +170,10 @@
   function close (): void {
     emit('close')
   }
-
-  // Esc and a click outside close the V4 dialog through `update:modelValue`.
-  function onDialogModel (open: boolean): void {
-    if (!open) {
-      close()
-    }
-  }
 </script>
 
 <style lang="scss" scoped>
-.deploy-logs-modal {
-  // V2 actions had no flex gap (the buttons sat 8px apart through `.v-btn + .v-btn`) and inherited the card radius.
-  .v-card-actions {
-    // V2 actions start-aligned (buttons wider than the card overflow to the right on mobile); V4 flex-end overflows to the left.
-    justify-content: flex-start;
-    gap: 0;
-    border-radius: 0 0 8px 8px;
-    // The buttons keep 16px off the console (a `pt-0` utility on the element used to zero it).
-    padding-top: 16px;
-
-    // V2 `.v-btn` is `flex: 0 0 auto`; V4 buttons shrink when the row overflows.
-    .v-btn {
-      flex-shrink: 0;
-    }
-
-    .v-btn + .v-btn {
-      margin-left: 8px;
-    }
-  }
-
-  &__live-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: 12px;
-    font-size: 11px;
-    font-weight: 700;
-    color: rgb(var(--v-theme-primary));
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-
-  &__live-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: rgb(var(--v-theme-primary));
-    animation: deploy-logs-modal-pulse 1.2s ease-in-out infinite;
-  }
-
-  &__sub {
-    font-size: 13px;
-    color: var(--v-gray-darken1);
-    max-width: 480px;
-  }
-}
-
-@keyframes deploy-logs-modal-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
+.deploy-logs-modal :deep(.v-card-actions) {
+  justify-content: flex-start;
 }
 </style>

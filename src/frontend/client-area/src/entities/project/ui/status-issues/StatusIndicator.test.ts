@@ -64,6 +64,51 @@ describe('StatusIndicator', () => {
     wrapper.unmount()
   })
 
+  describe('showOk (list view)', () => {
+    it('custom project with no issues: ok icon', async () => {
+      const wrapper = await mountIndicator({ instance: custom, showOk: true })
+      expect(wrapper.find('[data-testid="status-indicator-ok"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="status-indicator-warning"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('WordPress with status.value true: ok icon', async () => {
+      const wrapper = await mountIndicator({ instance: { ...healthy, status: { ...healthy.status, value: true } }, showOk: true })
+      expect(wrapper.find('[data-testid="status-indicator-ok"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('WordPress with status.value false and no issues: warning icon', async () => {
+      const wrapper = await mountIndicator({ instance: { ...healthy, status: { ...healthy.status, value: false } }, showOk: true })
+      expect(wrapper.find('[data-testid="status-indicator-warning"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="status-indicator-ok"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('issues present: the red issues icon and no ok icon', async () => {
+      const wrapper = await mountIndicator({ instance: outdated, showOk: true })
+      expect(wrapper.find('.status-indicator--warning').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="status-indicator-ok"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="status-indicator-warning"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('pending backup without issues: loader and no icon', async () => {
+      const instance: InstanceLike = { ...custom, backup_details: [{ async_status: { create: 'pending' } }] }
+      const wrapper = await mountIndicator({ instance, showOk: true })
+      expect(wrapper.findComponent({ name: 'Loader' }).exists()).toBe(true)
+      expect(wrapper.find('[data-testid="status-indicator-ok"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('without showOk and no issues: renders nothing', async () => {
+      const wrapper = await mountIndicator({ instance: custom })
+      expect(wrapper.find('[data-testid="status-indicator-ok"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="status-indicator-warning"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+  })
+
   it('card variant with issues: warning badge, samesize modifier (legacy :27-65)', async () => {
     const wrapper = await mountIndicator({ instance: outdated })
     expectLegacyClasses(wrapper.get('.status-indicator-container').element, ['status-indicator-container'])

@@ -2,14 +2,15 @@
   <info-card class="site-details-card">
     <v-img
       v-if="instance.screenshot_url"
-      contain
+      class="site-details-card__media"
+      cover
       position="top center"
       :src="instance.screenshot_url"
     />
 
     <InstanceCardImgNotAvailable
       v-else
-      class="no-preview-image"
+      class="no-preview-image site-details-card__media"
       :instance="instance"
     />
 
@@ -44,6 +45,7 @@
           location="bottom"
           offset-overflow
           open-delay="150"
+          open-on-click
           transition="custom-tooltip"
           z-index="99"
         >
@@ -52,6 +54,7 @@
               class="why-link"
               href="#"
               v-bind="activatorProps"
+              @click.prevent
             >{{ t('message.notPreview.suffix') }}</a>
           </template>
 
@@ -81,14 +84,17 @@
   import { computed, ref } from 'vue'
   import { speedCardsEnabled } from '@/views/projects/project/general/general-cards'
   import InfoCard from '@/views/projects/project/general/ui/InfoCard.vue'
-  import { refreshInstanceThumbnail } from '@/entities/project/instance-thumbnail.api'
-  import { isPanelAlphaOnlineHost, openProjectHref } from '@/entities/project/open-project'
+  import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
   import InstanceCardImgNotAvailable from '@/entities/project/ui/InstanceCardImgNotAvailable.vue'
   import PreviewSiteModal from '@/entities/project/ui/PreviewSiteModal.vue'
+  import { useThumbnailRefresh } from '@/entities/project/use-thumbnail-refresh'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
+
+  const THUMBNAIL_FAILED = 'The screenshot is currently unavailable.'
+  const THUMBNAIL_LATER = 'The new screenshot is taking longer than usual. It will appear here when it is ready.'
 
   const props = defineProps<{
     instance: InstanceResource
@@ -99,30 +105,45 @@
   const alerts = useAlertsStore()
 
   const previewOpen = ref(false)
-  const thumbnailLoading = ref(false)
+  const { loading: thumbnailLoading, refresh: queueThumbnailRefresh } = useThumbnailRefresh()
 
   const speedEnabled = computed(() => speedCardsEnabled(session.home))
 
+  const accessDetails = useAccessDetailsPopupStore()
+
+  // A panelalpha.online site opens in a new tab, any other gets the preview modal; the access details popup first when
+  // the app has a generated login to show.
   function openProject (): void {
-    const url = props.instance.url || props.instance.domain
-    if (isPanelAlphaOnlineHost(url)) {
-      if (props.instance.url) {
-        window.open(openProjectHref(props.instance.url), '_blank', 'noopener,noreferrer')
-      }
-      return
-    }
-    previewOpen.value = true
+    accessDetails.openProject(props.instance, () => {
+      previewOpen.value = true
+    })
   }
 
+  // The screenshot is taken in the background: the button keeps loading while the status is polled (3 minutes at most). Done swaps
+  // the picture, failed shows the error; when the polls run out the picture appears later, and an unmounted card shows nothing.
   async function refreshThumbnail (): Promise<void> {
-    thumbnailLoading.value = true
     try {
-      await refreshInstanceThumbnail(props.instance.id)
-      props.instance.refreshScreenshot()
+      const result = await queueThumbnailRefresh(props.instance.id)
+      switch (result.outcome) {
+        case 'done': {
+          props.instance.refreshScreenshot(result.screenshotTime)
+          break
+        }
+        case 'failed': {
+          alerts.addAlert({
+            success: false,
+            errorMessage: t('notification.instance.thumbnail.refresh.failed', { defaultValue: result.message ?? THUMBNAIL_FAILED }),
+          })
+          break
+        }
+        case 'later': {
+          alerts.addAlert({ success: true, successMessage: t('notification.instance.thumbnail.refresh.later', { defaultValue: THUMBNAIL_LATER }) })
+          break
+        }
+        // `stopped`: the card is gone, nothing to show.
+      }
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
-    } finally {
-      thumbnailLoading.value = false
     }
   }
 </script>
@@ -149,6 +170,25 @@
 
   &:hover .actions {
     opacity: 1;
+  }
+}
+
+// The picture adds no height of its own: at `sm` and up it fills the card the row stretched (the Security card sets the row height);
+// at `xs`, where the card stands alone, it is 200px high like the project list card.
+.site-details-card__media {
+  height: 200px;
+}
+
+@media (min-width: 576px) {
+  .site-details-card__media {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+  }
+
+  // The picture adds no height, so a row without a taller neighbour keeps the same 200px as at `xs`.
+  .site-details-card {
+    min-height: 200px;
   }
 }
 
@@ -181,6 +221,12 @@
     background-color: var(--v-gray-base);
     border-color: var(--v-gray-base) !important;
   }
+}
+
+// The overlay label colour of `_general.scss` (`.v-main .v-card .actions … span`, `!important`) is the dark grey of the light button,
+// unreadable on the dark button (1.17:1). The doubled class outweighs it; its hover colour still wins.
+.v-theme--dark .visit-button.visit-button .v-btn__content span {
+  color: rgb(var(--v-theme-on-surface)) !important;
 }
 
 .refresh-button {

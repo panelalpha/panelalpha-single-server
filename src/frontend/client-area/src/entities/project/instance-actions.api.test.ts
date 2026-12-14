@@ -81,8 +81,14 @@ describe('instance-actions.api', () => {
     expect(api.get).toHaveBeenCalledWith('/instances/5/staging/pre-check-disk-usage')
 
     vi.mocked(api.post).mockResolvedValueOnce(reply({ id: 6 }))
-    expect(await actions.createStaging(5, { domain: 'staging.a.com', skip_uploads_dir: false })).toEqual({ id: 6 })
-    expect(api.post).toHaveBeenCalledWith('/instances/5/staging', { domain: 'staging.a.com', skip_uploads_dir: false })
+    expect(await actions.createStaging(5, { domain: 'staging.a.com' })).toEqual({ id: 6 })
+    expect(api.post).toHaveBeenCalledWith('/instances/5/staging', { domain: 'staging.a.com' })
+  })
+
+  it('retries a failed staging through the live id with the create body', async () => {
+    vi.mocked(api.put).mockResolvedValueOnce(reply({ id: 9 }))
+    expect(await actions.retryStaging(5, 6, { domain: 'staging.a.com' })).toEqual({ id: 9 })
+    expect(api.put).toHaveBeenCalledWith('/instances/5/retry-staging/6', { domain: 'staging.a.com' })
   })
 
   it('retries an import and an installation', async () => {

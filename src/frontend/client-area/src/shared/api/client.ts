@@ -2,7 +2,7 @@ import axios from 'axios'
 import { sanitizeInternalPath } from '@/shared/session/login-redirect'
 import { clearLoggedInFlag } from '@/shared/session/session.gate'
 import { socialCallbackPathPattern } from '@/shared/session/social-callback-path'
-import { isSingleServerActive, rewriteResourcePath } from './resource-paths'
+import { rewriteResourcePath } from './resource-paths'
 
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -16,11 +16,11 @@ export function apiBaseUrl (): string {
   return typeof base === 'string' && base.length > 0 ? base.replace(/\/$/, '') : '/api'
 }
 
-// Under single server the `instances` segment of every request path reads `projects`
-// (and the other way round). The multi-server branch leaves the path as it is.
+// The `instances` segment of every request path reads `projects`: the v1 backend serves the Client Area under `/projects/...` in
+// every edition, Multi included.
 api.interceptors.request.use(config => {
   if (config.url) {
-    config.url = rewriteResourcePath(config.url, isSingleServerActive())
+    config.url = rewriteResourcePath(config.url)
   }
   return config
 })
@@ -42,6 +42,15 @@ let redirectingAfter401 = false
 /** For tests: forget the redirect of an earlier 401. */
 export function resetUnauthorizedRedirect (): void {
   redirectingAfter401 = false
+}
+
+/**
+ * Whether the page is leaving for the sign-in page after a 401. A `beforeunload` guard ("a request is still running") must not
+ * ask then: the session is over, so staying keeps a page that can do nothing (the wizard's prompt would keep a half-cleared
+ * page and no redirect).
+ */
+export function isRedirectingAfterUnauthorized (): boolean {
+  return redirectingAfter401
 }
 
 if (typeof window !== 'undefined') {

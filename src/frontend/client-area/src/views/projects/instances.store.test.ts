@@ -2,6 +2,8 @@ import type * as InstancesApi from './instances.api'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type InstanceResource, type RawInstance, toInstanceResource } from '@/entities/project/instance-resource'
+import { markProjectRemoved, resetRemovedProjects } from '@/shared/realtime/removed-projects'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import * as instancesApi from './instances.api'
 import { useInstancesStore } from './instances.store'
@@ -23,6 +25,7 @@ describe('useInstancesStore', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    resetRemovedProjects()
   })
 
   it('starts like the legacy screen: loading, page 1, 8 per page, newest first', () => {
@@ -36,7 +39,7 @@ describe('useInstancesStore', () => {
   })
 
   it('loadInstances requests the current query with /home and stores the page', async () => {
-    const home = { app: { single_server: { active: false } } }
+    const home = { app: { ...editionApp('multi-server-business'), single_server: { active: false } } }
     useSessionStore().hydrateHome(home as never)
     vi.mocked(instancesApi.listInstances).mockResolvedValueOnce({
       data: [resource(1), resource(2)],
@@ -58,6 +61,21 @@ describe('useInstancesStore', () => {
     expect(store.items.map(item => item.id)).toEqual([1, 2])
     expect(store.itemsTotal).toBe(12)
     expect(store.itemsLoading).toBe(false)
+  })
+
+  it('leaves out a create this tab just cancelled and removed while the panel still lists it', async () => {
+    // A deferred removal (Engine busy, DELETE 202) must not bring the project's card back as "Deploy failed".
+    markProjectRemoved(2)
+    vi.mocked(instancesApi.listInstances).mockResolvedValueOnce({
+      data: [resource(1), resource(2), resource(3)],
+      meta: { total: 3 },
+    })
+
+    const store = useInstancesStore()
+    await store.loadInstances()
+
+    expect(store.items.map(item => item.id)).toEqual([1, 3])
+    expect(store.itemsTotal).toBe(2)
   })
 
   it('drops the answer of an older query (audit D4)', async () => {
@@ -152,6 +170,16 @@ describe('useInstancesStore', () => {
       expect(store.unfilteredEmpty).toBe(false)
       store.filterLabels = []
       store.loadingFailure = true
+      expect(store.unfilteredEmpty).toBe(false)
+    })
+
+    it('is false for an empty later page while projects exist', async () => {
+      vi.mocked(instancesApi.listInstances).mockResolvedValueOnce({ data: [], meta: { total: 11 } })
+      const store = useInstancesStore()
+      store.page = 2
+      await store.loadInstances()
+      expect(store.items).toHaveLength(0)
+      expect(store.itemsTotal).toBe(11)
       expect(store.unfilteredEmpty).toBe(false)
     })
   })

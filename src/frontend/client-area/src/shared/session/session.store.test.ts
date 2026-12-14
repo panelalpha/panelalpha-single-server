@@ -8,7 +8,7 @@ import {
   installTestCookies,
   setTestCookie,
 } from './cookie-jar.fixtures'
-import { onSessionCleared } from './session-reset'
+import { onSessionCleared, sessionSignal } from './session-reset'
 import * as sessionApi from './session.api'
 import { clearLoggedInFlag, setLoggedInFlag } from './session.gate'
 import { useSessionStore } from './session.store'
@@ -85,6 +85,25 @@ describe('useSessionStore', () => {
     session.patchUser({ email: 'b@example.com' })
 
     expect(session.user).toEqual({ email: 'b@example.com', language: 'en' })
+  })
+
+  it('ends the session signal on clearSession and starts a new one on the next sign-in or signed-in /home', () => {
+    const session = useSessionStore()
+    session.hydrateHome({ app: {}, user: { email: 'a@example.com' } })
+    const signedIn = sessionSignal()
+
+    session.clearSession()
+    expect(signedIn.aborted).toBe(true)
+    // a guest `/home` (the login page) does not start one
+    session.hydrateHome({ app: {} })
+    expect(sessionSignal().aborted).toBe(true)
+
+    session.markLoggedIn()
+    expect(sessionSignal().aborted).toBe(false)
+
+    session.clearSession()
+    session.hydrateHome({ app: {}, user: { email: 'a@example.com' } })
+    expect(sessionSignal().aborted).toBe(false)
   })
 
   it('isLoggedIn requires flag and XSRF cookie', () => {

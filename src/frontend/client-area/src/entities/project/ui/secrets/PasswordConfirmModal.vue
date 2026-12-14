@@ -4,11 +4,11 @@
     :buttons="buttons"
     class="card-width-560"
     :close-visible="!submitting"
-    data-testid="secret-password-modal"
+    data-testid="password-confirm-modal"
     icon="$lockoutline"
-    :message="t('message.secret.confirm')"
+    :message="props.message ?? t('message.secret.confirm')"
     :submitting="submitting"
-    :title="t('heading.secret.confirm.title')"
+    :title="props.title ?? t('heading.secret.confirm.title')"
     @button-click="onButton"
     @modal-close="close"
   >
@@ -23,7 +23,9 @@
 
 <script lang="ts" setup>
   // The password confirmation the panel's `password.confirm` window needs before a secret is revealed
-  // (`POST /user/confirm-password`).
+  // (`POST /user/confirm-password`), before a backup key is exported and before two-factor authentication is
+  // switched on. The caller whose route answers 423 opens it and retries when it emits `confirmed`; a caller with its own
+  // copy passes `title` and `message`.
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   import type { ModalPasswordField } from '@/shared/ui/modal/basic-modal.types'
   import { useTranslation } from 'i18next-vue'
@@ -40,6 +42,15 @@
     'modal-close': []
   }>()
 
+  // Defaults are the secret reveal copy; the other callers pass their own.
+  const props = withDefaults(defineProps<{
+    title?: string
+    message?: string
+  }>(), {
+    title: undefined,
+    message: undefined,
+  })
+
   const { t } = useTranslation()
   const alerts = useAlertsStore()
 
@@ -55,8 +66,8 @@
   }))
 
   const buttons = computed<ModalButton[]>(() => [
-    { id: 'confirm', label: t('button.confirm'), color: 'primary', testId: 'secret-password-confirm', loading: submitting.value },
-    { id: 'cancel', label: t('button.cancel'), color: 'normal', type: 'cancel', testId: 'secret-password-cancel' },
+    { id: 'confirm', label: t('button.confirm'), color: 'primary', testId: 'password-confirm-submit', loading: submitting.value },
+    { id: 'cancel', label: t('button.cancel'), color: 'normal', type: 'cancel', testId: 'password-confirm-cancel' },
   ])
 
   function close (): void {

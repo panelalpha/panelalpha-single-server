@@ -1,12 +1,13 @@
 <template>
   <label
     class="checkbox-big"
-    :class="{ 'checkbox-big--checked': checked }"
+    :class="{ 'checkbox-big--checked': checked, 'checkbox-big--disabled': disabled }"
   >
     <!-- A native radio: the cards of a group share `name`, so the browser gives them one tab stop, arrow keys and Space. -->
     <input
       :checked="checked"
       class="checkbox-big__input"
+      :disabled="disabled"
       :name="name"
       type="radio"
       :value="value"
@@ -50,9 +51,12 @@
   /**
    * A selectable card; the check mark sits in the corner when checked.
    * The card is a radio button of the group `name`: the label clicks it, and the arrow keys and Space reach it.
+   * A parent changes the padding with `--checkbox-big-padding-y` / `--checkbox-big-padding-x` (default 16px), never with `padding` or a `pa-*` class.
    */
   defineProps<{
     checked?: boolean
+    /** The card cannot be picked: the radio is disabled and the card is dimmed. */
+    disabled?: boolean
     img?: string
     name: string
     title?: string
@@ -69,7 +73,7 @@
     position: relative;
     display: flex;
     min-width: 60px;
-    padding: 16px;
+    padding: var(--checkbox-big-padding-y, 16px) var(--checkbox-big-padding-x, 16px);
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -77,24 +81,25 @@
     border: 1px solid var(--v-gray-lighten2);
     border-radius: 4px;
     cursor: pointer;
-    transition: border 0.24s ease;
+    transition: border-color 0.24s ease;
 
-    &::after {
-      position: absolute;
-      width: calc(100% + 2px);
-      height: calc(100% + 2px);
-      border: 2px solid transparent;
-      border-radius: 4px;
-      content: "";
-      transition: border 0.24s ease;
-    }
-
+    // The ring is a real 2px border. The padding is 1px smaller on each side, so the card keeps its size and its content does not move.
+    // Parents set the padding through the two properties; a `padding` or `pa-*` on the card would bring the 1px shift back.
     &:hover,
     &--checked {
-      border: 1px solid transparent;
+      padding: calc(var(--checkbox-big-padding-y, 16px) - 1px) calc(var(--checkbox-big-padding-x, 16px) - 1px);
+      border-color: rgb(var(--v-theme-primary));
+      border-width: 2px;
+    }
 
-      &::after {
-        border: 2px solid rgb(var(--v-theme-primary));
+    &--disabled {
+      cursor: not-allowed;
+      opacity: 0.6;
+
+      &:hover {
+        padding: var(--checkbox-big-padding-y, 16px) var(--checkbox-big-padding-x, 16px);
+        border-color: var(--v-gray-lighten2);
+        border-width: 1px;
       }
     }
 
@@ -111,7 +116,7 @@
       white-space: nowrap;
     }
 
-    // A visible ring for keyboard focus (a checked card already paints the primary border, so the ring sits outside it).
+    // A visible ring for keyboard focus (a checked card already paints the primary ring, so the outline sits outside it).
     &:has(.checkbox-big__input:focus-visible) {
       outline: 2px solid rgb(var(--v-theme-primary));
       outline-offset: 2px;
@@ -143,8 +148,8 @@
 
       .v-icon {
         position: absolute;
-        top: 0;
-        right: 0;
+        top: 3px;
+        right: 3px;
         z-index: 999;
         color: var(--v-white-base);
       }
@@ -168,9 +173,10 @@
   }
 
   // In RTL (legacy `.v-application--is-rtl`) the corner mark moves to the left edge.
+  // It sits flush with the padding box, like the LTR mark: the 2px border is the only thing between it and the card edge.
   [dir=rtl] .checkbox-big__check {
-    left: 1px;
-    top: 1px;
+    left: 0;
+    top: 0;
     right: unset;
     rotate: 270deg;
 

@@ -8,6 +8,13 @@
       >
         <p class="p-1 mb-0 font-weight-600 heading--text">
           {{ title }}
+
+          <span
+            v-if="$slots['title-append']"
+            class="settings-section__title-append"
+          >
+            <slot name="title-append" />
+          </span>
         </p>
       </v-col>
 
@@ -39,6 +46,11 @@
 </script>
 
 <style lang="scss" scoped>
+.settings-section__title-append {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
 // Vuetify caps `.v-divider` at `max-width: 100%`, which would stop the -24px margins from widening it.
 .settings-section__divider {
   max-width: none;

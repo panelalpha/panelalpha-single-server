@@ -13,7 +13,7 @@
     :clearable="clearable"
     :disabled="disabled"
     :hide-details="!showDetails"
-    :item-title="itemText ?? 'text'"
+    :item-title="itemText === undefined || itemText === 'text' ? itemTitle : itemText"
     :item-value="itemValue ?? 'value'"
     :items="items"
     :loading="loading"
@@ -169,6 +169,20 @@
   }
 
   function itemLabel (item: unknown): unknown {
+    return getItemLabel(item, labelOptions())
+  }
+
+  /**
+   * The title V4 gives an item, and writes into the field's input for the selected one: that value is what a screen
+   * reader and the accessibility tree read. A `text` item's title is its label, as the list and the selection show it;
+   * with `text` alone (V4's default) the input holds the translation key (`languages.en`). An item without
+   * `text` keeps V4's fallback, the item itself. `item-text="text"` names the same property the labels are built from, so it
+   * takes this title too: passed through as a property name, the input would hold the key again (`period.lastWeek`).
+   */
+  function itemTitle (item: unknown, fallback?: unknown): unknown {
+    if (typeof item !== 'object' || item === null || typeof (item as { text?: unknown }).text !== 'string') {
+      return fallback
+    }
     return getItemLabel(item, labelOptions())
   }
 

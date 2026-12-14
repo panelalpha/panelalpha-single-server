@@ -1,118 +1,49 @@
 <template>
-  <SourceInfoCardShell>
-    <template #label-start>
-      {{ t('heading.instance.siteDetails.source.files') }}
-    </template>
+  <SourceInfoCardShell :chip="chip">
+    <SourceInfoRow
+      :label="t('heading.instance.siteDetails.source.files')"
+      :loading="sourceLoading"
+      :title="filesLabel"
+    >
+      <span>{{ filesLabel }}</span>
 
-    <template #label-end>
-      {{ t('heading.instance.siteDetails.source.database') }}
-    </template>
+      <template v-if="deployedAt">
+        {{ ', ' }}<SourceDeployTime :at="deployedAt" />
+      </template>
 
-    <template #value-start>
-      <div
-        v-if="sourceLoading"
-        class="status-skeleton"
+      <template v-else-if="view.deploy.waitingForFiles">
+        {{ ', ' + t('heading.instance.siteDetails.source.waitingForFilesHint') }}
+      </template>
+    </SourceInfoRow>
+
+    <SourceInfoRow
+      :empty="t('heading.instance.siteDetails.source.database.notCreated')"
+      :label="t('heading.instance.siteDetails.source.database')"
+      :loading="sourceLoading"
+      :title="view.database.label"
+      :value="view.database.label"
+    >
+      <template
+        v-if="manageContainers"
+        #action
       >
-        <v-skeleton-loader type="text" />
-      </div>
+        <AppButton
+          kind="secondary"
+          size="x-small"
+          :to="containersPath(route.path, instance.id)"
+        >
+          {{ t('button.manage') }}
+        </AppButton>
+      </template>
+    </SourceInfoRow>
 
-      <span
-        v-else-if="view.stackLabel"
-        :title="view.stackLabel"
-      >{{ view.stackLabel }}</span>
-    </template>
-
-    <template #value-end>
-      <div
-        v-if="sourceLoading"
-        class="status-skeleton"
-      >
-        <v-skeleton-loader type="text" />
-      </div>
-
-      <span
-        v-else-if="view.database.present"
-        :title="view.database.label"
-      >{{ view.database.label }}</span>
-
-      <span
-        v-else
-        class="not-created"
-      >
-        <v-icon
-          color="gray"
-          icon="$alerterror"
-          size="16"
-        />
-        {{ t('heading.instance.siteDetails.source.database.notCreated') }}
-      </span>
-    </template>
-
-    <template #meta-start>
-      <span v-if="!sourceLoading && deployedAt">{{ deployedAt }}</span>
-
-      <span v-else-if="!sourceLoading && view.deploy.waitingForFiles">
-        {{ t('heading.instance.siteDetails.source.waitingForFilesHint') }}
-      </span>
-    </template>
-
-    <template #status-start>
-      <span
-        v-if="!sourceLoading && view.deploy.state === 'failed'"
-        class="text-error"
-      >
-        {{ t('heading.instance.siteDetails.source.deployFailed') }}
-      </span>
-
-      <span
-        v-else-if="!sourceLoading && view.deploy.waitingForFiles"
-        class="lighten-text"
-      >
-        {{ t('heading.instance.siteDetails.source.waitingForFiles') }}
-      </span>
-
-      <span
-        v-else-if="!sourceLoading && view.deploy.state === 'running'"
-        class="lighten-text"
-      >
-        {{ t('heading.instance.siteDetails.source.deploying') }}
-      </span>
-
-      <span
-        v-else-if="!sourceLoading && deployed"
-        class="text-success status-line"
-      >
-        <v-icon
-          color="success"
-          icon="$check"
-          size="16"
-        />
-        {{ t('heading.instance.siteDetails.source.deployed') }}
-      </span>
-    </template>
-
-    <template #status-end>
-      <router-link
-        v-if="!sourceLoading && view.database.present && instance.hasManageContainersPrivilege()"
-        class="p-3 font-weight-bold d-flex align-center text-primary"
-        :to="containersPath(route.path, String(route.params.id))"
-      >
-        <v-icon
-          class="mr-2"
-          color="primary"
-          icon="$slidersHorizontal"
-          size="16"
-        />
-
-        <span>{{ t('button.manage') }}</span>
-      </router-link>
-    </template>
-
-    <template #actions>
+    <template
+      v-if="instance.hasRedeployPrivilege()"
+      #actions
+    >
       <AppButton
-        v-if="instance.hasRedeployPrivilege()"
         block
-        class="font-weight-bold text-white"
+        class="font-weight-bold"
         kind="primary"
         @click="emit('action-upload-version', instance)"
       >
@@ -126,16 +57,20 @@
 <script lang="ts" setup>
   // app-lite only (no app counterpart). Logic in `../source-info.ts`. The upload modal is owned by
   // the General page: the card emits `action-upload-version`.
+  // List layout: a status chip in the title, the Files and Database rows, the upload action only with the redeploy privilege.
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import type { ProjectSource } from '@/entities/project/project-source.api'
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, ref } from 'vue'
   import { useRoute } from 'vue-router'
   import SourceInfoCardShell from '@/views/projects/project/general/cards/SourceInfoCardShell.vue'
-  import { containersPath, sourceCardView } from '@/views/projects/project/general/source-info'
+  import { canManageContainers, containersPath, filesSourceChip, sourceCardView } from '@/views/projects/project/general/source-info'
+  import SourceDeployTime from '@/views/projects/project/general/ui/SourceDeployTime.vue'
+  import SourceInfoRow from '@/views/projects/project/general/ui/SourceInfoRow.vue'
   import { getProjectSource } from '@/entities/project/project-source.api'
   import { useAppEvent } from '@/shared/events/app-events'
-  import { useDateFormat } from '@/shared/time/use-date-format'
+  import { projectHostingSections } from '@/shared/session/home-access'
+  import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
 
   const props = defineProps<{
@@ -148,17 +83,21 @@
 
   const { t } = useTranslation()
   const route = useRoute()
-
-  const formatDate = useDateFormat()
+  const session = useSessionStore()
 
   // `GET /instances/{id}/source` (memo 30 s, shared with the Git card and the modals); the payload is the fallback.
   const source = ref<ProjectSource | null>(null)
   const sourceLoading = ref(false)
   let sourceRequest = 0
   const view = computed(() => sourceCardView(source.value, props.instance))
-  const deployed = computed(() => view.value.deploy.state === 'finished')
-  // The panel date format, not the legacy `D MMM, HH:mm`.
-  const deployedAt = computed(() => (view.value.deploy.at ? formatDate(view.value.deploy.at, { time: true }) : ''))
+  const chip = computed(() => {
+    const item = filesSourceChip(view.value.deploy)
+    return item ? { status: item.status, icon: item.icon, text: t(item.key) } : null
+  })
+  const filesLabel = computed(() => view.value.stackLabel || t('heading.instance.siteDetails.source.uploaded', { defaultValue: 'Uploaded Archive' }))
+  // The time shows only for a deploy that is not running (a running deploy has no finish time to show).
+  const deployedAt = computed(() => (view.value.deploy.state === 'running' ? '' : view.value.deploy.at))
+  const manageContainers = computed(() => canManageContainers(view.value.database, props.instance, projectHostingSections(session.home)))
 
   // Only the first load shows the skeleton; a refresh keeps the shown values.
   async function loadSource ({ fresh = false }: { fresh?: boolean } = {}): Promise<void> {
@@ -196,23 +135,3 @@
 
   defineExpose({ reloadSource })
 </script>
-
-<style lang="scss" scoped>
-.not-created {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 400;
-}
-
-.lighten-text {
-  color: var(--v-gray-lighten1);
-}
-
-.status-line {
-  display: inline-flex;
-  align-items: center;
-  white-space: nowrap;
-  gap: 4px;
-}
-</style>

@@ -1,4 +1,5 @@
-import type { ShareUser, Translate } from './share-instance'
+import type { ShareUser } from './share-instance'
+import type { Translate } from '@/shared/i18n/translate'
 import type { DataTableHeader } from '@/shared/ui/data-table/data-table'
 
 // Rows and columns of the access table of the share dialogs: the instance share

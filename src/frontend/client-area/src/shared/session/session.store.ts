@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { clearAllCachedGet } from '@/shared/api/cached-get'
 import { hubLoginDestination as readHubLoginDestination } from './hub-login-exchange'
-import { runSessionClearedHandlers } from './session-reset'
+import { renewSessionSignal, runSessionClearedHandlers } from './session-reset'
 import {
   getHomeCached,
   type HomeResponse,
@@ -55,6 +55,9 @@ export const useSessionStore = defineStore('session', () => {
 
   function hydrateHome (data: HomeResponse) {
     home.value = data
+    if (data.user) {
+      renewSessionSignal()
+    }
   }
 
   /** Merges a change into the cached `/home` user (account saves keep the shell in sync without a refetch). */
@@ -66,6 +69,7 @@ export const useSessionStore = defineStore('session', () => {
 
   function markLoggedIn () {
     setLoggedInFlag()
+    renewSessionSignal()
     bumpGate()
   }
 

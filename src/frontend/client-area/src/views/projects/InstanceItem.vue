@@ -41,8 +41,10 @@
           <instance-card-img-not-available :instance="item" />
         </div>
 
+        <!-- The card's title and link name the project; the screenshot adds no text. -->
         <v-img
           v-else
+          alt=""
           class="data-iterator-card__image"
           cover
           height="200px"
@@ -74,7 +76,7 @@
           />
 
           <p class="font-weight-600 p-2 text-sand-darken-1 text-center">
-            {{ t('message.serviceSuspended') }}
+            {{ t(inactiveServiceMessageKey(item.service_status)) }}
           </p>
         </div>
       </div>
@@ -156,7 +158,6 @@
 
           <div
             v-if="!(item.hasInstallInProgress() || item.hasInstallFailed())"
-            :class="{ 'instance-card-status-slot': !isAppSingleServer }"
           >
             <status-indicator
               :key="item.id"
@@ -210,13 +211,19 @@
           v-else
           class="d-flex data-iterator-card__url-box flex-wrap"
         >
+          <RunningWithErrorsChip
+            v-if="item.runningWithErrors && !isSuspended"
+            class="mb-1"
+            data-testid="instance-card-running-with-errors"
+            :warnings="item.statusWarnings"
+          />
+
           <div class="d-flex w-100">
             <dns-ssl-indicator
               v-if="!item.hasIpAddressInUrl()"
               :documentation-link="documentationLink"
               :instance="item"
-              :single-server="isAppSingleServer"
-              @dns-propagation-in-progress="isDnsPropagationInProgress = true"
+              :preview-offered="offered.preview"
             />
 
             <a
@@ -224,14 +231,10 @@
               data-testid="instance-card-url"
               :href="item.url"
               target="_blank"
+              @click="accessDetails.interceptLink($event, item)"
               v-text="item.url"
             />
           </div>
-
-          <preview-site-button
-            v-if="showPreviewSiteButton"
-            :instance="item"
-          />
         </div>
       </v-card-title>
 
@@ -257,7 +260,15 @@
       </v-card-text>
 
       <v-card-actions class="justify-space-between pt-3">
-        <div class="d-flex">
+        <SuspendChip
+          v-if="isSuspended"
+          data-testid="instance-card-suspend-chip"
+        />
+
+        <div
+          v-else
+          class="d-flex"
+        >
           <instance-subinstance-indicator
             :key="`instance-${item.id}`"
             :instance="item"
@@ -293,7 +304,7 @@
     </v-card>
 
     <preview-site-modal
-      v-if="isAppSingleServer"
+      v-if="offered.preview"
       v-model="previewOpen"
       :instance="item"
     />
@@ -322,16 +333,20 @@
   import { computed, onMounted, ref, useTemplateRef } from 'vue'
   import { RouterLink, useRouter } from 'vue-router'
   import InstanceLabels from '@/entities/label/ui/InstanceLabels.vue'
-  import { resolveOpenProject } from '@/entities/project/open-project'
+  import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
+  import { inactiveServiceMessageKey } from '@/entities/project/service-status'
   import DnsSslIndicator from '@/entities/project/ui/DnsSslIndicator.vue'
   import InstanceCardImgNotAvailable from '@/entities/project/ui/InstanceCardImgNotAvailable.vue'
   import PreviewSiteModal from '@/entities/project/ui/PreviewSiteModal.vue'
+  import RunningWithErrorsChip from '@/entities/project/ui/RunningWithErrorsChip.vue'
   import SharesLabel from '@/entities/project/ui/SharesLabel.vue'
   import StatusIndicator from '@/entities/project/ui/status-issues/StatusIndicator.vue'
+  import SuspendChip from '@/entities/project/ui/SuspendChip.vue'
   import { useCollaborationLink } from '@/entities/project/use-collaboration-link'
   import { useIssueResolve } from '@/entities/project/use-issue-resolve'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
   import ImageLoader from '@/shared/ui/loader/ImageLoader.vue'
@@ -342,7 +357,6 @@
   import InstanceDeployLogsModal from './InstanceDeployLogsModal.vue'
   import InstanceItemActions from './InstanceItemActions.vue'
   import InstanceSubinstanceIndicator from './InstanceSubinstanceIndicator.vue'
-  import PreviewSiteButton from './PreviewSiteButton.vue'
   import { useDeployLogsModal } from './use-deploy-logs-modal'
 
   const props = defineProps<{
@@ -385,7 +399,6 @@
 
   const labelContainer = ref<HTMLElement | null>(null)
   const maxLabelWidth = ref(0)
-  const isDnsPropagationInProgress = ref(false)
 
   const isSuspended = computed(() =>
     props.item.service_status === 'suspended' || props.item.service_status === 'cancelled',
@@ -401,7 +414,7 @@
     return props.item.hasInstallFailed() ? 'error' : 'in_progress'
   })
 
-  const isAppSingleServer = computed(() => !!session.home?.app?.single_server?.active)
+  const offered = useCapabilities()
   const documentationLink = computed(() => String(session.home?.app?.documentation_link ?? ''))
 
   // app-lite: a project that is not a WordPress site.
@@ -411,21 +424,15 @@
 
   const isCollaborateEnabled = computed(() => session.home?.app?.integrations?.atarim_enabled)
 
-  // app-lite: the card has no Preview Site row; only the multi-server/app variant renders it.
-  const showPreviewSiteButton = computed(() => {
-    return !isAppSingleServer.value && session.home?.app?.integrations?.preview_site_provider_enabled && isDnsPropagationInProgress.value
-  })
-
-  // A panelalpha.online site opens its url, any other the preview dialog.
+  // A panelalpha.online site opens its url, any other the preview dialog; the access details popup comes first when the
+  // app has a generated login to show (also for a click on the address).
   const previewOpen = ref(false)
+  const accessDetails = useAccessDetailsPopupStore()
 
   function openProject (): void {
-    const action = resolveOpenProject(props.item)
-    if (action.kind === 'open') {
-      window.open(action.href, '_blank', 'noopener,noreferrer')
-    } else if (action.kind === 'preview') {
+    accessDetails.openProject(props.item, () => {
       previewOpen.value = true
-    }
+    })
   }
 
   /** The unsuspend link when the user has one, otherwise `true` (so the overlay is always clickable). */
@@ -445,7 +452,7 @@
   /** The kit `StatusIndicator` leaves navigation to the host. */
   function onIssueAction (issue: HydratedIssue): void {
     if (issue.action?.type === 'navigate') {
-      void router.push(`${preferredSpaBase(session.home)}/${issue.action.to(props.item)}`)
+      void router.push(`${preferredSpaBase()}/${issue.action.to(props.item)}`)
     }
   }
 
@@ -517,10 +524,6 @@
 // The legacy app `StatusIndicator` wraps its icon in `.status-indicator-container { min-height: 32px }` and always renders it (green
 // check, red chip). The kit version renders nothing without issues, so the row keeps the legacy height here (the green check
 // itself is the accepted exception). The app-lite card has no such wrapper: its row is as tall as the title (single server).
-.instance-card-status-slot {
-  min-height: 32px;
-}
-
 .v-tooltip {
   cursor: pointer;
 }
@@ -554,11 +557,20 @@
     border-radius: 8px;
     overflow: hidden;
 
+    // The notice stays on: shown only on hover, the card of a suspended service passed for a live site.
     &--suspended {
+      opacity: 1;
       height: 100%;
       background-color: var(--v-panel-action-hover);
       color: var(--v-sand-darken1);
       backdrop-filter: blur(13.5px);
+    }
+  }
+
+  // Touch screens cannot hover, so Manage Site and WP Admin stay visible there.
+  @media (hover: none) {
+    .instance-actions {
+      opacity: 1;
     }
   }
 }

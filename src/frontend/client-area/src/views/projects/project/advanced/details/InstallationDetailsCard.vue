@@ -15,11 +15,40 @@
 
       <template v-else>
         <div class="details-box">
-          <div class="details">
+          <!-- A control panel does not report its directory. -->
+          <div
+            v-if="installationDetails.directory"
+            class="details"
+          >
             <span class="details-label">{{ t('heading.instance.advanced.siteDetails.card.installation.directory') }}</span>
 
             <span class="details-value heading--text font-weight-bold">
               {{ installationDetails.directory }}
+            </span>
+          </div>
+
+          <!-- A site made from a template: the login the server gave the customer's administrator (an existing template user's when the e-mail or the login matched one). -->
+          <div
+            v-if="installationDetails.admin_login"
+            class="d-flex flex-column p-3 details"
+            data-testid="installation-admin-login"
+          >
+            <span class="details-label">{{ t('heading.instance.advanced.siteDetails.card.installation.adminLogin') }}</span>
+
+            <span class="details-value heading--text font-weight-bold">
+              {{ installationDetails.admin_login }}
+            </span>
+          </div>
+
+          <div
+            v-else-if="installationDetails.admin_login_error"
+            class="d-flex flex-column p-3 details"
+            data-testid="installation-admin-login-error"
+          >
+            <span class="details-label">{{ t('heading.instance.advanced.siteDetails.card.installation.adminLogin') }}</span>
+
+            <span class="details-value">
+              {{ t('heading.instance.advanced.siteDetails.card.installation.adminLoginError') }}
             </span>
           </div>
 

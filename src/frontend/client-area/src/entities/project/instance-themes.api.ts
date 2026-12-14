@@ -1,7 +1,7 @@
 import { api, apiBaseUrl } from '@/shared/api/client'
 
 // The theme calls of an instance.
-// Shaped like `instance-plugins.api.ts`. Paths start at `/instances/` so the client rewrites them to `/projects` under single server.
+// Shaped like `instance-plugins.api.ts`. Paths start at `/instances/` so the client rewrites them to `/projects` (every edition).
 // The screenshots are loaded by the browser, so they keep `/instances`.
 
 /** One installed theme. */
@@ -41,7 +41,8 @@ export interface RepositoryTheme {
 /** `GET /instances/{id}/wordpress/themes`. */
 export async function fetchThemes (id: number): Promise<InstalledTheme[]> {
   const { data } = await api.get<{ data: InstalledTheme[] }>(`/instances/${id}/wordpress/themes`)
-  return data.data ?? []
+  // A failed install stays listed a while for API callers; the screen learns it from the notification.
+  return (data.data ?? []).filter(theme => !(theme.async_status?.install === 'failed' && !theme.status))
 }
 
 /**

@@ -68,6 +68,22 @@ describe('useSelection', () => {
     expect(selection.checkedEntries.value).toEqual([])
   })
 
+  it('never checks an item the selectable rule leaves out, by a click or by select all, and retainVisible drops it', () => {
+    const items = ref(rows('a', 'locked', 'b'))
+    const selection = useSelection(items, row => row.name, row => row.name !== 'locked')
+
+    selection.handleItemCheck(items.value[1]!)
+    expect(selection.checkedItems.value).toEqual([])
+
+    selection.handleSelectAll(true)
+    expect(selection.checkedItems.value).toEqual(['a', 'b'])
+    expect(selection.selectableItems.value.map(row => row.name)).toEqual(['a', 'b'])
+
+    selection.checkedItems.value.push('locked')
+    selection.retainVisible()
+    expect(selection.checkedItems.value).toEqual(['a', 'b'])
+  })
+
   it('accepts numeric keys', () => {
     const items = ref([{ id: 4 }, { id: 9 }])
     const selection = useSelection(items, item => item.id)

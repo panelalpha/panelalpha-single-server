@@ -1,5 +1,6 @@
 import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
 import type { LabelChipItem } from '@/shared/ui/labels/labels.types'
+import type { LocationQueryRaw } from 'vue-router'
 import type { InstanceResource, RawInstance } from '@/entities/project/instance-resource'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -7,6 +8,7 @@ import { useAppEvent } from '@/shared/events/app-events'
 import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
 import { defaultSortDesc, newestHeader } from './instance-sort'
 import { useInstancesStore } from './instances.store'
+import { routeFilterLabel, withoutLabelFilter } from './label-filter-query'
 
 // The page handlers of the instance list as a composable.
 // The page owns no state: it reads and writes `useInstancesStore` and reloads the list on the same triggers as legacy.
@@ -52,21 +54,11 @@ export function writePaginationSet (value: number | string): void {
   }
 }
 
-/** `$route.params.filter` is a label (`{ title, color }`) in legacy; a bare title is accepted too. */
-function routeFilterLabel (value: unknown): LabelChipItem | undefined {
-  if (!value) {
-    return undefined
-  }
-  if (typeof value === 'string') {
-    return { title: value }
-  }
-  return value as LabelChipItem
-}
-
 export interface DataIteratorPageDeps {
-  /** Reactive route: `params.filter` and `query.reload` are read. */
+  /** Reactive route: `query.label` (with `query.label_color`) and `query.reload` are read. */
   route: { params: Record<string, unknown>, query: Record<string, unknown> }
-  router: { push: (to: string) => unknown }
+  /** `replace` drops the label query once it is read, so a reload after the filter is removed does not bring it back. */
+  router: { push: (to: string) => unknown, replace?: (to: { query: LocationQueryRaw }) => unknown }
   /** Search debounce of the view (300 ms, as legacy). */
   searchDebounceMs?: number
 }
@@ -78,9 +70,10 @@ export function useDataIteratorPage ({ route, router, searchDebounceMs = 300 }: 
   store.reset()
   const { filterLabels, searchTerm, items, itemsLoading, loadingFailure, page, itemsPerPage, sortBy, sortDesc } = storeToRefs(store)
 
-  const initialFilter = routeFilterLabel(route.params.filter)
+  const initialFilter = routeFilterLabel(route.query)
   if (initialFilter) {
     filterLabels.value = [...filterLabels.value, initialFilter]
+    void router.replace?.({ query: withoutLabelFilter(route.query) as LocationQueryRaw })
   }
   const storedPerPage = readPaginationSet()
   if (storedPerPage !== undefined) {

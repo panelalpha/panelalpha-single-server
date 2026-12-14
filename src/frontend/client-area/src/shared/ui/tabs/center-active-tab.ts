@@ -3,7 +3,7 @@
 // selected on first render, so the strip stays at the start and the active tab is off screen (497px). This hook centres the
 // `.v-tab--selected` tab once after mount; later selections stay on V4's watch. Bind it as `@vue:mounted` next to `center-active`:
 // a directive does not reach the element of `v-tabs` (Vue drops directives on a component whose root is not an element), and the
-// hook leaves the `v-tabs` element and its scoped-style attributes unchanged (decision C, 2026-10-09).
+// hook leaves the `v-tabs` element and its scoped-style attributes unchanged.
 
 /** Centres the selected tab of a tab strip in its scroll container (`.v-slide-group__container`). */
 export function centerSelectedTab (root: HTMLElement): void {

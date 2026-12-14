@@ -1,4 +1,4 @@
-// Class contract and the props-only data flow.
+// The BasicModal shell and the props-only data flow.
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import { expectLegacyClasses } from '@/test/legacy-classes'
@@ -28,26 +28,22 @@ afterEach(() => {
 })
 
 describe('DeployLogsModal', () => {
-  it('renders the legacy card with the title, a close icon and the close button', async () => {
+  it('renders the BasicModal card with the title, a close icon and the close button', async () => {
     const wrapper = await mountModal({ liveMode: true })
     const card = q('.deploy-logs-modal')!
-    expectLegacyClasses(card, ['v-card', 'deploy-logs-modal'])
+    expectLegacyClasses(card, ['v-card', 'basic-modal', 'deploy-logs-modal'])
     expect(card.style.width).toBe('680px')
-    expectLegacyClasses(q('.v-card-title')!, ['d-flex', 'justify-space-between', 'align-start', 'pb-2'])
-    expectLegacyClasses(q('.v-card-title h6')!, ['heading--text', 'd-flex', 'align-center'])
+    expect(card.dataset.testid).toBe('deploy-logs-modal')
     expect(text('[data-testid="deploy-logs-title"]')).toBe('deployLogs.title')
-    // The next card text has no bottom padding, so the buttons touched the console.
-    expectLegacyClasses(q('.v-card-actions')!, ['px-6', 'pb-5'])
-    expect(q('.v-card-actions')!.classList.contains('pt-0')).toBe(false)
+    expect(q('[data-testid="deploy-logs-close-icon"]')).not.toBeNull()
     expect(text('[data-testid="deploy-logs-close"]')).toBe('button.close')
     wrapper.unmount()
   })
 
-  it('shows the live badge, the hint and the cancel button while the deploy runs', async () => {
+  it('shows the live badge in the title, the hint and the cancel button while the deploy runs', async () => {
     const wrapper = await mountModal({ liveMode: true, running: true, status: 'running' })
-    expect(text('[data-testid="deploy-logs-live"]')).toBe('deployLogs.live')
-    expectLegacyClasses(q('.deploy-logs-modal__sub')!, ['mb-0', 'mt-2'])
-    expect(text('.deploy-logs-modal__sub')).toBe('deployLogs.liveHint')
+    expect(text('[data-testid="deploy-logs-title"] [data-testid="deploy-logs-live"]')).toBe('deployLogs.live')
+    expect(text('[data-testid="deploy-logs-live-hint"]')).toBe('deployLogs.liveHint')
     expect(text('[data-testid="deploy-logs-cancel"]')).toBe('deployLogs.cancelDeploy')
     wrapper.unmount()
   })

@@ -18,13 +18,7 @@
         <div v-bind="activatorProps">
           <label-simple
             :item="{
-              classColor: `text-${
-                instance.hasInstallFailed()
-                  ? 'error'
-                  : instance.colorScheme === 'primary'
-                    ? 'success'
-                    : instance.colorScheme
-              }`,
+              classColor: `text-${dotColor}`,
               title: instance.subinstanceLabel,
             }"
             small
@@ -52,7 +46,26 @@
         class="text-center"
         :class="state ? 'px-4 py-4' : 'px-4 py-2'"
       >
-        <template v-if="!state">
+        <template v-if="!state && instance.runningWithErrors">
+          <div
+            class="text-left p-4"
+            data-testid="subinstance-running-with-errors"
+          >
+            <p class="mb-0 font-weight-bold">
+              {{ t('message.status.runningWithErrors') }}
+            </p>
+
+            <p
+              v-for="warning in instance.statusWarnings"
+              :key="warning"
+              class="mb-0 mt-1 subinstance-indicator__warning"
+            >
+              {{ warning }}
+            </p>
+          </div>
+        </template>
+
+        <template v-else-if="!state">
           <span class="text-center p-4">
             {{ t('message.instance.hasSubinstance', { label: instance.subinstanceLabel }) }}
           </span>
@@ -139,9 +152,26 @@
   })
 
   const disabled = computed(() => Boolean(state.value))
+
+  // The dot is the environment's colour, red for a failed install, and the warning colour for an app that runs with errors
+  // (`display_status`), so a broken site does not keep the healthy green.
+  const dotColor = computed(() => {
+    if (props.instance.hasInstallFailed()) {
+      return 'error'
+    }
+    if (props.instance.runningWithErrors) {
+      return 'warning'
+    }
+    return props.instance.colorScheme === 'primary' ? 'success' : props.instance.colorScheme
+  })
 </script>
 
 <style lang="scss" scoped>
+.subinstance-indicator__warning {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .disabled {
   pointer-events: none;
 }

@@ -25,7 +25,7 @@ describe('SettingCard', () => {
 
   it('renders no description, hint, action or footer without the prop or slot', async () => {
     const wrapper = await mountKit(SettingCard, { props: { title: 'Title' } })
-    for (const selector of ['.setting-card__description', '.setting-card__alert', '.setting-card__action', '.setting-card__footer', '.v-divider']) {
+    for (const selector of ['.setting-card__description', '.setting-card__alert', '.setting-card__title-append', '.setting-card__action', '.setting-card__footer', '.v-divider']) {
       expect({ selector, count: wrapper.findAll(selector).length }).toEqual({ selector, count: 0 })
     }
     wrapper.unmount()
@@ -47,7 +47,18 @@ describe('SettingCard', () => {
     wrapper.unmount()
   })
 
-  // jsdom does not apply scoped media queries, so the rule is checked in the source: one look for every card, no prop (decision of 2026-11-10).
+  it('puts the title-append slot after the title, inside the heading', async () => {
+    const wrapper = await mountKit(SettingCard, {
+      props: { title: 'Title' },
+      slots: { 'title-append': () => h('i', { class: 'help' }) },
+    })
+    const heading = wrapper.get('h6.setting-card__title')
+    expect(heading.text()).toBe('Title')
+    expect(heading.find('.setting-card__title-append .help').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  // jsdom does not apply scoped media queries, so the rule is checked in the source: one look for every card, no prop.
   it('stacks the action under the text below 768 px for every card', () => {
     const source = readFileSync(join(import.meta.dirname, 'SettingCard.vue'), 'utf8')
     const style = source.slice(source.indexOf('<style'))

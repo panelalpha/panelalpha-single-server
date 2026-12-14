@@ -14,7 +14,7 @@
       size="small"
       variant="flat"
     >
-      {{ actionName(action.action, t) }}
+      {{ actionName(action.action, t, action.payload) }}
     </v-chip>
 
     <v-tooltip

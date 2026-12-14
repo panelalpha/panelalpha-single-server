@@ -38,6 +38,7 @@
   import { computed, onMounted, ref, watch } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import { useDisplay } from 'vuetify'
+  import { projectHostingSections, showUpgrade } from '@/shared/session/home-access'
   import { useSessionStore } from '@/shared/session/session.store'
   import { hiddenAdvancedPageOf } from './advanced-hidden-pages'
   import { hiddenInstancePageRedirect } from './advanced-instance-pages'
@@ -56,9 +57,10 @@
   const route = useRoute()
   const router = useRouter()
   const session = useSessionStore()
-  const singleServer = computed(() => session.home?.app?.single_server?.active === true)
+  const offeredHostingSections = computed(() => projectHostingSections(session.home))
+  const googleAnalyticsEnabled = computed(() => session.home?.app?.integrations?.google_analytics_enabled === true)
 
-  // The route watcher: a hidden page (`copy-instance`, `users`), any page the
+  // The route watcher: a hidden page (`users`), any page the
   // sidebar does not offer (Cloudflare, Edge Cache and CDN, and every page that follows the project type, such as the
   // WordPress ones or `env-file`) and a hosting section the instance does not show go to Details. Watches the route only (not the
   // instance), as legacy does; the frame renders this view once the instance is active.
@@ -80,7 +82,7 @@
         redirectTo(`${resourceBaseFor(route.path)}/${String(route.params.id)}/advanced/details`)
         return
       }
-      const unofferedTarget = hiddenInstancePageRedirect(route.path, String(route.params.id), props.instance, singleServer.value)
+      const unofferedTarget = hiddenInstancePageRedirect(route.path, String(route.params.id), props.instance, offeredHostingSections.value, googleAnalyticsEnabled.value, showUpgrade(session.home))
       if (unofferedTarget !== null) {
         redirectTo(unofferedTarget)
         return
@@ -90,7 +92,7 @@
         String(route.params.id),
         typeof route.meta.advancedHostingSection === 'string' ? route.meta.advancedHostingSection : undefined,
         props.instance,
-        singleServer.value,
+        offeredHostingSections.value,
       )
       if (target !== null) {
         redirectTo(target)

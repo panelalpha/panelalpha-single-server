@@ -1,13 +1,16 @@
 import type { RawInstance } from '@/entities/project/instance-resource'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
+import { deleteInstance } from '@/views/projects/instances.api'
 import { useLabelsStore } from '@/entities/label/labels.store'
+import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
 import * as instanceActionsApi from '@/entities/project/instance-actions.api'
 import { toInstanceResource } from '@/entities/project/instance-resource'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { emit, on, resetAppEvents } from '@/shared/events/app-events'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import { getInstance } from './instance.api'
@@ -39,6 +42,19 @@ vi.mock('@/entities/project/instance-actions.api', () => ({
   pushToStaging: vi.fn(),
   updateWordpress: vi.fn(),
 }))
+
+vi.mock('@/views/projects/instances.api', () => ({ clearInstanceCache: vi.fn(), deleteInstance: vi.fn() }))
+
+// The dialog runs its own requests (`CreateStagingModal.test.ts`); here only what the frame opens it with and what it does with the answer.
+const openStagingModal = vi.fn()
+const CreateStagingModalStub = defineComponent({
+  name: 'CreateStagingModal',
+  emits: ['created', 'retried', 'close'],
+  setup: (_, { expose }) => {
+    expose({ open: openStagingModal })
+    return () => h('div', { class: 'create-staging-modal-stub' })
+  },
+})
 
 vi.mock('@/entities/project/instance-woocommerce.api', () => ({ installWoocommerce: vi.fn(), updateWoocommerce: vi.fn() }))
 
@@ -78,12 +94,18 @@ function raw (overrides: Partial<RawInstance> = {}): RawInstance {
   } as RawInstance
 }
 
-async function mountFrame (overrides: Partial<RawInstance> = {}) {
+function failingLoad (status: number, message: string): () => Promise<boolean> {
+  return async () => {
+    throw Object.assign(new Error(message), { isAxiosError: true, response: { status, data: { message } } })
+  }
+}
+
+async function mountFrame (overrides: Partial<RawInstance> = {}, load: () => Promise<boolean> = async () => true) {
   const pinia = createPinia()
   setActivePinia(pinia)
 
   const session = useSessionStore()
-  session.home = { app: { single_server: { active: true } }, user: { services: [] } } as never
+  session.home = { app: { ...editionApp('single-server-pro'), single_server: { active: true } }, user: { services: [] } } as never
 
   const labels = useLabelsStore()
   labels.loadLabels = vi.fn(async () => {})
@@ -92,12 +114,12 @@ async function mountFrame (overrides: Partial<RawInstance> = {}) {
   const store = useInstanceStore()
   store.instance = resource
   store.pageMounted = true
-  store.load = vi.fn(async () => true)
+  store.load = vi.fn(load)
   store.fetchModes = vi.fn()
 
   const wrapper = await mountKit(InstanceView, {
     shallow: true,
-    global: { plugins: [pinia], stubs: { RouterView: RouterViewStub } },
+    global: { plugins: [pinia], stubs: { RouterView: RouterViewStub, CreateStagingModal: CreateStagingModalStub } },
   })
   await flushPromises()
   return { wrapper, resource }
@@ -125,6 +147,21 @@ describe('InstanceView WordPress wires', () => {
 
     expect(resource.status.wordpress).toBe('7.1.4')
     expect(resource.status.wordpress_available).toBe('7.1.4')
+  })
+
+  it('says the project does not exist and goes to the list when the project GET answers 404 (base#411)', async () => {
+    await mountFrame({}, failingLoad(404, 'No query results'))
+
+    // Contract: the list alone is pushed (the old 404 page was replaced at once), with one alert that is not the raw API text.
+    expect(push.mock.calls).toEqual([['/projects']])
+    expect(useAlertsStore().activeAlerts).toEqual([expect.objectContaining({ success: false, errorMessage: 'This project does not exist or you no longer have access to it.' })])
+  })
+
+  it('shows the answer message and goes to the list when the project GET fails otherwise (base#411)', async () => {
+    await mountFrame({}, failingLoad(502, 'Engine unavailable'))
+
+    expect(push.mock.calls).toEqual([['/projects']])
+    expect(useAlertsStore().activeAlerts).toEqual([expect.objectContaining({ success: false, errorMessage: 'Engine unavailable' })])
   })
 
   it('does not read WordPress versions for a project that is not a WordPress one', async () => {
@@ -179,6 +216,21 @@ describe('InstanceView WordPress wires', () => {
     expect(instanceActionsApi.getWordpressUpdates).toHaveBeenCalledTimes(2)
     expect(resource.status.wordpress).toBe('6.9')
     expect(store.instance?.status.wordpress).toBe('6.9')
+  })
+
+  // A page opened while its install ran kept "Not Installed" and no management until a manual reload.
+  it('reloads the project and the live versions when the install of the page ends', async () => {
+    const { resource } = await mountFrame()
+    const store = useInstanceStore()
+    vi.mocked(getInstance).mockResolvedValue(toInstanceResource(raw(), null))
+
+    emit('instance-installation-finished', { id: 7 })
+    await flushPromises()
+    await flushPromises()
+
+    expect(getInstance).toHaveBeenCalledWith(7, expect.anything())
+    expect(store.instance).not.toBe(resource)
+    expect(instanceActionsApi.getWordpressUpdates).toHaveBeenCalledTimes(2)
   })
 
   it('shows the WooCommerce install as running as soon as the card\'s dialog posts it', async () => {
@@ -284,13 +336,127 @@ describe('InstanceView push to staging', () => {
     await flushPromises()
 
     expect(instanceActionsApi.pushToStaging).toHaveBeenCalledExactlyOnceWith(7, {
-      overwrite_files: false,
+      overwrite_files: true,
       push_db: false,
       structural_change_tables: null,
       datachange_tables: null,
     })
     expect(useAlertsStore().activeAlerts).toContainEqual(expect.objectContaining({ success: true, successMessage: 'notification.instance.modal.pushToStaging.success' }))
     expect(useInstanceStore().instance?.async_status.push_to_staging).toBe('in_progress')
+  })
+
+  it('shows the access details popup before Open Project of the top bar, then the preview the click asked for', async () => {
+    const appLogin = { available: true, login_url: null, fields: [{ kind: 'password' }], revealable: true, dismissed: false }
+    const { wrapper, resource } = await mountFrame({ app_credentials: appLogin })
+    const preview = () => wrapper.findComponent({ name: 'PreviewSiteModal' }).props('modelValue')
+
+    wrapper.findComponent({ name: 'InstanceTopBar' }).vm.$emit('action-button-open-project', resource)
+    await flushPromises()
+    const popup = useAccessDetailsPopupStore()
+    expect(popup.open).toBe(true)
+    expect(preview()).toBe(false)
+
+    popup.proceed()
+    await flushPromises()
+    expect(preview()).toBe(true)
+  })
+})
+
+describe('InstanceView failed staging copy', () => {
+  const failedStaging = (overrides: Partial<RawInstance> = {}) => raw({
+    id: 8,
+    staging: true,
+    name: 'Acme staging',
+    domain: 'staging.acme.example.com',
+    async_status: { installation: 'failed' },
+    ...overrides,
+  } as Partial<RawInstance>)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetAppEvents()
+    vi.mocked(getInstance).mockReset()
+    vi.mocked(instanceActionsApi.getWordpressUpdates).mockResolvedValue({ wp_version: '6.9', available_updates: [] })
+  })
+
+  it('opens the create staging dialog for the live project with the failed copy\'s id on Try again', async () => {
+    const { wrapper, resource } = await mountFrame({ staging_apps: [failedStaging()] })
+    const staging = resource.subInstances[0]!
+
+    wrapper.findComponent({ name: 'InstanceTopBar' }).vm.$emit('action-button-retry-staging', staging)
+    await flushPromises()
+
+    expect(openStagingModal).toHaveBeenCalledExactlyOnceWith(resource, 8)
+  })
+
+  it('puts the retried copy in place of the failed one in the bar', async () => {
+    const { wrapper } = await mountFrame({ staging_apps: [failedStaging()] })
+
+    wrapper.findComponent(CreateStagingModalStub).vm.$emit('retried', failedStaging({ id: 9, async_status: { installation: 'in_progress' } }), 8)
+    await flushPromises()
+
+    const copies = useInstanceStore().instance!.subInstances
+    expect(copies.map(copy => copy.id)).toEqual([9])
+    expect(copies[0]!.hasInstallInProgress()).toBe(true)
+  })
+
+  it('asks before Cancel deletes the copy with its files and databases, then takes it off the bar', async () => {
+    const { wrapper, resource } = await mountFrame({ staging_apps: [failedStaging()] })
+    vi.mocked(deleteInstance).mockResolvedValue(undefined)
+    const changed = vi.fn()
+    const stop = on('instance-changed', changed)
+
+    wrapper.findComponent({ name: 'InstanceTopBar' }).vm.$emit('action-button-cancel-staging', resource.subInstances[0])
+    await flushPromises()
+
+    const host = wrapper.findComponent({ name: 'ActionModalHost' })
+    expect(host.props('open')).toBe(true)
+    expect(host.props('modal')).toMatchObject({
+      type: 'cancel-staging',
+      props: { title: 'heading.instance.delete.staging.title', confirmRequired: true },
+    })
+    expect(host.props('modal').fields.map((field: { name?: string }) => field.name)).toEqual(['remove_data', 'remove_database', 'confirm'])
+    expect(deleteInstance).not.toHaveBeenCalled()
+
+    host.vm.$emit('button', 'submit')
+    await flushPromises()
+    stop()
+
+    expect(deleteInstance).toHaveBeenCalledExactlyOnceWith(8, { remove_data: true, remove_database: true, confirm: true })
+    expect(useAlertsStore().activeAlerts).toContainEqual(expect.objectContaining({ success: true, successMessage: 'notification.instance.modal.staging.cancel.success' }))
+    expect(host.props('open')).toBe(false)
+    expect(useInstanceStore().instance!.subInstances).toEqual([])
+    // The page is the live project already, so the frame stays.
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ id: 7 })
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('moves to the live project when the cancelled copy is the page itself', async () => {
+    const { wrapper, resource } = await mountFrame(failedStaging({ id: 7, parent_app: raw({ id: 3 }) } as Partial<RawInstance>))
+    vi.mocked(deleteInstance).mockResolvedValue(undefined)
+
+    wrapper.findComponent({ name: 'InstanceTopBar' }).vm.$emit('action-button-cancel-staging', resource)
+    await flushPromises()
+    wrapper.findComponent({ name: 'ActionModalHost' }).vm.$emit('button', 'submit')
+    await flushPromises()
+
+    expect(deleteInstance).toHaveBeenCalledExactlyOnceWith(7, expect.objectContaining({ remove_data: true, remove_database: true }))
+    expect(push).toHaveBeenCalledWith({ name: 'project-general', params: { id: '3' } })
+  })
+
+  it('keeps the copy and the dialog and shows the error when the delete fails', async () => {
+    const { wrapper, resource } = await mountFrame({ staging_apps: [failedStaging()] })
+    vi.mocked(deleteInstance).mockRejectedValue({ response: { status: 500, data: { message: 'Engine unavailable' } } })
+
+    wrapper.findComponent({ name: 'InstanceTopBar' }).vm.$emit('action-button-cancel-staging', resource.subInstances[0])
+    await flushPromises()
+    const host = wrapper.findComponent({ name: 'ActionModalHost' })
+    host.vm.$emit('button', 'submit')
+    await flushPromises()
+
+    expect(useAlertsStore().activeAlerts).toContainEqual(expect.objectContaining({ success: false, errorMessage: 'Engine unavailable' }))
+    expect(host.props('open')).toBe(true)
+    expect(useInstanceStore().instance!.subInstances.map(copy => copy.id)).toEqual([8])
   })
 })
 
@@ -299,7 +465,7 @@ describe('InstanceTopBar push to staging button', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const session = useSessionStore()
-    session.home = { app: { single_server: { active: true } }, user: { services: [] } } as never
+    session.home = { app: { ...editionApp('single-server-pro'), single_server: { active: true } }, user: { services: [] } } as never
 
     const resource = toInstanceResource(raw({
       privileges: ['general.view_installation_details', 'general.push_to_staging'],
@@ -320,5 +486,82 @@ describe('InstanceTopBar push to staging button', () => {
     await wrapper.find('[data-testid="top-bar-push-to-staging"]').trigger('click')
 
     expect(wrapper.emitted('action-button-push-to-staging')).toEqual([[resource]])
+  })
+})
+
+// The top bar's Copy follows the plan flag and the privilege in every edition (old `InstanceTopBar.vue:745-746` of
+// the multi-server app, `:775-789` of app-lite); it was dead code before, `single_server.active` being true in every edition.
+describe('InstanceTopBar Copy button', () => {
+  const width = window.innerWidth
+
+  beforeEach(() => {
+    // `canShowCopy` keeps the old `!lgAndDown`: the button is a desktop one.
+    window.innerWidth = 1920
+  })
+
+  afterEach(() => {
+    window.innerWidth = width
+  })
+
+  async function mountTopBar (edition: string, overrides: Partial<RawInstance>, user: Record<string, unknown> = {}, capabilities: Parameters<typeof editionApp>[1] = {}) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const session = useSessionStore()
+    session.home = { app: { ...editionApp(edition, capabilities), single_server: { active: !edition.startsWith('multi') } }, user: { services: [], ...user } } as never
+    const resource = toInstanceResource(raw(overrides), session.home)
+    const { default: InstanceTopBar } = await import('./topbar/InstanceTopBar.vue')
+    const wrapper = await mountKit(InstanceTopBar, {
+      props: { instance: resource, fetching: false },
+      global: {
+        plugins: [pinia],
+        stubs: { TopBarSubinstanceBar: true, TopBarTitle: true, InstanceTopBarTabs: true, SharesLabelBig: true },
+      },
+    })
+    return { wrapper, resource }
+  }
+
+  it.each(['single-server-community', 'single-server-pro', 'single-server-business', 'multi-server-business'])(
+    'shows Copy in %s with the plan flag and the privilege, and emits the copy event',
+    async edition => {
+      const { wrapper, resource } = await mountTopBar(edition, {
+        privileges: ['general.copy_instance'],
+        plan_settings: { copy_instance_allowed: true },
+      })
+
+      await wrapper.get('[data-testid="top-bar-copy"]').trigger('click')
+      expect(wrapper.emitted('action-button-copy')).toEqual([[resource]])
+      wrapper.unmount()
+    },
+  )
+
+  it.each([
+    ['without the plan flag (Community sends false)', ['general.copy_instance'], { copy_instance_allowed: false }],
+    ['without the privilege', [], { copy_instance_allowed: true }],
+  ])('hides Copy %s', async (_label, privileges, planSettings) => {
+    for (const edition of ['single-server-community', 'multi-server-business']) {
+      const { wrapper } = await mountTopBar(edition, { privileges, plan_settings: planSettings })
+      expect(wrapper.find('[data-testid="top-bar-copy"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+
+  // The Community top bar in every edition: Open Project where the server offers it (`open_project`), and never the old multi-server
+  // app's Hosting link (the hosting sections are in the project's Advanced tab).
+  it.each(['single-server-community', 'single-server-pro', 'single-server-business', 'multi-server-business'])(
+    'shows Open Project and no Hosting link in %s (the small-screen row of the top bar)',
+    async edition => {
+      window.innerWidth = 500
+      const { wrapper } = await mountTopBar(edition, {}, { has_hosting_access: true, hosting: { pages: ['containers', 'dns'], service_switcher: false } })
+      expect(wrapper.find('[data-testid="top-bar-open-project"]').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain('general.hosting')
+      wrapper.unmount()
+    },
+  )
+
+  it('hides Open Project where the server does not offer it', async () => {
+    window.innerWidth = 500
+    const { wrapper } = await mountTopBar('multi-server-business', {}, {}, { open_project: false })
+    expect(wrapper.find('[data-testid="top-bar-open-project"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

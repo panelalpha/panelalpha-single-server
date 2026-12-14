@@ -34,9 +34,9 @@ export async function checkDnsMismatch (instance: InstanceResource, options: { a
   return !resolved
 }
 
-/** Always on single server; on app the privilege, the provider and the DNS state. */
+/** Always where the panel offers the project preview (`capabilities.preview`); otherwise the privilege, the preview provider and the DNS state. */
 export function canShowPreviewSite (input: {
-  singleServer: boolean
+  previewOffered: boolean
   hasPrivilege: boolean
   providerEnabled: boolean
   dnsPropagationInProgress: boolean
@@ -46,7 +46,7 @@ export function canShowPreviewSite (input: {
   if (input.panelAlphaOnline) {
     return false
   }
-  if (input.singleServer) {
+  if (input.previewOffered) {
     return true
   }
   return input.hasPrivilege && input.providerEnabled && input.dnsPropagationInProgress

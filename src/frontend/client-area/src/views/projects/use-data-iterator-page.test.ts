@@ -38,7 +38,7 @@ type TestRoute = { params: Record<string, unknown>, query: Record<string, unknow
 
 function setup (route?: TestRoute) {
   const reactiveRoute = reactive<TestRoute>(route ?? { params: {}, query: {} })
-  const router = { push: vi.fn() }
+  const router = { push: vi.fn(), replace: vi.fn() }
   const scope = effectScope()
   const page = scope.run(() => useDataIteratorPage({ route: reactiveRoute, router }))!
   return { page, store: useInstancesStore(), route: reactiveRoute, router, scope }
@@ -210,10 +210,18 @@ describe('useDataIteratorPage', () => {
       expect(instancesApi.listInstances).toHaveBeenCalledTimes(1)
     })
 
-    it('starts with the label of params.filter', () => {
-      const { store } = setup({ params: { filter: { title: 'Prod', color: '#fff' } }, query: {} })
+    it('starts with the label of a label link and drops it from the query', () => {
+      const { store, router } = setup({ params: {}, query: { label: 'Prod', label_color: '#fff', reload: '1' } })
       expect(store.filterLabels).toEqual([{ title: 'Prod', color: '#fff' }])
-      expect(setup({ params: { filter: 'VIP' }, query: {} }).store.filterLabels).toEqual([{ title: 'VIP' }])
+      expect(router.replace).toHaveBeenCalledWith({ query: { reload: '1' } })
+
+      expect(setup({ params: {}, query: { label: 'VIP' } }).store.filterLabels).toEqual([{ title: 'VIP' }])
+    })
+
+    it('starts without a label filter and leaves the query alone without a label link', () => {
+      const { store, router } = setup({ params: {}, query: { label: '' } })
+      expect(store.filterLabels).toEqual([])
+      expect(router.replace).not.toHaveBeenCalled()
     })
   })
 
@@ -286,7 +294,7 @@ describe('useDataIteratorPage', () => {
       expect(router.push).not.toHaveBeenCalled()
       store.setInstances([resource(7)])
       emit('manage-first-instance')
-      expect(router.push).toHaveBeenCalledWith('/instances/7/general')
+      expect(router.push).toHaveBeenCalledWith('/projects/7/general')
     })
 
     it('instance-item-changed and import-status-changed replace the item without a reload and keep the selection', () => {
@@ -360,6 +368,16 @@ describe('useDataIteratorPage', () => {
 
       expect(getDetectedCertificate).toHaveBeenCalledWith(7, 'site1.example.com')
       expect(store.items[0]!.domain_ssl_details!.detected_ssl_cert).toEqual(certificate)
+    })
+
+    it('ssl-certificate-installed asks no control panel for its certificate', async () => {
+      const { store } = setup()
+      store.setInstances([resource(1, { domain: 'site1.example.com', server_account_id: 7, hosting_server_type: 'wp-cloud' })])
+
+      emit('ssl-certificate-installed', { id: 1, domain: 'site1.example.com' })
+      await flushPromises()
+
+      expect(getDetectedCertificate).not.toHaveBeenCalled()
     })
 
     it('stops listening when the scope is disposed', () => {

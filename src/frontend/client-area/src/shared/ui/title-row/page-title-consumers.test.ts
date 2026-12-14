@@ -37,11 +37,10 @@ const CONSUMERS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ['views/hosting/dns/DnsView.vue', ['heading.hosting.dns.title', 'button.dns.add', 'heading.hosting.dns.zones.title', 'dns-title', 'dns-zone-select', 'dns-account-selector', 'dns-add']],
   ['views/hosting/email-addresses/EmailAddressesView.vue', ['heading.hosting.emailAddress.title', 'emailAddress.addAddress', 'email-addresses-title', 'email-addresses-search', 'email-addresses-add', 'email-addresses-domain']],
   ['views/hosting/email-forwarders/EmailForwardersView.vue', ['heading.hosting.emailForwarders.title', 'button.emailForwarder.add', 'email-forwarders-title', 'email-forwarders-search', 'email-forwarders-add', 'email-forwarders-domain']],
-  ['views/hosting/summary/SummaryView.vue', ['heading.hosting.summary.title', 'button.login.controlPanel', 'summary-title', 'summary-sso', 'summary-account-selector']],
   ['views/hosting/HostingView.vue', ['button.fullServerManagement', 'usage-admin-button']],
   ['views/reseller/users/UsersTable.vue', ['heading.reseller.page.users', 'reseller-users-title']],
   ['views/reseller/logs/LogsTable.vue', ['heading.reseller.page.logs', 'reseller-logs-title']],
-  ['views/reseller/api/ApiTokensTable.vue', ['heading.reseller.page.api', 'button.apiToken.create', 'reseller-api-title', 'reseller-api-create', 'reseller-api-create-empty']],
+  ['views/reseller/api/ApiTokensTable.vue', ['heading.reseller.page.api', 'reseller-api-title']],
   ['views/reseller/branding/BrandingView.vue', ['heading.reseller.page.branding', 'heading.reseller.page.dnsrecord']],
   ['views/reseller/email-settings/EmailSettingsView.vue', ['heading.reseller.page.emailSettings', 'reseller-email-settings-title']],
   ['views/connect-ai/ConnectAiView.vue', ['heading.connectAi.serverUrl', 'heading.connectAi.tokens', 'button.connectAi.createToken', 'connect-ai-server-url-title', 'connect-ai-tokens-title', 'connect-ai-create-token']],
@@ -52,8 +51,8 @@ const CONSUMERS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
 ]
 
 describe('page title consumers', () => {
-  it('lists the 41 files of the family', () => {
-    expect(CONSUMERS).toHaveLength(41)
+  it('lists the 40 files of the family', () => {
+    expect(CONSUMERS).toHaveLength(40)
   })
 
   it.each(CONSUMERS)('%s keeps its title copy, Add label and test ids', (file, needles) => {

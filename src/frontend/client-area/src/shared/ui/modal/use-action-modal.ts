@@ -18,6 +18,11 @@ export interface ActionContext<T, M extends ActionModal = ActionModal> {
   /** Shows the next step; no `target` keeps the current one (the copy step 2 reuses it). */
   open: (modal: M, target?: T | null) => void
   close: () => void
+  /**
+   * The reason the dialog keeps under its message when a request was refused (`BasicModal.error`). `null` clears it; the
+   * next submit and the next `open` clear it as well.
+   */
+  setError: (message: string | null) => void
 }
 
 export interface ActionHandler<T, M extends ActionModal = ActionModal> {
@@ -45,6 +50,8 @@ export function useActionModal<T, M extends ActionModal = ActionModal> (handlers
   const render = ref(0)
   const values = ref<ActionValues>({})
   const busy = ref(false)
+  // The refusal of the last submit, shown in the dialog; `null` when the request has not failed (or the failure was alerted outside).
+  const error = ref<string | null>(null)
   // The dialog ignores outside clicks while a request runs, or always for the unsuspend prompt.
   const persistent = computed(() => busy.value || Boolean(modal.value?.persistent))
   let target: T | null = null
@@ -56,9 +63,15 @@ export function useActionModal<T, M extends ActionModal = ActionModal> (handlers
       target = nextTarget
     }
     render.value++
+    error.value = null
     values.value = { ...initialFormValues(next.fields), ...next.values }
     modal.value = next
     modalOpen.value = true
+  }
+
+  /** The refusal a handler wants the dialog to keep; the host renders it through `BasicModal.error`. */
+  function setError (message: string | null): void {
+    error.value = message
   }
 
   function close (): void {
@@ -95,8 +108,10 @@ export function useActionModal<T, M extends ActionModal = ActionModal> (handlers
       busy.value = true
       submitting.value = true
     }
+    // A new attempt starts without the previous refusal.
+    error.value = null
     try {
-      await handler.run({ ...values.value }, { target, button: id, open, close })
+      await handler.run({ ...values.value }, { target, button: id, open, close, setError })
     } finally {
       if (activeLoading) {
         setButtonLoading(current, id, false)
@@ -108,5 +123,5 @@ export function useActionModal<T, M extends ActionModal = ActionModal> (handlers
     }
   }
 
-  return { modal, modalOpen, submitting, render, values, persistent, open, close, setValues, onButton }
+  return { modal, modalOpen, submitting, render, values, persistent, error, open, close, setValues, onButton }
 }

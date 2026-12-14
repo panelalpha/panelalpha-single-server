@@ -20,6 +20,7 @@
         ref="issueIndicator"
         :instance="item"
         same-size
+        show-ok
         :submitting="issueResolve.isSubmitting(item.id)"
         @action="onIssueAction"
         @error="issueResolve.onError"
@@ -38,7 +39,6 @@
   import StatusIndicator from '@/entities/project/ui/status-issues/StatusIndicator.vue'
   import { useIssueResolve } from '@/entities/project/use-issue-resolve'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
-  import { useSessionStore } from '@/shared/session/session.store'
 
   const props = defineProps<{
     item: InstanceResource
@@ -49,12 +49,11 @@
   // Not `statusIndicator`: a setup binding of that name would shadow the `<status-indicator>` tag.
   const issueIndicator = useTemplateRef<IssueIndicator>('issueIndicator')
   const issueResolve = useIssueResolve()
-  const session = useSessionStore()
 
   /** The kit `StatusIndicator` leaves navigation to the host. */
   function onIssueAction (issue: HydratedIssue): void {
     if (issue.action?.type === 'navigate') {
-      void router.push(`${preferredSpaBase(session.home)}/${issue.action.to(props.item)}`)
+      void router.push(`${preferredSpaBase()}/${issue.action.to(props.item)}`)
     }
   }
 </script>

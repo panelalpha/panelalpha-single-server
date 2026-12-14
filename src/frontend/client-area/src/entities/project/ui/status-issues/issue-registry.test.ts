@@ -8,7 +8,8 @@ import {
 
 describe('issue registry constants', () => {
   it('keeps the legacy values (issueRegistry.js:1-7)', () => {
-    expect(CATEGORY_ORDER).toEqual(['deploy', 'wordpress', 'woocommerce', 'backup'])
+    // `server` (the project's server not answering) comes before the legacy categories.
+    expect(CATEGORY_ORDER).toEqual(['server', 'deploy', 'wordpress', 'woocommerce', 'backup'])
     expect(Object.keys(ISSUE_REGISTRY).toSorted()).toEqual([
       'backup.attention',
       'deploy.drift.port',
@@ -18,6 +19,7 @@ describe('issue registry constants', () => {
       'deploy.missing_index',
       'deploy.not_deployable',
       'deploy.port_mismatch',
+      'server.not_answering',
       'woocommerce.outdated',
       'wordpress.core_outdated',
     ])

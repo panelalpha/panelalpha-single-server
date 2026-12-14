@@ -218,8 +218,8 @@
   }
 
   &.speed {
-    // Legacy `margin: 4px 0; margin-top: 24px` on a centred column.
-    margin: 24px 0 4px;
+    // Legacy `margin: 4px 0; margin-top: 24px` on a centred column; the card now starts the rings right under the title.
+    margin: 0 0 4px;
     align-items: center;
 
     :deep(.v-skeleton-loader__avatar) {

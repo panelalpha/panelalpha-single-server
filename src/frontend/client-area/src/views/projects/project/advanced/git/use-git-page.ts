@@ -12,6 +12,11 @@ import { getGitLogs, getGitStatus } from './git.api'
 const LOGS_PER_PAGE_DEFAULT = 5
 // The auto-deploy poll ticks every 5 s.
 const AUTO_DEPLOY_POLL_MS = 5000
+// A git operation the panel recorded `in_progress` settles on the server a few seconds later (the Engine task the panel
+// watches); the log table reads itself again at this pace, for at most this many reads, so the commit cell fills in
+// without a manual refresh.
+const LOG_POLL_MS = 5000
+const LOG_POLL_MAX = 24
 
 function initialGitStatus (): GitStatus {
   return {
@@ -22,6 +27,7 @@ function initialGitStatus (): GitStatus {
     last_deployed_commit_hash: null,
     last_deployed_commit_message: null,
     last_deployed_commit_at: null,
+    last_deployed_at: null,
     has_synced_once: false,
     drift_status: null,
     commits_behind: null,
@@ -72,10 +78,56 @@ export function useGitPage (instance: Ref<InstanceResource>) {
   function resetLogs (): void {
     // Also drops a request still in flight, so its late response cannot refill a disconnected page.
     latestLogsRequest += 1
+    stopLogPoll()
     logs.value = []
     logsTotal.value = 0
     logsPage.value = 1
     logsLoading.value = false
+  }
+
+  // One self-scheduled read at a time while a row of the table is still in progress.
+  let logPollTimer: ReturnType<typeof setTimeout> | null = null
+  let logPolls = 0
+
+  function pendingOperation (): boolean {
+    return logs.value.some(log => log.status === 'in_progress')
+  }
+
+  function stopLogPoll (): void {
+    if (logPollTimer !== null) {
+      clearTimeout(logPollTimer)
+      logPollTimer = null
+    }
+    logPolls = 0
+  }
+
+  /**
+   * A branch change, pull or push the panel queued stays `in_progress` until its Engine task ends, which is a few seconds
+   * after the page read the logs; until then the row has no commit and the status has not moved. Legacy left it to a
+   * manual refresh. Nothing is scheduled for a settled table (or once the cap is reached).
+   */
+  function scheduleLogPoll (): void {
+    if (!pendingOperation()) {
+      // A settled table starts the next operation's count again.
+      logPolls = 0
+      return
+    }
+    if (disposed || logPollTimer !== null || logPolls >= LOG_POLL_MAX) {
+      return
+    }
+    logPollTimer = setTimeout(() => {
+      logPollTimer = null
+      logPolls += 1
+      void pollLogs()
+    }, LOG_POLL_MS)
+  }
+
+  async function pollLogs (): Promise<void> {
+    await fetchGitLogs({ silent: true })
+    // The settle is also what moves the last deployed commit and the branch of the status.
+    if (!pendingOperation()) {
+      await refreshGitStatus().catch(() => {})
+    }
   }
 
   let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -128,18 +180,21 @@ export function useGitPage (instance: Ref<InstanceResource>) {
     onScopeDispose(() => {
       disposed = true
       stopPolling()
+      stopLogPoll()
     })
   }
 
-  /** Only the latest request writes the table and clears the loading flag. */
-  async function fetchGitLogs (): Promise<void> {
+  /** Only the latest request writes the table and clears the loading flag. `silent` keeps the table instead of a skeleton. */
+  async function fetchGitLogs (options: { silent?: boolean } = {}): Promise<void> {
     if (!gitStatus.value.connected) {
       return
     }
 
     latestLogsRequest += 1
     const request = latestLogsRequest
-    logsLoading.value = true
+    if (!options.silent) {
+      logsLoading.value = true
+    }
     try {
       const page = await getGitLogs(instance.value.id, { page: logsPage.value, perPage: logsPerPage.value })
       if (request !== latestLogsRequest) {
@@ -147,6 +202,7 @@ export function useGitPage (instance: Ref<InstanceResource>) {
       }
       logs.value = page.data
       logsTotal.value = page.meta.total
+      scheduleLogPoll()
     } catch (error) {
       if (request === latestLogsRequest) {
         alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })

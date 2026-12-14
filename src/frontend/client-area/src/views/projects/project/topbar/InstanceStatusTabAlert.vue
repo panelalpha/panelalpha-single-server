@@ -20,6 +20,7 @@
           data-testid="instance-status-tab-alert"
           icon="$alertwarning"
           status="error"
+          :value="instance.runningWithErrors ? t('message.status.runningWithErrors') : undefined"
         />
       </template>
 
@@ -91,13 +92,12 @@
   import { useRouter } from 'vue-router'
   import { fetchAppHealth } from '@/entities/project/instance-app-health.api'
   import { getProjectSource } from '@/entities/project/project-source.api'
-  import { type AppHealth, deployIssuesFromHealth, deployIssuesFromInstance, deployIssuesFromSource, uniqueIssues } from '@/entities/project/ui/status-issues/collect-instance-issues'
+  import { type AppHealth, deployIssuesFromHealth, deployIssuesFromInstance, deployIssuesFromSource, serverIssuesFromInstance, uniqueIssues } from '@/entities/project/ui/status-issues/collect-instance-issues'
   import { hydrateIssue } from '@/entities/project/ui/status-issues/issue-registry'
   import IssueResolveModal from '@/entities/project/ui/status-issues/IssueResolveModal.vue'
   import { useIssueResolve } from '@/entities/project/use-issue-resolve'
   import { useAppEvent } from '@/shared/events/app-events'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
-  import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import StatusLabel from '@/shared/ui/status-label/StatusLabel.vue'
 
@@ -107,7 +107,6 @@
 
   const { t } = useTranslation()
   const router = useRouter()
-  const session = useSessionStore()
   const issueResolve = useIssueResolve()
 
   const dismissedCodes = ref<string[]>([])
@@ -119,7 +118,8 @@
   // The Engine's inspect report (deploy warnings); same rules as `health`.
   const source = ref<ProjectSource | null>(null)
 
-  const visibleIssues = computed<HydratedIssue[]>(() => uniqueIssues(deployIssuesFromSource(source.value)
+  const visibleIssues = computed<HydratedIssue[]>(() => uniqueIssues(serverIssuesFromInstance(props.instance)
+    .concat(deployIssuesFromSource(source.value))
     .concat(deployIssuesFromInstance(props.instance.details))
     .concat(deployIssuesFromHealth(health.value)))
     .filter(issue => !dismissedCodes.value.includes(issue.code))
@@ -200,7 +200,7 @@
       return
     }
     if (issue.action.type === 'navigate') {
-      void router.push(`${preferredSpaBase(session.home)}/${issue.action.to(props.instance)}`)
+      void router.push(`${preferredSpaBase()}/${issue.action.to(props.instance)}`)
       return
     }
     activeIssue.value = issue

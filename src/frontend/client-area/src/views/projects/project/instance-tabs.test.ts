@@ -6,9 +6,7 @@ import {
   advancedChip,
   backupChip,
   buildInstanceTabs,
-  hostingLinkTo,
   pluginsChip,
-  showHostingLink,
 } from './instance-tabs'
 
 /** A healthy live WordPress instance: a recent automatic backup, no plugin updates, no maintenance. */
@@ -44,7 +42,12 @@ describe('buildInstanceTabs', () => {
 
   it('keeps legacy order with every privilege', () => {
     expect(keys([PRIVILEGES.VIEW_REPORTS, PRIVILEGES.MANAGE_BACKUPS, PRIVILEGES.MANAGE_PLUGINS]))
-      .toEqual(['general', 'monitoring', 'backups', 'plugins', 'advanced'])
+      .toEqual(['general', 'statistics', 'backups', 'plugins', 'advanced'])
+  })
+
+  it('names the statistics tab "Statistics" with its link, label key and default text', () => {
+    const tab = buildInstanceTabs(instance, [PRIVILEGES.VIEW_REPORTS], live).find(item => item.key === 'statistics')
+    expect(tab).toMatchObject({ to: '/instances/1/statistics', labelKey: 'heading.instance.tab.statistics', labelDefault: 'Statistics' })
   })
 
   it('hides Monitoring without the report provider even with the privilege', () => {
@@ -53,7 +56,7 @@ describe('buildInstanceTabs', () => {
   })
 
   it('hides Monitoring without the view-reports privilege', () => {
-    expect(keys([])).not.toContain('monitoring')
+    expect(keys([])).not.toContain('statistics')
   })
 
   it('builds paths under the single-server base', () => {
@@ -74,17 +77,17 @@ describe('monitoring chip', () => {
   const priv = [PRIVILEGES.VIEW_REPORTS]
 
   it('is absent while the report provider is ok', () => {
-    expect(chipOf(priv, 'monitoring')).toBeUndefined()
+    expect(chipOf(priv, 'statistics')).toBeUndefined()
   })
 
   it('warns on an unknown status without an action', () => {
-    const chip = chipOf(priv, 'monitoring', source({ health_checks: { report_provider: { status: 'unknown' } } }))
+    const chip = chipOf(priv, 'statistics', source({ health_checks: { report_provider: { status: 'unknown' } } }))
     expect(chip).toMatchObject({ tone: 'warning', icon: '$alertwarning', action: undefined })
     expect(chip?.tooltip).toEqual([{ key: 'tooltip.instance.tab.monitoring.warning' }])
   })
 
   it('opens the tracking code on an error status, with the provider message', () => {
-    const chip = chipOf(priv, 'monitoring', source({ health_checks: { report_provider: { status: 'error', message: 'Missing code' } } }))
+    const chip = chipOf(priv, 'statistics', source({ health_checks: { report_provider: { status: 'error', message: 'Missing code' } } }))
     expect(chip?.action).toBe('report-provider-code')
     expect(chip?.tooltip).toEqual([{ text: 'Missing code' }])
   })
@@ -120,7 +123,7 @@ describe('backups chip', () => {
 
   it('says no backup store is set up, with the Settings line on a Free panel, instead of "enable automatic backups"', () => {
     const off = source({ hasAutomaticBackup: () => false, hasRecentBackup: () => false, shouldHaveRecentBackup: () => true })
-    const chip = backupChip(off, { missing: true, freePanel: true })
+    const chip = backupChip(off, { missing: true, storeSetup: true })
     expect(chip).toMatchObject({ tone: 'error', icon: '$alertwarning' })
     expect(chip.tooltip.map(line => 'key' in line && line.key)).toEqual(['message.backup.noStore.tabTitle', 'message.backup.noStore.tabSettings'])
     expect(chip.tooltip[0]).toMatchObject({ strong: true })
@@ -135,7 +138,7 @@ describe('backups chip', () => {
 
   it('passes the missing store from the flags to the Backups tab', () => {
     const off = source({ hasAutomaticBackup: () => false, hasRecentBackup: () => false })
-    const tab = buildInstanceTabs(off, priv, { spaBase: '/instances', reportProviderEnabled: false, backupStoreMissing: true, freePanel: true })
+    const tab = buildInstanceTabs(off, priv, { spaBase: '/instances', reportProviderEnabled: false, backupStoreMissing: true, storeSetup: true })
       .find(item => item.key === 'backups')
     expect(tab?.chip?.tooltip[0]).toMatchObject({ key: 'message.backup.noStore.tabTitle' })
   })
@@ -180,16 +183,11 @@ describe('advanced chip', () => {
   })
 })
 
-describe('hosting link gates', () => {
-  it('is shown only with the privilege and above the small breakpoint', () => {
-    expect(showHostingLink(false, true)).toBe(true)
-    expect(showHostingLink(true, true)).toBe(false)
-    expect(showHostingLink(false, false)).toBe(false)
-    expect(showHostingLink(false, true, true)).toBe(false)
-  })
-
-  it('links to the hosting summary by service id', () => {
-    expect(hostingLinkTo(77)).toBe('/hosting/summary?id=77')
+describe('the old Hosting link after the tabs', () => {
+  it('is gone: hosting lives in the Advanced tab of the project in every edition', async () => {
+    const exported = Object.keys(await import('./instance-tabs'))
+    expect(exported).not.toContain('showHostingLink')
+    expect(exported).not.toContain('hostingLinkTo')
   })
 })
 

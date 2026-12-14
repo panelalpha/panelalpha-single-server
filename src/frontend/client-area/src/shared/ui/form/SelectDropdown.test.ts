@@ -104,6 +104,31 @@ describe('SelectDropdown', () => {
     wrapper.unmount()
   })
 
+  it('writes the selected label into the field input, not its translation key (PA-928 F10)', async () => {
+    // V4 puts the selected item's title into the input: a screen reader read `languages.en` for "English".
+    // V4 renders a hidden input with the model value first; the field input is the visible one.
+    const fieldInput = 'input:not([type="hidden"])'
+    const wrapper = await mountAttached({ modelValue: items[1] })
+    expect((wrapper.get(fieldInput).element as HTMLInputElement).value).toBe('form.option.two')
+    wrapper.unmount()
+    const raw = await mountAttached({ modelValue: items[0], rawItemText: true })
+    expect((raw.get(fieldInput).element as HTMLInputElement).value).toBe('one')
+    raw.unmount()
+  })
+
+  it('writes the selected label into the field input when item-text names the text property', async () => {
+    // The analytics period select passes `item-text="text"` with a primitive value: the input (the combobox value a
+    // screen reader reads) held `period.lastWeek` while the selection and the menu showed the translation.
+    const fieldInput = 'input:not([type="hidden"])'
+    const wrapper = await mountAttached({ modelValue: 'b', itemText: 'text', itemValue: 'value', returnObject: false })
+    expect(wrapper.get('.select-dropdown__selection').text()).toBe('form.option.two')
+    expect((wrapper.get(fieldInput).element as HTMLInputElement).value).toBe('form.option.two')
+    wrapper.unmount()
+    const raw = await mountAttached({ modelValue: 'a', itemText: 'text', itemValue: 'value', returnObject: false, rawItemText: true })
+    expect((raw.get(fieldInput).element as HTMLInputElement).value).toBe('one')
+    raw.unmount()
+  })
+
   it('emits update:modelValue with the chosen item, closes the menu and blurs', async () => {
     // Blur, then emit; V2 selectItem closes the menu
     const wrapper = await mountAttached({ modelValue: '' })

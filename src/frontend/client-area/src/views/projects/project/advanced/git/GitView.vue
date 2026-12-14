@@ -630,8 +630,31 @@
                     </v-col>
                   </v-row>
 
+                  <!-- The commit's own date, and the deploy time the panel logged for it: the card showed the commit
+                       date under "Deployed" until the two rows were split. -->
                   <v-row
                     v-if="lastCommitDate"
+                    class="git-kv-row"
+                    dense
+                  >
+                    <v-col
+                      class="text-gray-darken-1"
+                      cols="12"
+                      sm="3"
+                    >
+                      {{ t('heading.instance.advanced.git.lastCommit.committedAt') }}
+                    </v-col>
+
+                    <v-col
+                      cols="12"
+                      sm="9"
+                    >
+                      {{ lastCommitDate }}
+                    </v-col>
+                  </v-row>
+
+                  <v-row
+                    v-if="lastDeployDate"
                     class="git-kv-row"
                     dense
                   >
@@ -647,7 +670,7 @@
                       cols="12"
                       sm="9"
                     >
-                      {{ lastCommitDate }}
+                      {{ lastDeployDate }}
                     </v-col>
                   </v-row>
                 </template>
@@ -787,6 +810,7 @@
     />
 
     <action-modal-host
+      :error="modalError"
       :modal="modal"
       :open="modalOpen"
       :persistent="modalPersistent"
@@ -804,7 +828,7 @@
 <script lang="ts" setup>
   import type { ConnectFieldErrors } from './git-status'
   // The loading steps live in `use-git-page.ts`, the pure rules in `git-status.ts`.
-  import type { Translate } from '@/shared/ui/modal/action-modal'
+  import type { Translate } from '@/shared/i18n/translate'
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, ref, toRef, useTemplateRef, watch } from 'vue'
@@ -948,6 +972,7 @@
     render: modalRender,
     values: modalValues,
     persistent: modalPersistent,
+    error: modalError,
     open: openModal,
     close: modalClose,
     setValues: setModalValues,
@@ -962,8 +987,16 @@
     },
     'git-branch': {
       // The dialog closes inside the runner, after the request succeeds; a dirty tree opens the pull dialog.
+      // A refusal is also kept in the dialog: the toast alone is hidden behind its overlay.
       async run (values, ctx) {
-        if (await runChangeBranch(props.instance.id, values, actionDeps) === 'dirty') {
+        const dialogDeps: GitActionDeps = {
+          ...actionDeps,
+          addErrorAlert: message => {
+            ctx.setError(message)
+            actionDeps.addErrorAlert(message)
+          },
+        }
+        if (await runChangeBranch(props.instance.id, values, dialogDeps) === 'dirty') {
           ctx.open(buildPullDirtyModal(gitStatus.value, translate))
         }
       },
@@ -986,15 +1019,23 @@
     'git-pull-dirty': {
       // The clicked button picks the request. A pull that now finds a missing
       // remote branch replaces the dialog with the push-first one, as legacy did.
+      // A refusal is also kept in the dialog, which stays open on it: the toast alone is lost behind the dialog's overlay.
       async run (_values, ctx) {
+        const dialogDeps: GitActionDeps = {
+          ...actionDeps,
+          addErrorAlert: message => {
+            ctx.setError(message)
+            actionDeps.addErrorAlert(message)
+          },
+        }
         if (ctx.button === 'revert') {
-          if (await runRevert(props.instance.id, actionDeps)) {
+          if (await runRevert(props.instance.id, dialogDeps)) {
             ctx.close()
           }
           return
         }
         const strategy = ctx.button === 'force' ? 'force' : 'push_first'
-        if (await runPull(props.instance.id, strategy, actionDeps) === 'push-first') {
+        if (await runPull(props.instance.id, strategy, dialogDeps) === 'push-first') {
           ctx.open(buildPushFirstModal(translate))
         }
       },
@@ -1071,7 +1112,9 @@
   const lastCommitHasHash = computed(() => hasLastCommit(gitStatus.value))
   const lastCommitShortHash = computed(() => shortHash(gitStatus.value.last_deployed_commit_hash))
   const formatDate = useDateFormat()
+  // The commit's date under "Committed"; the deploy time the panel logged under "Deployed" (no row when it has none).
   const lastCommitDate = computed(() => lastCommitDeployedAt(gitStatus.value.last_deployed_commit_at, formatDate, fromNow))
+  const lastDeployDate = computed(() => lastCommitDeployedAt(gitStatus.value.last_deployed_at, formatDate, fromNow))
   const autoDeployInProgress = computed(() => isAutoDeployInProgress(gitStatus.value))
 
   // The push waits for the pull, and the Push card says so.

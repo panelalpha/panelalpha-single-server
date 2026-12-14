@@ -7,8 +7,15 @@ import { computed, ref } from 'vue'
 
 export type SelectionKey = string | number
 
-export function useSelection<T> (items: Ref<T[]>, keyOf: (item: T) => SelectionKey) {
+/**
+ * `selectable` leaves items out of the selection: they are never checked, by a click or by select all, so the counter and
+ * the mass actions never count them (the Plugins page's must-use plugins, which no mass action can change).
+ */
+export function useSelection<T> (items: Ref<T[]>, keyOf: (item: T) => SelectionKey, selectable: (item: T) => boolean = () => true) {
   const checkedItems = ref<SelectionKey[]>([])
+
+  /** The items of the current page that can be checked. */
+  const selectableItems: ComputedRef<T[]> = computed(() => items.value.filter(item => selectable(item)))
 
   /** The checked items on the current page, in page order (legacy `getCheckedItems`). */
   const checkedEntries: ComputedRef<T[]> = computed(() => items.value.filter(item => checkedItems.value.includes(keyOf(item))))
@@ -17,6 +24,9 @@ export function useSelection<T> (items: Ref<T[]>, keyOf: (item: T) => SelectionK
     const key = keyOf(item)
     const index = checkedItems.value.indexOf(key)
     if (index === -1) {
+      if (!selectable(item)) {
+        return
+      }
       checkedItems.value.push(key)
     } else {
       checkedItems.value.splice(index, 1)
@@ -25,7 +35,7 @@ export function useSelection<T> (items: Ref<T[]>, keyOf: (item: T) => SelectionK
 
   /** Legacy `handleSelectAll(data)`: checks every item of the page that is not yet checked, or unchecks every one that is. */
   function handleSelectAll (checked: boolean): void {
-    for (const item of items.value) {
+    for (const item of selectableItems.value) {
       if (checkedItems.value.includes(keyOf(item)) !== checked) {
         handleItemCheck(item)
       }
@@ -34,12 +44,12 @@ export function useSelection<T> (items: Ref<T[]>, keyOf: (item: T) => SelectionK
 
   /** Legacy search watcher: drops the checked keys that are no longer in the visible list. Call it after the list has updated. */
   function retainVisible (): void {
-    checkedItems.value = checkedItems.value.filter(key => items.value.some(item => keyOf(item) === key))
+    checkedItems.value = checkedItems.value.filter(key => selectableItems.value.some(item => keyOf(item) === key))
   }
 
   function clear (): void {
     checkedItems.value = []
   }
 
-  return { checkedItems, checkedEntries, handleItemCheck, handleSelectAll, retainVisible, clear }
+  return { checkedItems, checkedEntries, selectableItems, handleItemCheck, handleSelectAll, retainVisible, clear }
 }

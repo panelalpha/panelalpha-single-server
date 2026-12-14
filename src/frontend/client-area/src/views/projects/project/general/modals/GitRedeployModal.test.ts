@@ -23,8 +23,12 @@ vi.mock('@/views/projects/project/advanced/git/git.api', () => ({
   getGitBranches: vi.fn(async () => ['main', 'dev']),
 }))
 
+const logState = vi.hoisted(() => ({ running: null as { value: boolean } | null }))
+
 vi.mock('@/entities/project/use-deploy-logs', async () => {
   const { ref } = await import('vue')
+  const running = ref(true)
+  logState.running = running
   return {
     useDeployLogs: () => ({
       status: ref('running'),
@@ -33,7 +37,7 @@ vi.mock('@/entities/project/use-deploy-logs', async () => {
       lines: ref([]),
       error: ref(null),
       warning: ref(null),
-      isRunning: ref(true),
+      isRunning: running,
       downloadLogId: ref(null),
       finishedLogId: ref(null),
       cancelling: ref(false),
@@ -64,6 +68,7 @@ async function mountModal () {
 
 describe('GitRedeployModal', () => {
   beforeEach(() => {
+    logState.running!.value = true
     vi.mocked(instanceApi.getGitCommits).mockResolvedValue({
       commits: [{ hash: 'abcdef123456', message: 'Fix header' }],
       from: 'aaaaaaaaaa',
@@ -134,6 +139,33 @@ describe('GitRedeployModal', () => {
     expect(bodyQuery('[data-testid="git-redeploy-close"]')).not.toBeNull()
     // the deploy just started: it stays `running` from here, and the footer must still offer to stop it
     expect((bodyQuery('[data-testid="git-redeploy-cancel-deploy"]') as HTMLButtonElement).textContent).toBe('deployLogs.cancelDeploy')
+    expect(bodyQuery('[data-testid="git-redeploy-modal"] [data-testid="deploy-logs-live"]')).not.toBeNull()
+    expect(bodyQuery('[data-testid="deploy-logs-live-hint"]')).not.toBeNull()
+    logState.running!.value = false
+    await flushPromises()
+    expect(bodyQuery('[data-testid="deploy-logs-live"]')).toBeNull()
+    expect(bodyQuery('[data-testid="deploy-logs-live-hint"]')).toBeNull()
+    expect(bodyQuery('[data-testid="git-redeploy-cancel-deploy"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('keeps a refused redeploy in the dialog, which stays on the form, and clears it on the next submit', async () => {
+    vi.mocked(instanceApi.redeployInstance)
+      .mockRejectedValueOnce({ response: { status: 422, data: { message: 'Git is managed by deploy.' } } })
+      .mockReturnValueOnce(new Promise(() => {}))
+    const wrapper = await mountModal()
+    await (wrapper.vm as unknown as { open: () => Promise<void> }).open()
+    await flushPromises()
+
+    ;(bodyQuery('[data-testid="git-redeploy-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect(bodyQuery('[data-testid="git-redeploy-modal"] [data-testid="modal-error"]')?.textContent).toContain('Git is managed by deploy.')
+    expect(bodyQuery('[data-testid="git-redeploy-submit"]')).not.toBeNull()
+
+    ;(bodyQuery('[data-testid="git-redeploy-submit"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(bodyQuery('[data-testid="git-redeploy-modal"] [data-testid="modal-error"]')).toBeNull()
     wrapper.unmount()
   })
 

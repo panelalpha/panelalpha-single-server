@@ -89,6 +89,7 @@
                 rel="noopener noreferrer"
                 target="_blank"
                 :title="instance.url"
+                @click="accessDetails.interceptLink($event, instance)"
               >{{ instance.url }}</a>
 
               <CopyTextButton
@@ -119,6 +120,7 @@
                 :max-width="maxLabelWidth"
                 remaining-as-button
                 :removable="false"
+                @toggle-filter="filterByLabel"
               />
             </div>
           </div>
@@ -144,15 +146,18 @@
 </template>
 
 <script lang="ts" setup>
-  // The URL row with `CopyTextButton` and the ellipsis, with the title and search menu.
-  // The label filter comes later; the SetYourDomain trigger, its modal and the
-  // DNS check are in `SetYourDomainModal.vue` (embedded here, as legacy).
+  // The URL row with `CopyTextButton` and the ellipsis, with the title and search menu. A click on a label opens the projects
+  // list filtered by it. The SetYourDomain trigger, its modal and the DNS check are in `SetYourDomainModal.vue` (embedded
+  // here, as legacy).
   import type { InstanceResource, RawInstance } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+  import { useRouter } from 'vue-router'
   import { useDisplay } from 'vuetify'
+  import { labelFilterLocation } from '@/views/projects/label-filter-query'
   import InstanceLabels from '@/entities/label/ui/InstanceLabels.vue'
-  import { preferredSpaBaseLabels } from '@/shared/session/preferred-spa-base'
+  import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
+  import { preferredSpaBase, preferredSpaBaseLabels } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import CopyTextButton from '@/shared/ui/buttons/CopyTextButton.vue'
   import { fetchInstanceSearch, SEARCH_DEBOUNCE_MS } from './instance-search'
@@ -174,7 +179,15 @@
   const { t } = useTranslation()
   const { lg, mdAndDown } = useDisplay()
   const session = useSessionStore()
-  const labels = computed(() => preferredSpaBaseLabels(session.home))
+  const labels = computed(() => preferredSpaBaseLabels())
+  const router = useRouter()
+  // A click on the project's address shows the access details popup first, when the app has a generated login.
+  const accessDetails = useAccessDetailsPopupStore()
+
+  /** Legacy `searchFilter`: the projects list with the clicked label as its filter. */
+  function filterByLabel (label: { title: string, color?: string }): void {
+    void router.push(labelFilterLocation(preferredSpaBase(), label))
+  }
 
   const labelContainer = ref<HTMLElement | null>(null)
   const maxLabelWidth = ref(0)

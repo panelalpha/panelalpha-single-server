@@ -34,6 +34,12 @@
               <v-list-item-title class="p-2">
                 {{ item.title }}
 
+                <ProBadge
+                  v-if="item.badge"
+                  class="ml-1"
+                  :plan="item.badge"
+                />
+
                 <div
                   v-if="item.dot"
                   class="select-dot"
@@ -54,6 +60,8 @@
         class="pt-0 d-flex flex-row flex-lg-column justify-start"
         :class="{ 'mt-4': mobile }"
         hide-slider
+        scroll-snap="start"
+        show-arrows
         v-bind="tabsAttrs"
         @vue:mounted="centerActiveTabOnMount"
       >
@@ -66,6 +74,12 @@
           v-bind="tabProps(item)"
         >
           <span class="p-2">{{ item.title }}</span>
+
+          <ProBadge
+            v-if="item.badge"
+            class="ml-1"
+            :plan="item.badge"
+          />
 
           <div
             v-if="item.dot"
@@ -85,6 +99,7 @@
   // component itself.
   import { computed } from 'vue'
   import { useDisplay } from 'vuetify'
+  import ProBadge from '@/shared/ui/pro-badge/ProBadge.vue'
   import { centerActiveTabOnMount } from '@/shared/ui/tabs/center-active-tab'
   import { activeTabKey, flatItems, type PagesSidebarGroup, type PagesSidebarItem, subheaderClass, visibleGroups } from './pages-sidebar'
 
@@ -136,7 +151,7 @@
 <style lang="scss" scoped>
 // The page sidebar of the kit, one look for every user: Advanced, hosting, Reseller and Connect AI. Port of the legacy hosting pages
 // sidebar sheet (one sheet for three legacy sidebars) for the V4 DOM. The rules that only the hosting column had and the local rules
-// of the other users were moved here (one look; parity skipped by the user's decision of 2026-11-03).
+// of the other users are here (one look; no parity with the separate legacy sheets).
 // Rules on items, subheaders and tabs keep `:deep()`: valid for the items the kit renders and for slot content.
 // `.v-subheader` is `.v-list-subheader`, the V2 item `::before` layer is `.v-list-item__overlay`, `.v-list-item__title` is
 // `.v-list-item-title`, `.v-tabs-slider-wrapper` is `.v-tab__slider`, `.v-tab--active` is `.v-tab--selected`.
@@ -279,7 +294,7 @@
   // V2 scrolled the strip by a transform on `__content` inside a visible `__wrapper`; V4 scrolls the container itself (`scrollLeft`), so a
   // visible overflow would leave `center-active` with nothing to scroll. The root clips the strip either way.
   :deep(.v-slide-group__container) {
-    // Same as legacy (1:1), except `overflow: hidden` where legacy says `visible`: decision of 2026-10-09.
+    // Same as legacy (1:1), except `overflow: hidden` where legacy says `visible`.
     contain: none !important;
     overflow: hidden !important;
     max-width: 100%;
@@ -332,7 +347,7 @@
     }
 
     // The active tab is a white elevated pill: legacy gives `v-tab--active elevation-2` and its scoped style
-    // `.v-tab--active { background: #fff }` (gitlab #35). The `elevation-2` class comes from `selected-class` in the template, so the global
+    // `.v-tab--active { background: #fff }`. The `elevation-2` class comes from `selected-class` in the template, so the global
     // elevation rule (and its `disable-shadow` ring) paints the shadow. The surface is `--v-panel-base`: white in light, the card surface in
     // dark (legacy has the `#fff` literal in dark too, which is a white pill with green text on a dark page).
     &.v-tab--selected {

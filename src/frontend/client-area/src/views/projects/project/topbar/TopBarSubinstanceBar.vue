@@ -27,6 +27,7 @@
               :class="[
                 item.hasActionInProgress() ? 'subinstance-bar__in-progress' : '',
                 item.colorScheme ? `subinstance-bar__item--${item.colorScheme}` : '',
+                tabState(item) === false && item.runningWithErrors ? 'subinstance-bar__item--warning' : '',
                 tabState(item) === 'in_progress' ? 'subinstance-bar__in-progress' : '',
                 tabState(item) === 'error' ? 'subinstance-bar__error' : '',
                 activeTab === String(item.id) ? 'v-btn--active' : '',
@@ -66,7 +67,7 @@
                 </i18next>
               </p>
 
-              <!-- The clone cancel is not wired yet: the button renders without an action. -->
+              <!-- Cancel clone has no action, as in legacy: a copy still being cloned has no cancel. -->
               <AppButton
                 class="px-2"
                 kind="danger"
@@ -86,22 +87,27 @@
                 </i18next>
               </p>
 
-              <!-- Try again and Cancel are not wired yet: both buttons render without an action. -->
+              <!-- The frame runs both: Try again opens the create staging dialog for the live instance, Cancel the delete
+                   confirmation of the copy. -->
               <div class="d-flex justify-center">
                 <AppButton
                   class="px-2"
+                  data-testid="subinstance-retry"
                   kind="primary"
                   max-height="24px"
                   size="x-small"
+                  @click="emit('action-button-retry-staging', item)"
                 >
                   <span class="p-5">{{ t('button.try') }}</span>
                 </AppButton>
 
                 <AppButton
                   class="ml-2 px-2"
+                  data-testid="subinstance-cancel"
                   kind="danger"
                   max-height="24px"
                   size="x-small"
+                  @click="emit('action-button-cancel-staging', item)"
                 >
                   <span class="p-5">{{ t('button.cancel') }}</span>
                 </AppButton>
@@ -155,8 +161,8 @@
 <script lang="ts" setup>
   // LIVE tab, staging tabs with their hover states, the add button.
   // The bar's skeleton is shown while the instance is fetched and no instance is loaded yet. A tab switch emits
-  // `instance-changed` with the id; the frame moves the route (`use-instance-frame-events.ts`). Try again, Cancel and Cancel clone
-  // have no action yet.
+  // `instance-changed` with the id; the frame moves the route (`use-instance-frame-events.ts`). Try again and Cancel of a failed
+  // copy emit the copy and the frame handles them (`InstanceView.vue`); Cancel clone of a copy in progress has no action, as legacy.
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed, ref } from 'vue'
@@ -173,6 +179,8 @@
 
   const emit = defineEmits<{
     'action-button-staging': [instance: InstanceResource]
+    'action-button-retry-staging': [staging: InstanceResource]
+    'action-button-cancel-staging': [staging: InstanceResource]
   }>()
 
   const { t } = useTranslation()
@@ -384,5 +392,10 @@
 
 .subinstance-bar__item--info.v-btn :deep(.v-btn__content::before) {
   background: var(--v-info-base);
+}
+
+// An app that runs with errors (`display_status`): the dot takes the warning colour instead of the environment's green or blue.
+.subinstance-bar__item--warning.v-btn :deep(.v-btn__content::before) {
+  background: var(--v-warning-base);
 }
 </style>

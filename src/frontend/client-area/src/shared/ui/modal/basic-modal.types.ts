@@ -41,6 +41,8 @@ export type ModalInputDefinition = {
   readonly?: boolean
   prefix?: string
   suffix?: string
+  /** The input a refused request named: drawn in the error colour, its message sits under the whole field. */
+  error?: boolean
 }
 
 type ModalFieldBase = {
@@ -68,6 +70,8 @@ export type ModalTextField = ModalFieldBase & {
 export type ModalMultiTextField = ModalFieldBase & {
   type: 'multiText'
   inputs: ModalInputDefinition[]
+  /** Messages the screen holds for the inputs (a refused request), one line under the row: the inputs are too narrow for their own. */
+  errorMessages?: string[]
 }
 
 export type ModalTextSelectField = ModalFieldBase & {
@@ -77,6 +81,8 @@ export type ModalTextSelectField = ModalFieldBase & {
   options: ModalSelectOption[]
   suffix?: string
   placeholder?: string
+  /** A message the screen holds for this field (a refused request), shown like a rule's own. */
+  errorMessages?: string[]
 }
 
 export type ModalDomainInputField = ModalFieldBase & {
@@ -136,6 +142,8 @@ export type ModalGeneratePasswordField = ModalFieldBase & {
   name: string
   /** A refused request's message, shown like a rule's own. */
   errorMessages?: string[]
+  /** The password requirements, shown under the field before the first submit; a message replaces it. */
+  hint?: string
 }
 
 export type ModalPasswordField = ModalFieldBase & {

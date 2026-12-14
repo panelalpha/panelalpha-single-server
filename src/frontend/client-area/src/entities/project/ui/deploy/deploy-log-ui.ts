@@ -1,5 +1,6 @@
-// Without `moment`: local-time formatting with `Date` (`@/shared/time/format-date`).
-import { formatLocal, parseDate } from '@/shared/time/format-date'
+// Without `moment`: local-time parsing with `Date` (`@/shared/time/format-date`).
+import type { DateFormatter } from '@/shared/time/date-format'
+import { parseDate } from '@/shared/time/format-date'
 
 export const TERMINAL_STATUSES = [
   'finished',
@@ -32,19 +33,21 @@ export function pickDefaultDeployLog<T extends DeployLogLike> (
   return list[0] ?? null
 }
 
-export function formatSelectDate (value: string | number | Date | null | undefined): string {
+/** The date and time of a run in the default date format (`formatDate` from `useDateFormat`). */
+export function formatSelectDate (value: string | number | Date | null | undefined, formatDate: DateFormatter): string {
   if (!value) {
     return '—'
   }
-  return formatLocal(parseDate(value), false)
+  return formatDate(value, { time: true })
 }
 
-export function formatLineTimestamp (ts: number | string | null | undefined): string {
+/** The time of a log line (unix seconds) in the default date format, with seconds. */
+export function formatLineTimestamp (ts: number | string | null | undefined, formatDate: DateFormatter): string {
   const n = Number(ts)
   if (!n) {
     return '—'
   }
-  return formatLocal(new Date(n * 1000), true)
+  return formatDate(new Date(n * 1000), { seconds: true })
 }
 
 export function formatDuration (

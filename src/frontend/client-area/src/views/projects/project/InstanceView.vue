@@ -7,6 +7,7 @@
       :login-loading="loginLoading"
       :push-loading="pushLoading"
       @action-button-applogin="showAppLoginModal"
+      @action-button-cancel-staging="showCancelStagingModal"
       @action-button-clearcache="showClearCacheModal"
       @action-button-copy="showCopyModal"
       @action-button-delete="showDeleteModal"
@@ -14,6 +15,7 @@
       @action-button-preview="openPreview"
       @action-button-push-to-live="showPushModal"
       @action-button-push-to-staging="showPushToStagingModal"
+      @action-button-retry-staging="showRetryStagingModal"
       @action-button-share="openShare"
       @action-button-staging="showStagingModal"
       @action-button-update="showUpdateModal"
@@ -27,6 +29,10 @@
       class="px-6"
       data-testid="instance-page-content"
     >
+      <DiskLimitWarning :warning="resource?.diskLimit ?? null" />
+
+      <RunningWithErrorsWarning :instance="resource ?? null" />
+
       <router-view
         v-if="instance.pageMounted && resource && resource.isActive"
         :key="`instance-rv-${resource.id}`"
@@ -42,6 +48,7 @@
 
     <action-modal-host
       :confirmed="Boolean(modalValues.confirm)"
+      :error="modalError"
       :modal="modal"
       :open="modalOpen"
       :persistent="modalPersistent"
@@ -64,20 +71,21 @@
 
     <wp-admin-sso-modal
       ref="ssoModal"
+      :preview-offered="offered.preview"
       :preview-provider-enabled="previewProviderEnabled"
-      :single-server="isSingleServer"
     />
 
     <app-sso-modal
       ref="appLoginModal"
+      :preview-offered="offered.preview"
       :preview-provider-enabled="previewProviderEnabled"
-      :single-server="isSingleServer"
       title-key="button.adminArea"
     />
 
     <create-staging-modal
       ref="stagingModal"
       @created="onStagingCreated"
+      @retried="onStagingRetried"
     />
 
     <share-instance-modal
@@ -85,7 +93,6 @@
       v-model="shareOpen"
       :current-user-email="session.home?.user?.email"
       :instance="resource"
-      :single-server="isSingleServer"
     />
 
     <preview-site-modal
@@ -107,6 +114,7 @@
   import { useRoute, useRouter } from 'vue-router'
   import { clearInstanceCache, deleteInstance } from '@/views/projects/instances.api'
   import { useLabelsStore } from '@/entities/label/labels.store'
+  import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
   import { isContainerProject } from '@/entities/project/container-project'
   import {
     copyInstance,
@@ -123,6 +131,7 @@
   import { toInstanceResource } from '@/entities/project/instance-resource'
   import {
     applyWordpressVersions,
+    buildCancelStagingModal,
     buildClearCacheModal,
     buildCopyModal,
     buildPushLoadingModal,
@@ -132,6 +141,7 @@
     loadPushStagingModal,
     prefetchUpdates,
     type PushToStagingDeps,
+    runCancelStaging,
     runClearCache,
     runPushToLive,
     runPushToStaging,
@@ -146,7 +156,6 @@
     type WoocommerceDeps,
   } from '@/entities/project/instance-woocommerce'
   import { installWoocommerce, updateWoocommerce } from '@/entities/project/instance-woocommerce.api'
-  import { resolveOpenProject } from '@/entities/project/open-project'
   import ActionModalHost from '@/entities/project/ui/ActionModalHost.vue'
   import AppSsoModal from '@/entities/project/ui/AppSsoModal.vue'
   import CreateStagingModal from '@/entities/project/ui/CreateStagingModal.vue'
@@ -157,16 +166,22 @@
   import { type SsoUserOption, toAppSsoOptions, toSsoOptions } from '@/entities/project/wp-admin-sso'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { apiBaseUrl } from '@/shared/api/client'
-  import { getErrorMessage } from '@/shared/api/error-message'
+  import { getErrorMessage, isApiError } from '@/shared/api/error-message'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import { type ActionContext, useActionModal } from '@/shared/ui/modal/use-action-modal'
+  import DiskLimitWarning from './DiskLimitWarning.vue'
   import { frameNotFoundPushes, resolveFrameRedirect } from './instance-frame'
   import { deleteFollowUp, pushStatusPatches, pushToStagingStatusPatches, type StatusPatch, updateStatusPatches } from './instance-frame-actions'
   import { useInstanceStore } from './instance.store'
+  import RunningWithErrorsWarning from './RunningWithErrorsWarning.vue'
   import InstanceTopBar from './topbar/InstanceTopBar.vue'
+  import { barParent } from './topbar/subinstance-bar'
   import { useInstanceFrameEvents } from './use-instance-frame-events'
+
+  const PROJECT_NOT_FOUND_MESSAGE = 'This project does not exist or you no longer have access to it.'
 
   const { t } = useTranslation()
   const route = useRoute()
@@ -178,7 +193,7 @@
 
   const resource = computed(() => instance.instance)
   const instanceId = computed(() => String(route.params.id))
-  const isSingleServer = computed(() => session.home?.app?.single_server?.active === true)
+  const offered = useCapabilities()
   const previewProviderEnabled = computed(() => Boolean(session.home?.app?.integrations?.preview_site_provider_enabled))
 
   /**
@@ -192,8 +207,16 @@
       if (!await request) {
         return
       }
-    } catch {
-      for (const path of frameNotFoundPushes(preferredSpaBase(session.home))) {
+    } catch (error) {
+      // The list says nothing by itself, so a missing project gets an alert (base#411): 404 is a plain "no such project",
+      // any other failure shows its own message instead of a silent redirect.
+      alerts.addAlert({
+        success: false,
+        errorMessage: isApiError(error) && error.response?.status === 404
+          ? t('message.projectNotFound', { defaultValue: PROJECT_NOT_FOUND_MESSAGE })
+          : getErrorMessage(error),
+      })
+      for (const path of frameNotFoundPushes(preferredSpaBase())) {
         void router.push(path)
       }
       return
@@ -205,7 +228,7 @@
     if (!current) {
       return
     }
-    const redirect = resolveFrameRedirect(current, preferredSpaBase(session.home))
+    const redirect = resolveFrameRedirect(current, preferredSpaBase())
     if (redirect) {
       if (redirect.alertKey) {
         alerts.addAlert({ success: false, errorMessage: t(redirect.alertKey) })
@@ -237,7 +260,7 @@
 
   useInstanceFrameEvents({
     currentId: () => resource.value?.id ?? null,
-    singleServer: () => isSingleServer.value,
+    sslLiveUpdates: () => offered.value.ssl_live_updates,
     // On `instance-changed` the route keeps its name and the id changes; the `:id` watch reloads the frame.
     openInstance: id => {
       if (route.name) {
@@ -245,9 +268,12 @@
       }
     },
     leave: () => {
-      void router.push(preferredSpaBase(session.home))
+      void router.push(preferredSpaBase())
     },
     onUpdateFinished: () => {
+      void reloadAfterUpdate()
+    },
+    onInstallationEnded: () => {
       void reloadAfterUpdate()
     },
     onWoocommerceChanged: () => {
@@ -334,6 +360,26 @@
     void router.push({ path: '/' })
   }
 
+  /**
+   * The live instance of a staging copy in the sub-instance bar. A copy from `staging_apps` carries no parent, so it is the bar's
+   * live instance (the page's, or the parent of the staging page).
+   */
+  function liveOf (staging: InstanceResource): InstanceResource | null {
+    return staging.parentInstance ?? (resource.value ? barParent(resource.value) : null)
+  }
+
+  /**
+   * Cancel of a failed copy: it leaves the bar and the page goes to the live project (`instance-changed`, which the page's own id
+   * leaves as it is).
+   */
+  function afterCancelStaging (staging: InstanceResource): void {
+    const live = liveOf(staging)
+    instance.removeSubinstance(staging.id)
+    if (live) {
+      emitAppEvent('instance-changed', { id: live.id })
+    }
+  }
+
   // The copy dialog's two steps share one handler, the same steps as the list.
   const copyHandler = {
     async run (values: Record<string, unknown>, ctx: ActionContext<InstanceResource>): Promise<void> {
@@ -359,6 +405,7 @@
     open: openModal,
     close: modalClose,
     setValues: setModalValues,
+    error: modalError,
     onButton: onModalButton,
   } = useActionModal<InstanceResource>({
     'clear-cache': {
@@ -377,9 +424,22 @@
         if (!target) {
           return
         }
-        if (await runSingleDelete(target, values, deps) === 'deleted') {
+        // The refusal stays in the dialog as well as in the toast (the staging copy is the common one).
+        if (await runSingleDelete(target, values, { ...deps, setDialogError: (message: string) => ctx.setError(message) }) === 'deleted') {
           ctx.close()
           afterDelete(target)
+        }
+      },
+    },
+    'cancel-staging': {
+      async run (values, ctx) {
+        const target = ctx.target
+        if (!target) {
+          return
+        }
+        if (await runCancelStaging(target, values, deps) === 'deleted') {
+          ctx.close()
+          afterCancelStaging(target)
         }
       },
     },
@@ -403,7 +463,7 @@
         if (!target) {
           return
         }
-        if (await runPushToLive(target, values, deps) === 'success') {
+        if (await runPushToLive(target, values, { ...deps, setDialogError: (message: string) => ctx.setError(message) }) === 'success') {
           ctx.close()
           applyStatusPatches(pushStatusPatches(target))
         }
@@ -415,7 +475,7 @@
         if (!target) {
           return
         }
-        if (await runPushToStaging(target, values, deps) === 'success') {
+        if (await runPushToStaging(target, values, { ...deps, setDialogError: (message: string) => ctx.setError(message) }) === 'success') {
           ctx.close()
           applyStatusPatches(pushToStagingStatusPatches(target))
         }
@@ -468,6 +528,11 @@
 
   function showDeleteModal (target: InstanceResource): void {
     openModal(buildSingleDeleteModal(target, deps.t), target)
+  }
+
+  // Cancel of a failed staging copy (sub-instance bar): the staging delete dialog confirms it first.
+  function showCancelStagingModal (staging: InstanceResource): void {
+    openModal(buildCancelStagingModal(staging, deps.t), staging)
   }
 
   function showCopyModal (target: InstanceResource): void {
@@ -579,14 +644,28 @@
     }
   }
 
-  // Create staging: the dialog runs its own requests; the new copy joins the sub-instances.
+  // Create staging: the dialog runs its own requests; the new copy joins the sub-instances. Try again of a failed copy is the same
+  // dialog for its live instance with the copy's id (legacy `showRetryStagingModal`).
   const stagingModal = useTemplateRef<InstanceType<typeof CreateStagingModal>>('stagingModal')
 
   function showStagingModal (target: InstanceResource): void {
     void stagingModal.value?.open(target)
   }
 
+  function showRetryStagingModal (staging: InstanceResource): void {
+    const live = liveOf(staging)
+    if (live) {
+      void stagingModal.value?.open(live, staging.id)
+    }
+  }
+
   function onStagingCreated (staging: Record<string, unknown>): void {
+    instance.addSubinstance(staging)
+  }
+
+  // The panel deletes the failed copy and creates it again (a new id or the same one): the failed tab gives way to the answer.
+  function onStagingRetried (staging: Record<string, unknown>, retriedId: number): void {
+    instance.removeSubinstance(retriedId)
     instance.addSubinstance(staging)
   }
 
@@ -600,14 +679,14 @@
   // Preview (`PreviewSiteModal`): the answer is the preview site; the page keeps it on the instance.
   const previewOpen = ref(false)
 
-  // A panelalpha.online site opens in a new tab, any other gets the preview modal.
+  const accessDetails = useAccessDetailsPopupStore()
+
+  // A panelalpha.online site opens in a new tab, any other gets the preview modal; the access details popup first
+  // when the app has a generated login to show.
   function openProject (target: InstanceResource): void {
-    const action = resolveOpenProject(target)
-    if (action.kind === 'open') {
-      window.open(action.href, '_blank', 'noopener,noreferrer')
-    } else if (action.kind === 'preview') {
+    accessDetails.openProject(target, () => {
       previewOpen.value = true
-    }
+    })
   }
 
   function openPreview (): void {

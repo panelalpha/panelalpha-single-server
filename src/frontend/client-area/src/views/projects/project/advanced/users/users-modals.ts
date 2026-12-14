@@ -1,5 +1,5 @@
-import type { Translate } from './users-table'
 import type { InstanceAppUser } from './users.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type {

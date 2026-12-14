@@ -23,6 +23,8 @@
 import type Echo from 'laravel-echo'
 import type Pusher from 'pusher-js'
 import {
+  AI_CONSOLE_EVENT_NAMES,
+  aiConsoleListener,
   asChannelListener,
   dispatchDeployLogUpdated,
   dispatchDiagnosticModeEnabled,
@@ -30,7 +32,10 @@ import {
   dispatchNotification,
   dispatchSslCertificateInstalled,
   type EchoNotification,
+  failureAlertOfNotification,
+  restoreNoteOfNotification,
 } from './echo-events'
+import { isNotificationOfRemovedProject } from './removed-projects'
 
 // pusher-js 8 does not re-export these from its entry (`types/src/core/auth/options.d.ts`).
 interface ChannelAuthorizationRequestParams {
@@ -162,6 +167,10 @@ export type EchoPushedNotification = {
 export interface EchoConnectOptions {
   /** Where an enabled push lands (the shell passes its bell list handler). Without it the push only reaches the event bus. */
   addNotification?: (notification: EchoPushedNotification) => void
+  /** Where the note of a restore onto another server lands when its installation finishes (the shell shows an alert). */
+  showRestoreNote?: (note: string) => void
+  /** Where a failed catalogue install or update lands (`failureAlertOfNotification`: the shell shows an error alert). */
+  showFailure?: (htmlText: string) => void
 }
 
 export interface EchoLibraries {
@@ -221,7 +230,7 @@ export function createEchoClient (deps: EchoClientDeps = {}) {
 
     const config = (deps.getConfig ?? (() => resolveEchoConfig(import.meta.env, window.location)))()
     const xsrf = (deps.getXsrfToken ?? readXsrfToken)()
-    const { addNotification } = options
+    const { addNotification, showRestoreNote, showFailure } = options
     const refreshHome = deps.refreshHome ?? (() => {
       void defaultRefreshHome().catch(() => {})
     })
@@ -233,6 +242,10 @@ export function createEchoClient (deps: EchoClientDeps = {}) {
     const channel = client.private(channelName)
 
     channel.notification((n: EchoNotification) => {
+      // The late end of a create this tab cancelled and removed: no failure alert, no card put back.
+      if (isNotificationOfRemovedProject(n)) {
+        return
+      }
       if (n.enabled) {
         addNotification?.({
           id: n.id as string | number,
@@ -246,12 +259,25 @@ export function createEchoClient (deps: EchoClientDeps = {}) {
       if (dispatchNotification(n).refreshHome) {
         refreshHome()
       }
+      const restoreNote = restoreNoteOfNotification(n)
+      if (restoreNote) {
+        showRestoreNote?.(restoreNote)
+      }
+      const failure = failureAlertOfNotification(n)
+      if (failure) {
+        showFailure?.(failure)
+      }
     })
 
     channel.listen('DiagnosticModeEnabled', asChannelListener(dispatchDiagnosticModeEnabled))
     channel.listen('SslCertificateInstalled', asChannelListener(dispatchSslCertificateInstalled))
     channel.listen('ImportStatusChanged', asChannelListener(dispatchImportStatusChanged))
     channel.listen('DeployLogUpdated', asChannelListener(dispatchDeployLogUpdated))
+    // AI Console (laravel/ai `BroadcastAgent` and the console's `ai_console.*`): the names have no `App\\Events` namespace, so the
+    // leading dot tells Echo not to prefix them (laravel-echo `EventFormatter.format`). One bus event for all, routed by the store.
+    for (const name of AI_CONSOLE_EVENT_NAMES) {
+      channel.listen(`.${name}`, aiConsoleListener(name))
+    }
   }
 
   return {

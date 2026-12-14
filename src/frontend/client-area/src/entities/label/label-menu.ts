@@ -1,3 +1,5 @@
+import { characterLength } from '@/shared/ui/form/use-form-rules'
+
 /** Palette of the add-label panel, in legacy order. */
 export const LABEL_COLORS: readonly string[] = [
   '#EB6464',
@@ -55,10 +57,10 @@ export function labelsToAssign<T extends { title: string }> (accountLabels: T[],
  * Returns `null` when the label may be created.
  */
 export function validateNewLabel (label: { title: string, color?: string }): LabelValidationError | null {
-  if (label.title.length < LABEL_TITLE_MIN_LENGTH) {
+  if (characterLength(label.title) < LABEL_TITLE_MIN_LENGTH) {
     return 'min-length'
   }
-  if (label.title.length > LABEL_TITLE_MAX_LENGTH) {
+  if (characterLength(label.title) > LABEL_TITLE_MAX_LENGTH) {
     return 'max-length'
   }
   if (!label.color) {

@@ -22,6 +22,16 @@ async function mountSecret (secret = 'DB_PASSWORD') {
   return wrapper
 }
 
+/** The confirmation dialog is teleported to the body, so it is read from the document. */
+function byTestId<T extends HTMLElement = HTMLElement> (id: string): T | null {
+  return document.querySelector<T>(`[data-testid="${CSS.escape(id)}"]`)
+}
+
+async function click (id: string): Promise<void> {
+  byTestId(id)!.click()
+  await flushPromises()
+}
+
 /** A 423 of the password confirmation as the axios interceptor hands it over. */
 function confirmationRequired (): unknown {
   return { response: { status: 423 } }
@@ -70,16 +80,51 @@ describe('SecretValue', () => {
 
     // The window has passed: the value stays masked and the confirmation opens.
     expect(wrapper.get('[data-testid="secret-AUTH_KEY"] .secret-value__text').text()).toBe('********')
-    const modal = wrapper.get('[data-testid="secret-password-modal"]')
-    expect(modal.text()).toContain('heading.secret.confirm.title')
+    expect(byTestId('password-confirm-modal')!.textContent).toContain('heading.secret.confirm.title')
 
-    await wrapper.get('[data-testid="secret-password-modal"] input').setValue('Secret-Password1!')
-    await wrapper.get('[data-testid="secret-password-confirm"]').trigger('click')
-    await flushPromises()
+    const input = document.querySelector<HTMLInputElement>('[data-testid="password-confirm-modal"] input')!
+    input.value = 'Secret-Password1!'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await click('password-confirm-submit')
 
     expect(confirm).toHaveBeenCalledWith('Secret-Password1!')
     expect(reveal).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-testid="secret-AUTH_KEY"] .secret-value__text').text()).toBe('auth-secret-2')
+    wrapper.unmount()
+  })
+
+  // base#411 note 616459: the confirmation was drawn inside the Installation Details row, with no overlay.
+  // It is a dialog like the other modals: teleported out of the row, the `card-overlay` before the card.
+  it('opens the password confirmation as a dialog with the overlay, not inside the row', async () => {
+    reveal.mockRejectedValue(confirmationRequired())
+    const wrapper = await mountSecret()
+
+    await wrapper.get('[data-testid="secret-DB_PASSWORD-toggle"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="password-confirm-modal"]').exists()).toBe(false)
+    const dialog = byTestId('password-confirm-modal')!.closest('.v-overlay')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.querySelector('.card-overlay')).not.toBeNull()
+
+    await click('password-confirm-cancel')
+    expect(dialog.classList.contains('v-overlay--active')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('closes the password confirmation on a click on the overlay', async () => {
+    reveal.mockRejectedValue(confirmationRequired())
+    const wrapper = await mountSecret()
+
+    await wrapper.get('[data-testid="secret-DB_PASSWORD-toggle"]').trigger('click')
+    await flushPromises()
+
+    const dialog = byTestId('password-confirm-modal')!.closest('.v-overlay')!
+    dialog.querySelector<HTMLElement>('.card-overlay')!.click()
+    await flushPromises()
+
+    expect(dialog.classList.contains('v-overlay--active')).toBe(false)
+    expect(confirm).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

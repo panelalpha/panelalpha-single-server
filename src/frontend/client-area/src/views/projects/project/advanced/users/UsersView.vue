@@ -4,7 +4,10 @@
       :title="t('heading.instance.advanced.users.title')"
       variant="advanced"
     >
-      <template #filters>
+      <template
+        v-if="supported"
+        #filters
+      >
         <data-iterator-filter-controls
           data-testid="users-search"
           :search-term="searchTerm"
@@ -23,7 +26,27 @@
 
     <v-container class="px-0">
       <v-row>
-        <v-col cols="12">
+        <!-- An app whose user script cannot manage its users (no `supports_admin_sso`, the Engine's `users:sso` capability) keeps the
+             page, as the old panel did, and says so in a plain empty state instead of the table: it asks the Engine nothing. -->
+        <v-col
+          v-if="!supported"
+          cols="12"
+        >
+          <EmptyState
+            data-testid="users-unsupported"
+            :desc="t('heading.instance.advanced.users.unsupported', { defaultValue: 'This application does not support managing its users from the panel.' })"
+            :title="t('heading.instance.advanced.users.unsupportedTitle', { defaultValue: 'User management is not available' })"
+          >
+            <template #image>
+              <NoDataTableUsers />
+            </template>
+          </EmptyState>
+        </v-col>
+
+        <v-col
+          v-else
+          cols="12"
+        >
           <users-table
             data-testid="users-table"
             :headers="headers"
@@ -109,6 +132,7 @@
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
+  import NoDataTableUsers from '@/shared/ui/illustrations/NoDataTableUsers.vue'
   import PluginsIllustration from '@/shared/ui/illustrations/PluginsIllustration.vue'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
@@ -126,6 +150,10 @@
 
   const { t } = useTranslation()
   const alerts = useAlertsStore()
+
+  // The deploy reports the app's user script (the Engine's `users:sso` capability, `supports_admin_sso`); without it the page shows the
+  // notice and makes no users request.
+  const supported = computed(() => !!props.instance.supports_admin_sso)
 
   const headers = computed(() => usersHeaders(t))
 
@@ -355,6 +383,8 @@
   }
 
   onMounted(() => {
-    void reloadItems()
+    if (supported.value) {
+      void reloadItems()
+    }
   })
 </script>

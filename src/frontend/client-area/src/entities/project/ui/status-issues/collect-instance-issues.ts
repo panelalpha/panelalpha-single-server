@@ -24,7 +24,7 @@ export function collectInstanceIssues (instance: InstanceLike): CollectedIssue[]
   const type = instanceType(instance)
   const status = instance.status || {}
 
-  issues.push(...deployIssuesFromInstance(instance.details))
+  issues.push(...serverIssuesFromInstance(instance), ...deployIssuesFromInstance(instance.details))
 
   if (type === 'wordpress' && isInstalledAndOutdated(status.wordpress, status.wordpress_available)) {
     issues.push({
@@ -53,6 +53,16 @@ export function collectInstanceIssues (instance: InstanceLike): CollectedIssue[]
   }
 
   return issues
+}
+
+/**
+ * The project's server gives no answer (`engine_answering: false`): the card and the project page show it, so the last synced
+ * copy (live, versions, scores) is not taken for the current state.
+ */
+export function serverIssuesFromInstance (instance: Pick<InstanceLike, 'engineAnswering'>): CollectedIssue[] {
+  return instance.engineAnswering === false
+    ? [{ code: 'server.not_answering', category: 'server', params: {} }]
+    : []
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { ProjectResources } from '@/entities/project/instance-resource'
 import { describe, expect, it } from 'vitest'
-import { limitsSummary, serverTotals, usageRings } from './project-usage'
+import { containerUsage, limitsSummary, serverTotals, usageRings } from './project-usage'
 
 const MB = 1024 * 1024
 const GB = 1024 * MB
@@ -234,5 +234,29 @@ describe('serverTotals', () => {
 
   it('gives null for a size the engine could not measure', () => {
     expect(serverTotals({ ram_total: 0, disk_total: null })).toEqual({ memoryBytes: null, diskBytes: null })
+  })
+})
+
+describe('containerUsage', () => {
+  it('gives RAM and CPU with the latest use against the saved limits', () => {
+    expect(containerUsage(resources())).toEqual([
+      { key: 'ram', used: 512 * MB, limit: 2048 * MB, usedText: '512 MB', limitText: '2 GB' },
+      { key: 'cpu', used: 38, limit: 100, usedText: '0.38 cores', limitText: '1 core' },
+    ])
+  })
+
+  it('keeps the limits without a recent sample', () => {
+    expect(containerUsage(resources({ usage: null }))).toEqual([
+      { key: 'ram', used: null, limit: 2048 * MB, usedText: null, limitText: '2 GB' },
+      { key: 'cpu', used: null, limit: 100, usedText: null, limitText: '1 core' },
+    ])
+  })
+
+  it('takes the sampled RAM limit when none is saved, and no CPU limit for -1', () => {
+    const base = resources()
+    const [ram, cpu] = containerUsage(resources({ limits: { ...base.limits, memory_limit: -1, cpu_limit: -1 } }))
+
+    expect(ram).toMatchObject({ limit: 2048 * MB, limitText: '2 GB' })
+    expect(cpu).toMatchObject({ used: 38, limit: null, limitText: null })
   })
 })

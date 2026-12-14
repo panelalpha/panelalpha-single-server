@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  AI_CONSOLE_EVENT_NAMES,
+  aiConsoleListener,
   dispatchDeployLogUpdated,
   dispatchDiagnosticModeEnabled,
   dispatchImportStatusChanged,
   dispatchNotification,
   dispatchSslCertificateInstalled,
+  failureAlertOfNotification,
   NOTIFICATION_RULES,
+  restoreNoteOfNotification,
 } from './echo-events'
 
 const entity = { id: 7 }
@@ -21,6 +25,8 @@ describe('dispatchNotification', () => {
   it.each([
     ['user.instance.installation_finished', [['instance-installation-finished', entity], ['instance-item-changed', entity]]],
     ['user.instance.installation_failed', [['instance-installation-failed', entity], ['instance-item-changed', entity]]],
+    ['user.instance.import_finished', [['instance-installation-finished', entity], ['instance-item-changed', entity]]],
+    ['user.instance.import_failed', [['instance-installation-failed', entity], ['instance-item-changed', entity]]],
     ['user.instance.redeploy_finished', [['instance-redeploy-finished', entity], ['instance-item-changed', entity]]],
     ['user.instance.redeploy_failed', [['instance-redeploy-failed', entity], ['instance-item-changed', entity]]],
     ['user.instance.create_staging_finished', [['staging-install-finished', entity]]],
@@ -35,6 +41,8 @@ describe('dispatchNotification', () => {
     ['user.instance.backup.restore_failed', [['backup-item-changed', body.backup]]],
     ['user.instance.backup.delete_failed', [['backup-item-changed', body.backup]]],
     ['user.instance.backup.delete_finished', [['backup-item-deleted', body.backup]]],
+    ['user.instance.automatic_backup.create_finished', [['backup-item-changed', body.backup]]],
+    ['user.instance.automatic_backup.create_failed', [['backup-item-changed', body.backup]]],
     ['user.instance.plugin.install_finished', [['plugin-item-changed', body.plugin]]],
     ['user.instance.plugin.install_failed', [['plugin-install-failed', body.plugin], ['plugin-item-changed', body.plugin]]],
     ['user.instance.plugin.update_finished', [['plugin-item-changed', body.plugin]]],
@@ -57,12 +65,12 @@ describe('dispatchNotification', () => {
   })
 
   it('covers every rule in the table', () => {
-    expect(Object.keys(NOTIFICATION_RULES)).toHaveLength(32)
+    expect(Object.keys(NOTIFICATION_RULES)).toHaveLength(36)
   })
 
-  it('asks for a /home refresh only on installation_finished', () => {
+  it('asks for a /home refresh only when a new project is ready (installation or import)', () => {
     for (const type of Object.keys(NOTIFICATION_RULES)) {
-      expect(run(type).result.refreshHome).toBe(type === 'user.instance.installation_finished')
+      expect(run(type).result.refreshHome).toBe(type === 'user.instance.installation_finished' || type === 'user.instance.import_finished')
     }
   })
 
@@ -97,5 +105,66 @@ describe('listen channels', () => {
     const emit = vi.fn()
     dispatchDeployLogUpdated({ log: 'x' }, emit)
     expect(emit).toHaveBeenCalledWith('deploy-log-updated', { log: 'x' })
+  })
+})
+
+describe('AI Console events', () => {
+  it('lists the laravel/ai stream names and the console names', () => {
+    expect(AI_CONSOLE_EVENT_NAMES).toContain('text_delta')
+    expect(AI_CONSOLE_EVENT_NAMES).toContain('stream_failed')
+    expect(AI_CONSOLE_EVENT_NAMES).toContain('ai_console.turn_finished')
+    expect(AI_CONSOLE_EVENT_NAMES).toContain('ai_console.conversation_updated')
+    expect(new Set(AI_CONSOLE_EVENT_NAMES).size).toBe(AI_CONSOLE_EVENT_NAMES.length)
+  })
+
+  it('emits the broadcast name with the body', () => {
+    const emit = vi.fn()
+    aiConsoleListener('text_delta', emit)({ type: 'text_delta', invocation_id: 'i1', delta: 'Hi' })
+    expect(emit).toHaveBeenCalledWith('ai-console-event', { name: 'text_delta', event: { type: 'text_delta', invocation_id: 'i1', delta: 'Hi' } })
+  })
+
+  it('drops a body that is not an object', () => {
+    const emit = vi.fn()
+    aiConsoleListener('text_delta', emit)(null)
+    aiConsoleListener('text_delta', emit)('x')
+    aiConsoleListener('text_delta', emit)([1])
+    expect(emit).not.toHaveBeenCalled()
+  })
+})
+
+describe('restoreNoteOfNotification', () => {
+  it('reads the note of a finished installation restored or copied onto another server', () => {
+    expect(restoreNoteOfNotification({ type: 'user.instance.installation_finished', restore_note: 'Cron jobs were not restored.', not_restored: ['cron_jobs'] }))
+      .toBe('Cron jobs were not restored.')
+  })
+
+  it('is null without a note, for an empty one and for any other notification', () => {
+    expect(restoreNoteOfNotification({ type: 'user.instance.installation_finished' })).toBeNull()
+    expect(restoreNoteOfNotification({ type: 'user.instance.installation_finished', restore_note: ' ' })).toBeNull()
+    expect(restoreNoteOfNotification({ type: 'user.instance.installation_finished', restore_note: ['x'] })).toBeNull()
+    expect(restoreNoteOfNotification({ type: 'user.instance.installation_failed', restore_note: 'Cron jobs were not restored.' })).toBeNull()
+  })
+})
+
+describe('failureAlertOfNotification', () => {
+  it('reads the text of a failed catalogue install or update (pitest18-44 O1)', () => {
+    for (const type of ['user.instance.plugin.install_failed', 'user.instance.plugin.update_failed', 'user.instance.theme.install_failed', 'user.instance.theme.update_failed']) {
+      expect(failureAlertOfNotification({ type, is_error: true, html_text: 'Plugin <b>Hello Dolly</b> could not be installed: it is installed already.' }))
+        .toBe('Plugin <b>Hello Dolly</b> could not be installed: it is installed already.')
+    }
+  })
+
+  it('reads the reason of a failed installation, which its card does not show', () => {
+    const text = 'Installation of shop failed. Container shop is not running.'
+    expect(failureAlertOfNotification({ type: 'user.instance.installation_failed', is_error: true, html_text: text })).toBe(text)
+  })
+
+  it('is null for anything else, and for a failure without text', () => {
+    expect(failureAlertOfNotification({ type: 'user.instance.plugin.install_finished', html_text: 'Installed.' })).toBeNull()
+    expect(failureAlertOfNotification({ type: 'user.instance.backup.create_failed', html_text: 'Failed.' })).toBeNull()
+    expect(failureAlertOfNotification({ type: 'user.instance.plugin.install_failed', html_text: '  ' })).toBeNull()
+    expect(failureAlertOfNotification({ type: 'user.instance.plugin.install_failed' })).toBeNull()
+    // A deploy the user cancelled ends with the failure type for the card, but it is no failure to announce.
+    expect(failureAlertOfNotification({ type: 'user.instance.installation_failed', is_error: true, cancelled: true, html_text: 'Installation of <b>app</b> failed.' })).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import type { LabelChipItem } from '@/shared/ui/labels/labels.types'
-import type { VueWrapper } from '@vue/test-utils'
 import type { InstanceResource } from '@/entities/project/instance-resource'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as labelsApi from '@/entities/label/labels.api'
@@ -8,6 +8,8 @@ import { useLabelsStore } from '@/entities/label/labels.store'
 import { toInstanceResource } from '@/entities/project/instance-resource'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { mountKit } from '@/test/mount-kit'
+import AddNewLabel from './AddNewLabel.vue'
+import AssignExistingLabel from './AssignExistingLabel.vue'
 import InstanceLabels from './InstanceLabels.vue'
 
 vi.mock('@/entities/label/labels.api', async importOriginal => {
@@ -150,6 +152,24 @@ describe('InstanceLabels', () => {
       expect(labelsApi.clearLabelsCache).not.toHaveBeenCalled()
       expect(labelsApi.assignLabel).not.toHaveBeenCalled()
       expect(useAlertsStore().activeAlerts).toEqual([])
+      wrapper.unmount()
+    })
+
+    it('the Add panel opens with the name typed in the Assign panel, and empty after going back', async () => {
+      const wrapper = await mountLabels([])
+      const vm = wrapper.vm as unknown as { menuOpen: boolean }
+      vm.menuOpen = true
+      await flushPromises()
+
+      wrapper.findComponent(AssignExistingLabel).vm.$emit('change-view', 'Staging')
+      await flushPromises()
+      expect(wrapper.findComponent(AddNewLabel).props('initialTitle')).toBe('Staging')
+
+      wrapper.findComponent(AddNewLabel).vm.$emit('change-view')
+      await flushPromises()
+      wrapper.findComponent(AssignExistingLabel).vm.$emit('change-view', '')
+      await flushPromises()
+      expect(wrapper.findComponent(AddNewLabel).props('initialTitle')).toBe('')
       wrapper.unmount()
     })
   })

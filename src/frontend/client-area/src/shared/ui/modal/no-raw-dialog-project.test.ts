@@ -1,6 +1,6 @@
 // Contract test: the modals of the project pages (`src/views/projects/**`) are the kit `AppDialog`, and the cards
-// this change moved onto the kit card are `BasicModal`. Legacy wrote a dialog with its own overlay, X and buttons in every page; a new modal
-// written that way would bring the copies back. The two top bar modals wait for their own change.
+// listed here are the kit `BasicModal`. Legacy wrote a dialog with its own overlay, X and buttons in every page; a new modal
+// written that way would bring the copies back. The two top bar modals are not covered.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'

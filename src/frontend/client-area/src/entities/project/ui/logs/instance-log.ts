@@ -54,10 +54,34 @@ export function hasInformationTooltip (payload: LogPayload): boolean {
  * name from `INSTANCE_LOG_ACTION_DEFAULTS` (actions the panel logs but the API does not translate yet) and then to
  * the Title Case of the action. A translation from the API wins.
  */
-export function actionName (action: string, t: LogTranslate): string {
-  return t('activityLog.action.' + action, {
+export function actionName (action: string, t: LogTranslate, payload?: LogPayload): string {
+  const name = t('activityLog.action.' + action, {
     defaultValue: INSTANCE_LOG_ACTION_DEFAULTS[action] ?? prettifyAction(action),
   })
+  const tool = toolName(action, payload)
+  return tool ? t('activityLog.toolAction.' + tool, { defaultValue: name }) : name
+}
+
+/** The actions every project or server tool route logs; the tool's name is the payload `tool` (`ProjectToolRoutes.php`). */
+const TOOL_ACTIONS = new Set(['user.instance.tool', 'user.server.tool'])
+
+/** The tool a tool action ran (`cdn_purge`), or null for any other action or a payload without a plain tool name. */
+export function toolName (action: string, payload: LogPayload): string | null {
+  if (!TOOL_ACTIONS.has(action)) {
+    return null
+  }
+  const tool = asObject(payload)?.tool
+  return typeof tool === 'string' && /^[a-z0-9_]+$/.test(tool) ? tool : null
+}
+
+/** A tool without its own label shows its name next to the generic chip; a labelled one shows nothing more. */
+function toolInfo (action: string, payload: LogPayload, t: LogTranslate): string {
+  const tool = toolName(action, payload)
+  if (!tool) {
+    return ''
+  }
+  const label = t('activityLog.toolAction.' + tool, { defaultValue: '' })
+  return label ? '' : `<b>${tool}</b>`
 }
 
 export type LogChipClass = 'action-name--post' | 'action-name--delete' | 'action-name--other'
@@ -279,9 +303,11 @@ const INFO_BY_ACTION: Record<string, InfoBuilder> = {
   'user.instance.cloudflare.browser_check.update': (payload, t) => cloudflareInfo(payload, t),
   'user.instance.cloudflare.development_mode.update': (payload, t) => cloudflareInfo(payload, t),
   'user.instance.edge_cache.update': (payload, t) => cloudflareInfo(payload, t),
+  'user.instance.tool': (payload, t) => toolInfo('user.instance.tool', payload, t),
+  'user.server.tool': (payload, t) => toolInfo('user.server.tool', payload, t),
 }
 
-/** The 39 actions as a map. Unknown action gives `''`. A missing class or a wrong shape gives `''` too. */
+/** The 39 legacy actions and the two tool actions as a map. Unknown action gives `''`. A missing class or a wrong shape gives `''` too. */
 export function actionInformation (row: InstanceLogRow, t: LogTranslate): string {
   const build = Object.prototype.hasOwnProperty.call(INFO_BY_ACTION, row.action) ? INFO_BY_ACTION[row.action] : undefined
   return build ? build(row.payload, t) : ''

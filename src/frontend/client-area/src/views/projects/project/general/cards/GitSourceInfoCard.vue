@@ -1,110 +1,45 @@
 <template>
-  <SourceInfoCardShell :actions="action !== null">
-    <template #label-start>
-      {{ t('heading.instance.siteDetails.source.repository') }}
-    </template>
+  <SourceInfoCardShell :chip="chip">
+    <SourceInfoRow
+      :label="t('heading.instance.siteDetails.source.repository')"
+      :title="repository"
+    >
+      <span>{{ repositoryLine }}</span>
 
-    <template #label-end>
-      {{ t('heading.instance.siteDetails.source.database') }}
-    </template>
+      <template v-if="deployedAt">
+        {{ ', ' }}<SourceDeployTime :at="deployedAt" />
+      </template>
+    </SourceInfoRow>
 
-    <template #value-start>
-      <span
-        v-if="repo"
-        :title="repo"
-      >{{ repo }}</span>
-    </template>
-
-    <template #value-end>
-      <div
-        v-if="sourceLoading"
-        class="status-skeleton"
+    <SourceInfoRow
+      :empty="t('heading.instance.siteDetails.source.database.notCreated')"
+      :label="t('heading.instance.siteDetails.source.database')"
+      :loading="sourceLoading"
+      :title="view.database.label"
+      :value="view.database.label"
+    >
+      <template
+        v-if="manageContainers"
+        #action
       >
-        <v-skeleton-loader type="text" />
-      </div>
+        <AppButton
+          kind="secondary"
+          size="x-small"
+          :to="containersPath(route.path, instance.id)"
+        >
+          {{ t('button.manage') }}
+        </AppButton>
+      </template>
+    </SourceInfoRow>
 
-      <span
-        v-else-if="view.database.present"
-        :title="view.database.label"
-      >{{ view.database.label }}</span>
-
-      <span
-        v-else
-        class="not-created"
-      >
-        <v-icon
-          color="gray"
-          icon="$alerterror"
-          size="16"
-        />
-        {{ t('heading.instance.siteDetails.source.database.notCreated') }}
-      </span>
-    </template>
-
-    <template #meta-start>
-      <span
-        v-if="branchLine"
-        class="git-ref"
-      >{{ branchLine }}</span>
-    </template>
-
-    <template #status-start>
-      <div
-        v-if="status.loading"
-        class="status-skeleton"
-      >
-        <v-skeleton-loader type="text" />
-      </div>
-
-      <span
-        v-else-if="upToDate"
-        class="text-success status-line"
-      >
-        <v-icon
-          color="success"
-          icon="$check"
-          size="16"
-        />
-
-        <span>{{ t('heading.instance.siteDetails.source.upToDate') }}</span>
-      </span>
-
-      <span
-        v-else-if="behind"
-        class="text-error status-line"
-      >
-        <v-icon
-          color="error"
-          icon="$arrowdown"
-          size="16"
-        />
-
-        <span>{{ t('heading.instance.siteDetails.source.commitsBehind', { count: status.commitsBehind }) }}</span>
-      </span>
-    </template>
-
-    <template #status-end>
-      <router-link
-        v-if="!sourceLoading && view.database.present && instance.hasManageContainersPrivilege()"
-        class="p-3 font-weight-bold d-flex align-center text-primary"
-        :to="containersPath(route.path, String(route.params.id))"
-      >
-        <v-icon
-          class="mr-2"
-          color="primary"
-          icon="$slidersHorizontal"
-          size="16"
-        />
-
-        <span>{{ t('button.manage') }}</span>
-      </router-link>
-    </template>
-
-    <template #actions>
+    <template
+      v-if="action"
+      #actions
+    >
       <AppButton
         v-if="action === 'manage'"
         block
-        class="font-weight-bold text-white"
+        class="font-weight-bold"
         kind="primary"
         @click="goToGitPage"
       >
@@ -114,8 +49,8 @@
       <AppButton
         v-else
         block
-        class="font-weight-bold text-white"
-        :disabled="openingRedeploy"
+        class="font-weight-bold"
+        :disabled="openingRedeploy || deployRunning"
         kind="primary"
         :loading="openingRedeploy"
         @click="openRedeploy"
@@ -125,7 +60,7 @@
           size="16"
         />
 
-        <span>{{ t('button.redeploy') }}</span>
+        <span>{{ redeployText }}</span>
       </AppButton>
     </template>
   </SourceInfoCardShell>
@@ -135,8 +70,9 @@
   // app-lite only (no app counterpart). Logic in `../source-info.ts`. The redeploy modal is owned by the
   // General page: the card emits `action-redeploy` and the owner calls `finishRedeploy()` when the modal closes (legacy
   // `await $refs.redeployModal.open()` toggles `openingRedeploy`); `reloadStatus()` reads the status and the source again, without the emit.
-  // The source (`GET /instances/{id}/source`, memo 30 s in `project-source.api.ts`) feeds the commit, the database and the base values;
-  // until the first answer the database column shows a skeleton, a refresh keeps the shown values.
+  // The source (`GET /instances/{id}/source`, memo 30 s in `project-source.api.ts`) feeds the deploy state, the database and the base values;
+  // until the first answer the database row shows a skeleton, a refresh keeps the shown values.
+  // List layout: a status chip in the title, the Repository and Database rows, one action.
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import type { ProjectSource } from '@/entities/project/project-source.api'
   import { useTranslation } from 'i18next-vue'
@@ -144,21 +80,27 @@
   import { useRoute, useRouter } from 'vue-router'
   import SourceInfoCardShell from '@/views/projects/project/general/cards/SourceInfoCardShell.vue'
   import {
+    canManageContainers,
     containersPath,
     gitCardAction,
     gitPageRouteName,
+    gitSourceChip,
     initialGitLiveStatus,
     isGitConnected,
     parseCommitsBehind,
     repoName,
+    repositoryFullName,
     showBehind,
-    showUpToDate,
     sourceBranch,
     sourceCardView,
   } from '@/views/projects/project/general/source-info'
+  import SourceDeployTime from '@/views/projects/project/general/ui/SourceDeployTime.vue'
+  import SourceInfoRow from '@/views/projects/project/general/ui/SourceInfoRow.vue'
   import { getGitSourceStatus } from '@/views/projects/project/instance.api'
   import { forgetProjectSource, getProjectSource } from '@/entities/project/project-source.api'
   import { useAppEvent } from '@/shared/events/app-events'
+  import { projectHostingSections } from '@/shared/session/home-access'
+  import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
 
   const props = defineProps<{
@@ -172,24 +114,40 @@
   const { t } = useTranslation()
   const route = useRoute()
   const router = useRouter()
+  const session = useSessionStore()
 
   const connected = computed(() => isGitConnected(props.instance.git_repository))
-  const repo = computed(() => repoName(props.instance.source))
+  const repository = computed(() => repositoryFullName(props.instance.git_repository?.repo_url, repoName(props.instance.source)))
   const branch = computed(() => sourceBranch(props.instance.source, props.instance.git_repository))
   const source = ref<ProjectSource | null>(null)
   const sourceLoading = ref(false)
   let sourceRequest = 0
   const view = computed(() => sourceCardView(source.value, props.instance))
-  // The branch line, "main · a3f9c21": the branch and the commit of the last deploy.
-  const branchLine = computed(() => [branch.value, view.value.deploy.commit].filter(Boolean).join(' · '))
+  // "owner/name, main": the deploy time follows in the template (it is a tooltip component).
+  const repositoryLine = computed(() => [repository.value, branch.value].filter(Boolean).join(', '))
+  const deployRunning = computed(() => view.value.deploy.state === 'running')
+  // No time while a deploy runs: the last finish says nothing about the running one.
+  const deployedAt = computed(() => (deployRunning.value ? '' : view.value.deploy.at))
+  const manageContainers = computed(() => canManageContainers(view.value.database, props.instance, projectHostingSections(session.home)))
   const action = computed(() => gitCardAction(connected.value, {
     manageGit: props.instance.hasManageGitPrivilege(),
     redeploy: props.instance.hasRedeployPrivilege(),
   }))
 
   const status = ref(initialGitLiveStatus(connected.value))
-  const upToDate = computed(() => showUpToDate(status.value))
-  const behind = computed(() => showBehind(status.value))
+  const chip = computed(() => {
+    const item = gitSourceChip(connected.value, view.value.deploy, status.value)
+    if (!item) {
+      return null
+    }
+    const text = item.count === undefined
+      ? t(item.key)
+      : t(item.key, { count: item.count, defaultValue_one: '{{count}} new commit', defaultValue_other: '{{count}} new commits' })
+    return { status: item.status, icon: item.icon, text }
+  })
+  const redeployText = computed(() => (showBehind(status.value)
+    ? t('heading.instance.siteDetails.source.deployNew', { defaultValue: 'Deploy New Commits' })
+    : t('button.redeploy')))
   const openingRedeploy = ref(false)
 
   // A request error leaves `commits_behind` unknown (no line), the status is "loaded" either way.
@@ -266,28 +224,3 @@
 
   defineExpose({ reloadStatus, finishRedeploy })
 </script>
-
-<style lang="scss" scoped>
-.git-ref {
-  font-family: monospace;
-}
-
-.not-created {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 400;
-}
-
-.status-line {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  gap: 4px;
-
-  .v-icon {
-    flex-shrink: 0;
-  }
-}
-</style>

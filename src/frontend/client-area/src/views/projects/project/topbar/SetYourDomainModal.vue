@@ -106,6 +106,7 @@
                       v-model="clientDomainName"
                       class="mt-2"
                       data-testid="set-domain-domain-field"
+                      :error-messages="domainRefusal"
                       hide-details="auto"
                       placeholder="mydomain.com"
                       :rules="domainRules"
@@ -136,6 +137,7 @@
                         v-model="freeDomainName"
                         class="set-domain-subdomain-field"
                         data-testid="set-domain-subdomain-field"
+                        :error-messages="subdomainRefusal"
                         hide-details="auto"
                         placeholder="mydomain"
                         :rules="subdomainRules"
@@ -216,7 +218,7 @@
             </div>
 
             <div
-              v-if="isSingleServer && showPreviewSiteCta"
+              v-if="offered.preview && showPreviewSiteCta"
               class="domain-container"
               data-testid="set-domain-preview-row"
             >
@@ -403,7 +405,7 @@
     <!-- Outside the dialog: a V4 lazy dialog unmounts its content after it closes, and `openPreview` closes it
          (legacy nested the modal in the dialog, V2 kept closed content mounted). -->
     <PreviewSiteModal
-      v-if="isSingleServer && showPreviewSiteCta"
+      v-if="offered.preview && showPreviewSiteCta"
       v-model="previewOpen"
       auto-generate
       :instance="instance"
@@ -418,19 +420,22 @@
   import type { DnsServerRecord, DnsSettings } from '@/entities/domain/verify-domain-resolving'
   import type { CdnDnsRecord, InstanceResource, RawInstance } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onMounted, ref, watch } from 'vue'
   import { clearChangeDomainOptions, getChangeDomainOptions, putChangeDomain, putChangeSubdomain } from '@/views/projects/project/instance.api'
   import { type DomainVerification, verifyDomain } from '@/entities/domain/domain-verification.api'
   import DnsOptions from '@/entities/domain/ui/DnsOptions.vue'
   import TransferDomainSteps from '@/entities/domain/ui/TransferDomainSteps.vue'
   import { verifyDomainResolving } from '@/entities/domain/verify-domain-resolving'
+  import { onChangeDomainRequested } from '@/entities/project/change-domain-request'
   import { isValidDomain } from '@/entities/project/create-staging'
   import { cdnDnsPending, planHasCdn } from '@/entities/project/instance-resource'
   import { isPanelAlphaOnlineHost } from '@/entities/project/open-project'
   import PreviewSiteModal from '@/entities/project/ui/PreviewSiteModal.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { placeFieldRefusals } from '@/shared/api/field-refusals'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import AlertBox from '@/shared/ui/alert-box/AlertBox.vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ValidatedTextField from '@/shared/ui/form/ValidatedTextField.vue'
@@ -489,6 +494,15 @@
   const panelOpen = ref<number | undefined>(0)
   const clientDomainName = ref('')
   const freeDomainName = ref('')
+  // A 422 of the save on the name field stays under that field until the name changes (the toast alone leaves the form as it was).
+  const domainRefusal = ref<string[]>([])
+  const subdomainRefusal = ref<string[]>([])
+  watch(clientDomainName, () => {
+    domainRefusal.value = []
+  })
+  watch(freeDomainName, () => {
+    subdomainRefusal.value = []
+  })
   const form = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   /** The transfer step's error (`verifyDomain` failure, or the "verification still required" message). */
   const localErrorMessage = ref('')
@@ -524,7 +538,7 @@
     (value: string) => !!value || t('validation.required', { field: t('form.label.domain') }),
   ]
 
-  const isSingleServer = computed(() => session.home?.app?.single_server?.active === true)
+  const offered = useCapabilities()
   const showPreviewSiteCta = computed(() => !isPanelAlphaOnlineHost(props.instance.url || props.instance.domain))
 
   /** The records the DNS server of the domain has (`domain_zone_details.configuration_records`). */
@@ -536,6 +550,13 @@
    * The options fix the CDN records (`resolveCdnRecords`), and the modal opens only
    * after they load. A failure is an alert and the modal stays closed.
    */
+  // The SSL dialog's Change Domain opens this dialog of the same project.
+  onChangeDomainRequested(() => props.instance.id, () => {
+    if (props.instance.hasChangeDomainPrivilege()) {
+      void loadModal()
+    }
+  })
+
   async function loadModal (): Promise<void> {
     openingId += 1
     loadingOptions.value = true
@@ -751,9 +772,31 @@
         isOpen.value = false
       }
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      showChangeRefusal(panel, error)
     } finally {
       submitting.value = false
+    }
+  }
+
+  /**
+   * A 422 naming the field of the open panel (`domain`, or `subdomain` for a free subdomain) is held under that field, as the Add FTP/SFTP
+   * dialogs do; the rest of the bag and any other failure go to the toast.
+   */
+  function showChangeRefusal (panel: number, error: unknown): void {
+    const name = panel === 0 ? 'domain' : 'subdomain'
+    const placed = placeFieldRefusals<{ type: string, name: string, errorMessages?: string[] }>([{ type: 'text', name }], error)
+    if (placed === null) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return
+    }
+    const held = placed.fields[0]?.errorMessages ?? []
+    if (panel === 0) {
+      domainRefusal.value = held
+    } else {
+      subdomainRefusal.value = held
+    }
+    if (placed.rest.length > 0) {
+      alerts.addAlert({ success: false, errorMessage: placed.rest.join(' ') })
     }
   }
 
@@ -772,9 +815,12 @@
 </script>
 
 <style lang="scss" scoped>
-// The domain row and the Preview row of step 1.
+// The domain row and the Preview row of step 1. The button wraps under the text when both do not fit: at 375 px the text would
+// be squeezed to one word per line and Generate URL drawn over it.
 .domain-container {
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
   justify-content: space-between;
   align-items: center;
   border-radius: 6px;

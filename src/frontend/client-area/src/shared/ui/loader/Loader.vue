@@ -2,7 +2,7 @@
   <div class="d-flex justify-center loader">
     <v-progress-circular
       :class="[!noMargins ? 'my-4' : '']"
-      :color="color"
+      :color="color === 'inherit' ? undefined : color"
       :indeterminate="!completed"
       :model-value="completed ? 100 : 30"
       :size="size"
@@ -20,6 +20,7 @@
     completed?: boolean
     noMargins?: boolean
     size?: string | number
+    /** A theme color, or `inherit` for the color of the parent (a loader in a brand button takes the label color, `on-primary`). */
     color?: string
     width?: string | number
   }>(), {

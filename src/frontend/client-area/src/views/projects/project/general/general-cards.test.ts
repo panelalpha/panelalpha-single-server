@@ -1,14 +1,16 @@
 import type { GeneralHome } from './general-cards'
 import { describe, expect, it } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { GENERAL_SKELETON_CARD_COUNT, speedCardsEnabled, visibleGeneralCards, withSecurityCard } from './general-cards'
 
 function instance (wordpress: boolean, source: 'git' | 'files' | null = null) {
   return { hasInstallationDetails: () => wordpress, hasGitSource: () => source === 'git', hasFilesSource: () => source === 'files' }
 }
 
-const speedOn: GeneralHome = { app: { page_speed_enabled: true, single_server: { active: false } } }
-const singleServer: GeneralHome = { app: { page_speed_enabled: false, single_server: { active: true } } }
-const allOff: GeneralHome = { app: { page_speed_enabled: false, single_server: { active: false } } }
+// `page_speed_enabled` is the old PageSpeed switch; `loading_speed` is the capability every edition's backend sends on.
+const speedOn: GeneralHome = { app: { page_speed_enabled: true, ...editionApp('multi-server-business', { loading_speed: false }) } }
+const loadingSpeed = (edition: string): GeneralHome => ({ app: { page_speed_enabled: false, ...editionApp(edition) } })
+const allOff: GeneralHome = { app: { page_speed_enabled: false, ...editionApp('multi-server-business', { loading_speed: false }) } }
 
 describe('visibleGeneralCards', () => {
   it('shows the Git source card instead of Installation for a git project', () => {
@@ -27,11 +29,15 @@ describe('visibleGeneralCards', () => {
     expect(visibleGeneralCards(instance(true), speedOn)).toEqual(['siteDetails', 'installation', 'loadingSpeed'])
   })
 
-  it('shows the speed cards under single server even without page speed', () => {
-    expect(visibleGeneralCards(instance(true), singleServer)).toEqual(['siteDetails', 'installation', 'loadingSpeed'])
+  it.each(['single-server-community', 'single-server-pro', 'single-server-business', 'multi-server-business'])('shows the speed cards where the panel offers loading speed, without page speed: %s', edition => {
+    expect(visibleGeneralCards(instance(true), loadingSpeed(edition))).toEqual(['siteDetails', 'installation', 'loadingSpeed'])
   })
 
-  it('hides Site details and Loading speed when neither page speed nor single server is on', () => {
+  it('does not read the edition name: without the capability a single-server name shows no speed cards', () => {
+    expect(visibleGeneralCards(instance(true), { app: { page_speed_enabled: false, edition: 'single-server-pro' } } as GeneralHome)).toEqual(['installation'])
+  })
+
+  it('hides Site details and Loading speed when neither page speed nor the loading speed capability is on', () => {
     expect(visibleGeneralCards(instance(true), allOff)).toEqual(['installation'])
   })
 

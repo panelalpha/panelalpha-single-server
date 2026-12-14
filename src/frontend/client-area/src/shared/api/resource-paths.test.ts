@@ -2,20 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { rebrandCopy, rewriteResourcePath, spaResourcePath } from './resource-paths'
 
 describe('resource-paths (LITE/utils/resourcePaths.js)', () => {
-  it('rewriteResourcePath maps the segment to the preferred one', () => {
-    expect(rewriteResourcePath('/instances/1/git', true)).toBe('/projects/1/git')
-    expect(rewriteResourcePath('instances?page=1', true)).toBe('projects?page=1')
-    expect(rewriteResourcePath('/projects/1', false)).toBe('/instances/1')
-    expect(rewriteResourcePath('/instances/1', false)).toBe('/instances/1')
-    expect(rewriteResourcePath('/api/instances/1', true)).toBe('/api/projects/1')
-    expect(rewriteResourcePath('', true)).toBe('')
+  // The v1 backend serves `/projects/...` in every edition, Multi included.
+  it('rewriteResourcePath maps the instances segment to projects in every edition', () => {
+    expect(rewriteResourcePath('/instances/1/git')).toBe('/projects/1/git')
+    expect(rewriteResourcePath('instances?page=1')).toBe('projects?page=1')
+    expect(rewriteResourcePath('/projects/1')).toBe('/projects/1')
+    expect(rewriteResourcePath('/api/instances/1')).toBe('/api/projects/1')
+    expect(rewriteResourcePath('/reseller/instances-logs')).toBe('/reseller/instances-logs')
+    expect(rewriteResourcePath('')).toBe('')
   })
 
-  it('spaResourcePath builds the SPA path under the preferred segment', () => {
-    expect(spaResourcePath('12/general', true)).toBe('/projects/12/general')
-    expect(spaResourcePath(12, false)).toBe('/instances/12')
-    expect(spaResourcePath('/12', true)).toBe('/projects/12')
-    expect(spaResourcePath('', true)).toBe('/projects')
+  it('spaResourcePath builds the SPA path under projects', () => {
+    expect(spaResourcePath('12/general')).toBe('/projects/12/general')
+    expect(spaResourcePath(12)).toBe('/projects/12')
+    expect(spaResourcePath('/12')).toBe('/projects/12')
+    expect(spaResourcePath('')).toBe('/projects')
   })
 
   it('rebrandCopy swaps the four English forms', () => {

@@ -75,8 +75,9 @@
 
   // V2 theme stylesheet coloured `.v-application a` with primary (rgb(7, 192, 126)). V4 has no link colour,
   // and an unlayered global `a` rule would outrank layered `.v-btn` / `text-*` colours, so it is scoped here.
+  // In the text-safe brand shade (the brand base is under WCAG AA on white).
   :deep(a:not([class*='text-'])) {
-    color: rgb(var(--v-theme-primary));
+    color: var(--v-primary-darken1);
   }
 
   &.login-bottom-box--register {
@@ -99,5 +100,5 @@
 // V2 vendor: `.v-application a` coloured every link with primary; V4 has no link colour. One rule for the links in the card
 // text (Login „Forgot password”, Forgot Password „Sign in”); `text-*` links (support, terms) and link buttons keep their colour.
 .v-card :deep(.v-card-text a:not([class*='text-'], .v-btn)) {
-  color: rgb(var(--v-theme-primary));
+  color: var(--v-primary-darken1);
 }

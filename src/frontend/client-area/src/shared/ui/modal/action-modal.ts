@@ -1,11 +1,10 @@
+import type { Translate } from '@/shared/i18n/translate'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type { ModalField, ModalTargetRatingBox } from '@/shared/ui/modal/basic-modal.types'
 
 // Shape of the dialog the action builders return: the kit `BasicModal` props (`props`),
 // the fields its default slot renders (`fields`) and the width the host sets on the card. The modal types of a domain are its own union
 // (`ProjectModalType` in `@/entities/project/action-modal`); the kit only knows the type is a string.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 export const MODAL_WIDTH = '560px'
 

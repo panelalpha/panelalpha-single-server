@@ -1,3 +1,4 @@
+import type { Translate } from '@/shared/i18n/translate'
 import { useTranslation } from 'i18next-vue'
 
 type RuleValue = string | null | undefined
@@ -5,12 +6,12 @@ type RuleValue = string | null | undefined
 // guarded by `modal/form-rules-fit.type-check.ts`).
 export type FormRule = (value: unknown) => true | string
 export type CheckboxRule = FormRule
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 export type FormRules = {
   emailRules: FormRule[]
   nameRules: FormRule[]
   siteNameRules: FormRule[]
+  projectNameRules: FormRule[]
   domainRules: FormRule[]
   domainRulesTld: FormRule[]
   checkboxRules: CheckboxRule[]
@@ -54,6 +55,14 @@ export const SETUP_PASSWORD_SYMBOL_PATTERN = /[^A-Za-z0-9]/
 /* eslint-enable regexp/no-unused-capturing-group, regexp/use-ignore-case, regexp/prefer-w, regexp/prefer-d */
 
 /**
+ * The characters a length limit counts: code points, as the server's `max`/`min` (`mb_strlen`). `String.length` counts UTF-16
+ * units, so an emoji took two and a name the server takes was refused.
+ */
+export function characterLength (value: string): number {
+  return [...value].length
+}
+
+/**
  * The rules of every field that sets a panel-user password (reset, invitation, sign-up, change password):
  * `Password::defaults()` of AppServiceProvider, so the field refuses what the server would refuse.
  * `labelKey` names the field in the messages; the change-password dialog names its own.
@@ -84,10 +93,10 @@ export function useFormRules (): FormRules {
     !!v || t('form.validation.required', { field: t(labelKey) })
   ))
   const maxLength = (labelKey: string, length: number): FormRule => rule(v => (
-    (v && v.length <= length) || t('form.validation.maxLength', { field: t(labelKey), length })
+    (v && characterLength(v) <= length) || t('form.validation.maxLength', { field: t(labelKey), length })
   ) as true | string)
   const minLength = (labelKey: string, length: number): FormRule => rule(v => (
-    (v && v.length >= length) || t('form.validation.minLength', { field: t(labelKey), length })
+    (v && characterLength(v) >= length) || t('form.validation.minLength', { field: t(labelKey), length })
   ) as true | string)
   const valid = (labelKey: string, pattern: RegExp): FormRule => rule(v => (
     // `test` coerces like legacy: undefined and null are tested as the strings "undefined" / "null".
@@ -106,6 +115,11 @@ export function useFormRules (): FormRules {
     siteNameRules: [
       required('form.label.siteName'),
       maxLength('form.label.siteName', 25),
+    ],
+    // Renaming a project (top bar, Project Details): the same limit, named as the project (base#411).
+    projectNameRules: [
+      required('form.label.projectName'),
+      maxLength('form.label.projectName', 25),
     ],
     domainRules: [
       required('form.label.domain'),

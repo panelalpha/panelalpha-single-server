@@ -33,16 +33,16 @@ const SERVICE_GEO = {
 }
 const GEO_OPTIONS = { geo_affinity: [{ text: 'PL', value: 'pl' }, { text: 'DE', value: 'de' }] }
 
-function makeInstance (): InstanceResource {
-  return { id: INSTANCE_ID, hostingId: 77, domain: 'example.com' } as unknown as InstanceResource
+function makeInstance (patch: Record<string, unknown> = {}): InstanceResource {
+  return { id: INSTANCE_ID, hostingId: 77, domain: 'example.com', ...patch } as unknown as InstanceResource
 }
 
-async function mountView (services: unknown[] | null) {
+async function mountView (services: unknown[] | null, instance: InstanceResource = makeInstance()) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSessionStore()
   session.home = services === null ? null : ({ user: { services } } as never)
-  const wrapper = await mountKit(CopyInstanceView, { props: { instance: makeInstance() }, global: { plugins: [pinia] } })
+  const wrapper = await mountKit(CopyInstanceView, { props: { instance }, global: { plugins: [pinia] } })
   return { wrapper, session, alerts: useAlertsStore() }
 }
 
@@ -94,6 +94,26 @@ describe('CopyInstanceView', () => {
     expect(warning.exists()).toBe(true)
     expect(warning.text()).toContain('heading.onboarding.chooseProduct.product.fullServiceAlert')
     expect(copyButton(wrapper)!.attributes('disabled')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('shows nothing about servers when the selected service is on another server than the project', async () => {
+    const own = { ...SERVICE_FREE, server_id: 1 }
+    const other = { ...SERVICE_GEO, onboarding: {}, server_id: 2 }
+    const { wrapper } = await mountView([own, other], makeInstance({ service_id: own.id }))
+
+    await openModal(wrapper)
+    wrapper.findComponent(VSelect).vm.$emit('update:modelValue', other)
+    await flushPromises()
+
+    const modal = wrapper.findComponent(BasicModal)
+    expect(modal.find('[data-testid="copy-other-server-note"]').exists()).toBe(false)
+    expect(modal.text()).not.toContain('otherServerRestore')
+    // The copy is sent as for any other service; whether it can be made is the API's answer.
+    await copyButton(wrapper)!.trigger('click')
+    await flushPromises()
+    expect(instanceActionsApi.copyInstance).toHaveBeenCalledWith(INSTANCE_ID, { service_id: other.id })
 
     wrapper.unmount()
   })

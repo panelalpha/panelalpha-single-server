@@ -2,6 +2,7 @@ import type { RawInstance } from '@/entities/project/instance-resource'
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
 import { toInstanceResource } from '@/entities/project/instance-resource'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
@@ -33,12 +34,34 @@ function raw (overrides: Partial<RawInstance> = {}): RawInstance {
   }
 }
 
-async function mountName (overrides: Partial<RawInstance> = {}) {
+async function mountName (overrides: Partial<RawInstance> = {}, staging?: Partial<RawInstance>) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useSessionStore().hydrateHome({ app: {}, user: {} })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
-  return mountKit(NameItem, { props: { item: toInstanceResource(raw(overrides)), main: true }, global: { plugins: [pinia, router] } })
+  const item = toInstanceResource(raw(overrides))
+  // The sub-row gets `{ ...item, subinstance }`, as the table passes it.
+  const props = staging
+    ? { item: { ...item, subinstance: toInstanceResource(raw({ id: 8, url: 'https://staging.acme.example.com', ...staging })) }, main: false }
+    : { item, main: true }
+  return mountKit(NameItem, { props, global: { plugins: [pinia, router] } })
+}
+
+const appLogin = { available: true, login_url: null, fields: [{ kind: 'password' }], revealable: true, dismissed: false }
+
+/** Clicks the link; true when the component held the click (the popup shows instead). */
+function clickHeld (link: Element): boolean {
+  const click = new MouseEvent('click', { cancelable: true })
+  link.addEventListener('click', event => {
+    // jsdom does not navigate; stop it from trying once the component's handler ran.
+    event.preventDefault()
+  }, { once: true })
+  let held = false
+  link.addEventListener('click', () => {
+    held = useAccessDetailsPopupStore().open
+  }, { once: true })
+  link.dispatchEvent(click)
+  return held
 }
 
 describe('NameItem suspended chip', () => {
@@ -54,5 +77,63 @@ describe('NameItem suspended chip', () => {
     const wrapper = await mountName()
     expect(wrapper.find('[data-testid="instance-table-suspend-chip"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('NameItem running with errors', () => {
+  it('labels a project whose app runs with errors and keeps the warnings for the tooltip', async () => {
+    const wrapper = await mountName({ display_status: 'running_with_errors', status_warnings: ['The application started but did not answer on any port it publishes.'] })
+    const chip = wrapper.get('[data-testid="instance-table-running-with-errors"]')
+    expect(chip.classes()).toContain('running-with-errors-chip')
+    expect(chip.text()).toBe('message.status.runningWithErrors')
+    expect(wrapper.findComponent({ name: 'RunningWithErrorsChip' }).props('warnings')).toEqual(['The application started but did not answer on any port it publishes.'])
+    wrapper.unmount()
+  })
+
+  it('keeps the chip from shrinking and lets the title row wrap in a narrow column', async () => {
+    const wrapper = await mountName({ display_status: 'running_with_errors', status_warnings: [] })
+    const chip = wrapper.get('[data-testid="instance-table-running-with-errors"]')
+    expect(chip.classes()).toContain('item__chip')
+    expect(wrapper.get('.item__title-row').classes()).toContain('flex-wrap')
+    wrapper.unmount()
+  })
+
+  it('shows no label for a healthy project, and the suspended chip wins for a suspended service', async () => {
+    const healthy = await mountName({ display_status: 'active', status_warnings: [] })
+    expect(healthy.find('[data-testid="instance-table-running-with-errors"]').exists()).toBe(false)
+    healthy.unmount()
+
+    const suspended = await mountName({ service_status: 'suspended', display_status: 'running_with_errors', status_warnings: ['x'] })
+    expect(suspended.find('[data-testid="instance-table-suspend-chip"]').exists()).toBe(true)
+    expect(suspended.find('[data-testid="instance-table-running-with-errors"]').exists()).toBe(false)
+    suspended.unmount()
+  })
+})
+
+describe('NameItem address', () => {
+  it('shows the access details popup before the address of a project with a generated login', async () => {
+    const wrapper = await mountName({ app_credentials: appLogin })
+
+    expect(clickHeld(wrapper.get('[data-testid="instance-table-url"]').element)).toBe(true)
+    expect(useAccessDetailsPopupStore().target?.instanceId).toBe(7)
+    wrapper.unmount()
+  })
+
+  it('follows the address of a project without one', async () => {
+    const wrapper = await mountName()
+
+    expect(clickHeld(wrapper.get('[data-testid="instance-table-url"]').element)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the popup for a staging address only when the staging has its own login', async () => {
+    const withOwn = await mountName({ app_credentials: appLogin }, { app_credentials: appLogin })
+    expect(clickHeld(withOwn.get('a.item__url').element)).toBe(true)
+    expect(useAccessDetailsPopupStore().target?.instanceId).toBe(8)
+    withOwn.unmount()
+
+    const parentOnly = await mountName({ app_credentials: appLogin }, {})
+    expect(clickHeld(parentOnly.get('a.item__url').element)).toBe(false)
+    parentOnly.unmount()
   })
 })

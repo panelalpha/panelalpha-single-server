@@ -1,22 +1,27 @@
-import type { RouteRecordRaw } from 'vue-router'
-import { useSessionStore } from '@/shared/session/session.store'
+import type { RouteLocationNormalized, RouteLocationRaw, RouteRecordRaw } from 'vue-router'
 
-// The frame is the parent and each child has an absolute path. `general`, `backups`, `monitoring`
+// The frame is the parent and each child has an absolute path. `general`, `backups`, `statistics` (`monitoring` redirects to it)
 // and `plugins` are registered, and `advanced` is a sub-frame with its `details`,
-// `security`, `cloudflare`, `edge-cache`, `cdn`, `copy-instance`, `env-file` and `developer-settings`, `auto-updates`
+// `security`, `cloudflare`, `edge-cache`, `reporting`, `cdn`, `copy-instance`, `env-file` and `developer-settings`, `auto-updates`
 // and `wordpress-mcp` and `domains` (hidden by the redirect of the Advanced frame) and `ftp` (the section is hidden by the redirect of the Advanced frame) and `file-manager` (same) and `cron` (the same) and `databases` (same), `sftp` and `containers` (same redirect) children and a redirect
-// to `details`, `logs`, `wordpress-config`, `wordpress-users` (no route guard) and `users` (app-lite only). Later slices
+// to `details`, `pro-dns` and `pro-email` (locked Community teasers, hidden by the redirect of the Advanced frame), `logs`, `wordpress-config`, `wordpress-users` (no route guard) and `users` (app-lite only). Later slices
 // add their children here, as the hosting slices do in `hosting.routes.ts`.
 
-// A non-numeric id goes to the 404 page.
-function requireNumericId (to: { params: Record<string, unknown> }) {
-  return Number(to.params.id) ? true : { name: 'error' }
-}
-
-// Lite-only pages (`users`, `env-file`): on app (multi-server) the legacy page does not exist, so the URL goes to the details page.
-export function requireSingleServer (segment: 'instances' | 'projects', to: { params: Record<string, unknown> }) {
-  const session = useSessionStore()
-  return session.home?.app?.single_server?.active ? true : { path: `/${segment}/${String(to.params.id)}/advanced/details` }
+// A non-numeric id goes to the 404 page, under its own address (a bare `{ name: 'error' }` would rewrite the address bar to `/`). A paid
+// panel's signed-in user goes on from there to My Projects (`unknown-address-guard.ts`).
+// The frame's own redirect to `general` ran first: the address typed is `redirectedFrom`.
+function requireNumericId (to: Pick<RouteLocationNormalized, 'params' | 'path' | 'query' | 'hash' | 'redirectedFrom'>): true | RouteLocationRaw {
+  if (Number(to.params.id)) {
+    return true
+  }
+  const typed = to.redirectedFrom ?? to
+  return {
+    name: 'error',
+    params: { pathMatch: typed.path.split('/').filter(segment => segment !== '') },
+    query: typed.query,
+    hash: typed.hash,
+    replace: true,
+  }
 }
 
 function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'project'): RouteRecordRaw {
@@ -26,7 +31,9 @@ function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'p
     props: true,
     component: () => import('@/views/projects/project/InstanceView.vue'),
     redirect: to => `/${segment}/${String(to.params.id)}/general`,
-    meta: { requiresAuth: true, displayNavbar: true, instancePage: true },
+    // `hideFloatingButton` for every project page: at 375 px the mobile Add Project button covers the pages' own actions
+    // (Add Domain, Add Account, Download database). Children inherit the frame's meta.
+    meta: { requiresAuth: true, displayNavbar: true, instancePage: true, hideFloatingButton: true },
     beforeEnter: requireNumericId,
     children: [
       {
@@ -42,10 +49,16 @@ function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'p
         meta: { title: 'backups' },
       },
       {
-        path: `/${segment}/:id/monitoring`,
-        name: `${name}-monitoring`,
+        path: `/${segment}/:id/statistics`,
+        name: `${name}-statistics`,
         component: () => import('@/views/projects/project/monitoring/MonitoringView.vue'),
-        meta: { title: 'monitoring' },
+        meta: { title: 'statistics' },
+      },
+      {
+        // The old address of the Statistics tab keeps working: same id, query and hash.
+        path: `/${segment}/:id/monitoring`,
+        name: `${name}-monitoring-legacy`,
+        redirect: to => ({ path: `/${segment}/${String(to.params.id)}/statistics`, query: to.query, hash: to.hash }),
       },
       {
         path: `/${segment}/:id/plugins`,
@@ -84,10 +97,30 @@ function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'p
             meta: { title: 'edge-cache' },
           },
           {
+            path: `/${segment}/:id/advanced/reporting`,
+            name: `${name}-reporting`,
+            component: () => import('@/views/projects/project/advanced/reporting/ReportingView.vue'),
+            meta: { title: 'reporting' },
+          },
+          {
             path: `/${segment}/:id/advanced/cdn`,
             name: `${name}-cdn`,
             component: () => import('@/views/projects/project/advanced/cdn/CdnView.vue'),
             meta: { title: 'cdn' },
+          },
+          {
+            path: `/${segment}/:id/advanced/pro-dns`,
+            name: `${name}-pro-dns`,
+            component: () => import('@/views/projects/project/advanced/pro-locked/ProLockedView.vue'),
+            props: { feature: 'dns' },
+            meta: { title: 'pro-dns' },
+          },
+          {
+            path: `/${segment}/:id/advanced/pro-email`,
+            name: `${name}-pro-email`,
+            component: () => import('@/views/projects/project/advanced/pro-locked/ProLockedView.vue'),
+            props: { feature: 'email' },
+            meta: { title: 'pro-email' },
           },
           {
             path: `/${segment}/:id/advanced/logs`,
@@ -123,7 +156,6 @@ function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'p
             path: `/${segment}/:id/advanced/users`,
             name: `${name}-users`,
             component: () => import('@/views/projects/project/advanced/users/UsersView.vue'),
-            beforeEnter: to => requireSingleServer(segment, to),
             meta: { title: 'users' },
           },
           {
@@ -136,7 +168,6 @@ function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'p
             path: `/${segment}/:id/advanced/env-file`,
             name: `${name}-env-file`,
             component: () => import('@/views/projects/project/advanced/env-file/EnvFileView.vue'),
-            beforeEnter: to => requireSingleServer(segment, to),
             meta: { title: 'env-file' },
           },
           {
@@ -173,7 +204,9 @@ function resourceFrame (segment: 'instances' | 'projects', name: 'instance' | 'p
             path: `/${segment}/:id/advanced/file-manager`,
             name: `${name}-file-manager`,
             component: () => import('@/views/projects/project/advanced/file-manager/AdvancedFileManagerView.vue'),
-            meta: { title: 'advanced-file-manager', advancedHostingSection: 'file-manager' },
+            // No mobile Add Project button: at 375 px it would sit on the file manager's own navbar (Refresh / New file /
+            // New folder), so a tap on "New folder" would open the Add Project flow instead.
+            meta: { title: 'advanced-file-manager', advancedHostingSection: 'file-manager', hideFloatingButton: true },
           },
           {
             path: `/${segment}/:id/advanced/cron`,

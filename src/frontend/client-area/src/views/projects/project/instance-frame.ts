@@ -1,27 +1,30 @@
 import type { InstanceResource } from '@/entities/project/instance-resource'
+import type { InactiveServiceMessageKey } from '@/entities/project/service-status'
+import { inactiveServiceMessageKey } from '@/entities/project/service-status'
 
 /** The alert the frame shows before it leaves the page. */
-export type FrameAlertKey = 'message.serviceSuspended' | 'message.instanceInDiagnosticMode'
+export type FrameAlertKey = InactiveServiceMessageKey | 'message.instanceInDiagnosticMode'
 
 export interface FrameRedirect {
-  /** The list the frame leaves to: `/projects` under single server, `/instances` otherwise. */
+  /** The list the frame leaves to: `preferredSpaBase()`, `/projects` in every edition. */
   path: '/projects' | '/instances'
   alertKey?: FrameAlertKey
 }
 
 /**
- * The checks after the GET, in their order: inactive → list; suspended or cancelled service → list with
- * an alert; diagnostic mode → list with an alert. Returns `null` when the page may render.
+ * The checks after the GET, in their order: suspended or cancelled service → list with its alert (its projects
+ * are suspended with it, so they are inactive too); inactive → list; diagnostic mode → list with an alert.
+ * Returns `null` when the page may render.
  */
 export function resolveFrameRedirect (
   instance: Pick<InstanceResource, 'isActive' | 'service_status' | 'diagnostic_mode'>,
   preferredBase: '/projects' | '/instances',
 ): FrameRedirect | null {
+  if (instance.service_status === 'suspended' || instance.service_status === 'cancelled') {
+    return { path: preferredBase, alertKey: inactiveServiceMessageKey(instance.service_status) }
+  }
   if (!instance.isActive) {
     return { path: preferredBase }
-  }
-  if (instance.service_status === 'suspended' || instance.service_status === 'cancelled') {
-    return { path: preferredBase, alertKey: 'message.serviceSuspended' }
   }
   if (instance.diagnostic_mode) {
     return { path: preferredBase, alertKey: 'message.instanceInDiagnosticMode' }
@@ -30,9 +33,9 @@ export function resolveFrameRedirect (
 }
 
 /**
- * Pushes of a failed GET of the frame, in order: legacy `fetch` swallows the error and pushes the 404 page, then `mountInstancePage`
- * sees the empty instance as not active and replaces the 404 page with the list.
+ * Pushes of a failed GET of the frame: the list only. Legacy pushed the 404 page first and the list replaced it at once, so the
+ * 404 page was never seen; the view shows an alert about the failure instead (base#411).
  */
-export function frameNotFoundPushes (preferredBase: '/projects' | '/instances'): ['/page-not-found', '/projects' | '/instances'] {
-  return ['/page-not-found', preferredBase]
+export function frameNotFoundPushes (preferredBase: '/projects' | '/instances'): ['/projects' | '/instances'] {
+  return [preferredBase]
 }

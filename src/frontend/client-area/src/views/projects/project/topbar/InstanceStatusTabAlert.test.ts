@@ -202,6 +202,18 @@ describe('InstanceStatusTabAlert', () => {
     wrapper.unmount()
   })
 
+  it('names a project that runs with errors on the chip, and keeps the icon-only chip for the other warnings', async () => {
+    vi.mocked(fetchAppHealth).mockResolvedValue({ ...missingIndex, serving: 'ok', checks: [] })
+    const running = await mountAlert({ ...partialDeploy(7), runningWithErrors: true, statusWarnings: ['Nothing answers.'] } as InstanceResource)
+    expect(running.get(CHIP).text()).toBe('message.status.runningWithErrors')
+    running.unmount()
+
+    vi.mocked(fetchAppHealth).mockResolvedValue(missingIndex)
+    const other = await mountAlert({ ...instance(8), runningWithErrors: false } as InstanceResource)
+    expect(other.get(CHIP).text()).toBe('')
+    other.unmount()
+  })
+
   it('shows one deploy warning when the source and the payload report the same partial deploy', async () => {
     vi.mocked(fetchAppHealth).mockResolvedValue({ ...missingIndex, serving: 'ok', checks: [] })
     vi.mocked(projectSourceApi.getProjectSource).mockResolvedValue(sourceWarnings)

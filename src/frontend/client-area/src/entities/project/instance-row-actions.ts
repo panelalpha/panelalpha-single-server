@@ -1,5 +1,5 @@
 import type { CopyInstanceBody, PushDatabaseDiff, PushToLiveBody, ServiceInstanceOptions, WordpressUpdateBody, WordpressUpdates } from './instance-actions.api'
-import type { Translate } from '@/shared/ui/modal/action-modal'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ModalField } from '@/shared/ui/modal/basic-modal.types'
 import type { ActionModal, MassActionDeps, MassDeleteOutcome } from '@/entities/project/action-modal'
 import { buildMassDeleteModal, runMassDelete } from '@/entities/project/action-modal'
@@ -7,6 +7,7 @@ import { isContainerProject } from '@/entities/project/container-project'
 import { targetItemBox } from '@/entities/project/target-item-box'
 import { serviceLabel } from '@/entities/service/service-display'
 import { escapeHtml } from '@/shared/format/escape-html'
+import { forgetProjectRemoved, markProjectRemoved } from '@/shared/realtime/removed-projects'
 import { cancelButton, MODAL_WIDTH } from '@/shared/ui/modal/action-modal'
 import { highestVersion } from '@/shared/version/compare-versions'
 
@@ -96,6 +97,26 @@ export function runSingleDelete (
   })
 }
 
+/**
+ * Cancel of a failed staging copy (the sub-instance bar): the staging delete dialog (both data boxes and the confirm), under its own
+ * type so the frame takes the copy off the bar instead of the delete follow-up. Legacy deleted at once; the dialog is the
+ * confirmation the copy and its data go.
+ */
+export function buildCancelStagingModal (
+  staging: { id: number, hostingServerType?: string, type?: string, title?: string, domain?: string },
+  t: Translate,
+): ActionModal {
+  return { ...buildSingleDeleteModal({ ...staging, subinstanceLabel: 'staging' }, t), type: 'cancel-staging' }
+}
+
+/** The delete runner (404 counts as success) with the legacy cancel text (`InstanceActionsMixin.cancelStaging`). */
+export function runCancelStaging (staging: { id: number }, values: Record<string, unknown>, deps: MassActionDeps): Promise<MassDeleteOutcome> {
+  return runMassDelete([staging], values, {
+    ...deps,
+    t: (key, params) => key === 'notification.instance.modal.delete.success' ? deps.t('notification.instance.modal.staging.cancel.success') : deps.t(key, params),
+  })
+}
+
 /** What the row actions need beyond the mass ones: the update and copy requests. */
 export interface RowActionDeps extends MassActionDeps {
   getWordpressUpdates: (id: number) => Promise<WordpressUpdates>
@@ -127,9 +148,8 @@ export function buildUpdateModal (availableUpdates: string[], t: Translate): Act
       confirmRequired: false,
     },
     fields: [
-      // The tooltips are raw legacy strings, not i18n keys (`tooltip: "Version"`); the kit translates them as a key.
-      { label: t('form.label.version'), tooltip: 'Version', name: 'version', type: 'select', options },
-      { label: t('form.label.createBackup'), tooltip: 'Create Backup', name: 'create_backup', type: 'checkbox' },
+      { label: t('form.label.version'), tooltip: t('form.label.version'), name: 'version', type: 'select', options },
+      { label: t('form.label.createBackup'), tooltip: t('form.label.createBackup'), name: 'create_backup', type: 'checkbox' },
     ],
     width: MODAL_WIDTH,
     persistent: false,
@@ -385,7 +405,9 @@ export function buildPushFields (options: PushModalOptions, t: Translate): Modal
     }
   }
   const fields: ModalField[] = [
-    { label: t('form.label.overwriteFiles'), name: 'overwrite_files', type: 'checkbox' },
+    // The Engine mirrors the files (rsync --delete into a swapped home): files only the target has are gone afterwards. 1.x copied
+    // over the target and kept them; until the Engine can do that, the dialog says so.
+    { label: t('form.label.overwriteFiles'), name: 'overwrite_files', type: 'checkbox', description: t('heading.instance.pushToLive.overwriteFilesWarning') },
     { label: t(isContainerPush ? 'form.label.pushVolumes' : 'form.label.pushDatabase'), name: 'push_db', type: 'checkbox' },
   ]
   if (isContainerPush) {
@@ -431,7 +453,8 @@ export function buildPushModal (options: PushModalOptions, t: Translate, directi
     fields: buildPushFields(options, t),
     width: MODAL_WIDTH,
     persistent: false,
-    ...(unavailable ? { values: { structural_change_tables: [], datachange_tables: [] } } : {}),
+    // "Overwrite files" starts ticked: with both boxes clear there is nothing to push, and the API refuses that.
+    values: { overwrite_files: true, ...(unavailable ? { structural_change_tables: [], datachange_tables: [] } : {}) },
   }
 }
 
@@ -451,13 +474,43 @@ export async function loadPushModal (staging: { id: number, type?: string, isCon
   }
 }
 
-/** The PUT body: the dialog values, an untouched (`null`) checkbox sent as `false`. */
+const PUSH_TABLE_KEYS = ['structural_change_tables', 'datachange_tables'] as const
+
+/**
+ * The PUT body: the dialog values, an untouched (`null`) checkbox sent as `false`.
+ * An empty table select is sent as `null` (the whole database): the API reads an empty list as no tables at all.
+ * A picked table is a database push: the API refuses tables without `push_db`.
+ */
 export function buildPushBody (values: Record<string, unknown>): PushToLiveBody {
-  return {
+  const body: Record<string, unknown> = {
     ...values,
     overwrite_files: Boolean(values.overwrite_files),
     push_db: Boolean(values.push_db),
-  } as PushToLiveBody
+  }
+  for (const key of PUSH_TABLE_KEYS) {
+    if (!(key in values)) {
+      continue
+    }
+    const tables = values[key]
+    if (Array.isArray(tables) && tables.length > 0) {
+      body.push_db = true
+    } else {
+      body[key] = null
+    }
+  }
+  return body as unknown as PushToLiveBody
+}
+
+// The dialog stays open on a refusal, so the reason stays in it as well as in the toast.
+function refusePush (message: string, deps: RowActionDeps): void {
+  deps.addErrorAlert(message)
+  deps.setDialogError?.(message)
+}
+
+/** Neither files nor the database (volumes) ticked: the API answers 422, so the dialog says so before any request. */
+export function nothingToPush (values: Record<string, unknown>): boolean {
+  const body = buildPushBody(values)
+  return !body.overwrite_files && !body.push_db
 }
 
 /**
@@ -465,10 +518,14 @@ export function buildPushBody (values: Record<string, unknown>): PushToLiveBody 
  * (the table passes the live one as the row item, so the caller hands in the sub-row). The dialog stays open on an error.
  */
 export async function runPushToLive (staging: { id: number }, values: Record<string, unknown>, deps: RowActionDeps): Promise<'success' | 'error'> {
+  if (nothingToPush(values)) {
+    refusePush(deps.t('notification.instance.modal.pushToLive.nothingSelected'), deps)
+    return 'error'
+  }
   try {
     await deps.pushToLive(staging.id, buildPushBody(values))
   } catch (error) {
-    deps.addErrorAlert(deps.getErrorMessage(error))
+    refusePush(deps.getErrorMessage(error), deps)
     return 'error'
   }
   deps.addSuccessAlert(deps.t('notification.instance.modal.pushToLive.success'))
@@ -501,10 +558,14 @@ export async function loadPushStagingModal (live: { id: number, type?: string, i
  * The dialog stays open on an error, as for push to live.
  */
 export async function runPushToStaging (live: { id: number }, values: Record<string, unknown>, deps: PushToStagingDeps): Promise<'success' | 'error'> {
+  if (nothingToPush(values)) {
+    refusePush(deps.t('notification.instance.modal.pushToStaging.nothingSelected'), deps)
+    return 'error'
+  }
   try {
     await deps.pushToStaging(live.id, buildPushBody(values))
   } catch (error) {
-    deps.addErrorAlert(deps.getErrorMessage(error))
+    refusePush(deps.getErrorMessage(error), deps)
     return 'error'
   }
   deps.addSuccessAlert(deps.t('notification.instance.modal.pushToStaging.success'))
@@ -513,7 +574,7 @@ export async function runPushToStaging (live: { id: number }, values: Record<str
 
 /** What the cancel runner needs beyond the mass deps: the optimistic `async_status.installation` of the row. */
 export interface CancelInstallDeps extends MassActionDeps {
-  setInstallationStatus: (id: number, value: 'in_progress' | 'finished' | 'failed') => void
+  setInstallationStatus: (id: number, value: string | null) => void
 }
 
 export type CancelInstallOutcome = 'cancelled' | 'error'
@@ -523,14 +584,23 @@ export type CancelInstallOutcome = 'cancelled' | 'error'
  * `in_progress` while `DELETE /instances/{id}` runs with both data flags and the dialog's acknowledgement, then `/home`
  * refreshes and the alert shows. A 404 means the instance is already gone (as the delete runners count it). The caller emits
  * `instance-deleted` on `cancelled`.
+ * A refused cancel (409 while the install still runs) changed nothing: the row gets back the state it had, not "failed".
+ * The install the delete ends fails while the Engine removes the project, and its notification can arrive before the delete
+ * answers: the project counts as removed from the start, and again as present when the delete is refused.
  */
-export async function runCancelInstallation (instance: { id: number }, deps: CancelInstallDeps): Promise<CancelInstallOutcome> {
+export async function runCancelInstallation (
+  instance: { id: number, async_status?: { installation?: string | null } | null },
+  deps: CancelInstallDeps,
+): Promise<CancelInstallOutcome> {
+  const before = instance.async_status?.installation ?? null
   deps.setInstallationStatus(instance.id, 'in_progress')
+  markProjectRemoved(instance.id)
   try {
     await deps.deleteInstance(instance.id, { remove_data: true, remove_database: true, confirm: true })
   } catch (error) {
     if ((error as { response?: { status?: number } }).response?.status !== 404) {
-      deps.setInstallationStatus(instance.id, 'failed')
+      forgetProjectRemoved(instance.id)
+      deps.setInstallationStatus(instance.id, before)
       deps.addErrorAlert(deps.getErrorMessage(error))
       return 'error'
     }

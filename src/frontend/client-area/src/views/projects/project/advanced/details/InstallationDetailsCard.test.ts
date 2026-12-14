@@ -52,6 +52,29 @@ describe('InstallationDetailsCard', () => {
     wrapper.unmount()
   })
 
+  it('shows the WordPress admin login of a site made from a template', async () => {
+    const wrapper = await mountCard({ ...details, admin_login: 'shopkeeper', admin_login_error: null })
+
+    expect(wrapper.get('[data-testid="installation-admin-login"]').text()).toContain('shopkeeper')
+    wrapper.unmount()
+  })
+
+  it('has no admin login row for a site that was not made from a template', async () => {
+    const wrapper = await mountCard({ ...details, admin_login: null, admin_login_error: null })
+
+    expect(wrapper.find('[data-testid="installation-admin-login"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="installation-admin-login-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('says so when the administrator could not be set from the template', async () => {
+    const wrapper = await mountCard({ ...details, admin_login: null, admin_login_error: 'wp user create failed' })
+
+    expect(wrapper.find('[data-testid="installation-admin-login-error"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('wp user create failed')
+    wrapper.unmount()
+  })
+
   it('keeps the empty marker when the project has no database user or password', async () => {
     const wrapper = await mountCard({ ...details, database_user: null, database_password: null })
 

@@ -3,7 +3,7 @@
     :model-value="modelValue"
     :persistent="persistent"
     :transition="transition"
-    @after-leave="emit('after-leave')"
+    @after-leave="onAfterLeave"
     @update:model-value="onUpdate"
   >
     <div
@@ -27,8 +27,12 @@
   // The body lock of a form modal stays in `useActionModal` (`useBodyScrollLock`), not here.
   // `close`: the request to close (Esc, a click on the scrim or on the overlay, so every `update:model-value` with `false`), emitted right after it.
   // A consumer with its own guard (a running save) listens to `close` instead of the value and decides; `persistent` suppresses both on a click outside.
-  import { toRef } from 'vue'
+  // Focus: a dialog opened from a button (v-model, no activator) would leave the focus on the page's body when it closed, so the next
+  // Tab would start from the top. The element that had the focus when the dialog opened gets it back once the
+  // dialog has left, if it is still on the page and nothing else took the focus meanwhile.
+  import { toRef, watch } from 'vue'
   import { useMobileScrollLock } from '@/shared/ui/modal/mobile-scroll-lock'
+  import { focusBackAfterDialog, focusedElement } from './dialog-focus'
 
   const props = withDefaults(defineProps<{
     modelValue: boolean
@@ -54,6 +58,19 @@
     if (!value) {
       emit('close')
     }
+  }
+
+  let opener: HTMLElement | null = props.modelValue ? focusedElement() : null
+  watch(() => props.modelValue, open => {
+    if (open) {
+      opener = focusedElement()
+    }
+  })
+
+  function onAfterLeave (): void {
+    focusBackAfterDialog(opener)
+    opener = null
+    emit('after-leave')
   }
 
   function onOverlayClick (): void {

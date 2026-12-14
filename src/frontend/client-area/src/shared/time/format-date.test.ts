@@ -1,31 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { formatDateTime, formatLocal, parseDate, parseWordPressDate } from './format-date'
+import { parseDate, parseWordPressDate } from './format-date'
 
 describe('format-date', () => {
-  it('formats a zone-less string as written (local time)', () => {
-    expect(formatDateTime('2026-10-05 09:07:33')).toBe('2026-10-05 09:07')
-    expect(formatDateTime('2026-10-05T23:59')).toBe('2026-10-05 23:59')
+  it('reads a zone-less string as local time', () => {
+    expect(parseDate('2026-10-05 09:07:33').getTime()).toBe(new Date(2026, 9, 5, 9, 7, 33).getTime())
+    expect(parseDate('2026-10-05T23:59').getTime()).toBe(new Date(2026, 9, 5, 23, 59).getTime())
   })
 
   it('reads the date-only form as local midnight, not UTC', () => {
-    expect(formatDateTime('2026-10-05')).toBe('2026-10-05 00:00')
+    expect(parseDate('2026-10-05').getTime()).toBe(new Date(2026, 9, 5).getTime())
   })
 
-  it('formats an ISO string with a zone in local time', () => {
-    const iso = '2026-10-05T12:00:00.000Z'
-    const local = new Date(iso)
-    const pad = (value: number) => String(value).padStart(2, '0')
-    expect(formatDateTime(iso)).toBe(
-      `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())} ${pad(local.getHours())}:${pad(local.getMinutes())}`,
-    )
+  it('reads an ISO string with a zone as that instant', () => {
+    expect(parseDate('2026-10-05T12:00:00.000Z').toISOString()).toBe('2026-10-05T12:00:00.000Z')
   })
 
-  it('answers "Invalid date" for an unparsable value, as moment does', () => {
-    expect(formatDateTime('not a date')).toBe('Invalid date')
-  })
-
-  it('formatLocal can add the seconds', () => {
-    expect(formatLocal(new Date(2026, 9, 5, 9, 7, 3), true)).toBe('2026-10-05 09:07:03')
+  it('answers an invalid date for an unparsable value', () => {
+    expect(Number.isNaN(parseDate('not a date').getTime())).toBe(true)
   })
 
   it('parseDate passes a Date through', () => {

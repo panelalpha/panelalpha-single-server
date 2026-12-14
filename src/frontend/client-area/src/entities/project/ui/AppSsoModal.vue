@@ -3,8 +3,8 @@
     ref="modal"
     app-users
     icon="$externallink"
+    :preview-offered="previewOffered"
     :preview-provider-enabled="previewProviderEnabled"
-    :single-server="singleServer"
     :title-key="titleKey"
     @close="emit('close')"
   />
@@ -21,13 +21,13 @@
   import WpAdminSsoModal from './WpAdminSsoModal.vue'
 
   withDefaults(defineProps<{
-    singleServer?: boolean
+    previewOffered?: boolean
     previewProviderEnabled?: boolean
     /** The title is "Admin Area" in the list's kebab and in the project frame's top bar. */
     titleKey?: string
   }>(), {
     titleKey: 'button.adminArea',
-    singleServer: false,
+    previewOffered: false,
     previewProviderEnabled: false,
   })
 

@@ -1,7 +1,7 @@
 import type { InstanceLike } from './issue-registry'
 import { describe, expect, it } from 'vitest'
 import { type RawInstance, toInstanceResource } from '@/entities/project/instance-resource'
-import { type AppHealth, collectInstanceIssues, deployIssuesFromHealth, deployIssuesFromInstance, deployIssuesFromSource, uniqueIssues } from './collect-instance-issues'
+import { type AppHealth, collectInstanceIssues, deployIssuesFromHealth, deployIssuesFromInstance, deployIssuesFromSource, serverIssuesFromInstance, uniqueIssues } from './collect-instance-issues'
 
 const codes = (instance: InstanceLike) => collectInstanceIssues(instance).map(i => i.code)
 
@@ -314,5 +314,23 @@ describe('deployIssuesFromSource', () => {
       'deploy.drift.strategy',
       'deploy.last_deploy_warnings',
     ])
+  })
+})
+
+describe('server.not_answering (PA-471 L3)', () => {
+  it('reports a server that gives no answer first, and nothing while it answers or the payload does not say', () => {
+    expect(codes({ engineAnswering: false, status: { wordpress: '6.4', wordpress_available: '6.5' } }))
+      .toEqual(['server.not_answering', 'wordpress.core_outdated'])
+    expect(codes({ engineAnswering: true })).toEqual([])
+    expect(codes({})).toEqual([])
+    expect(serverIssuesFromInstance({ engineAnswering: false })).toEqual([{ code: 'server.not_answering', category: 'server', params: {} }])
+  })
+
+  it('reads engine_answering from the project payload; an older panel without it is answering', () => {
+    const down = toInstanceResource({ id: 1, url: 'https://a.example.com', engine_answering: false } as RawInstance, {})
+    const up = toInstanceResource({ id: 2, url: 'https://b.example.com' } as RawInstance, {})
+    expect(down.engineAnswering).toBe(false)
+    expect(up.engineAnswering).toBe(true)
+    expect(collectInstanceIssues(down).map(i => i.code)).toContain('server.not_answering')
   })
 })

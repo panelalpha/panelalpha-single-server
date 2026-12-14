@@ -24,6 +24,11 @@ describe('serviceLabel', () => {
     expect(serviceLabel(service, t)).toBe('Pro (heading.onboarding.chooseProduct.product.instancesLimit|{"count":2,"limit":"9"})')
   })
 
+  it('names the service id after the plan, so several services of one plan differ', () => {
+    expect(serviceLabel({ id: 7, plan_name: 'Default', instance_count: 0, instance_limit: 5, hosting_accounts: [] }, t)).toBe('Default #7 (heading.onboarding.chooseProduct.product.instancesLimit|{"count":0,"limit":"5"})')
+    expect(serviceLabel({ id: 8, plan_name: 'Default', instance_count: 0, instance_limit: 5, hosting_accounts: [] }, t)).not.toBe(serviceLabel({ id: 7, plan_name: 'Default', instance_count: 0, instance_limit: 5, hosting_accounts: [] }, t))
+  })
+
   it('counts a missing count or limit as 0 and a missing plan as an empty name', () => {
     expect(serviceLabel({}, t)).toBe(' (heading.onboarding.chooseProduct.product.instancesLimit|{"count":0,"limit":"0"})')
   })

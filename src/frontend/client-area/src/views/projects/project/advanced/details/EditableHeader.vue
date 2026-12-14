@@ -10,31 +10,37 @@
         class="mt-0 mr-2 mb-0"
         density="compact"
         :disabled="loading"
-        hide-details
+        hide-details="auto"
         :loading="loading"
-        :rules="rules"
+        :rules="fieldRules"
         variant="underlined"
         @keydown.enter.prevent="changeInput"
+        @keydown.esc.prevent="inputOpen = false"
       />
 
-      <v-icon
+      <AppButton
+        :aria-label="t('button.save')"
         class="ml-1 edit-icon edit-icon--submit"
+        color="primary"
         :disabled="loading"
-        icon="$check"
-        size="24"
+        kind="icon"
         @click="changeInput"
-      />
+      >
+        <v-icon icon="$check" size="24" />
+      </AppButton>
 
-      <v-icon
+      <AppButton
+        :aria-label="t('button.cancel')"
         class="edit-icon edit-icon--cancel"
         :disabled="loading"
-        icon="$close"
-        size="24"
+        kind="icon"
         @click="inputOpen = false"
-      />
+      >
+        <v-icon icon="$close" size="24" />
+      </AppButton>
     </v-form>
 
-    <!-- The check now matches TopBarEditableTitle.vue on purpose, unlike legacy. -->
+    <!-- The check matches TopBarEditableTitle.vue on purpose, unlike legacy. -->
     <div
       v-else-if="instance.hasUpdateSiteNamePrivilege()"
       class="info-panel__data info-panel__data--name"
@@ -64,7 +70,9 @@
   // Legacy validated the field through the
   // parent's ref chain; here the component validates its own form before it emits, with the same rules and the same outcome.
   import type { InstanceResource } from '@/entities/project/instance-resource'
-  import { ref, watch } from 'vue'
+  import { useTranslation } from 'i18next-vue'
+  import { computed, ref, watch } from 'vue'
+  import AppButton from '@/shared/ui/buttons/AppButton.vue'
 
   const props = defineProps<{
     instance: InstanceResource
@@ -78,9 +86,13 @@
     'update:input-value': [value: string]
   }>()
 
+  const { t } = useTranslation()
+
   const inputOpen = ref(false)
   const editInput = ref(props.inputValue)
   const formRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
+  // The server trims the name, so a name of spaces only is an empty one there: the rules read it trimmed and refuse it here, as an empty one.
+  const fieldRules = computed<FormRule[]>(() => props.rules.map(rule => (value: unknown) => rule(typeof value === 'string' ? value.trim() : value)))
 
   // The editor closes when the save ends.
   watch(() => props.loading, loading => {
@@ -105,14 +117,9 @@
 
 <style lang="scss" scoped>
 @use '@/app/styles/legacy/tokens/variables' as v;
+@use './editable';
 
-// V2 `.v-icon--disabled` keeps the icon at `$material-light.inputs.disabled` with full opacity; V4 fades the text colour to 0.38.
-.edit-icon.v-icon--disabled {
-  color: var(--v-input-disabled-color);
-  opacity: 1;
-}
-
-// V2 `.v-input__slot` is `.v-field` in V4; legacy `$primary` / `$gray` / `$error` map to the theme colour variables.
+// V2 `.v-input__slot` is `.v-field` in V4; the underline is the Vuetify `variant="underlined"` line, not a custom one.
 .info-panel__input {
   display: flex;
   align-items: center;
@@ -145,52 +152,15 @@
         padding-bottom: 2px;
       }
 
-      &::after {
-        display: none;
-      }
-
-      &::before {
-        content: "";
-        position: absolute;
-        bottom: -5px;
-        left: 0;
-        width: 100%;
-        // The dashed underline has to beat the V4 `.v-field--variant-underlined` border.
-        border: none !important;
-        border-bottom: 1px dashed var(--v-primary-darken1) !important;
-        transition: border-color 0.24s ease;
+      // The Vuetify underline sits at the bottom of the outline; the outline is absolute, so 5px more height moves the line 5px down (where the old line was) without growing the row.
+      .v-field__outline {
+        height: calc(100% + 5px);
       }
     }
-  }
-}
 
-.edit-icon {
-  cursor: pointer;
-  color: var(--v-gray-darken1);
-
-  &--edit:hover {
-    color: var(--v-primary-base);
-  }
-
-  &--submit:hover {
-    color: var(--v-primary-base);
-  }
-
-  &--cancel:hover {
-    color: var(--v-error-base);
-  }
-}
-
-.info-panel__data {
-  .v-icon {
-    opacity: 0;
-    margin-left: 8px;
-    transition: opacity 0.24s ease;
-  }
-
-  &:hover {
-    .v-icon {
-      opacity: 1;
+    // The global `.v-input__details` pulls the message 10px up (`legacy/_inputs.scss`), which put it on the lowered line. 3px puts it 4px under the line, as in the top bar editor.
+    .v-input__details {
+      margin-top: 3px;
     }
   }
 }

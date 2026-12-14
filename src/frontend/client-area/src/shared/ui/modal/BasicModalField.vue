@@ -42,14 +42,16 @@
     <div
       v-else-if="field.type === 'multiText'"
       v-show="!field.hidden"
-      class="d-flex input-group"
+      class="d-flex input-group multi-text-group"
       :class="last ? 'last-child' : ''"
+      data-testid="multi-text-group"
     >
       <validated-text-field
         v-for="input in field.inputs"
         :key="input.name"
         class="v-input--md"
         density="compact"
+        :error="input.error === true"
         hide-details="auto"
         :model-value="textPart(input.name)"
         :placeholder="input.placeholder"
@@ -71,6 +73,7 @@
       <text-select-input
         v-if="!field.loading"
         :available-select-options="field.options"
+        :error-messages="field.errorMessages"
         :placeholder="field.placeholder"
         :readonly="field.options.length < 2"
         :rules="field.hidden ? [] : field.rules"
@@ -203,7 +206,7 @@
             :class="field.messageClass"
           />
 
-          <label class="base--text checkbox-label d-flex align-center p-2">
+          <div class="base--text checkbox-label d-flex align-center p-2">
             <checkbox
               :label="field.label"
               :model-value="Boolean(model)"
@@ -211,7 +214,7 @@
               :tooltip="field.tooltip ? t(field.tooltip) : ''"
               @update:model-value="onCheckbox"
             />
-          </label>
+          </div>
         </template>
 
         <v-skeleton-loader
@@ -257,7 +260,7 @@
     <div
       v-else-if="field.type === 'generatePassword'"
       v-show="!field.hidden"
-      class="d-flex input-group"
+      class="d-flex input-group generated-password-group"
     >
       <validated-text-field
         v-show="!field.hidden"
@@ -268,6 +271,8 @@
         density="compact"
         :error-messages="field.errorMessages"
         hide-details="auto"
+        :hint="field.hint"
+        :persistent-hint="!!field.hint"
         :rules="rules"
         :type="showPassword ? 'text' : 'password'"
         validate-on="blur"
@@ -378,6 +383,20 @@
         kind="inset"
         validate-on="blur"
       />
+    </div>
+
+    <div
+      v-if="field.type === 'multiText' && field.errorMessages?.length"
+      v-show="!field.hidden"
+      class="v-messages text-error mb-2"
+      data-testid="multi-text-messages"
+      role="alert"
+    >
+      <div
+        v-for="message in field.errorMessages"
+        :key="message"
+        class="v-messages__message"
+      >{{ message }}</div>
     </div>
 
     <span
@@ -510,9 +529,57 @@
   opacity: 1;
 }
 
-// V2 password field is 24 px wide in the narrow error row, V4 17 px (messages wrap more).
+// Five inputs in one row (the cron expression): at 375 px the 16 px gaps and the field padding left each input 3 px, too narrow to
+// show `*/5`. Below `sm` the gaps and the padding shrink so every input keeps room for a few characters.
+@media (max-width: 599.98px) {
+  .multi-text-group .v-input + .v-input {
+    margin-left: 6px;
+  }
+
+  // The 12 px a side sits on `.v-field`, not on the input (legacy `_inputs.scss`, the V2 slot padding): shrink it there, with a
+  // selector stronger than that rule's, or a 35 px field keeps an 11 px input.
+  .multi-text-group :deep(.v-input .v-input__control .v-field:not(.v-field--variant-underlined):not(.v-field--variant-plain)) {
+    padding-inline: 4px;
+  }
+
+  .multi-text-group :deep(.v-field__input) {
+    min-width: 0;
+    padding-inline: 0;
+    text-align: center;
+  }
+}
+
+// The field, the show/hide toggle and Generate Password do not fit one row of a phone-wide dialog: without a wrap the
+// field was squeezed to 0 px. The field keeps a usable width and Generate Password moves to the next row instead.
+.generated-password-group {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
 .generated-password-field {
-  min-width: 24px;
+  flex: 1 1 96px;
+  min-width: 96px;
+}
+
+// The hint and the messages of the password take the width of the whole row (the toggle and Generate Password too): in the column
+// of the field a requirement list wrapped after every word or two.
+.generated-password-group {
+  container-type: inline-size;
+}
+
+.generated-password-field :deep(.v-input__details) {
+  width: 100cqw;
+}
+
+// Vuetify hyphenates messages (`hyphens: auto`), which split a word in a narrow field ("low-ercase").
+.v-input :deep(.v-messages__message) {
+  hyphens: manual;
+}
+
+// In a form the field has the form's bottom margin; the buttons get the same, so a wrapped Generate Password keeps the gap to the
+// next field and the one-row layout keeps its height.
+.v-form .generated-password-group .v-btn {
+  margin-bottom: 16px;
 }
 
 // Colours of the password buttons (were inline `style` with `!important`): the outlined `color="gray"` button would otherwise set its own.

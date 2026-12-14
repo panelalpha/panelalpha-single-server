@@ -4,7 +4,7 @@ import { backupStoreMissingTooltip } from '@/entities/project/ui/backups/backup-
 
 // The tabs of the instance page. The gates are the legacy `v-if`s, in their order. The chips are computed here from the instance data, so the gates are testable without mounting the view.
 
-export type InstanceTabKey = 'general' | 'monitoring' | 'backups' | 'plugins' | 'advanced'
+export type InstanceTabKey = 'general' | 'statistics' | 'backups' | 'plugins' | 'advanced'
 
 export type InstanceTabChipTone = 'success' | 'warning' | 'error'
 
@@ -28,22 +28,24 @@ export interface InstanceTabChip {
 
 export interface InstanceTab {
   key: InstanceTabKey
-  /** A path (`/instances/:id/backups`, `/projects/:id/backups` under single server), not a route name: `router.resolve` throws on an unknown name. */
+  /** A path (`/projects/:id/backups`), not a route name: `router.resolve` throws on an unknown name. */
   to: string
   /** Legacy i18n key of the label. */
   labelKey: string
+  /** English text when the translation has no entry for a new label key yet. */
+  labelDefault?: string
   chip?: InstanceTabChip
 }
 
 export interface InstanceTabsFlags {
-  /** `/projects` under single server (app-lite, `preferredSpaBase`), `/instances` otherwise. */
+  /** `preferredSpaBase()`: `/projects` in every edition (an old `/instances` base still builds its paths). */
   spaBase: '/projects' | '/instances'
   /** `home.app.integrations.report_provider_enabled`. */
   reportProviderEnabled: boolean
   /** No backup store is set up (`isBackupStoreMissing`); unknown or not asked is `false`. */
   backupStoreMissing?: boolean
-  /** `home.app.community_panel`: only a Free panel sets the backup store in Settings. */
-  freePanel?: boolean
+  /** `capabilities.backups.store_setup`: this user sets the backup store up in Settings. */
+  storeSetup?: boolean
 }
 
 /** What the tabs read from the instance; `InstanceResource` satisfies it. */
@@ -82,7 +84,7 @@ export function monitoringChip (health: InstanceHealthChecks | null | undefined)
  * The Backups chip: success when an automatic backup is on and a recent one exists; else error or warning by the rule. Without a backup
  * store the tooltip says so instead of the legacy lines, whose advice (enable automatic backups) cannot be followed then.
  */
-export function backupChip (instance: InstanceTabsSource, store: { missing?: boolean, freePanel?: boolean } = {}): InstanceTabChip {
+export function backupChip (instance: InstanceTabsSource, store: { missing?: boolean, storeSetup?: boolean } = {}): InstanceTabChip {
   if (instance.hasAutomaticBackup() && instance.hasRecentBackup()) {
     return {
       tone: 'success',
@@ -95,7 +97,7 @@ export function backupChip (instance: InstanceTabsSource, store: { missing?: boo
     return {
       tone,
       icon: '$alertwarning',
-      tooltip: backupStoreMissingTooltip('tab', store.freePanel === true)
+      tooltip: backupStoreMissingTooltip('tab', store.storeSetup === true)
         .map(line => ({ key: line.key, params: { defaultValue: line.defaultValue }, strong: line.strong })),
     }
   }
@@ -156,14 +158,14 @@ export function buildInstanceTabs (
     { key: 'general', to: `${base}/general`, labelKey: 'heading.instance.tab.siteDetails' },
   ]
   if (flags.reportProviderEnabled && checkPrivilege(privileges, PRIVILEGES.VIEW_REPORTS)) {
-    const monitoring: InstanceTab = { key: 'monitoring', to: `${base}/monitoring`, labelKey: 'heading.instance.tab.monitoring' }
+    const statistics: InstanceTab = { key: 'statistics', to: `${base}/statistics`, labelKey: 'heading.instance.tab.statistics', labelDefault: 'Statistics' }
     if (hasReportProviderWarning(instance.health_checks)) {
-      monitoring.chip = monitoringChip(instance.health_checks)
+      statistics.chip = monitoringChip(instance.health_checks)
     }
-    tabs.push(monitoring)
+    tabs.push(statistics)
   }
   if (checkPrivilege(privileges, PRIVILEGES.MANAGE_BACKUPS)) {
-    tabs.push({ key: 'backups', to: `${base}/backups`, labelKey: 'heading.instance.tab.backups', chip: backupChip(instance, { missing: flags.backupStoreMissing, freePanel: flags.freePanel }) })
+    tabs.push({ key: 'backups', to: `${base}/backups`, labelKey: 'heading.instance.tab.backups', chip: backupChip(instance, { missing: flags.backupStoreMissing, storeSetup: flags.storeSetup }) })
   }
   if (checkPrivilege(privileges, PRIVILEGES.MANAGE_PLUGINS)) {
     tabs.push({ key: 'plugins', to: `${base}/plugins`, labelKey: 'heading.instance.tab.plugins', chip: pluginsChip(instance) })
@@ -175,20 +177,6 @@ export function buildInstanceTabs (
   }
   tabs.push(advanced)
   return tabs
-}
-
-/**
- * The Hosting link after the tabs: shown below `md` only when the screen is not small and the instance has any hosting privilege.
- * Hidden on single-server: My server
- * there is not a per-project hosting page, so the link is only noise.
- */
-export function showHostingLink (smAndDown: boolean, hasAnyHostingPrivilege: boolean, singleServer = false): boolean {
-  return !singleServer && !smAndDown && hasAnyHostingPrivilege
-}
-
-/** The Hosting link target. The legacy tabs read `service_id` here; the desktop top bar reads `hostingId`, kept as in legacy. */
-export function hostingLinkTo (serviceId: unknown): string {
-  return `/hosting/summary?id=${serviceId}`
 }
 
 /**

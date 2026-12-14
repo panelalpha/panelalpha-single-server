@@ -22,11 +22,6 @@ export function canShowCopy (input: { lgAndDown: boolean, planSettings: PlanSett
   return !input.lgAndDown && input.planSettings?.copy_instance_allowed === true && input.hasPrivilege
 }
 
-/** A project without `type` is WordPress, only `custom` is not. */
-export function isWordpressProject (type: string | undefined): boolean {
-  return (type || 'wordpress') !== 'custom'
-}
-
 /**
  * Admin Area (app-lite): replaces WP Admin and Log In. Only for a project whose
  * engine supports admin SSO; a WordPress project also needs the SSO-link privilege, a custom one the (general) users privilege.

@@ -13,7 +13,7 @@
             :documentation-link="documentationLink"
             :install-failed="item.hasInstallFailed()"
             :instance="item"
-            :single-server="singleServer"
+            :preview-offered="offered.preview"
             :size="40"
             @cancel-installation="emit('cancel-installation', item)"
             @dns-propagation-in-progress="isDnsPropagationInProgress = true"
@@ -26,7 +26,7 @@
           <div class="d-flex align-center">
             <component
               :is="!item.hasInstallInProgress() ? RouterLink : 'div'"
-              class="d-flex align-center mw-100"
+              class="d-flex align-center flex-wrap mw-100 item__title-row"
               :to="item.isActive ? spaPath(`${item.id}/general`) : ''"
             >
               <h6
@@ -38,8 +38,15 @@
 
               <SuspendChip
                 v-if="isSuspended"
-                class="ml-2"
+                class="ml-2 item__chip"
                 data-testid="instance-table-suspend-chip"
+              />
+
+              <RunningWithErrorsChip
+                v-else-if="item.runningWithErrors"
+                class="ml-2 item__chip"
+                data-testid="instance-table-running-with-errors"
+                :warnings="item.statusWarnings"
               />
             </component>
 
@@ -81,6 +88,7 @@
             class="item__url instance-domain-link p-4"
             data-testid="instance-table-url"
             :href="item.url"
+            @click="accessDetails.interceptLink($event, item)"
           >{{ item.url }}</a>
 
           <preview-site-button
@@ -126,6 +134,7 @@
           <a
             class="item__url p-4 instance-domain-link"
             :href="item.subinstance!.url"
+            @click="accessDetails.interceptLink($event, item.subinstance)"
           >{{ item.subinstance!.url }}</a>
         </div>
       </div>
@@ -140,9 +149,12 @@
   import { computed, ref } from 'vue'
   import { RouterLink } from 'vue-router'
   import PreviewSiteButton from '@/views/projects/PreviewSiteButton.vue'
+  import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
   import InstanceAvatar from '@/entities/project/ui/InstanceAvatar.vue'
+  import RunningWithErrorsChip from '@/entities/project/ui/RunningWithErrorsChip.vue'
   import SuspendChip from '@/entities/project/ui/SuspendChip.vue'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
   import LabelChip from '@/shared/ui/labels/LabelChip.vue'
 
@@ -165,9 +177,11 @@
   const { t } = useTranslation()
   const session = useSessionStore()
   const { spaPath } = useSpaResourcePath()
+  // A click on a project's address shows its access details popup first, when it has one (a staging only its own).
+  const accessDetails = useAccessDetailsPopupStore()
 
   const isDnsPropagationInProgress = ref(false)
-  const singleServer = computed(() => Boolean(session.home?.app?.single_server?.active))
+  const offered = useCapabilities()
   const documentationLink = computed(() => String(session.home?.app?.documentation_link ?? ''))
 
   const isSuspended = computed(() => props.item.service_status === 'suspended' || props.item.service_status === 'cancelled')
@@ -243,6 +257,19 @@
 
 .mw-100 {
   max-width: 100%;
+}
+
+// A narrow Name column: the chip keeps its whole label and drops under the name, the name keeps a readable part.
+.item__title-row {
+  .item__title {
+    min-width: 8ch;
+    max-width: 100%;
+  }
+
+  .item__chip {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
 }
 
 .item__tooltip {

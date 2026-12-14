@@ -8,7 +8,6 @@ const read = (file: string) => readFileSync(join(here, file), 'utf8')
 
 const instancesView = read('InstancesView.vue')
 const instanceItem = read('InstanceItem.vue')
-const instanceNoData = read('InstanceNoData.vue')
 const accountView = readFileSync(join(here, '../account/profile/MyAccountView.vue'), 'utf8')
 const instancesStore = read('instances.store.ts')
 // The bar's shell (select all, deselect) is the kit `SelectSnackbar`.
@@ -25,18 +24,16 @@ const shareInstance = read('../../entities/project/ui/share-instance.ts')
 const customPrivileges = read('../../entities/project/ui/ShareCustomPrivileges.vue')
 const deployPending = read('InstanceCardImgDeployPending.vue')
 const dropZone = read('InstancesDropZone.vue')
-const deployLogsModal = readFileSync(join(here, '../../entities/project/ui/deploy/DeployLogsModal.vue'), 'utf8')
+const deployLogsModal = ['DeployLogsModal', 'DeployLogsLiveBadge', 'DeployLogsLiveHint', 'DeployCancelAction', 'DeployLogsActions']
+  .map(name => readFileSync(join(here, `../../entities/project/ui/deploy/${name}.vue`), 'utf8'))
+  .join('')
 const issueResolve = read('../../entities/project/use-issue-resolve.ts')
 const massDropFiles = readFileSync(join(here, '../../shared/files/drop-files.ts'), 'utf8')
 
 describe('legacy i18n keys', () => {
-  it('uses heading.instance.title for the instances page title', () => {
-    expect(instancesView).toContain(`t('heading.instance.title')`)
-    expect(instancesView).not.toContain(`t('instances.title')`)
-  })
-
-  it('uses heading.instance.titleProjects for the project list title under single server', () => {
+  it('uses heading.instance.titleProjects for the list title in every edition', () => {
     expect(instancesView).toContain(`t('heading.instance.titleProjects')`)
+    expect(instancesView).not.toContain(`t('instances.title')`)
   })
 
   it('uses the legacy lite keys of the custom card, the deploy logs, the drop zone and the issue resolve', () => {
@@ -51,7 +48,7 @@ describe('legacy i18n keys', () => {
     }
     expect(issueResolve).toContain('notification.instance.files.redeploy.inProgress')
     expect(issueResolve).toContain('notification.instance.files.redeploy.failed')
-    for (const key of ['heading.onboarding.zipDeploy.file.empty', 'heading.onboarding.zipDeploy.file.invalidType', 'heading.onboarding.zipDeploy.file.maxSelections', 'heading.onboarding.zipDeploy.file.readFailed']) {
+    for (const key of ['heading.onboarding.zipDeploy.file.empty', 'heading.onboarding.zipDeploy.file.maxSelections', 'heading.onboarding.zipDeploy.file.readFailed']) {
       expect(massDropFiles).toContain(`'${key}'`)
     }
   })
@@ -67,13 +64,28 @@ describe('legacy i18n keys', () => {
 
   it('uses legacy keys for the per-page "all" option, the card and the empty list', () => {
     expect(instancesView).toContain(`t('general.all')`)
-    expect(instanceItem).toContain(`t('message.serviceSuspended')`)
+    expect(instanceItem).toContain('t(inactiveServiceMessageKey(item.service_status))')
     expect(instanceItem).toContain(`t('message.status.instance.notAvailable')`)
-    expect(instanceNoData).toContain(`t('message.emptyTable.instances.title')`)
-    expect(instanceNoData).toContain(`t('message.emptyTable.projects.subtitle'`)
-    expect(instanceNoData).toContain(`t('button.instance.create')`)
-    expect(instanceNoData).toContain(`t('general.greeting'`)
-    expect(instanceNoData).toContain(`t('general.adventurer')`)
+  })
+
+  it('words the intro card of the empty project list with the legacy title, the description and the create key', () => {
+    expect(instancesView).toContain(`t('message.emptyTable.instances.title')`)
+    expect(instancesView).toContain(`t('message.emptyTable.projects.description'`)
+    expect(instancesView).toContain(`t('button.instance.create')`)
+  })
+
+  // The card's notice for a service that is not active comes from the helper, so both keys it can answer must be served.
+  it('words the card notice with the suspended or cancelled key, both served by the panel', () => {
+    const helper = read('../../entities/project/service-status.ts')
+    const fixtureRoot = join(here, '../../../parity/fixtures')
+    const fixtures = ['translation.en.json', 'lite/translation.en.json']
+      .map(file => JSON.parse(readFileSync(join(fixtureRoot, file), 'utf8')) as { message: Record<string, unknown> })
+    for (const key of ['serviceSuspended', 'serviceCancelled']) {
+      expect(helper).toContain(`'message.${key}'`)
+      for (const fixture of fixtures) {
+        expect(typeof fixture.message[key]).toBe('string')
+      }
+    }
   })
 
   it('uses the legacy keys of the selection bar, the card overlay and the pending images', () => {
@@ -118,7 +130,7 @@ describe('legacy i18n keys', () => {
   })
 
   it('drops the custom instances.* copy of the pre-migration list', () => {
-    for (const source of [instancesView, instanceItem, instanceNoData, instancesStore, snackbar, itemActions, installationPending, importPending, massActions, shareModal, shareItem, shareOwner, shareInstance, customPrivileges]) {
+    for (const source of [instancesView, instanceItem, instancesStore, snackbar, itemActions, installationPending, importPending, massActions, shareModal, shareItem, shareOwner, shareInstance, customPrivileges]) {
       expect(source).not.toMatch(/['"`]instances\.(common|style|sortBy|perPage|select|filteredEmpty|empty)/)
     }
     expect(instancesView).not.toContain('instances.common.error')

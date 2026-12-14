@@ -1,6 +1,6 @@
 import type { GitStatus } from './git-status'
 import type { GitDeployKey } from './git.api'
-import type { Translate } from '@/shared/ui/modal/action-modal'
+import type { Translate } from '@/shared/i18n/translate'
 import type { Ref } from 'vue'
 import { ref, watch } from 'vue'
 import { getErrorMessage } from '@/shared/api/error-message'

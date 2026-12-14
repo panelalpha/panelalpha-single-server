@@ -34,7 +34,7 @@
         {{ t('message.confirmAction') }}
       </h4>
 
-      <label
+      <div
         class="base--text checkbox-label d-flex align-center p-2"
         :data-testid="testids.confirmLabel"
       >
@@ -45,7 +45,7 @@
           :data-testid="testids.confirm"
           :label="confirmLabel"
         />
-      </label>
+      </div>
     </div>
   </div>
 </template>

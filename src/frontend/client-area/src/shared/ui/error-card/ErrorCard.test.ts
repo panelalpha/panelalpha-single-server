@@ -4,7 +4,7 @@ import ErrorCard from './ErrorCard.vue'
 
 describe('ErrorCard', () => {
   it('renders the error message with no action box', async () => {
-    // Now the AppMessage error preset
+    // The AppMessage error preset
     const wrapper = await mountKit(ErrorCard, { props: { message: 'Something failed' } })
     expect(wrapper.classes()).toContain('app-message')
     expect(wrapper.classes()).toContain('app-message--error')

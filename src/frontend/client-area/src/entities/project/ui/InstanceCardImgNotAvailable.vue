@@ -9,6 +9,7 @@
         <v-tooltip
           location="bottom"
           open-delay="150"
+          open-on-click
           transition="custom-tooltip"
           z-index="99"
         >
@@ -16,6 +17,7 @@
             <a
               href="#"
               v-bind="activatorProps"
+              @click.prevent
             >{{ t('button.why') }}</a>
           </template>
 

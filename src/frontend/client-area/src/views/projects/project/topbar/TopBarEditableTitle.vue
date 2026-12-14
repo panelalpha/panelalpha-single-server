@@ -22,6 +22,7 @@
 
     <v-form
       v-if="editing"
+      ref="formRef"
       class="editor__input-box"
     >
       <v-text-field
@@ -30,8 +31,10 @@
         data-testid="instance-title-input"
         :disabled="frame.savingName"
         :loading="frame.savingName"
+        :rules="projectNameRules"
         variant="underlined"
         @keydown.enter.prevent="updateSiteName"
+        @keydown.esc.prevent="editing = false"
       />
     </v-form>
 
@@ -95,6 +98,7 @@
   import { useInstanceStore } from '@/views/projects/project/instance.store'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
+  import { useFormRules } from '@/shared/ui/form/use-form-rules'
 
   const props = defineProps<{
     instance: InstanceResource
@@ -105,7 +109,9 @@
   const frame = useInstanceStore()
 
   const { t } = useTranslation()
+  const { projectNameRules } = useFormRules()
 
+  const formRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   const editing = ref(false)
   /** Taken from the title each time the editor opens, so a rename from the Site details card is picked up. */
   const editInput = ref(props.instance.title ?? '')
@@ -125,6 +131,11 @@
 
   /** The store does the PUT, the alert and the title; the document title follows a successful save. */
   async function updateSiteName (): Promise<void> {
+    // An empty or too long name stays in the editor and nothing is sent.
+    const result = await formRef.value?.validate()
+    if (result && !result.valid) {
+      return
+    }
     if (await frame.updateSiteName(editInput.value)) {
       emitAppEvent('document-title-update')
     }
@@ -226,8 +237,22 @@
     opacity: 1;
   }
 
-  .v-btn:hover {
+  // Touch screens cannot hover, so the pencil stays visible there.
+  @media (hover: none) {
+    .editor__controls--open {
+      opacity: 1;
+    }
+  }
+
+  // Save and cancel turn primary on hover; the edit pencil stays grey (as in legacy).
+  .editor__controls--closed .v-btn:hover {
     color: rgb(var(--v-theme-primary));
+  }
+
+  .editor__controls--open .v-btn,
+  .editor__controls--open .v-btn:hover,
+  .editor__controls--open .v-btn:focus-visible {
+    color: var(--v-icon-btn-color);
   }
 }
 

@@ -11,6 +11,7 @@ import { createPreviewSite } from '@/entities/project/instance-preview.api'
 import { unixNow } from '@/entities/project/ui/preview-site'
 import PreviewSiteModal from '@/entities/project/ui/PreviewSiteModal.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import { checkDnsMismatch } from './dns-propagation'
@@ -349,6 +350,24 @@ describe('SetYourDomainModal', () => {
       expect(document.querySelector('[data-testid="set-domain-form"]')).not.toBeNull()
     })
 
+    it('holds a refused domain under the Domain Name field instead of an easy-to-miss toast, until the name changes (PA-1149 F6)', async () => {
+      vi.mocked(putChangeDomain).mockRejectedValue({ response: { status: 422, data: { message: 'Domain is already in use.', errors: { domain: ['Domain is already in use.'] } } } })
+      const wrapper = await openForm()
+      const addAlert = vi.spyOn(useAlertsStore(), 'addAlert')
+
+      await fillDomain('shop.example.com')
+      clickUse()
+      await flushPromises()
+
+      expect(document.querySelector('[data-testid="set-domain-domain-field"] .v-messages__message')?.textContent).toContain('Domain is already in use.')
+      expect(addAlert).not.toHaveBeenCalled()
+      expect(wrapper.emitted('instance-published')).toBeUndefined()
+      expect(document.querySelector('[data-testid="set-domain-form"]')).not.toBeNull()
+
+      await fillDomain('shop2.example.com')
+      expect(document.querySelector('[data-testid="set-domain-domain-field"] .v-messages__message')).toBeNull()
+    })
+
     it('shows the loading state on "Use this domain" while the save is in flight', async () => {
       const save = deferred<RawInstance>()
       vi.mocked(putChangeDomain).mockReturnValue(save.promise)
@@ -553,7 +572,7 @@ describe('SetYourDomainModal', () => {
   // destroyed with it and no `POST preview` went out.
   describe('Generate URL (single server)', () => {
     function singleServer (overrides: Record<string, unknown> = {}): InstanceResource {
-      useSessionStore().hydrateHome({ app: { single_server: { active: true } } } as never)
+      useSessionStore().hydrateHome({ app: { ...editionApp('single-server-pro'), single_server: { active: true } } } as never)
       return instance(overrides)
     }
 
@@ -587,7 +606,7 @@ describe('SetYourDomainModal', () => {
     })
 
     it('shows the stored preview while it is still valid, without a second request', async () => {
-      useSessionStore().hydrateHome({ app: { single_server: { active: true } } } as never)
+      useSessionStore().hydrateHome({ app: { ...editionApp('single-server-pro'), single_server: { active: true } } } as never)
       const wrapper = await mountModal(instance({
         preview_site: { url: 'https://preview-old.panelalpha.online', valid_until: String(unixNow() + 600) },
       }))

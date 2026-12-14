@@ -21,6 +21,8 @@ export interface TwoFactorChallengeRequest {
 export interface HomeService {
   [key: string]: unknown
   id: number
+  /** The server the service is on; `null` in the single-server edition. */
+  server_id?: number | null
 }
 
 export interface HomeUser {
@@ -40,6 +42,14 @@ export interface HomeUser {
   two_factor_auth_enabled?: boolean
   /** `home.user.order_domain_link`: the link under the domain field, shown only when set. */
   order_domain_link?: string | null
+  /** Which of the user's own APIs (REST on `/api`, `/mcp`) the user may use now; `null` where the panel has no API page. */
+  api_access?: { rest: boolean, mcp: boolean } | null
+  /**
+   * The My Server frame of this user: `pages` are the `/hosting/<segment>` pages the panel offers, in menu order (`usage` where the
+   * panel is one server, `containers`, then `dns` and `email-addresses`, `email-forwarders` when a service has those servers).
+   * `service_switcher`: more than one service. Read it through `@/shared/session/home-access` (`hostingPages`).
+   */
+  hosting?: { pages: string[], service_switcher: boolean }
 }
 
 export interface HomeThemeStyle {
@@ -62,6 +72,8 @@ export interface HomeTheme {
 export interface HomeIntegrations {
   [key: string]: unknown
   auth?: string[]
+  /** Google Analytics is set up: the Advanced reporting page. */
+  google_analytics_enabled?: boolean
   /** The analytics cards and the Monitoring tab. */
   report_provider_enabled?: boolean
 }
@@ -74,12 +86,14 @@ export interface HomeApp {
   default_theme?: HomeTheme
   recaptcha_site_key?: string | null
   default_language?: string
-  support_link?: string
+  support_link?: string | null
   billing_enabled?: boolean
   custom_css?: string | null
   custom_js_header?: string | null
   custom_js_footer?: string | null
   registration_enabled?: boolean
+  /** False when the plan has no branding; a missing field means an older base. */
+  branding_enabled?: boolean
   registration_tos?: string
   from_control_panel_registration?: {
     [key: string]: unknown
@@ -87,24 +101,45 @@ export interface HomeApp {
   }
   languages?: string[]
   language_flags?: Record<string, string>
-  /** The Site details / Loading speed cards show on it (or single server). */
+  /** The old PageSpeed integration's switch; the loading speed cards follow `capabilities.loading_speed`. */
   page_speed_enabled?: boolean
   /** The panel's upload limit in bytes (config `client-area.upload_max_bytes`): the archive dialogs refuse a bigger file before uploading. */
   upload_max_bytes?: number
   /** App-lite only: one of `YYYY-MM-DD`, `DD.MM.YYYY`, `DD/MM/YYYY`, `MM/DD/YYYY`. */
   default_date_format?: string
   integrations?: HomeIntegrations
-  /** The Community panel (no Admin Area, setup wizard). */
+  /** The panel edition's name, for display and telemetry only (`@/shared/session/edition`). Nothing branches on it. */
+  edition?: string
+  /** The panel's version, for the Community owner's Settings (`@/shared/session/edition`); `null` on a panel with several users. */
+  version?: string | null
+  /**
+   * What the Client Area offers on this panel, to this user: the one thing it reads to show more or less. Read it through
+   * `@/shared/session/capabilities`.
+   */
+  capabilities?: Record<string, unknown>
+  /** Derived from `edition` on the backend for older readers; the SPA does not read it. */
   community_panel?: boolean
   /** The Community panel still needs the first-run setup. */
   setup_required?: boolean
+  /**
+   * Guest `/home` of a paid panel that has no user yet: where its first-run setup lives (`"/admin/"`, the Admin Area wizard), another
+   * SPA. `null` otherwise; Community keeps its own `/wizard` (`setup_required`).
+   */
+  setup_url?: string | null
   /** The delivered first-user variables could not create the account: the wizard is closed and the login page says what to fix. */
   setup_blocked?: boolean
   /** Login through the hub is on. */
   hub_login?: boolean
+  /** A demo panel: what a reload of the panel would not undo (an Engine change, a Hub upgrade link, ...) answers 403. */
+  demo_mode?: boolean
   /** Legacy reads it strictly as `=== false`: the Community panel is not paired with the hub. */
   hub_paired?: boolean
+  /** The panel reads PanelAlpha GO!'s catalog: it is paired with the Hub or has a licence key (every paid edition). Never asks Go itself. */
+  go_catalog?: boolean
+  /** next-only (package `panelalpha/ai-console`): the AI Console is installed and on; the navbar shows its tab. */
+  ai_console?: boolean
   single_server?: {
+    /** Derived from `edition` on the backend for older readers; the SPA does not read it. */
     active?: boolean
     has_running_tasks?: boolean
     has_uncompleted_imports?: boolean
@@ -214,8 +249,8 @@ export async function fetchHome (): Promise<HomeResponse> {
 }
 
 /**
- * `GET /home` waits at most this long. The router guard waits for it on every cold start, so a request
- * that never answers used to leave the page empty for good; after the timeout the guard goes on as offline (a protected route
+ * `GET /home` waits at most this long. The router guard waits for it on every cold start, so without a limit a
+ * request that never answers would leave the page empty for good; after the timeout the guard goes on as offline (a protected route
  * leads to `/login`). Only `/home`: uploads and long POSTs keep axios' default (no limit).
  */
 export const HOME_TIMEOUT_MS = 30_000

@@ -18,6 +18,12 @@
 </script>
 
 <style lang="scss" scoped>
+// Five tabs are 440px: past a narrow window. The loaded tabs scroll inside their strip, so the skeleton is clipped to it.
+.skeleton-container {
+  max-width: 100%;
+  overflow: hidden;
+}
+
 // V4 roots paint the surface colour and bones carry 16px margins and a full-row `flex` (V2: none); the legacy top margins are restated.
 .tab {
   width: 48px;

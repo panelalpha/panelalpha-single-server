@@ -60,7 +60,7 @@ describe('InstanceDeployLogsModal', () => {
     const wrapper = await mountModal()
 
     expect(text('[data-testid="deploy-logs-live"]')).toBe('deployLogs.live')
-    expect(text('.deploy-logs-modal__sub')).toBe('deployLogs.liveHint')
+    expect(text('[data-testid="deploy-logs-live-hint"]')).toBe('deployLogs.liveHint')
     expect(text('[data-testid="deploy-logs-cancel"]')).toBe('deployLogs.cancelDeploy')
     // nothing final to save while the run goes on
     expect(q('[data-testid="deploy-logs-download"]')).toBeNull()

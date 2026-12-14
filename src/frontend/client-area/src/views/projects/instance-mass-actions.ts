@@ -1,4 +1,4 @@
-import type { Translate } from '@/shared/ui/modal/action-modal'
+import type { Translate } from '@/shared/i18n/translate'
 import type { ActionModal } from '@/entities/project/action-modal'
 import { SUSPEND_MODAL_WIDTH } from '@/entities/project/action-modal'
 import { cancelButton } from '@/shared/ui/modal/action-modal'

@@ -54,7 +54,7 @@
             {{ t('message.confirmAction') }}
           </h4>
 
-          <label
+          <div
             class="base--text checkbox-label d-flex align-center p-2"
           >
             <checkbox
@@ -63,7 +63,7 @@
               data-testid="cancel-install-confirm"
               :label="isImport ? t('heading.instance.modal.cancelInstanceImport.checkbox') : t('heading.instance.modal.cancelInstanceInstallation.checkbox')"
             />
-          </label>
+          </div>
         </div>
       </v-card-text>
 
@@ -100,7 +100,7 @@
           :disabled="loading"
           kind="text"
           size="large"
-          @click="close"
+          @click="resume"
         >
           <span
             v-if="isImport"
@@ -141,6 +141,8 @@
   const emit = defineEmits<{
     confirm: []
     close: []
+    /** Resume Import on a failed import: the host retries it. */
+    resume: []
   }>()
 
   const opened = defineModel<boolean>({ default: false })
@@ -152,6 +154,9 @@
 
   const isImport = computed(() => props.instance !== null && props.instance.import_details !== null)
 
+  // A running import resumes by itself; a failed one only through its retry.
+  const retriesOnResume = computed(() => isImport.value && props.instance?.hasInstallFailed() === true)
+
   watch(opened, value => {
     if (!value) {
       confirmed.value = false
@@ -161,6 +166,17 @@
   function confirm (): void {
     if (!props.loading) {
       emit('confirm')
+    }
+  }
+
+  function resume (): void {
+    if (props.loading) {
+      return
+    }
+    const retry = retriesOnResume.value
+    close()
+    if (retry) {
+      emit('resume')
     }
   }
 

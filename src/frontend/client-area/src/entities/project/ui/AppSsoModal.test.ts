@@ -107,7 +107,7 @@ describe('AppSsoModal', () => {
     vi.mocked(verifyDomainResolving).mockResolvedValue(false)
     vi.stubGlobal('open', vi.fn().mockReturnValue({ closed: false }))
     vi.mocked(api.createAppSsoPreviewUrl).mockResolvedValue({ sso_url: 'https://preview.example.com/sso' })
-    const wrapper = await mountModal({ singleServer: true })
+    const wrapper = await mountModal({ previewOffered: true })
     await openModal(wrapper)
 
     bodyQuery('[data-testid="sso-preview"]')!.click()

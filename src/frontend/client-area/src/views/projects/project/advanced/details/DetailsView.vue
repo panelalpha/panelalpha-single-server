@@ -36,6 +36,7 @@
       </v-col>
 
       <ProjectUsageCards
+        v-if="showResources"
         :is-container="isContainerProject(instance)"
         :loading="fetching"
         :resources="instance.resources"
@@ -44,6 +45,7 @@
 
       <SiteDetailsCard
         :instance="instance"
+        :language-row="showLanguageRow"
         :limits-row="showLimitsRow"
         :loading="fetching"
       >
@@ -52,9 +54,13 @@
             :input-value="instance.title ?? ''"
             :instance="instance"
             :loading="frame.savingName"
-            :rules="siteNameRules"
+            :rules="projectNameRules"
             @update:input-value="updateSiteName"
           />
+        </template>
+
+        <template #language>
+          <SiteLanguageSelect :instance-id="instance.id" />
         </template>
 
         <template #limits>
@@ -161,6 +167,7 @@
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
+  import { capability } from '@/shared/session/capabilities'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import { useFormRules } from '@/shared/ui/form/use-form-rules'
@@ -169,6 +176,7 @@
   import InstallationDetailsCard from './InstallationDetailsCard.vue'
   import ProjectUsageCards from './ProjectUsageCards.vue'
   import SiteDetailsCard from './SiteDetailsCard.vue'
+  import SiteLanguageSelect from './SiteLanguageSelect.vue'
 
   const props = defineProps<{
     instance: InstanceResource
@@ -180,7 +188,7 @@
   const session = useSessionStore()
   const frame = useInstanceStore()
   const alerts = useAlertsStore()
-  const { siteNameRules } = useFormRules()
+  const { projectNameRules } = useFormRules()
 
   const fetching = ref(true)
   const fetchingInstallDetails = ref(true)
@@ -192,8 +200,15 @@
   const redeployModal = useTemplateRef<InstanceType<typeof GitRedeployModal>>('redeployModal')
   const uploadModal = useTemplateRef<InstanceType<typeof FilesUploadVersionModal>>('uploadModal')
 
-  // The Limits row is for a live project with a resources block; a staging copy and an older payload have none.
-  const showLimitsRow = computed(() => !props.instance.staging && props.instance.resources !== null)
+  // RAM, CPU and disk usage and limits are Docker resources: a site the panel hosts without containers (WordPress, PHP) has none to
+  // show or manage, as in 1.x.
+  const showResources = computed(() => props.instance.isContainer)
+  // The Limits row is for a live project with a resources block; a staging copy and an older payload have none. Only a user who
+  // may change the limits sees it: a paid panel's clients have their plan usage on Services instead.
+  const showLimitsRow = computed(() => showResources.value && !props.instance.staging && props.instance.resources !== null
+    && canManageLimits.value)
+  // The language is a WordPress option and the tool needs the config privilege (the option read is `secret`), apart from the site name gate.
+  const showLanguageRow = computed(() => (props.instance.type || 'wordpress') === 'wordpress' && props.instance.hasManageConfigPrivilege())
   const canManageLimits = computed(() => props.instance.hasManageLimitsPrivilege())
   const canRedeploy = computed(() => isContainerProject(props.instance)
     && props.instance.hasRedeployPrivilege()
@@ -226,12 +241,13 @@
   }
 
   /**
-   * RAM or disk without a limit is shown as a percent of the whole server. Its size comes from the server metrics, which only a single
-   * server has (elsewhere the backend answers 404); without them, or on an error, the ring keeps the bare amount, so the error is not shown.
+   * RAM or disk without a limit is shown as a percent of the whole server. Its size comes from the server metrics, where the panel
+   * offers them (`capabilities.server_metrics`: a panel that is one server); without them, or on an error, the ring keeps the bare
+   * amount, so the error is not shown.
    */
   async function fetchServerSize (): Promise<void> {
     const resources = props.instance.resources
-    if (serverSize.value !== null || !session.home?.app?.single_server?.active || !resources) {
+    if (serverSize.value !== null || !showResources.value || !capability(session.home, 'server_metrics') || !resources) {
       return
     }
     const rings = usageRings(resources, undefined, isContainerProject(props.instance))

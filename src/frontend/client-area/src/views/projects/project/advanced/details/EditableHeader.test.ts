@@ -77,4 +77,70 @@ describe('EditableHeader', () => {
     expect(wrapper.find('.v-form').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it('shows a message under the field for an invalid name and keeps the field open', async () => {
+    const wrapper = await mountHeader(true)
+    await wrapper.get('.info-panel__data').trigger('click')
+
+    await wrapper.get('input').setValue('x'.repeat(26))
+    await wrapper.get('.edit-icon--submit').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('update:input-value')).toBeUndefined()
+    expect(wrapper.find('.v-form').exists()).toBe(true)
+    expect(wrapper.get('.v-messages').text()).not.toBe('')
+    wrapper.unmount()
+  })
+
+  it('refuses a name of spaces only under the field, as an empty one, and keeps the field open', async () => {
+    const wrapper = await mountHeader(true)
+    await wrapper.get('.info-panel__data').trigger('click')
+
+    await wrapper.get('input').setValue(' '.repeat(3))
+    await wrapper.get('.edit-icon--submit').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('update:input-value')).toBeUndefined()
+    expect(wrapper.find('.v-form').exists()).toBe(true)
+    expect(wrapper.get('.v-messages').text()).toBe('required')
+    wrapper.unmount()
+  })
+
+  it('renders save and cancel as labelled icon buttons, with the save button in the brand color', async () => {
+    const wrapper = await mountHeader(true)
+    await wrapper.get('.info-panel__data').trigger('click')
+
+    const submit = wrapper.get('.edit-icon--submit')
+    const cancel = wrapper.get('.edit-icon--cancel')
+    expect(submit.classes()).toContain('v-btn')
+    expect(cancel.classes()).toContain('v-btn')
+    expect(submit.attributes('aria-label')).toBe('button.save')
+    expect(cancel.attributes('aria-label')).toBe('button.cancel')
+    expect(submit.classes()).toContain('text-primary')
+    expect(cancel.classes()).not.toContain('text-primary')
+    wrapper.unmount()
+  })
+
+  it('disables save and cancel while loading', async () => {
+    const wrapper = await mountHeader(true)
+    await wrapper.get('.info-panel__data').trigger('click')
+    await wrapper.setProps({ loading: true })
+
+    expect(wrapper.get('.edit-icon--submit').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.edit-icon--cancel').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('closes the field on Escape without emitting', async () => {
+    const wrapper = await mountHeader(true)
+    await wrapper.get('.info-panel__data').trigger('click')
+
+    await wrapper.get('input').setValue('Shop')
+    await wrapper.get('input').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+
+    expect(wrapper.find('.v-form').exists()).toBe(false)
+    expect(wrapper.emitted('update:input-value')).toBeUndefined()
+    wrapper.unmount()
+  })
 })

@@ -15,6 +15,7 @@
       :buttons="buttons"
       :confirmed="confirmationComplete"
       data-testid="instances-modal"
+      :error="error ?? undefined"
       :style="{ width }"
       :submit-reason="choiceMissing ? modal.choice?.reason : undefined"
       :submitting="submitting"
@@ -57,6 +58,8 @@
     persistent?: boolean
     confirmed?: boolean
     width?: string
+    /** The refusal of the last submit the dialog keeps under its message (`useActionModal`'s `error`). */
+    error?: string | null
     values: Record<string, unknown>
   }>(), {
     submitting: false,
@@ -64,6 +67,7 @@
     persistent: false,
     confirmed: false,
     width: undefined,
+    error: null,
   })
 
   const emit = defineEmits<{

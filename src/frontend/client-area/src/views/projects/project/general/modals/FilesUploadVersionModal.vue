@@ -16,6 +16,10 @@
       @button-click="onFormButton"
       @modal-close="close"
     >
+      <template #title-suffix>
+        <DeployLogsLiveBadge v-if="viewerRunning && phase === 'logs'" />
+      </template>
+
       <template #custom>
         <p
           v-if="currentKey && phase === 'form'"
@@ -27,7 +31,7 @@
 
         <div v-if="phase === 'form'">
           <drop-zone
-            accept=".zip,.tar.gz"
+            accept=".zip,.tar.gz,.tgz"
             data-testid="files-upload-dropzone"
             :disabled="!canOpenFilePicker(form)"
             :hint="t('heading.instance.siteDetails.uploadVersion.dropZone.hint', { size: uploadLimitLabel })"
@@ -89,6 +93,8 @@
         </div>
 
         <div v-else>
+          <DeployLogsLiveHint v-if="viewerRunning" />
+
           <deploy-logs-viewer
             :current-stage="logs.currentStage.value"
             :error="logs.error.value"
@@ -106,71 +112,18 @@
         v-if="phase === 'logs'"
         #actions
       >
-        <template v-if="viewerRunning">
-          <AppButton
-            v-if="!confirmingCancel"
-            color="error"
-            data-testid="files-upload-cancel-deploy"
-            :disabled="logs.cancelling.value"
-            kind="link"
-            @click="confirmingCancel = true"
-          >
-            {{ t('deployLogs.cancelDeploy') }}
-          </AppButton>
-
-          <div
-            v-else
-            class="d-flex align-center flex-wrap"
-          >
-            <span class="text-error p-4 mr-2">
-              {{ t('deployLogs.cancelConfirmTitle') }}
-            </span>
-
-            <AppButton
-              kind="danger"
-              :loading="logs.cancelling.value"
-              size="small"
-              @click="cancelDeploy"
-            >
-              {{ t('button.confirm') }}
-            </AppButton>
-
-            <AppButton
-              :disabled="logs.cancelling.value"
-              kind="text"
-              size="small"
-              @click="confirmingCancel = false"
-            >
-              {{ t('button.cancel') }}
-            </AppButton>
-          </div>
-        </template>
-
-        <v-spacer />
-
-        <AppButton
-          v-if="viewerDownloadLogId"
-          kind="link"
-          :loading="logs.downloading.value"
-          @click="logs.download"
-        >
-          <v-icon
-            class="mr-1"
-            icon="$downloadcloud"
-            size="16"
-          />
-
-          {{ t('deployLogs.downloadLog') }}
-        </AppButton>
-
-        <AppButton
-          data-testid="files-upload-close"
-          :disabled="!logsTerminal"
-          kind="text"
-          @click="close"
-        >
-          {{ t('button.close') }}
-        </AppButton>
+        <DeployLogsActions
+          v-model:confirming="confirmingCancel"
+          :cancelling="logs.cancelling.value"
+          :close-disabled="!logsTerminal"
+          :download-log-id="viewerDownloadLogId"
+          :downloading="logs.downloading.value"
+          :running="viewerRunning"
+          :testids="{ cancel: 'files-upload-cancel-deploy', close: 'files-upload-close' }"
+          @cancel-deploy="cancelDeploy"
+          @close="close"
+          @download="logs.download"
+        />
       </template>
     </BasicModal>
   </AppDialog>
@@ -211,6 +164,9 @@
   import { canCloseRedeploy, isRedeployPersistent, isRedeployTargetEvent, redeployDialogWidth } from '@/views/projects/project/general/git-redeploy'
   import { redeployUploadedArchive, uploadVersionArchive } from '@/views/projects/project/instance.api'
   import { forgetProjectSource, getProjectSource } from '@/entities/project/project-source.api'
+  import DeployLogsActions from '@/entities/project/ui/deploy/DeployLogsActions.vue'
+  import DeployLogsLiveBadge from '@/entities/project/ui/deploy/DeployLogsLiveBadge.vue'
+  import DeployLogsLiveHint from '@/entities/project/ui/deploy/DeployLogsLiveHint.vue'
   import DeployLogsViewer from '@/entities/project/ui/deploy/DeployLogsViewer.vue'
   import DeploySteps from '@/entities/project/ui/deploy/DeploySteps.vue'
   import { useDeployLogs } from '@/entities/project/use-deploy-logs'
@@ -219,7 +175,6 @@
   import { uploadMaxBytes, uploadMaxLabel } from '@/shared/files/upload-limit'
   import { useSessionStore } from '@/shared/session/session.store'
   import { useDateFormat } from '@/shared/time/use-date-format'
-  import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DropZone from '@/shared/ui/drop-zone/DropZone.vue'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
@@ -420,11 +375,6 @@
 // V2 `.v-progress-linear` keeps the 0.87 text colour; the V4 bar inherits the 0.6 card text colour.
 .v-progress-linear {
   color: var(--v-text-default);
-}
-
-// V2 spaced neighbouring buttons with `.v-btn + .v-btn { margin-left: 8px }` (the logs footer in the `actions` slot of the card).
-.v-card-actions .v-btn + .v-btn {
-  margin-left: 8px;
 }
 
 .option-sub {

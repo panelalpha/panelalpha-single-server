@@ -101,6 +101,18 @@ describe('PagesSidebar', () => {
     expect(wrapper.find('[data-testid="demo-tab-x"]').classes()).toContain('v-tab--selected')
   })
 
+  it('PRO badge after the title of an item with `badge`, in the list and in the tabs, and none without it', async () => {
+    const badged: PagesSidebarGroup[] = [{ key: 'g', items: [{ key: 'x', title: 'X' }, { key: 'y', title: 'Y', badge: 'pro' }] }]
+
+    const list = await mountAt(1500, { groups: badged })
+    expect(list.find('[data-testid="demo-sidebar-x"] [data-testid="pro-badge"]').exists()).toBe(false)
+    expect(list.find('[data-testid="demo-sidebar-y"] [data-testid="pro-badge"]').text()).toBe('Pro')
+
+    const tabs = await mountAt(500, { groups: badged })
+    expect(tabs.find('[data-testid="demo-tab-x"] [data-testid="pro-badge"]').exists()).toBe(false)
+    expect(tabs.find('[data-testid="demo-tab-y"] [data-testid="pro-badge"]').text()).toBe('Pro')
+  })
+
   it('mt-4 tylko na mobile', async () => {
     const wrapper = await mountAt(1100)
 

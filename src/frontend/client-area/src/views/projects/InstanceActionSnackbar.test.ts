@@ -8,10 +8,10 @@ function bar (): HTMLElement | null {
   return document.body.querySelector<HTMLElement>('[data-testid="instances-snackbar"]')
 }
 
-async function mountBar (checkedItems: number[], canShare?: boolean) {
+async function mountBar (checkedItems: number[], canShare?: boolean, canClearCache?: boolean) {
   const host = document.createElement('div')
   document.body.append(host)
-  return mountKit(InstanceActionSnackbar, { props: { checkedItems, items, canShare }, attachTo: host })
+  return mountKit(InstanceActionSnackbar, { props: { checkedItems, items, canShare, canClearCache }, attachTo: host })
 }
 
 describe('InstanceActionSnackbar', () => {
@@ -38,8 +38,10 @@ describe('InstanceActionSnackbar', () => {
     const wrapper = await mountBar([1])
 
     const click = (selector: string) => document.body.querySelector<HTMLElement>(selector)!.click()
+    click('[data-testid="instances-snackbar-clear-cache"]')
     click('[data-testid="instances-snackbar-share"]')
     click('[data-testid="instances-snackbar-remove"]')
+    expect(wrapper.emitted('mass-action-clear-cache')).toHaveLength(1)
     expect(wrapper.emitted('mass-action-share')).toHaveLength(1)
     expect(wrapper.emitted('mass-action-remove')).toHaveLength(1)
 
@@ -77,12 +79,12 @@ describe('InstanceActionSnackbar', () => {
 
     expect(bar()!.textContent).toContain('2 table.snackbar.selected.instance')
 
-    const events = ['mass-action-share', 'mass-action-remove'] as const
+    const events = ['mass-action-clear-cache', 'mass-action-share', 'mass-action-remove'] as const
     for (const [index, event] of events.entries()) {
       document.body.querySelector<HTMLElement>('[data-testid="select-snackbar-more"]')!.click()
       await tick()
       const items = [...document.body.querySelectorAll<HTMLElement>('.select-snackbar-menu .v-list-item')]
-      expect(items.map(item => item.textContent!.trim())).toEqual(['button.share', 'button.remove'])
+      expect(items.map(item => item.textContent!.trim())).toEqual(['button.clearCache', 'button.share', 'button.remove'])
       items[index]!.click()
       await tick()
       expect(wrapper.emitted(event)).toHaveLength(1)
@@ -112,7 +114,30 @@ describe('InstanceActionSnackbar', () => {
     document.body.querySelector<HTMLElement>('[data-testid="select-snackbar-more"]')!.click()
     await new Promise(resolve => setTimeout(resolve, 0))
     const labels = [...document.body.querySelectorAll<HTMLElement>('.select-snackbar-menu .v-list-item')].map(item => item.textContent!.trim())
-    expect(labels).toEqual(['button.remove'])
+    expect(labels).toEqual(['button.clearCache', 'button.remove'])
+    compact.unmount()
+  })
+
+  it('offers Clear cache as a keyboard button and hides it without the clear-cache privilege', async () => {
+    window.innerWidth = 1200
+    const wrapper = await mountBar([1])
+    const action = document.body.querySelector<HTMLElement>('[data-testid="instances-snackbar-clear-cache"]')!
+    expect(action.getAttribute('role')).toBe('button')
+    expect(action.textContent!.trim()).toBe('button.clearCache')
+    action.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(wrapper.emitted('mass-action-clear-cache')).toHaveLength(1)
+    wrapper.unmount()
+
+    const desktop = await mountBar([1], true, false)
+    expect(document.body.querySelector('[data-testid="instances-snackbar-clear-cache"]')).toBeNull()
+    desktop.unmount()
+
+    window.innerWidth = 600
+    const compact = await mountBar([1], true, false)
+    document.body.querySelector<HTMLElement>('[data-testid="select-snackbar-more"]')!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const labels = [...document.body.querySelectorAll<HTMLElement>('.select-snackbar-menu .v-list-item')].map(item => item.textContent!.trim())
+    expect(labels).toEqual(['button.share', 'button.remove'])
     compact.unmount()
   })
 })

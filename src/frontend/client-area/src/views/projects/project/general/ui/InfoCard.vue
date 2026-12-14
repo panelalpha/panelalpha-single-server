@@ -65,8 +65,17 @@
   font-weight: v.$font-weight-bold;
 }
 
+// A status chip that does not fit next to the title goes under it: the title keeps its words whole (at 1440 px the
+// Installation card would read "Installatio / n" next to "Installation failed."). A word longer than the card still breaks.
+.info-card__title {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
 .info-card__title-text {
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 // The body is slot content (it carries the card's scope id of the consumer), so it is reached with `:deep`. `!important` on the colour:

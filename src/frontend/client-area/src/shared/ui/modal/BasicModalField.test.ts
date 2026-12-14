@@ -163,6 +163,27 @@ describe('BasicModalField', () => {
       expect(wrapper.emitted('input')).toHaveLength(1)
       wrapper.unmount()
     })
+
+    it('shows the messages the screen holds for the field under its inputs and marks the refused inputs', async () => {
+      const field = {
+        type: 'multiText',
+        inputs: [{ name: 'min' }, { name: 'max', error: true }],
+        errorMessages: ['Value 999 out of bounds (0-59)'],
+      } as ModalField
+      const wrapper = await mountField(field, { modelValue: { min: '1', max: '999' } })
+
+      expect(wrapper.get('[data-testid="multi-text-messages"]').attributes('role')).toBe('alert')
+      expect(wrapper.findAll('[data-testid="multi-text-messages"] .v-messages__message').map(message => message.text())).toEqual(['Value 999 out of bounds (0-59)'])
+      expect(wrapper.findAll('.multi-text-group .v-input').map(input => input.classes('v-input--error'))).toEqual([false, true])
+      wrapper.unmount()
+    })
+
+    it('renders no message line while the screen holds none', async () => {
+      const wrapper = await mountField({ type: 'multiText', inputs: [{ name: 'min' }] }, { modelValue: { min: '1' } })
+
+      expect(wrapper.find('[data-testid="multi-text-messages"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 
   describe('combobox', () => {
@@ -185,7 +206,7 @@ describe('BasicModalField', () => {
     })
 
     it('sends the name of the item picked from the list, so the form can submit it', async () => {
-      // A pick used to hand the whole item to the modal: the field emptied and the required rule refused the change.
+      // A pick must not hand the whole item to the modal: the field would empty and the required rule refuse the change.
       const field: ModalField = { type: 'combobox', name: 'branch', options, label: 'Branch', required: true }
       const wrapper = await mountKit(defineComponent({
         setup () {
@@ -400,7 +421,7 @@ describe('BasicModalField', () => {
       const message = wrapper.get('p.p-2')
       expectLegacyClasses(message.element, ['extra'])
       expect(message.html()).toContain('<b>this</b>')
-      const label = wrapper.get('label.checkbox-label')
+      const label = wrapper.get('div.checkbox-label')
       expectLegacyClasses(label.element, ['base--text', 'd-flex', 'align-center', 'p-2'])
       expect(label.get('.v-label').text()).toBe('I agree')
       expect(label.find('.v-label .v-icon').exists()).toBe(true)
@@ -412,6 +433,19 @@ describe('BasicModalField', () => {
       await wrapper.get('input').setValue(true)
       expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([true])
       expect(wrapper.emitted('change')?.[0]).toEqual([true])
+      wrapper.unmount()
+    })
+
+    // A <label> wrapper around Vuetify's own <label for> makes a click on the text activate the input
+    // twice (once per label), so the box stays as it was (the Restore Backup options).
+    it('a click on the label text toggles the box', async () => {
+      const wrapper = await mountField({ type: 'checkbox', name: 'restoreDatabase', label: 'Restore Database' }, { modelValue: false })
+      expect(wrapper.find('.checkbox-label').element.closest('label')).toBeNull()
+
+      wrapper.get('.v-label').element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      await nextTick()
+
+      expect(wrapper.emitted('update:modelValue')).toEqual([[true]])
       wrapper.unmount()
     })
 
@@ -500,6 +534,16 @@ describe('BasicModalField', () => {
         { modelValue: 'x' },
       )
       expect(wrapper.get('.v-messages__message').text()).toBe('The password field is too weak.')
+      wrapper.unmount()
+    })
+
+    it('shows the hint before any input and puts a refusal in its place', async () => {
+      const hint = 'Use at least 8 characters.'
+      const wrapper = await mountField({ type: 'generatePassword', name: 'password', hint }, { modelValue: '' })
+      expect(wrapper.get('.generated-password-field .v-messages__message').text()).toBe(hint)
+
+      await wrapper.setProps({ field: { type: 'generatePassword', name: 'password', hint, errorMessages: ['The password field is too weak.'] } })
+      expect(wrapper.findAll('.v-messages__message').map(message => message.text())).toEqual(['The password field is too weak.'])
       wrapper.unmount()
     })
   })

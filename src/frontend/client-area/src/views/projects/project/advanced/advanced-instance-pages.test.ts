@@ -58,7 +58,7 @@ const COMMON = [
 const DETAILS = '/projects/7/advanced/details'
 
 function redirect (segment: string, target = instance(COMMON), base = '/projects'): string | null {
-  return hiddenInstancePageRedirect(`${base}/7/advanced/${segment}`, '7', target, true)
+  return hiddenInstancePageRedirect(`${base}/7/advanced/${segment}`, '7', target, [])
 }
 
 describe('hiddenInstancePageRedirect: the sidebar decides every Advanced page', () => {
@@ -88,16 +88,33 @@ describe('hiddenInstancePageRedirect: the sidebar decides every Advanced page', 
     expect(redirect('env-file')).toBeNull()
   })
 
+  it('redirects developer-settings on a custom container project even with a PHP and a debug privilege', () => {
+    const container = instance([...COMMON, P.CHANGE_PHP_VERSION, P.MANAGE_PHP_SETTINGS, P.MANAGE_DEBUG_MODE], { is_container: true })
+    expect(redirect('developer-settings', container)).toBe(DETAILS)
+  })
+
   it('redirects a page whose privilege the project does not have', () => {
     expect(redirect('git', instance([]))).toBe(DETAILS)
     expect(redirect('logs', instance([]))).toBe(DETAILS)
     expect(redirect('cloudflare')).toBe(DETAILS)
   })
 
-  it('keeps Details and Security for every project', () => {
-    for (const segment of ['details', 'security']) {
-      expect([segment, redirect(segment, instance([]))]).toEqual([segment, null])
-    }
+  it('keeps Details for every project', () => {
+    expect(redirect('details', instance([]))).toBeNull()
+  })
+
+  // Legacy app `Security.vue:214` sent a direct URL to Details without `hasSecuritySectionPrivilege()`.
+  it('keeps Security with its privilege and a card, and redirects it when the plan switches the privilege off', () => {
+    expect(redirect('security', instance([...COMMON, P.MANAGE_SECURITY, P.MANAGE_SSL]))).toBeNull()
+    expect(redirect('security', instance([...COMMON, P.MANAGE_SSL]))).toBe(DETAILS)
+    expect(redirect('security', instance([]))).toBe(DETAILS)
+  })
+
+  it('keeps Reporting with its privilege and an enabled report provider, and redirects it otherwise', () => {
+    const reporting = instance([...COMMON, P.MANAGE_REPORTING])
+    expect(hiddenInstancePageRedirect('/projects/7/advanced/reporting', '7', reporting, [], true)).toBeNull()
+    expect(hiddenInstancePageRedirect('/projects/7/advanced/reporting', '7', reporting, [], false)).toBe(DETAILS)
+    expect(hiddenInstancePageRedirect('/projects/7/advanced/reporting', '7', instance(COMMON), [], true)).toBe(DETAILS)
   })
 
   it('leaves the hosting sections to their own rule', () => {
@@ -112,7 +129,7 @@ describe('hiddenInstancePageRedirect: the sidebar decides every Advanced page', 
 
   it('does not touch a path that is no page of the frame', () => {
     expect(redirect('wordpress-config/extra', instance([]))).toBeNull()
-    expect(hiddenInstancePageRedirect('/projects/7/general', '7', instance([]), true)).toBeNull()
+    expect(hiddenInstancePageRedirect('/projects/7/general', '7', instance([]), [])).toBeNull()
   })
 })
 
@@ -122,16 +139,31 @@ function advancedChildren () {
   return advanced.children!
 }
 
+describe('the locked Community pages', () => {
+  const DNS = '/projects/7/advanced/pro-dns'
+  const EMAIL = '/instances/7/advanced/pro-email'
+
+  it('go to Details when the upgrade is not offered (Pro and Business)', () => {
+    expect(hiddenInstancePageRedirect(DNS, '7', instance([]), [], false, false)).toBe('/projects/7/advanced/details')
+    expect(hiddenInstancePageRedirect(EMAIL, '7', instance([]), [], false)).toBe('/instances/7/advanced/details')
+  })
+
+  it('stay when the upgrade is offered (Community), with no privilege', () => {
+    expect(hiddenInstancePageRedirect(DNS, '7', instance([]), [], false, true)).toBeNull()
+    expect(hiddenInstancePageRedirect(EMAIL, '7', instance([]), [], false, true)).toBeNull()
+  })
+})
+
 describe('the Advanced frame gates every page it registers', () => {
-  it('redirects every registered page the sidebar does not offer, and keeps only Details and Security without privileges', () => {
+  it('redirects every registered page the sidebar does not offer, and keeps only Details without privileges', () => {
     const bare = instance([])
-    const alwaysOffered = new Set(['details', 'security'])
+    const alwaysOffered = new Set(['details'])
     const ungated: string[] = []
     for (const child of advancedChildren()) {
       const path = String(child.path).replace(':id', '7')
       const segment = path.slice(path.lastIndexOf('/') + 1)
       const section = typeof child.meta?.advancedHostingSection === 'string' ? child.meta.advancedHostingSection : undefined
-      const target = hiddenInstancePageRedirect(path, '7', bare, true) ?? hiddenHostingSectionRedirect(path, '7', section, bare, true)
+      const target = hiddenInstancePageRedirect(path, '7', bare, []) ?? hiddenHostingSectionRedirect(path, '7', section, bare, [])
       const expected = alwaysOffered.has(segment) ? null : DETAILS
       if (target !== expected) {
         ungated.push(segment)
@@ -142,7 +174,7 @@ describe('the Advanced frame gates every page it registers', () => {
 
   it('names every sidebar item after its route segment, so the guard compares the same key the route carries', () => {
     const wordpress = instance(
-      [P.COPY_INSTANCE, P.MANAGE_CLOUDFLARE, P.MANAGE_EDGE_CACHE, P.MANAGE_CDN, P.MANAGE_AUTO_UPDATE, P.MANAGE_DEBUG_MODE, P.MANAGE_MCP,
+      [P.MANAGE_SECURITY, P.MANAGE_SSL, P.COPY_INSTANCE, P.MANAGE_CLOUDFLARE, P.MANAGE_EDGE_CACHE, P.MANAGE_REPORTING, P.MANAGE_CDN, P.MANAGE_AUTO_UPDATE, P.MANAGE_DEBUG_MODE, P.MANAGE_MCP,
         P.MANAGE_GIT, P.MANAGE_CONFIG, P.MANAGE_WORDPRESS_USERS, P.MANAGE_GENERAL_USERS, P.MANAGE_THEMES, P.VIEW_LOGS,
         P.MANAGE_FILE_MANAGER, P.MANAGE_DOMAINS, P.MANAGE_FTP, P.MANAGE_SFTP, P.MANAGE_MYSQL, P.MANAGE_CRON],
       { type: 'wordpress', hosting_server_type: 'wp-cloud', cdn_enabled: true, service_has_dns_cloudflare: true, domain_has_dns_zone: true },
@@ -150,7 +182,7 @@ describe('the Advanced frame gates every page it registers', () => {
     const container = instance([P.MANAGE_GIT, P.MANAGE_ENV_FILE, P.VIEW_LOGS, P.MANAGE_CONTAINERS], { is_container: true })
     const segments = new Set(advancedChildren().map(child => String(child.path).replace(':id', '7').slice('/projects/7/advanced/'.length)))
     const mismatched = [wordpress, container]
-      .flatMap(source => advancedSidebarItems(source, '/projects', true))
+      .flatMap(source => advancedSidebarItems(source, '/projects', [], true, true))
       .filter(item => item.to.split('/').pop() !== item.key || !segments.has(item.key))
       .map(item => item.key)
     expect(mismatched).toEqual([])

@@ -95,6 +95,23 @@ describe('GitLogsTable', () => {
     expect(chip?.classes()).not.toContain('cursor-pointer')
   })
 
+  // A poll that answers the same rows does not re-render them, so the relative
+  // date must advance on its own while a Pull runs.
+  it('the relative date advances while the page stays open', async () => {
+    // The page's own clock: the table ticks, it does not wait for a poll to answer new rows.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-03T12:34:56.000Z'))
+    const created = new Date(Date.now() - 30_000).toISOString()
+    const wrapper = await mountTable({ items: [log({ created_at: created })], total: 1 })
+    expect(wrapper.text()).toContain('a few seconds ago')
+
+    vi.advanceTimersByTime(31_000)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(wrapper.text()).toContain('a minute ago')
+    wrapper.unmount()
+  })
+
   it('renders the stacked row below 1400 px and the table row from 1400 px', async () => {
     setWindowWidth(1200)
     const narrow = await mountTable({ items: [log()], total: 1 })

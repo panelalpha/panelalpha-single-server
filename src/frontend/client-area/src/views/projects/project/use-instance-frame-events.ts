@@ -10,9 +10,12 @@ export interface InstanceFrameEventHooks {
   /** Id of the instance on the page, `null` while the frame has none. */
   currentId: () => number | null
   /** app-lite (single server): the events only app-lite sends are handled there, as in legacy. */
-  singleServer: () => boolean
+  /** `capabilities.ssl_live_updates`: the page follows the certificate order of its instance. */
+  sslLiveUpdates: () => boolean
   /** `instance-update-finished` for the page's instance: the page reloads it and its WordPress versions. */
   onUpdateFinished?: () => void
+  /** `instance-installation-finished|failed` for the page's instance: the page reloads it and its WordPress versions. */
+  onInstallationEnded?: () => void
   /** `plugin-item-changed` for the page's WooCommerce: the page reloads the project and its WordPress versions. */
   onWoocommerceChanged?: () => void
   /** `plugin-install-failed` for the page's WooCommerce: the page names the failure. */
@@ -137,15 +140,15 @@ export function useInstanceFrameEvents (hooks: InstanceFrameEventHooks): void {
     }
   })
 
-  // app-lite only: the SSL order of the page's instance.
+  // The SSL order of the page's instance, where the panel offers live updates.
   useAppEvent('ssl-certificate-installed', payload => {
-    if (hooks.singleServer() && isCurrent(payload)) {
+    if (hooks.sslLiveUpdates() && isCurrent(payload)) {
       instance.patchSslOrderStatus('none')
     }
   })
 
   function onInstallationPayload (payload: EntityPayload): void {
-    if (!hooks.singleServer() || !isCurrent(payload)) {
+    if (!hooks.sslLiveUpdates() || !isCurrent(payload)) {
       return
     }
     if (payload && 'ssl_order_status' in payload) {
@@ -158,4 +161,15 @@ export function useInstanceFrameEvents (hooks: InstanceFrameEventHooks): void {
 
   useAppEvent('instance-item-changed', onInstallationPayload)
   useAppEvent('instance-installation-finished', onInstallationPayload)
+
+  // A page opened while its install ran kept showing "Not Installed" and no management until a manual reload: the end of the
+  // install changes what the page offers, so it reads the project again.
+  function onInstallationEnded (payload: EntityPayload): void {
+    if (isCurrent(payload)) {
+      hooks.onInstallationEnded?.()
+    }
+  }
+
+  useAppEvent('instance-installation-finished', onInstallationEnded)
+  useAppEvent('instance-installation-failed', onInstallationEnded)
 }

@@ -285,6 +285,78 @@ describe('useGitPage', () => {
     })
   })
 
+  describe('log polling while an operation is in progress', () => {
+    function row (status: string, commit: string | null = null) {
+      return { action: 'branch_change', status, commit_hash: commit, commit_message: null, error_message: null, created_at: '2026-10-20T12:34:56.000000Z' }
+    }
+
+    function connectedPage () {
+      vi.mocked(getGitStatus).mockResolvedValue(status() as never)
+      const page = useGitPage(instanceRef())
+      page.gitStatus.value = status() as never
+      return page
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('reads the logs again while a row is queued, then reads the status once it settled', async () => {
+      vi.mocked(getGitLogs).mockResolvedValueOnce({ data: [row('in_progress')], meta: { total: 1, last_page: 1 } })
+      const page = connectedPage()
+      expect(getGitStatus).not.toHaveBeenCalled()
+
+      await page.fetchGitLogs()
+      expect(getGitLogs).toHaveBeenCalledTimes(1)
+
+      // The row still has no commit, so the table is read again (silently, no skeleton) five seconds later.
+      vi.mocked(getGitLogs).mockResolvedValueOnce({ data: [row('success', 'abc1234')], meta: { total: 1, last_page: 1 } })
+      await vi.advanceTimersByTimeAsync(5000)
+
+      expect(getGitLogs).toHaveBeenCalledTimes(2)
+      expect(page.logs.value).toEqual([row('success', 'abc1234')])
+      expect(page.logsLoading.value).toBe(false)
+      // The settle is followed by one status read (the branch and the deployed commit moved).
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getGitStatus).toHaveBeenCalledTimes(1)
+
+      // Nothing more is scheduled for a settled table.
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(getGitLogs).toHaveBeenCalledTimes(2)
+    })
+
+    it('schedules nothing when every row is settled', async () => {
+      vi.mocked(getGitLogs).mockResolvedValue({ data: [row('success', 'abc1234')], meta: { total: 1, last_page: 1 } })
+      const page = connectedPage()
+
+      await page.fetchGitLogs()
+      await vi.advanceTimersByTimeAsync(30_000)
+
+      expect(getGitLogs).toHaveBeenCalledTimes(1)
+      expect(getGitStatus).not.toHaveBeenCalled()
+    })
+
+    it('stops reading once the page is gone', async () => {
+      const scope = effectScope()
+      vi.mocked(getGitLogs).mockResolvedValue({ data: [row('in_progress')], meta: { total: 1, last_page: 1 } })
+      const page = scope.run(() => {
+        const created = useGitPage(instanceRef())
+        created.gitStatus.value = status() as never
+        return created
+      })!
+
+      await page.fetchGitLogs()
+      scope.stop()
+      await vi.advanceTimersByTimeAsync(30_000)
+
+      expect(getGitLogs).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('auto-deploy polling', () => {
     const IN_PROGRESS = status({ async_status: { git_auto_deploy: 'in_progress' } })
 

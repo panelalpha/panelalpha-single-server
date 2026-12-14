@@ -88,6 +88,7 @@
 </template>
 
 <script lang="ts" setup>
+  import type { FeatureCheckItem } from './feature-check'
   import FeatureCheckList from './FeatureCheckList.vue'
   import FeatureFlag from './FeatureFlag.vue'
 
@@ -104,8 +105,8 @@
   withDefaults(defineProps<{
     flag?: string
     title?: string
-    /** The lines with a check, translated: a text, or a bold title and a text. */
-    checks?: Array<string | { title: string, text: string }>
+    /** The lines with a check, translated: a text, a bold title and a text, or a text with a hint in a tooltip. */
+    checks?: FeatureCheckItem[]
     loading?: boolean
     titleTag?: 'h2' | 'h3'
     ok?: boolean

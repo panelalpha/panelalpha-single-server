@@ -1,4 +1,4 @@
-// Mapping of the `AppButton` `kind` to `v-btn` props. One place for the literals the kit presets used to repeat in their templates.
+// Mapping of the `AppButton` `kind` to `v-btn` props. One place for the literals of the kit presets.
 // Values keep the type they had in those templates (`elevation` and `height` are strings), and a key is never set to `undefined`,
 // so a `kind` never overrides a `v-btn` default by accident.
 

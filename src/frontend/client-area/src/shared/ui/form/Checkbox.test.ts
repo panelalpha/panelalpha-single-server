@@ -54,14 +54,19 @@ describe('Checkbox', () => {
     wrapper.unmount()
   })
 
-  it('shows the indeterminate check preview on hover only', async () => {
-    // hover || indeterminate
+  it('shows no tick under the pointer while unticked, so it never looks checked (base#411 note 616636)', async () => {
     const wrapper = await mountKit(Checkbox, { props: { modelValue: false } })
-    expect(wrapper.find('.v-selection-control--indeterminate').exists()).toBe(false)
+    const input = () => wrapper.get('input').element as HTMLInputElement
+
     await wrapper.trigger('mouseover')
-    expect(wrapper.find('.v-selection-control--indeterminate').exists()).toBe(true)
-    await wrapper.trigger('mouseleave')
+    expect(wrapper.find('.v-checkbox.preview').exists()).toBe(false)
     expect(wrapper.find('.v-selection-control--indeterminate').exists()).toBe(false)
+    expect(input().indeterminate).toBe(false)
+    expect(input().checked).toBe(false)
+
+    // A click ticks it.
+    await wrapper.get('input').setValue(true)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([true])
     wrapper.unmount()
   })
 

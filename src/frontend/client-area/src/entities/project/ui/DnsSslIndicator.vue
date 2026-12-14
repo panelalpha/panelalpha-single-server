@@ -192,7 +192,7 @@
           </div>
 
           <div
-            v-if="singleServer && showPreviewSiteCta"
+            v-if="previewOffered && showPreviewSiteCta"
             class="domain-container"
           >
             <span class="p-3">
@@ -240,7 +240,7 @@
     <!-- Outside the Fix DNS dialog: a V4 lazy dialog unmounts its content after it closes, and `openPreviewSite` closes it
          (legacy nested the modal in the dialog, V2 kept closed content mounted). -->
     <preview-site-modal
-      v-if="singleServer"
+      v-if="previewOffered"
       v-model="previewSiteOpen"
       :instance="instance"
     />
@@ -261,6 +261,7 @@
   import { cdnDnsPending } from '@/entities/project/instance-resource'
   import { getDetectedCertificate } from '@/entities/project/instance-ssl.api'
   import { isPanelAlphaOnlineHost } from '@/entities/project/open-project'
+  import { isOnEngine } from '@/entities/project/server-type'
   import { sslKeyOptions } from '@/entities/ssl/ssl-order-status'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
@@ -275,8 +276,8 @@
     instance: InstanceResource
     hasText?: boolean
     left?: boolean
-    /** `session.home.app.single_server.active`: the Fix DNS dialog shows the preview box. The host passes it, the kit does not read the session. */
-    singleServer?: boolean
+    /** The panel offers the project preview (`capabilities.preview`): the Fix DNS dialog shows the preview box. The host passes it, the kit does not read the session. */
+    previewOffered?: boolean
     /** `session.home.app.documentation_link`, shown by `DnsOptions`. */
     documentationLink?: string
   }>()
@@ -352,7 +353,7 @@
   }
 
   async function refreshSsl (): Promise<void> {
-    if (needsDetectedCertificate(props.instance.domain_ssl_details, props.instance.created_at)) {
+    if (isOnEngine(props.instance) && needsDetectedCertificate(props.instance.domain_ssl_details, props.instance.created_at)) {
       await getDetectedSslCertificate()
     }
   }

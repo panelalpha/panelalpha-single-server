@@ -24,10 +24,10 @@ describe('resolveFrameRedirect', () => {
     })
   })
 
-  it('leaves a cancelled service for the list with the suspended alert', () => {
+  it('leaves a cancelled service for the list with the cancelled alert', () => {
     expect(resolveFrameRedirect(active({ service_status: 'cancelled' }), '/projects')).toEqual({
       path: '/projects',
-      alertKey: 'message.serviceSuspended',
+      alertKey: 'message.serviceCancelled',
     })
   })
 
@@ -38,15 +38,15 @@ describe('resolveFrameRedirect', () => {
     })
   })
 
-  it('checks inactive before suspended and suspended before diagnostic, as legacy does', () => {
+  it('checks the service before inactive and suspended before diagnostic', () => {
     expect(resolveFrameRedirect(
       active({ isActive: false, service_status: 'suspended', diagnostic_mode: true }),
       '/instances',
-    )).toEqual({ path: '/instances' })
+    )).toEqual({ path: '/instances', alertKey: 'message.serviceSuspended' })
     expect(resolveFrameRedirect(
       active({ service_status: 'cancelled', diagnostic_mode: true }),
       '/instances',
-    )).toEqual({ path: '/instances', alertKey: 'message.serviceSuspended' })
+    )).toEqual({ path: '/instances', alertKey: 'message.serviceCancelled' })
   })
 
   it('uses the preferred base under single server (lite)', () => {
@@ -55,11 +55,11 @@ describe('resolveFrameRedirect', () => {
 })
 
 describe('frameNotFoundPushes', () => {
-  it('pushes the 404 page first and the list last, so the list replaces it (lite)', () => {
-    expect(frameNotFoundPushes('/projects')).toEqual(['/page-not-found', '/projects'])
+  it('pushes only the list (lite)', () => {
+    expect(frameNotFoundPushes('/projects')).toEqual(['/projects'])
   })
 
   it('ends on /instances outside single server', () => {
-    expect(frameNotFoundPushes('/instances')).toEqual(['/page-not-found', '/instances'])
+    expect(frameNotFoundPushes('/instances')).toEqual(['/instances'])
   })
 })

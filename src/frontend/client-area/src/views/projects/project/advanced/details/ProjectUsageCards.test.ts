@@ -22,10 +22,11 @@ async function mountCards (props: { resources: ProjectResources | null, loading?
 }
 
 describe('ProjectUsageCards', () => {
-  it('shows the heading and three cards with the percent, used and limit', async () => {
+  it('shows three cards with the percent, used and limit and no heading', async () => {
     const wrapper = await mountCards({ resources: resources() })
 
-    expect(wrapper.text()).toContain(`${PREFIX}.title`)
+    expect(wrapper.text()).not.toContain(`${PREFIX}.title`)
+    expect(wrapper.find('h2').exists()).toBe(false)
     expect(wrapper.text()).toContain(`${PREFIX}.card.ram`)
     expect(wrapper.text()).toContain(`${PREFIX}.card.cpu`)
     expect(wrapper.text()).toContain(`${PREFIX}.card.disk`)
@@ -38,6 +39,9 @@ describe('ProjectUsageCards', () => {
     expect(wrapper.get('[data-testid="project-usage-limit-disk"]').text()).toBe('10 GB')
     // The sample is fresh, so the caption is the "Updated" text and not "No recent data".
     expect(wrapper.get('[data-testid="project-usage-caption"]').text()).toBe(`${PREFIX}.updated`)
+    const row = wrapper.get('.project-usage__row').element
+    const caption = wrapper.get('[data-testid="project-usage-caption"]').element
+    expect(row.compareDocumentPosition(caption) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     wrapper.unmount()
   })
 
@@ -103,7 +107,8 @@ describe('ProjectUsageCards', () => {
   it('shows skeletons while loading', async () => {
     const wrapper = await mountCards({ resources: null, loading: true })
 
-    expect(wrapper.text()).toContain(`${PREFIX}.title`)
+    expect(wrapper.text()).not.toContain(`${PREFIX}.title`)
+    expect(wrapper.find('[data-testid="project-usage-caption"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="project-usage-skeleton"]')).toHaveLength(3)
     expect(wrapper.find('[data-testid="project-usage-ring-ram"]').exists()).toBe(false)
     wrapper.unmount()
@@ -113,6 +118,13 @@ describe('ProjectUsageCards', () => {
     const wrapper = await mountCards({ resources: null })
 
     expect(wrapper.find('[data-testid="project-usage"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows only the RAM, CPU and Disk cards', async () => {
+    const wrapper = await mountCards({ resources: resources() })
+
+    expect(wrapper.findAll('[data-testid^="project-usage-card-"]')).toHaveLength(3)
     wrapper.unmount()
   })
 })

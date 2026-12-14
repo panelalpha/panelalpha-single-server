@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildMassDeleteModal, type MassActionDeps, runMassDelete } from '@/entities/project/action-modal'
+import { buildMassClearCacheModal, buildMassDeleteModal, type MassActionDeps, runMassClearCache, runMassDelete, stagingDeleteRefusal } from '@/entities/project/action-modal'
 import { buildUnsuspendModal, unsuspendInstance } from './instance-mass-actions'
 
 // Raw keys as copy: `t(key, options)` becomes `key|{"count":2}` when options are given.
@@ -9,6 +9,44 @@ const wp = { id: 1, hostingServerType: 'cpanel' }
 const wp2 = { id: 2, hostingServerType: 'cpanel' }
 const cloud = { id: 3, hostingServerType: 'wp-cloud' }
 const cloud2 = { id: 4, hostingServerType: 'wp-cloud' }
+
+describe('bulk Clear cache', () => {
+  function clearDeps (clear: (id: number) => Promise<unknown>) {
+    return {
+      clearInstanceCache: vi.fn(clear),
+      deleteInstance: vi.fn(),
+      refreshHome: vi.fn(),
+      addSuccessAlert: vi.fn(),
+      addErrorAlert: vi.fn(),
+      getErrorMessage: (error: unknown) => (error as Error).message,
+      t,
+    } satisfies MassActionDeps
+  }
+
+  it('asks once with the plural message and the single dialog title and button', () => {
+    const modal = buildMassClearCacheModal(2, t)
+    expect(modal.type).toBe('mass-clear-cache')
+    expect(modal.props.title).toBe('heading.instance.clearCache.title')
+    expect(modal.props.message).toBe('heading.instance.clearCache.message|{"count":2}')
+    expect(modal.props.icon).toBe('$restore')
+    expect(modal.props.buttons[0]).toMatchObject({ id: 'submit', label: 'button.clearCache' })
+    expect(modal.fields).toEqual([])
+  })
+
+  it('clears every project and alerts the success once', async () => {
+    const deps = clearDeps(() => Promise.resolve())
+    expect(await runMassClearCache([wp, wp2], deps)).toBe('success')
+    expect(deps.clearInstanceCache.mock.calls).toEqual([[1], [2]])
+    expect(deps.addSuccessAlert).toHaveBeenCalledExactlyOnceWith('notification.instance.modal.clearCache.success')
+  })
+
+  it('alerts the error of a refused project', async () => {
+    const deps = clearDeps(id => (id === 2 ? Promise.reject(new Error('Forbidden.')) : Promise.resolve()))
+    expect(await runMassClearCache([wp, wp2], deps)).toBe('error')
+    expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('Forbidden.')
+    expect(deps.addSuccessAlert).not.toHaveBeenCalled()
+  })
+})
 
 describe('buildMassDeleteModal', () => {
   const names = (fields: ReturnType<typeof buildMassDeleteModal>['fields']) => fields.map(field => ('name' in field ? field.name : undefined))
@@ -63,6 +101,15 @@ describe('buildMassDeleteModal', () => {
     expect(modal.props.buttons[0]).toMatchObject({ id: 'submit', label: 'button.deleteInstance|{"count":3}', color: 'error' })
     expect(modal.props.buttons[1]).toMatchObject({ id: 'cancel', type: 'cancel' })
     expect(modal.fields.at(-1)).toMatchObject({ label: 'form.confirmDelete.instance|{"count":1}' })
+  })
+
+  it('names the selected projects under the message, escaped, so the client sees which ones go', () => {
+    const modal = buildMassDeleteModal([
+      { id: 1, type: 'wordpress', name: 'Shop <main>' },
+      { id: 2, type: 'custom', domain: 'blog.example.com' },
+    ], t)
+
+    expect(modal.props.message).toBe('heading.instance.delete.message|{"count":2}<br>Shop &lt;main&gt;, blog.example.com')
   })
 })
 
@@ -151,6 +198,94 @@ describe('runMassDelete', () => {
 
     await expect(runMassDelete([wp], values, deps)).resolves.toBe('error')
     expect(deps.addErrorAlert).toHaveBeenCalledWith('msg:Network Error')
+  })
+
+  it('keeps the refusal in the dialog too', async () => {
+    const failure = Object.assign(new Error('forbidden'), { response: { status: 403 } })
+    const setDialogError = vi.fn()
+    const deps = { ...makeDeps({ deleteInstance: vi.fn().mockRejectedValue(failure) }), setDialogError }
+
+    await expect(runMassDelete([wp], values, deps)).resolves.toBe('error')
+
+    expect(setDialogError).toHaveBeenCalledExactlyOnceWith('msg:forbidden')
+  })
+
+  it('names Delete Staging when the project still has a staging copy', async () => {
+    const stagingRefusal = Object.assign(new Error('staging'), {
+      response: { status: 422, data: { errors: { 0: ['Cannot remove instance with existing staging instance.'] } } },
+    })
+    const setDialogError = vi.fn()
+    const deps = {
+      ...makeDeps({
+        deleteInstance: vi.fn().mockRejectedValue(stagingRefusal),
+        getErrorMessage: () => 'Cannot remove instance with existing staging instance.',
+      }),
+      setDialogError,
+    }
+
+    await expect(runMassDelete([wp], values, deps)).resolves.toBe('error')
+
+    expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('message.instance.delete.stagingFirst')
+    expect(setDialogError).toHaveBeenCalledExactlyOnceWith('message.instance.delete.stagingFirst')
+  })
+
+  it('recognises only the staging refusal text', () => {
+    expect(stagingDeleteRefusal('Cannot remove instance with existing staging instance.')).toBe(true)
+    // The Client Area's rebrand says project where the API says instance.
+    expect(stagingDeleteRefusal('Cannot remove project with existing staging project.')).toBe(true)
+    expect(stagingDeleteRefusal('The instance is suspended.')).toBe(false)
+  })
+
+  it('finishes the projects that answered and keeps the refused one named (CA#4)', async () => {
+    // Two selected: the Git project deletes, the WordPress one with a staging copy answers 422.
+    const stagingRefusal = Object.assign(new Error('staging'), {
+      response: { status: 422, data: { errors: { 0: ['Cannot remove instance with existing staging instance.'] } } },
+    })
+    const onDeleted = vi.fn()
+    const setDialogError = vi.fn()
+    const deps = {
+      ...makeDeps({
+        deleteInstance: vi.fn((id: number) => id === 2 ? Promise.reject(stagingRefusal) : Promise.resolve(undefined)),
+        getErrorMessage: () => 'Cannot remove instance with existing staging instance.',
+      }),
+      onDeleted,
+      setDialogError,
+    }
+
+    await expect(runMassDelete([{ id: 1, title: 'it-tools' }, { id: 2, title: 'ssbwp1' }], values, deps)).resolves.toBe('error')
+
+    // The finished project leaves the selection, the failed one is named with what to do.
+    expect(onDeleted).toHaveBeenCalledExactlyOnceWith([1])
+    expect(deps.refreshHome).toHaveBeenCalledOnce()
+    expect(deps.addSuccessAlert).not.toHaveBeenCalled()
+    expect(setDialogError).toHaveBeenCalledExactlyOnceWith('ssbwp1: message.instance.delete.stagingFirst')
+    expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('ssbwp1: message.instance.delete.stagingFirst')
+  })
+
+  it('counts a 404 of one project as done and does not report the whole selection as failed', async () => {
+    // The second press of a dialog left open: the first project is already gone.
+    const notFound = Object.assign(new Error('gone'), { response: { status: 404 } })
+    const onDeleted = vi.fn()
+    const deps = {
+      ...makeDeps({ deleteInstance: vi.fn((id: number) => id === 1 ? Promise.reject(notFound) : Promise.resolve(undefined)) }),
+      onDeleted,
+    }
+
+    await expect(runMassDelete([{ id: 1 }, { id: 2 }], values, deps)).resolves.toBe('deleted')
+
+    expect(onDeleted).toHaveBeenCalledExactlyOnceWith([1, 2])
+    expect(deps.addSuccessAlert).toHaveBeenCalledWith('notification.instance.modal.delete.success|{"count":2}')
+    expect(deps.addErrorAlert).not.toHaveBeenCalled()
+  })
+
+  it('names every refused project of a bulk delete, one line each', async () => {
+    const failure = Object.assign(new Error('forbidden'), { response: { status: 403 } })
+    const setDialogError = vi.fn()
+    const deps = { ...makeDeps({ deleteInstance: vi.fn().mockRejectedValue(failure) }), setDialogError }
+
+    await expect(runMassDelete([{ id: 1, name: 'one' }, { id: 2, name: 'two' }], values, deps)).resolves.toBe('error')
+
+    expect(setDialogError).toHaveBeenCalledExactlyOnceWith('one: msg:forbidden\ntwo: msg:forbidden')
   })
 
   it('ignores a failing /home refresh', async () => {

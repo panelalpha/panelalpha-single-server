@@ -10,6 +10,7 @@
       :buttons="formButtons"
       close-testid="git-redeploy-close-icon"
       data-testid="git-redeploy-modal"
+      :error="phase === 'form' ? (refusal ?? undefined) : undefined"
       icon="$update"
       :submitting="form.submitting && phase === 'form'"
       :title="t('heading.instance.siteDetails.redeploy.title')"
@@ -17,6 +18,10 @@
       @button-click="onFormButton"
       @modal-close="close"
     >
+      <template #title-suffix>
+        <DeployLogsLiveBadge v-if="viewerRunning && phase === 'logs'" />
+      </template>
+
       <template #custom>
         <p
           v-if="repoName && phase === 'form'"
@@ -193,6 +198,8 @@
         </div>
 
         <div v-else>
+          <DeployLogsLiveHint v-if="viewerRunning" />
+
           <deploy-logs-viewer
             :current-stage="logs.currentStage.value"
             :error="logs.error.value"
@@ -210,70 +217,18 @@
         v-if="phase === 'logs'"
         #actions
       >
-        <template v-if="viewerRunning">
-          <AppButton
-            v-if="!confirmingCancel"
-            data-testid="git-redeploy-cancel-deploy"
-            :disabled="logs.cancelling.value"
-            kind="danger"
-            @click="confirmingCancel = true"
-          >
-            {{ t('deployLogs.cancelDeploy') }}
-          </AppButton>
-
-          <div
-            v-else
-            class="d-flex align-center flex-wrap"
-          >
-            <span class="text-error p-4 mr-2">
-              {{ t('deployLogs.cancelConfirmTitle') }}
-            </span>
-
-            <AppButton
-              kind="danger"
-              :loading="logs.cancelling.value"
-              size="small"
-              @click="cancelDeploy"
-            >
-              {{ t('button.confirm') }}
-            </AppButton>
-
-            <AppButton
-              :disabled="logs.cancelling.value"
-              kind="text"
-              size="small"
-              @click="confirmingCancel = false"
-            >
-              {{ t('button.cancel') }}
-            </AppButton>
-          </div>
-        </template>
-
-        <v-spacer />
-
-        <AppButton
-          v-if="viewerDownloadLogId"
-          kind="link"
-          :loading="logs.downloading.value"
-          @click="logs.download"
-        >
-          <v-icon
-            class="mr-1"
-            icon="$downloadcloud"
-            size="16"
-          />
-
-          {{ t('deployLogs.downloadLog') }}
-        </AppButton>
-
-        <AppButton
-          data-testid="git-redeploy-close"
-          :disabled="!logsTerminal"
-          kind="text"
-          @click="close"
-        >
-          {{ t('button.close') }}
-        </AppButton>
+        <DeployLogsActions
+          v-model:confirming="confirmingCancel"
+          :cancelling="logs.cancelling.value"
+          :close-disabled="!logsTerminal"
+          :download-log-id="viewerDownloadLogId"
+          :downloading="logs.downloading.value"
+          :running="viewerRunning"
+          :testids="{ cancel: 'git-redeploy-cancel-deploy', close: 'git-redeploy-close' }"
+          @cancel-deploy="cancelDeploy"
+          @close="close"
+          @download="logs.download"
+        />
       </template>
     </BasicModal>
   </AppDialog>
@@ -329,12 +284,14 @@
   } from '@/views/projects/project/general/git-redeploy'
   import { getGitCommits, getGitSourceStatus, redeployInstance } from '@/views/projects/project/instance.api'
   import { forgetProjectSource, getProjectSource } from '@/entities/project/project-source.api'
+  import DeployLogsActions from '@/entities/project/ui/deploy/DeployLogsActions.vue'
+  import DeployLogsLiveBadge from '@/entities/project/ui/deploy/DeployLogsLiveBadge.vue'
+  import DeployLogsLiveHint from '@/entities/project/ui/deploy/DeployLogsLiveHint.vue'
   import DeployLogsViewer from '@/entities/project/ui/deploy/DeployLogsViewer.vue'
   import DeploySteps from '@/entities/project/ui/deploy/DeploySteps.vue'
   import { useDeployLogs } from '@/entities/project/use-deploy-logs'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { useAppEvent } from '@/shared/events/app-events'
-  import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import Radio from '@/shared/ui/buttons/Radio.vue'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
@@ -359,6 +316,8 @@
   const form = reactive(createRedeployForm(props.instance))
   const targetId = ref<number | string | null>(null)
   const confirmingCancel = ref(false)
+  /** Why the last redeploy was refused, kept in the dialog: a toast is lost behind the dialog's overlay. */
+  const refusal = ref<string | null>(null)
   const logsTerminal = ref(false)
   // The footer's cancel button and download link follow the data layer: a deploy that is still running when the log phase opens keeps
   // its status, so the legacy `state-change` watcher (fired on a change only) left them hidden for the whole run.
@@ -490,6 +449,7 @@
     phase.value = 'form'
     targetId.value = null
     confirmingCancel.value = false
+    refusal.value = null
     logsTerminal.value = false
     resetRedeployForm(form, props.instance)
     await loadTarget()
@@ -506,6 +466,7 @@
       return
     }
     form.submitting = true
+    refusal.value = null
     try {
       const result = await redeployInstance(props.instance.id, buildRedeployPayload(form, props.instance))
       targetId.value = result.target_id
@@ -518,12 +479,10 @@
         applyDirtyFailure(form)
         return
       }
-      alerts.addAlert({
-        success: false,
-        errorMessage: failure.inProgress
-          ? String(t('notification.instance.git.redeploy.inProgress') || failure.message)
-          : failure.message,
-      })
+      refusal.value = failure.inProgress
+        ? String(t('notification.instance.git.redeploy.inProgress') || failure.message)
+        : failure.message
+      alerts.addAlert({ success: false, errorMessage: refusal.value })
       form.submitting = false
     }
   }
@@ -562,11 +521,6 @@
 />
 
 <style lang="scss" scoped>
-// V2 spaced neighbouring buttons with `.v-btn + .v-btn { margin-left: 8px }`; `BasicModal.scss` zeroes the V4 actions `gap`, so the margin is restated.
-.v-card-actions .v-btn + .v-btn {
-  margin-left: 8px;
-}
-
 // `map-get($gray, lighten2)` is `--v-gray-lighten2`.
 .commit-list {
   border: 1px solid var(--v-gray-lighten2);

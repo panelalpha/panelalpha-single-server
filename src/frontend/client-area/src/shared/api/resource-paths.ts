@@ -1,40 +1,24 @@
-import type { HomeResponse } from '@/shared/session/session.api'
-import { getActivePinia } from 'pinia'
-
 /**
- * Instances <-> Projects path helpers of app-lite: single server prefers "projects" in API
- * and SPA paths, multi server "instances". The single-server flag is `session.home.app.single_server.active`.
+ * Instances <-> Projects path helpers. The v1 backend serves the Client Area API under `/projects/...` in every edition (only a few
+ * hand-built URLs have an `/instances/...` alias), and v1 names the resource "project" everywhere, so API paths, SPA paths and the
+ * copy use "projects" whatever the edition.
  */
 
 /**
- * Whether single server is active; false while Pinia or `/home` is not there yet (early boot, unit tests). It reads the state of the
- * `session` store from Pinia instead of importing the store: the store imports the API client, which imports this module.
+ * The `instances` segment of a request path becomes `projects`.
+ * `/instances/1/git` -> `/projects/1/git`, `instances?page=1` -> `projects?page=1`.
  */
-export function isSingleServerActive (): boolean {
-  try {
-    const home = (getActivePinia()?.state.value.session as { home?: HomeResponse | null } | undefined)?.home
-    return Boolean(home?.app?.single_server?.active)
-  } catch {
-    return false
-  }
-}
-
-/**
- * The `instances` / `projects` segment of a request path becomes the preferred one.
- * `/instances/1/git` -> `/projects/1/git` (single server), `instances?page=1` -> `projects?page=1`.
- */
-export function rewriteResourcePath (path: string, singleServer: boolean): string {
+export function rewriteResourcePath (path: string): string {
   if (!path || typeof path !== 'string') {
     return path
   }
-  const segment = singleServer ? 'projects' : 'instances'
-  return path.replace(/(^|\/)(instances|projects)(?=\/|\?|$)/g, `$1${segment}`)
+  return path.replace(/(^|\/)instances(?=\/|\?|$)/g, '$1projects')
 }
 
 /** A URL, an e-mail address, a host name or a path, which `rebrandCopy` keeps as written. */
 const VERBATIM_SPAN = /[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]*|[\w.%+-]+@(?:[\w-]+\.)+[a-z]{2,}|(?:[\w-]+\.)+[a-z]{2,}|\/[\w.~%/@:=+-]*/gi
 
-/** English Instance(s) -> Project(s), without the edition check. Unlike legacy, the article follows, "an instance" -> "a project". */
+/** English Instance(s) -> Project(s). Unlike legacy, the article follows, "an instance" -> "a project". */
 export function rebrandCopy (text: string): string {
   let result = ''
   let end = 0
@@ -56,17 +40,16 @@ function rebrandWords (text: string): string {
     .replace(/\binstance\b/g, 'project')
 }
 
-/** Only under single server; other values pass through. */
+/** A string goes through `rebrandCopy`; other values pass through. */
 export function rebrandResourceCopy<T> (text: T): T {
-  if (typeof text !== 'string' || !isSingleServerActive()) {
+  if (typeof text !== 'string') {
     return text
   }
   return rebrandCopy(text) as T
 }
 
-/** `/projects/<rest>` under single server, `/instances/<rest>` otherwise. */
-export function spaResourcePath (rest: string | number, singleServer: boolean): string {
-  const segment = singleServer ? 'projects' : 'instances'
+/** `/projects/<rest>`, `/projects` for an empty rest. */
+export function spaResourcePath (rest: string | number): string {
   const normalized = String(rest ?? '').replace(/^\/+/, '')
-  return normalized ? `/${segment}/${normalized}` : `/${segment}`
+  return normalized ? `/projects/${normalized}` : '/projects'
 }

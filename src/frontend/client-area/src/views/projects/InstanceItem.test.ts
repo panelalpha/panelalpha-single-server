@@ -3,11 +3,13 @@ import type { RawInstance } from '@/entities/project/instance-resource'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
 import * as deployLogsApi from '@/entities/project/instance-deploy-logs.api'
 import { toInstanceResource } from '@/entities/project/instance-resource'
 import DnsSslIndicator from '@/entities/project/ui/DnsSslIndicator.vue'
 import PreviewSiteModal from '@/entities/project/ui/PreviewSiteModal.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import InstanceItem from './InstanceItem.vue'
@@ -57,7 +59,7 @@ function raw (overrides: Partial<RawInstance> = {}): RawInstance {
 async function mountItem (overrides: Partial<RawInstance> = {}, props: Record<string, unknown> = {}, singleServer = false, integrations: Record<string, unknown> = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { integrations, single_server: { active: singleServer } }, user: {} })
+  useSessionStore().hydrateHome({ app: { integrations, ...editionApp(singleServer ? 'single-server-pro' : 'multi-server-business'), single_server: { active: singleServer } }, user: {} })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
   const item = toInstanceResource(raw(overrides))
   const wrapper = await mountKit(InstanceItem, { props: { item, ...props }, global: { plugins: [pinia, router] } })
@@ -80,7 +82,7 @@ describe('InstanceItem', () => {
     expect(wrapper.classes()).toContain('data-iterator-card')
     const title = wrapper.get('.data-iterator-card__title')
     expect(title.text()).toBe('Acme')
-    expect(title.element.closest('a')?.getAttribute('href')).toBe('/instances/7/general')
+    expect(title.element.closest('a')?.getAttribute('href')).toBe('/projects/7/general')
     const url = wrapper.get('a.instance-domain-link')
     expect(url.attributes('href')).toBe('https://acme.example.com')
     expect(url.attributes('target')).toBe('_blank')
@@ -93,6 +95,8 @@ describe('InstanceItem', () => {
     const { wrapper } = await mountItem({ screenshot_time: 123 })
     expect(wrapper.find('.v-card__img-not-available').exists()).toBe(false)
     expect(wrapper.find('.data-iterator-card__image').exists()).toBe(true)
+    // Decorative: the title and the link name the project (axe image-alt).
+    expect(wrapper.get('.data-iterator-card__image').attributes('alt') ?? wrapper.get('.data-iterator-card__image img').attributes('alt')).toBe('')
     wrapper.unmount()
   })
 
@@ -122,6 +126,37 @@ describe('InstanceItem', () => {
     const cancelled = await mountItem({ service_status: 'cancelled' })
     expect(cancelled.wrapper.classes()).toContain('data-iterator-card--suspended')
     cancelled.wrapper.unmount()
+  })
+
+  it('words the overlay of a cancelled service as cancelled, not suspended', async () => {
+    const { wrapper } = await mountItem({ service_status: 'cancelled' })
+    expect(wrapper.get('[data-testid="instance-overlay-suspended"]').text()).toContain('message.serviceCancelled')
+    expect(wrapper.text()).not.toContain('message.serviceSuspended')
+    wrapper.unmount()
+  })
+
+  it('labels a card whose app runs with errors, with the warnings for the tooltip; a healthy card has no label', async () => {
+    const { wrapper } = await mountItem({ display_status: 'running_with_errors', status_warnings: ['The app container restarted 5 times.'] })
+    const chip = wrapper.get('[data-testid="instance-card-running-with-errors"]')
+    expect(chip.text()).toBe('message.status.runningWithErrors')
+    expect(wrapper.findComponent({ name: 'RunningWithErrorsChip' }).props('warnings')).toEqual(['The app container restarted 5 times.'])
+    wrapper.unmount()
+
+    const healthy = await mountItem({ display_status: 'active', status_warnings: [] })
+    expect(healthy.wrapper.find('[data-testid="instance-card-running-with-errors"]').exists()).toBe(false)
+    healthy.wrapper.unmount()
+  })
+
+  it('paints the environment dot of a card whose app runs with errors in the warning colour, not the healthy green', async () => {
+    const { wrapper } = await mountItem({ display_status: 'running_with_errors', status_warnings: ['The app container restarted 5 times.'] })
+    const dot = wrapper.get('.instance-indicator-container .label-simple')
+    expect(dot.classes()).toContain('text-warning')
+    expect(dot.classes()).not.toContain('text-success')
+    wrapper.unmount()
+
+    const healthy = await mountItem({ display_status: 'active', status_warnings: [] })
+    expect(healthy.wrapper.get('.instance-indicator-container .label-simple').classes()).toContain('text-success')
+    healthy.wrapper.unmount()
   })
 
   it('emits unsuspend with the link of /home when the user has one', async () => {
@@ -185,10 +220,18 @@ describe('InstanceItem', () => {
   })
 
   describe('hover overlay and card variants', () => {
-    it('links the overlay and the Manage site button to the instance and lists WP Admin', async () => {
+    // The Community card in every edition: Open Project, or WP Admin where the site offers the one-click login and the user may use it.
+    it('links the overlay and the Manage site button to the project and offers Open Project in Multi too', async () => {
       const { wrapper } = await mountItem()
       const overlay = wrapper.get('a.instance-actions')
-      expect(overlay.attributes('href')).toBe('/instances/7/general')
+      expect(overlay.attributes('href')).toBe('/projects/7')
+      const buttons = wrapper.findAll('.instance-actions__content .v-btn')
+      expect(buttons.map(button => button.text())).toEqual(['button.site.manage', 'button.openProject'])
+      wrapper.unmount()
+    })
+
+    it.each([true, false])('lists WP Admin for a site with the one-click login and its privilege (single server: %s)', async singleServer => {
+      const { wrapper } = await mountItem({ supports_admin_sso: true, privileges: ['wordpress.create_sso_link'] }, {}, singleServer)
       const buttons = wrapper.findAll('.instance-actions__content .v-btn')
       expect(buttons.map(button => button.text())).toEqual(['button.site.manage', 'button.wpAdmin'])
       wrapper.unmount()
@@ -196,12 +239,12 @@ describe('InstanceItem', () => {
 
     it('has no link on the overlay of an inactive instance', async () => {
       const { wrapper } = await mountItem({ status: 'pending' })
-      expect(wrapper.get('a.instance-actions').attributes('href')).not.toBe('/instances/7/general')
+      expect(wrapper.get('a.instance-actions').attributes('href')).not.toBe('/projects/7')
       wrapper.unmount()
     })
 
     it('emits wp-admin with the instance from the WP Admin button', async () => {
-      const { wrapper, item } = await mountItem()
+      const { wrapper, item } = await mountItem({ supports_admin_sso: true, privileges: ['wordpress.create_sso_link'] })
       await wrapper.findAll('.instance-actions__content .v-btn')[1]!.trigger('click')
       expect(wrapper.emitted('wp-admin')?.[0]).toEqual([item])
       wrapper.unmount()
@@ -295,15 +338,16 @@ describe('InstanceItem', () => {
   describe('app-lite single server', () => {
     const custom = (overrides: Partial<RawInstance> = {}) => ({ type: 'custom', import_details: null, ...overrides }) as Partial<RawInstance>
 
-    it('links the card to /projects (the overlay and the title), with the app behaviour unchanged on multi server', async () => {
+    // The same /projects links in Multi (the old app linked /instances/:id/general).
+    it('links the card to /projects (the overlay and the title) in every edition', async () => {
       const lite = await mountItem(custom(), {}, true)
       expect(lite.wrapper.get('.data-iterator-card__title').element.closest('a')?.getAttribute('href')).toBe('/projects/7/general')
       expect(lite.wrapper.get('a.instance-actions').attributes('href')).toBe('/projects/7')
       lite.wrapper.unmount()
 
       const app = await mountItem()
-      expect(app.wrapper.get('.data-iterator-card__title').element.closest('a')?.getAttribute('href')).toBe('/instances/7/general')
-      expect(app.wrapper.get('a.instance-actions').attributes('href')).toBe('/instances/7/general')
+      expect(app.wrapper.get('.data-iterator-card__title').element.closest('a')?.getAttribute('href')).toBe('/projects/7/general')
+      expect(app.wrapper.get('a.instance-actions').attributes('href')).toBe('/projects/7')
       app.wrapper.unmount()
     })
 
@@ -331,20 +375,50 @@ describe('InstanceItem', () => {
       wrapper.unmount()
     })
 
-    it('does not render the Preview Site row under single server, even with the provider and DNS propagation', async () => {
-      // The app-lite card has no PreviewSiteButton; the app-only row stays for multi server with the provider.
-      const { wrapper } = await mountItem({}, {}, true, { preview_site_provider_enabled: true })
-      wrapper.findComponent(DnsSslIndicator).vm.$emit('dns-propagation-in-progress')
-      await wrapper.vm.$nextTick()
-      expect(wrapper.findComponent(PreviewSiteButton).exists()).toBe(false)
+    it('shows the access details popup before Open Project and the address of a project with a generated login', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      const appLogin = { available: true, login_url: null, fields: [{ kind: 'password' }], revealable: true, dismissed: false }
+      const { wrapper } = await mountItem(custom({ url: 'https://demo.panelalpha.online', app_credentials: appLogin }), {}, true)
+      const popup = useAccessDetailsPopupStore()
+
+      await wrapper.findAll('.instance-actions__content .v-btn')[1]!.trigger('click')
+      expect(popup.open).toBe(true)
+      expect(open).not.toHaveBeenCalled()
+      popup.proceed()
+      expect(open).toHaveBeenCalledWith('https://demo.panelalpha.online', '_blank', 'noopener,noreferrer')
+
+      const click = new MouseEvent('click', { cancelable: true })
+      wrapper.get('a.instance-domain-link').element.dispatchEvent(click)
+      expect(click.defaultPrevented).toBe(true)
+      expect(popup.open).toBe(true)
+      open.mockRestore()
       wrapper.unmount()
     })
 
-    it('renders the Preview Site row under multi server with the provider during DNS propagation', async () => {
-      const { wrapper } = await mountItem({}, {}, false, { preview_site_provider_enabled: true })
+    it('leaves the address alone when the user dismissed the popup', async () => {
+      const appLogin = { available: true, login_url: null, fields: [{ kind: 'password' }], revealable: true, dismissed: true }
+      const { wrapper } = await mountItem(custom({ app_credentials: appLogin }), {}, true)
+
+      const link = wrapper.get('a.instance-domain-link').element
+      // Stops jsdom's own navigation after the component's handler ran.
+      let prevented: boolean | null = null
+      link.addEventListener('click', event => {
+        prevented = event.defaultPrevented
+        event.preventDefault()
+      })
+      link.dispatchEvent(new MouseEvent('click', { cancelable: true }))
+
+      expect(prevented).toBe(false)
+      expect(useAccessDetailsPopupStore().open).toBe(false)
+      wrapper.unmount()
+    })
+
+    // The Community card has no Preview Site row; the old multi-server card's row is gone in every edition.
+    it.each([true, false])('does not render the Preview Site row, even with the provider and DNS propagation (single server: %s)', async singleServer => {
+      const { wrapper } = await mountItem({}, {}, singleServer, { preview_site_provider_enabled: true })
       wrapper.findComponent(DnsSslIndicator).vm.$emit('dns-propagation-in-progress')
       await wrapper.vm.$nextTick()
-      expect(wrapper.findComponent(PreviewSiteButton).exists()).toBe(true)
+      expect(wrapper.findComponent(PreviewSiteButton).exists()).toBe(false)
       wrapper.unmount()
     })
 
@@ -366,6 +440,9 @@ describe('InstanceItem', () => {
       expect(content.text()).toContain('deployLogs.deployInProgress')
       const row = wrapper.get('.instance-actions__row')
       expect(row.findAll('.v-btn').map(button => button.text())).toEqual(['deployLogs.showLogs', 'deployLogs.cancelDeploy'])
+      // Not the WordPress install's Cancel Installation, which deletes the project.
+      expect(content.findAll('.v-btn').map(button => button.text())).toEqual(['deployLogs.showLogs', 'deployLogs.cancelDeploy'])
+      expect(wrapper.find('[data-testid="instance-cancel-install"]').exists()).toBe(false)
 
       vi.mocked(deployLogsApi.cancelDeploy).mockResolvedValue()
       await row.findAll('.v-btn')[1]!.trigger('click')

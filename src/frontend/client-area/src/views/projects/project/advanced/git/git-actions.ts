@@ -1,6 +1,6 @@
 import type { GitAction, GitStatus } from './git-status'
+import type { Translate } from '@/shared/i18n/translate'
 import type { FieldRule } from '@/shared/ui/form/field-rule'
-import type { Translate } from '@/shared/ui/modal/action-modal'
 import type { ActionModal } from '@/entities/project/action-modal'
 import { getErrorCode } from '@/shared/api/error-message'
 import { cancelButton, MODAL_WIDTH } from '@/shared/ui/modal/action-modal'

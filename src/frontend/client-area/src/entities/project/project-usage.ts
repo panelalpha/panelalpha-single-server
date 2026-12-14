@@ -134,6 +134,47 @@ export function usageRings (resources: ProjectResources, t: Translate = english,
   return { ram: ramRing(resources, isContainer, server), cpu: cpuRing(resources, t), disk: diskRing(resources, server) }
 }
 
+/** A container limit of a project with its latest use, for a "used / limit" figure. */
+export interface ContainerUsage {
+  key: 'ram' | 'cpu'
+  /** The latest use in the limit's unit (bytes; percent of one core), or null without a recent sample. */
+  used: number | null
+  /** The limit in the same unit, or null for no limit. */
+  limit: number | null
+  usedText: string | null
+  limitText: string | null
+}
+
+/**
+ * The RAM and CPU limits of a project, the ones the Limits summary names first, with the latest sample. RAM is the saved limit
+ * (as `limitsSummary` shows it), or the one the sample reports when none is saved.
+ */
+export function containerUsage (resources: ProjectResources, t: Translate = english): ContainerUsage[] {
+  const { usage, limits } = resources
+  const memoryUsed = usage?.memory_bytes ?? null
+  const sampledLimit = usage !== null && isPositive(usage.memory_limit_bytes) ? usage.memory_limit_bytes : null
+  const memoryLimit = isSet(limits.memory_limit) ? limits.memory_limit * MB : sampledLimit
+  const cpuUsed = usage?.cpu_percent ?? null
+  const cores = isSet(limits.cpu_limit) ? limits.cpu_limit : null
+
+  return [
+    {
+      key: 'ram',
+      used: memoryUsed,
+      limit: memoryLimit,
+      usedText: memoryUsed === null ? null : formatBytes(memoryUsed),
+      limitText: memoryLimit === null ? null : formatBytes(memoryLimit),
+    },
+    {
+      key: 'cpu',
+      used: cpuUsed,
+      limit: cores === null ? null : cores * 100,
+      usedText: cpuUsed === null ? null : coresText(Math.round(cpuUsed) / 100, t),
+      limitText: cores === null ? null : coresText(cores, t),
+    },
+  ]
+}
+
 /** The server size from `GET /server/metrics/current`: RAM comes in KB, disk in bytes (null on an engine that cannot measure it). */
 export function serverTotals (metrics: { ram_total?: number | null, disk_total?: number | null }): ServerTotals {
   return {

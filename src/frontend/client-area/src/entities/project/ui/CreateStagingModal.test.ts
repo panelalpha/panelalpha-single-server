@@ -42,7 +42,7 @@ async function typeSubdomain (value: string): Promise<void> {
 
 vi.mock('@/entities/project/instance-actions.api', async importOriginal => {
   const actual: typeof api = await importOriginal()
-  return { ...actual, getStagingDiskUsage: vi.fn(), createStaging: vi.fn() }
+  return { ...actual, getStagingDiskUsage: vi.fn(), createStaging: vi.fn(), retryStaging: vi.fn() }
 })
 
 const MB = 1024 ** 2
@@ -81,9 +81,9 @@ async function mountModal () {
 
 type Wrapper = Awaited<ReturnType<typeof mountModal>>
 
-async function openModal (wrapper: Wrapper, overrides: Partial<RawInstance> = {}) {
+async function openModal (wrapper: Wrapper, overrides: Partial<RawInstance> = {}, retryId?: number) {
   const instance = toInstanceResource(raw(overrides))
-  ;(wrapper.vm as unknown as { open: (i: typeof instance) => void }).open(instance)
+  ;(wrapper.vm as unknown as { open: (i: typeof instance, retry?: number) => void }).open(instance, retryId)
   await flushPromises()
   return instance
 }
@@ -110,6 +110,21 @@ describe('CreateStagingModal', () => {
 
     expect(api.getStagingDiskUsage).toHaveBeenCalledWith(7)
     expect(bodyQuery('[data-testid="staging-disk"]')!.querySelectorAll('li')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('says why the disk usage could not be read instead of showing 0 B and Unlimited', async () => {
+    vi.mocked(api.getStagingDiskUsage).mockRejectedValue({
+      response: { status: 503, data: { message: 'The server did not answer in time. Please try again in a moment.' } },
+    })
+    const wrapper = await mountModal()
+    await openModal(wrapper)
+
+    const disk = bodyQuery('[data-testid="staging-disk"]')!
+    expect(disk.querySelector('[data-testid="staging-disk-error"]')?.textContent?.trim())
+      .toBe('The server did not answer in time. Please try again in a moment.')
+    expect(disk.querySelectorAll('li')).toHaveLength(0)
+    expect(disk.textContent).not.toContain('heading.instance.modal.createStaging.unlimited')
     wrapper.unmount()
   })
 
@@ -220,10 +235,57 @@ describe('CreateStagingModal', () => {
     bodyQuery('[data-testid="staging-submit"]')!.click()
     await flushPromises()
 
-    expect(api.createStaging).toHaveBeenCalledWith(7, { domain: 'staging.acme.example.com', skip_uploads_dir: false })
+    expect(api.createStaging).toHaveBeenCalledWith(7, { domain: 'staging.acme.example.com' })
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ success: true }))
     expect(wrapper.emitted('created')).toEqual([[{ id: 70 }]])
     expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('puts the same body to retry-staging for a failed copy and emits retried with the copy it replaces', async () => {
+    vi.mocked(api.retryStaging).mockResolvedValue({ id: 80 })
+    const wrapper = await mountModal()
+    await openModal(wrapper, {}, 41)
+    const add = vi.spyOn(useAlertsStore(), 'addAlert')
+
+    bodyQuery('[data-testid="staging-submit"]')!.click()
+    await flushPromises()
+
+    expect(api.retryStaging).toHaveBeenCalledExactlyOnceWith(7, 41, { domain: 'staging.acme.example.com' })
+    expect(api.createStaging).not.toHaveBeenCalled()
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ success: true, successMessage: 'notification.instance.modal.staging.create.success' }))
+    expect(wrapper.emitted('retried')).toEqual([[{ id: 80 }, 41]])
+    expect(wrapper.emitted('created')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('creates a new copy again when opened without a retry id after a retry', async () => {
+    vi.mocked(api.createStaging).mockResolvedValue({ id: 81 })
+    const wrapper = await mountModal()
+    await openModal(wrapper, {}, 41)
+    await openModal(wrapper)
+
+    bodyQuery('[data-testid="staging-submit"]')!.click()
+    await flushPromises()
+
+    expect(api.retryStaging).not.toHaveBeenCalled()
+    expect(api.createStaging).toHaveBeenCalledExactlyOnceWith(7, { domain: 'staging.acme.example.com' })
+    expect(wrapper.emitted('created')).toEqual([[{ id: 81 }]])
+    wrapper.unmount()
+  })
+
+  it('keeps the dialog open with the error when the retry fails', async () => {
+    vi.mocked(api.retryStaging).mockRejectedValue({ response: { status: 422, data: { message: 'The staging cannot be retried.' } } })
+    const wrapper = await mountModal()
+    await openModal(wrapper, {}, 41)
+    const add = vi.spyOn(useAlertsStore(), 'addAlert')
+
+    bodyQuery('[data-testid="staging-submit"]')!.click()
+    await flushPromises()
+
+    expect(add).toHaveBeenCalledWith({ success: false, errorMessage: 'The staging cannot be retried.' })
+    expect(wrapper.emitted('retried')).toBeUndefined()
+    expect(bodyQuery('[data-testid="staging-modal"]')).not.toBeNull()
     wrapper.unmount()
   })
 
@@ -238,7 +300,7 @@ describe('CreateStagingModal', () => {
     bodyQuery('[data-testid="staging-submit"]')!.click()
     await flushPromises()
 
-    expect(api.createStaging).toHaveBeenCalledWith(7, { skip_uploads_dir: false })
+    expect(api.createStaging).toHaveBeenCalledWith(7, {})
     wrapper.unmount()
   })
 
@@ -253,7 +315,7 @@ describe('CreateStagingModal', () => {
     bodyQuery('[data-testid="staging-submit"]')!.click()
     await flushPromises()
 
-    expect(api.createStaging).toHaveBeenCalledWith(7, { domain: 'staging-acme.example.com', skip_uploads_dir: false })
+    expect(api.createStaging).toHaveBeenCalledWith(7, { domain: 'staging-acme.example.com' })
     wrapper.unmount()
   })
 
@@ -275,16 +337,17 @@ describe('CreateStagingModal', () => {
     wrapper.unmount()
   })
 
-  it('forces skip_uploads_dir when the files do not fit the free space', async () => {
+  it('offers no Skip Uploads Directory option and sends no skip flag, also when the files do not fit', async () => {
     vi.mocked(api.getStagingDiskUsage).mockResolvedValue({ ...ROOMY, account_limit: 1024 * MB, account_usage: 800 * MB })
     vi.mocked(api.createStaging).mockResolvedValue({})
     const wrapper = await mountModal()
     await openModal(wrapper)
 
+    expect(bodyQuery('[data-testid="staging-skip-uploads"]')).toBeNull()
     bodyQuery('[data-testid="staging-submit"]')!.click()
     await flushPromises()
 
-    expect(api.createStaging).toHaveBeenCalledWith(7, expect.objectContaining({ skip_uploads_dir: true }))
+    expect(api.createStaging).toHaveBeenCalledWith(7, expect.not.objectContaining({ skip_uploads_dir: expect.anything() }))
     wrapper.unmount()
   })
 

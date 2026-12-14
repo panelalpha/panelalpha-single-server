@@ -4,18 +4,6 @@
     cols="12"
     data-testid="project-usage"
   >
-    <div class="project-usage__head d-flex flex-wrap align-baseline justify-space-between mb-4">
-      <h2 class="h6 font-weight-bold">
-        {{ t('heading.instance.advanced.projectUsage.title') }}
-      </h2>
-
-      <small
-        v-if="!loading"
-        class="project-usage__caption"
-        data-testid="project-usage-caption"
-      >{{ caption }}</small>
-    </div>
-
     <v-row class="project-usage__row">
       <v-col
         v-for="card in cards"
@@ -37,6 +25,12 @@
         />
       </v-col>
     </v-row>
+
+    <small
+      v-if="!loading"
+      class="project-usage__caption d-block text-end mt-4"
+      data-testid="project-usage-caption"
+    >{{ caption }}</small>
   </v-col>
 </template>
 

@@ -206,4 +206,42 @@ describe('useActionModal', () => {
     expect(api.submitting.value).toBe(false)
     expect(api.modalOpen.value).toBe(true)
   })
+
+  it('keeps the refusal a handler sets, and drops it on the next submit and the next open', async () => {
+    const api = create({
+      'mass-delete': {
+        run: (_values, ctx) => ctx.setError('Cannot remove instance with existing staging instance.'),
+      },
+    })
+    api.open(modal('mass-delete'), null)
+    expect(api.error.value).toBeNull()
+
+    await api.onButton('submit')
+    expect(api.error.value).toBe('Cannot remove instance with existing staging instance.')
+
+    await api.onButton('submit')
+    expect(api.error.value).toBe('Cannot remove instance with existing staging instance.')
+
+    api.open(modal('mass-delete'), null)
+    expect(api.error.value).toBeNull()
+  })
+
+  it('clears the previous refusal before the next request', async () => {
+    const seen: Array<string | null> = []
+    const api = create({
+      'mass-delete': {
+        run: (_values, ctx) => {
+          seen.push(api.error.value)
+          ctx.setError('still staging')
+        },
+      },
+    })
+    api.open(modal('mass-delete'), null)
+    await api.onButton('submit')
+
+    await api.onButton('submit')
+
+    expect(seen).toEqual([null, null])
+    expect(api.error.value).toBe('still staging')
+  })
 })

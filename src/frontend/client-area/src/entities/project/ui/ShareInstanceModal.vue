@@ -69,7 +69,7 @@
     <share-custom-privileges
       v-else
       :custom-privileges-user="customPrivilegesUser"
-      :single-server="singleServer"
+      :show-wordpress="showsWordpress"
       @cancel="closeCustomPrivilegesMenu"
       @save="saveCustomPrivileges"
     />
@@ -87,6 +87,7 @@
   import type { InvitationSuggestion, WordpressUser } from '@/entities/project/share-instance.api'
   import { useTranslation } from 'i18next-vue'
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+  import { isWordpressProject } from '@/entities/project/project-type'
   import {
     deleteSharedAccess,
     fetchInvitationSuggestions,
@@ -117,6 +118,8 @@
     filterSuggestions,
     hasStagings,
     roleHasSso,
+    sharesApplyToStagings,
+    shareShowsWordpress,
   } from './share-instance'
   import ShareAccessTable from './ShareAccessTable.vue'
   import ShareCustomPrivileges from './ShareCustomPrivileges.vue'
@@ -130,11 +133,9 @@
     multiInstances?: ShareInstanceLike[]
     // The host passes them, the kit does not read the session.
     currentUserEmail?: string
-    singleServer?: boolean
   }>(), {
     modelValue: false,
     currentUserEmail: undefined,
-    singleServer: false,
     instance: () => ({ id: 0, sharedAccess: [] }),
     multiInstances: () => [],
   })
@@ -181,9 +182,31 @@
 
   const hasStagingsAny = computed(() => hasStagings(props.instance, props.multiInstances))
 
-  const hasPendingChanges = computed(() => Object.keys(pendingChanges).length > 0 || Object.keys(pendingRemove).length > 0)
+  // The share lists the dialog works on. A new list (the dialog opens, or a request answered) sets the staging checkbox from the
+  // shares again; a toggle of the box changes no list, so the user's choice stands until then.
+  const loadedShareLists = computed(() => (props.multiInstances.length > 0 ? props.multiInstances : [props.instance])
+    .map(instance => instance.sharedAccess))
 
-  const inviteRoleHasSso = computed(() => roleHasSso(role.value, customPrivileges.value))
+  watch([() => props.modelValue, loadedShareLists], ([open]) => {
+    if (open) {
+      applyChangesToStagings.value = sharesApplyToStagings(props.multiInstances.length > 0 ? props.multiInstances : [props.instance])
+    }
+  }, { immediate: true })
+
+  // The addresses in the invite field that Invite User has not sent yet: the chosen ones and an address still being typed.
+  // Save sends them too, so a typed address is never dropped without a word.
+  const stagedInvites = computed<Array<SuggestionItem | string>>(() => {
+    const typed = userSuggestionsSearch.value.trim()
+    const emails = userList.value.map(item => typeof item === 'object' ? item.email : item)
+    return typed.includes('@') && !emails.includes(typed) ? [...userList.value, typed] : userList.value
+  })
+
+  const hasPendingChanges = computed(() => Object.keys(pendingChanges).length > 0 || Object.keys(pendingRemove).length > 0 || stagedInvites.value.length > 0)
+
+  const showsWordpress = computed(() => shareShowsWordpress(props.instance, props.multiInstances))
+
+  // "Log in as" picks a WordPress user, so a project without WordPress has no such picker.
+  const inviteRoleHasSso = computed(() => showsWordpress.value && roleHasSso(role.value, customPrivileges.value))
 
   const wordpressUserDropdownItems = computed(() => buildWordpressUserDropdownItems(wordpressUsers.value, (key, options) => t(key, options)))
 
@@ -242,7 +265,7 @@
 
   const shareInstanceId = computed(() => props.multiInstances.length > 0 ? props.multiInstances[0]!.id : props.instance.id)
 
-  const shareAccessTableShowsSso = computed(() => inviteRoleHasSso.value || assignedUsers.value.some(user => roleHasSsoForUser(user)))
+  const shareAccessTableShowsSso = computed(() => showsWordpress.value && (inviteRoleHasSso.value || assignedUsers.value.some(user => roleHasSsoForUser(user))))
 
   // The suggestions load once per dialog, when the combobox first renders (legacy: its `search-input` first changed on mount).
   function loadSuggestions (): void {
@@ -281,7 +304,10 @@
 
   async function loadWordpressUsers (): Promise<void> {
     const instanceId = shareInstanceId.value
-    if (!instanceId) {
+    // A project that is not WordPress has no WordPress users: the server answers 422.
+    const target = props.multiInstances.length > 0 ? props.multiInstances[0] : props.instance
+    if (!instanceId || !isWordpressProject(target?.type)) {
+      wordpressUsers.value = []
       return
     }
     loadingWordpressUsers.value = true
@@ -302,6 +328,13 @@
   }
 
   async function sendInvite (): Promise<void> {
+    // The address still being typed is invited too, as Save does: the button keeps the focus in the combobox
+    // (mousedown.prevent), so the combobox does not turn it into a chip first. That chip would grow the field and move
+    // the button away under a first tap at 375 px, so the tap would do nothing.
+    if (stagedInvites.value.length > userList.value.length) {
+      userList.value = stagedInvites.value
+      userSuggestionsSearch.value = ''
+    }
     const request = buildInviteRequest({
       role: role.value,
       customPrivileges: customPrivileges.value,
@@ -478,6 +511,19 @@
     if (!hasPendingChanges.value) {
       cancelChanges()
       return
+    }
+    if (stagedInvites.value.length > 0) {
+      userList.value = stagedInvites.value
+      userSuggestionsSearch.value = ''
+      await sendInvite()
+      // A refused invite keeps the dialog open with its addresses and the error.
+      if (userList.value.length > 0) {
+        return
+      }
+      if (Object.keys(pendingChanges).length === 0 && Object.keys(pendingRemove).length === 0) {
+        finalizeSharedAccessSave()
+        return
+      }
     }
     if (props.multiInstances.length > 0) {
       await multiInstancesSaveChanges()

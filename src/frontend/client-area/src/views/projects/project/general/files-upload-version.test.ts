@@ -94,6 +94,7 @@ describe('files-upload-version file handling', () => {
   it('allows only .zip and .tar.gz, case-insensitive', () => {
     expect(isAllowedArchive(file('a.ZIP'))).toBe(true)
     expect(isAllowedArchive(file('a.tar.gz'))).toBe(true)
+    expect(isAllowedArchive(file('a.tgz'))).toBe(true)
     expect(isAllowedArchive(file('a.gz'))).toBe(false)
     expect(isAllowedArchive(file('a.sql'))).toBe(false)
     expect(isAllowedArchive(null)).toBe(false)

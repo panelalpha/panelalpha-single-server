@@ -91,7 +91,7 @@
                 @click="!submitting && generateSsoPreviewUrl()"
               >
                 <template #loader>
-                  <loader color="white" no-margins :size="20" />
+                  <loader color="inherit" no-margins :size="20" />
                 </template>
 
                 <span class="p-2 font-weight-600">
@@ -135,7 +135,7 @@
             @click="!submitting && submit()"
           >
             <template #loader>
-              <loader color="white" no-margins :size="20" />
+              <loader color="inherit" no-margins :size="20" />
             </template>
 
             <span class="p-2 font-weight-600">
@@ -157,7 +157,7 @@
             @click="loginFromFallback"
           >
             <template #loader>
-              <loader color="white" no-margins :size="20" />
+              <loader color="inherit" no-margins :size="20" />
             </template>
 
             <span class="p-2 font-weight-600">
@@ -205,16 +205,16 @@
   import { useMobileScrollLock } from '@/shared/ui/modal/mobile-scroll-lock'
   import ModalCloseButton from '@/shared/ui/modal/ModalCloseButton.vue'
 
-  // The kit takes the app flags from its host: `single_server.active` and `integrations.preview_site_provider_enabled` of `/home`.
+  // The kit takes the app flags from its host: `capabilities.preview` and `integrations.preview_site_provider_enabled` of `/home`.
   const props = withDefaults(defineProps<{
-    singleServer?: boolean
+    previewOffered?: boolean
     previewProviderEnabled?: boolean
     // `AppSsoModal` is this dialog with another title, icon and the `/instances/:id/users/:user/sso-*` endpoints.
     icon?: string
     titleKey?: string
     appUsers?: boolean
   }>(), {
-    singleServer: false,
+    previewOffered: false,
     previewProviderEnabled: false,
     icon: '$wordpress',
     titleKey: 'heading.instance.ssoSingleLogin.title',
@@ -245,7 +245,7 @@
   const view = computed(() => ssoView({
     userCount: wpUsers.value.length,
     dnsMismatch: dnsStatus.value === false,
-    singleServer: props.singleServer,
+    previewOffered: props.previewOffered,
     previewProviderEnabled: props.previewProviderEnabled,
     submitting: submitting.value,
     checkingDns: checkingDns.value,

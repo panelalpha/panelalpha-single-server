@@ -65,14 +65,14 @@ describe('checkDnsMismatch', () => {
 })
 
 describe('canShowPreviewSite', () => {
-  const base = { singleServer: false, hasPrivilege: true, providerEnabled: true, dnsPropagationInProgress: true }
+  const base = { previewOffered: false, hasPrivilege: true, providerEnabled: true, dnsPropagationInProgress: true }
 
   it('is always on for single server', () => {
-    expect(canShowPreviewSite({ ...base, singleServer: true, hasPrivilege: false, dnsPropagationInProgress: false })).toBe(true)
+    expect(canShowPreviewSite({ ...base, previewOffered: true, hasPrivilege: false, dnsPropagationInProgress: false })).toBe(true)
   })
 
   it('is hidden for a panelalpha.online site', () => {
-    expect(canShowPreviewSite({ ...base, singleServer: true, panelAlphaOnline: true })).toBe(false)
+    expect(canShowPreviewSite({ ...base, previewOffered: true, panelAlphaOnline: true })).toBe(false)
   })
 
   it('needs privilege, provider and DNS propagation on app', () => {

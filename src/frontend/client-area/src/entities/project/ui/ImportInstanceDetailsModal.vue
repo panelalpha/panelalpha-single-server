@@ -256,13 +256,6 @@
     current_step?: { name: string, percent?: unknown, current_item?: string | null } | null
   }
 
-  const props = withDefaults(defineProps<{
-    /** `/home` `app.single_server.active`: the live instance rebuilt from an Echo body points its screenshot at `projects`. */
-    singleServer?: boolean
-  }>(), {
-    singleServer: false,
-  })
-
   const { t } = useTranslation()
 
   const isOpen = ref(false)
@@ -346,7 +339,7 @@
       return
     }
     const raw = payload as unknown as RawInstance
-    instance.value = toInstanceResource(raw, { app: { single_server: { active: props.singleServer } } })
+    instance.value = toInstanceResource(raw)
     if (isImportFinishedSuccessfully(raw)) {
       close()
     }

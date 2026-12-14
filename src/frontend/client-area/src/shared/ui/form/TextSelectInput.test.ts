@@ -98,6 +98,20 @@ describe('TextSelectInput', () => {
     wrapper.unmount()
   })
 
+  it('shows a message the screen holds for the field, with the error border (PA-1025 F4)', async () => {
+    const wrapper = await mountKit(TextSelectInput, {
+      props: { text: '', suffix: '.', select: 'example.com', availableSelectOptions: options, errorMessages: ['The domain field format is invalid.'] },
+      attachTo: document.body,
+    })
+    await expectClass(wrapper, 'text-select-input--error', true)
+    expect(wrapper.text()).toContain('The domain field format is invalid.')
+
+    await wrapper.setProps({ errorMessages: [] })
+    await expectClass(wrapper, 'text-select-input--error', false)
+    expect(wrapper.text()).not.toContain('The domain field format is invalid.')
+    wrapper.unmount()
+  })
+
   it('falls back to the first option when no select is given', async () => {
     const wrapper = await mountKit(TextSelectInput, {
       props: { text: 'blog', suffix: '.', select: null, availableSelectOptions: options },

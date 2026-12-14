@@ -24,9 +24,16 @@ export async function getDebugMode (id: number): Promise<boolean> {
   return data.status
 }
 
-/** `GET` of a mode without the cache, as the developer settings screen of legacy reads it. */
+/** How old an answer the developer settings screen takes: the frame's read of the same page load, never an older one. */
+export const FRESH_MODE_SECONDS = 5
+
+/**
+ * The developer settings screen's read of a mode. Legacy read it without the cache; on the same page load the
+ * instance frame reads it too, and two GETs would double every toggle's wait. A read of the last
+ * {@link FRESH_MODE_SECONDS} seconds (the frame's, finished or still running) is shared; an older one is fetched again.
+ */
 export async function getInstanceMode (id: number, mode: InstanceMode): Promise<boolean> {
-  const { data } = await api.get<InstanceModeResponse>(modeUrl(id, mode))
+  const { data } = await cachedGet<InstanceModeResponse>(modeUrl(id, mode), FRESH_MODE_SECONDS)
   return data.status
 }
 

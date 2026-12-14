@@ -1,10 +1,13 @@
 /* eslint-disable unicorn/no-this-outside-of-class -- legacy resource methods read `this`: they must stay bound to the (reactive, cloneable) resource object */
+import type { AppCredentialsPointer } from '@/entities/project/app-credentials.api'
 import type { InstanceLike } from '@/entities/project/ui/status-issues/issue-registry'
 import type { SslCertStatusValue } from '@/entities/ssl/ssl-order-status'
 import {
   createInstancePrivilegeMethods,
   type InstancePrivilegeMethods,
 } from '@/entities/privileges/instance-privilege-methods'
+import { offeredAppCredentials } from '@/entities/project/app-credentials.api'
+import { runsWithErrors, statusWarnings } from '@/entities/project/run-state'
 import { formatBytes } from '@/shared/format/format-bytes'
 import { fromNow } from '@/shared/time/from-now'
 import { highestVersion } from '@/shared/version/compare-versions'
@@ -23,6 +26,18 @@ export type InstanceLabel = {
   color?: string
 }
 
+/**
+ * A project over its plan's disk limit (`disk_limit` of the project): since when, the date it is suspended on unless
+ * back under (null: warn only, or suspended already), whether the panel suspended it, and the Engine's figures in bytes.
+ */
+export interface DiskLimitWarning {
+  over_since: string | null
+  suspend_at: string | null
+  suspended: boolean
+  usage_bytes: number | null
+  limit_bytes: number | null
+}
+
 export interface SharedAccessEntry {
   email: string
   name?: string
@@ -33,6 +48,8 @@ export interface SharedAccessEntry {
   invited_at?: string | null
   notification_sent_at?: string | null
   resend_available_at?: string | null
+  /** The share also reaches the project's stagings. Older panels do not send it. */
+  apply_to_stagings?: boolean
 }
 
 export interface InstanceOwner {
@@ -211,6 +228,10 @@ export interface RawInstance {
   has_automatic_backup?: boolean | null
   automatic_backups_editable?: boolean
   status?: string
+  /** The status label: `status`, or `running_with_errors` for an active project whose app did not come up cleanly. */
+  display_status?: string | null
+  /** The Engine's warnings of a project that runs with errors (empty otherwise). */
+  status_warnings?: string[] | null
   version?: string
   update_details?: { available_updates?: string[] } | null
   async_status?: Partial<AsyncStatus> | null
@@ -223,7 +244,11 @@ export interface RawInstance {
   domain_ssl_details?: DomainSslDetails | null
   domain_zone?: { details?: { configuration_records?: unknown[] } | null } | null
   health_checks?: InstanceHealthChecks | null
+  /** The project's opt-out of the report provider's tracking tag (Advanced → Reporting). */
+  report_provider_tag_disabled?: boolean
   performance_score?: PerformanceScore | null
+  /** The disk-limit warning: set while the project is over its plan's disk limit or suspended for it. */
+  disk_limit?: DiskLimitWarning | null
   host_ipv4_addresses?: string[]
   needs_recent_backup_warning?: boolean
   needs_backup_attention?: boolean
@@ -231,11 +256,18 @@ export interface RawInstance {
   supports_admin_sso?: boolean
   source?: InstanceSource | null
   git_repository?: InstanceGitRepository | null
+  /** The pointer of the app's generated login (never a value); narrowed by `offeredAppCredentials`. */
+  app_credentials?: unknown
+  /** False while the project's server gives no answer: the rest is the last synced copy. Absent on an older panel: answering. */
+  engine_answering?: boolean
 }
 
-/** What the mapper reads from `/home`: only the single-server flag (app-lite rewrites the screenshot path to `projects`). */
+/**
+ * The `/home` the callers hand the mapper. The mapper does not read it: the screenshot path is `/projects/...` in every edition.
+ * The parameter stays so the many callers keep their shape.
+ */
 export interface HomeLike {
-  app?: { single_server?: { active?: boolean } | null } | null
+  app?: unknown
 }
 
 export interface ToInstanceResourceOptions {
@@ -273,6 +305,10 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   hostingName: unknown
   /** The project is container-based; only the visibility of the Containers section reads it. */
   isContainer: boolean
+  /** The app runs but did not come up cleanly (`display_status` is `running_with_errors`); `status` stays active. */
+  runningWithErrors: boolean
+  /** The Engine's warnings of a project that runs with errors; empty otherwise. */
+  statusWarnings: string[]
   hostingServerType: string | undefined
   staging: boolean | undefined
   colorScheme: 'info' | 'primary'
@@ -284,7 +320,8 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   info: {
     ssl: boolean
     plugins: { errors: number }
-    visitors: { current: number | string, delta: string }
+    /** `measured`: the server sent a visitors count (`stats.visitors.unique`); the Engine has none, a report provider may. */
+    visitors: { current: number | string, delta: string, measured: boolean }
     bandwidth: { current: string, max: string }
     storage: { current: string, max: string }
   }
@@ -292,6 +329,7 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   created_at_from_now: string
   theme_details: unknown
   performance_score: PerformanceScore | null | undefined
+  diskLimit: DiskLimitWarning | null
   backup_details: BackupDetail[]
   plugin_details: PluginDetail[]
   has_automatic_backup: boolean | null | undefined
@@ -316,6 +354,8 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   automatic_backups_editable: boolean | undefined
   domain_has_dns_zone: unknown
   health_checks: InstanceHealthChecks | null | undefined
+  /** The Reporting page's switch is on while this is `false` (legacy app `Instances.js:192`, `?? false`). */
+  report_provider_tag_disabled: boolean
   plan_settings: PlanSettings | null | undefined
   plan_name: unknown
   plan_upgrade_link: unknown
@@ -330,6 +370,8 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   needs_recent_backup_warning: boolean | undefined
   needs_backup_attention: boolean | undefined
   source: InstanceSource | null
+  /** The app's generated login when this user may read it ("Access details"); null without one. Never a value. */
+  appCredentials: AppCredentialsPointer | null
   status: InstanceStatus
 
   hasInstallInProgress: () => boolean
@@ -355,7 +397,8 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   hasWpCloudServer: () => boolean
   hasStaging: () => boolean
   hasActiveStaging: () => boolean
-  refreshScreenshot: () => void
+  /** Points `screenshot_url` at the picture of `time` (the backend's `screenshot_time`), or of now without one. */
+  refreshScreenshot: (time?: number) => void
   setDetectedSslCert: (cert: DomainSslDetails['detected_ssl_cert']) => void
   hasIpAddressInUrl: () => boolean
   getDnsIpv4Addresses: () => string[] | undefined
@@ -396,14 +439,9 @@ function diffIn (from: string | undefined, unit: 'minutes' | 'hours'): number {
   return Math.trunc(ms / (unit === 'minutes' ? 60_000 : 3_600_000))
 }
 
-/** app-lite rewrites `instances` to `projects` in API paths under single server. */
-export function resourceSegment (singleServer: boolean): 'instances' | 'projects' {
-  return singleServer ? 'projects' : 'instances'
-}
-
-/** `${apiBase}/instances/{id}/screenshot.jpg?time=…` (`/projects/…` under app-lite single server). */
-export function buildScreenshotUrl (apiBase: string, id: number, time: number, singleServer = false): string {
-  return `${apiBase}/${resourceSegment(singleServer)}/${id}/screenshot.jpg?time=${time}`
+/** `${apiBase}/projects/{id}/screenshot.jpg?time=…`: the v1 backend serves `/projects/...` in every edition. */
+export function buildScreenshotUrl (apiBase: string, id: number, time: number): string {
+  return `${apiBase}/projects/${id}/screenshot.jpg?time=${time}`
 }
 
 function statValue (stat: { usage?: number | null, maximum?: number | null } | null | undefined, field: 'usage' | 'maximum'): number | null | undefined {
@@ -423,6 +461,7 @@ function computeInfo (app: RawInstance): InstanceResource['info'] {
     visitors: {
       current: stats && unique ? unique : '-',
       delta: stats && lastMonth ? `${Math.round((-1 + (unique as number) / lastMonth) * 100)}%` : '-',
+      measured: typeof unique === 'number',
     },
     bandwidth: {
       current: stats && statValue(stats.bandwidth, 'usage') ? formatBytes(statValue(stats.bandwidth, 'usage') as number) : '-',
@@ -442,7 +481,6 @@ export function toInstanceResource (
   options: ToInstanceResourceOptions = {},
 ): InstanceResource {
   const apiBase = options.apiBase ?? '/api'
-  const singleServer = !!home?.app?.single_server?.active
 
   const stagingApps = Array.isArray(app?.staging_apps) ? app.staging_apps : []
   const subInstances = stagingApps.map(subInstance => toInstanceResource(subInstance, home, options))
@@ -472,17 +510,20 @@ export function toInstanceResource (
     service_trial_expiry_at: app.service_trial_expiry_at,
     service_created_at: app.service_created_at,
     diagnostic_mode: app.diagnostic_mode,
+    engineAnswering: app.engine_answering !== false,
     hostingId: app.server_account_id,
     hostingStatus: app.server_account_status,
     hostingAccountDetails: app.server_account_details,
     isContainer: !!app.is_container,
+    runningWithErrors: runsWithErrors(app),
+    statusWarnings: statusWarnings(app),
     hostingName: app['plans.name'],
     hostingServerType: app.hosting_server_type as string | undefined,
     staging: app.staging as boolean | undefined,
     colorScheme: app.staging ? 'info' : 'primary',
     subinstanceLabel: app.staging ? 'staging' : 'live',
     labels: app.labels || [],
-    screenshot_url: app.screenshot_time ? buildScreenshotUrl(apiBase, app.id, app.screenshot_time, singleServer) : '',
+    screenshot_url: app.screenshot_time ? buildScreenshotUrl(apiBase, app.id, app.screenshot_time) : '',
     screenshot_time: app.screenshot_time,
     resources: app.resources ?? null,
     info: computeInfo(app),
@@ -490,6 +531,7 @@ export function toInstanceResource (
     created_at_from_now: fromNow(app.created_at as string),
     theme_details: app.theme_details,
     performance_score: app.performance_score,
+    diskLimit: app.disk_limit ?? null,
     backup_details: app.backup_details || [],
     plugin_details: app.plugin_details || [],
     has_automatic_backup: app.has_automatic_backup,
@@ -519,6 +561,7 @@ export function toInstanceResource (
     automatic_backups_editable: app.automatic_backups_editable,
     domain_has_dns_zone: app.domain_has_dns_zone,
     health_checks: app.health_checks,
+    report_provider_tag_disabled: app.report_provider_tag_disabled ?? false,
     plan_settings: app.plan_settings,
     plan_name: app.plan_name,
     plan_upgrade_link: app.plan_upgrade_link,
@@ -531,6 +574,7 @@ export function toInstanceResource (
     needs_recent_backup_warning: app.needs_recent_backup_warning,
     needs_backup_attention: app.needs_backup_attention,
     source: app.source ?? null,
+    appCredentials: offeredAppCredentials(app.app_credentials),
     // Overwritten below, once the backup methods exist.
     status: undefined as unknown as InstanceStatus,
 
@@ -671,9 +715,9 @@ export function toInstanceResource (
     hasActiveStaging () {
       return this.hasStaging() && this.subInstances[0]!.isActive
     },
-    refreshScreenshot () {
-      this.screenshot_time = Math.floor(Date.now() / 1000)
-      this.screenshot_url = buildScreenshotUrl(apiBase, this.id, this.screenshot_time, singleServer)
+    refreshScreenshot (time?: number) {
+      this.screenshot_time = time !== undefined && time > 0 ? time : Math.floor(Date.now() / 1000)
+      this.screenshot_url = buildScreenshotUrl(apiBase, this.id, this.screenshot_time)
     },
     setDetectedSslCert (cert) {
       if (this.domain_ssl_details === null || this.domain_ssl_details === undefined) {
@@ -720,7 +764,7 @@ export function toInstanceResource (
     setDnsResolveStatus (value) {
       this.dns_resolved_correctly = value
     },
-    ...createInstancePrivilegeMethods(app.type),
+    ...createInstancePrivilegeMethods(app.type, app.hosting_server_type as string | undefined),
   }
 
   let wordpressAvailable = app.version

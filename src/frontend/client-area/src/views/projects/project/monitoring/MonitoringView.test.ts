@@ -146,6 +146,18 @@ describe('MonitoringView', () => {
     wrapper.unmount()
   })
 
+  it('shows no CPU or memory card on a container project', async () => {
+    const wrapper = await mountKit(MonitoringView, {
+      props: { instance: { id: INSTANCE_ID, isContainer: true } as unknown as InstanceResource },
+      global: { plugins: [createPinia()] },
+    })
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="metrics-card"]')).toHaveLength(0)
+    expect(wrapper.findAll('h6').map(title => title.text())).toEqual(CARD_TITLES)
+    wrapper.unmount()
+  })
+
   it('shows the DB-IP link only on the country, continent and region cards', async () => {
     const { wrapper } = await mountMonitoring()
 

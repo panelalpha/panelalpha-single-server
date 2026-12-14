@@ -23,7 +23,7 @@ describe('instance-plugins.api', () => {
   it('gets the installed plugins of the instance and returns the list', async () => {
     const plugins = [{ name: 'akismet', title: 'Akismet' }]
     vi.mocked(api.get).mockResolvedValueOnce({ data: { data: plugins } })
-    expect(await fetchPlugins(5)).toBe(plugins)
+    expect(await fetchPlugins(5)).toEqual(plugins)
     expect(api.get).toHaveBeenCalledWith('/instances/5/wordpress/plugins')
   })
 

@@ -3,6 +3,7 @@ import {
   axisLabel,
   bandwidthMetric,
   formatBandwidth,
+  formatBandwidthTick,
   formatSessionTick,
   secondsToHms,
   seriesFromRecords,
@@ -41,6 +42,16 @@ describe('formatBandwidth', () => {
 
   it('reads a value below one byte as bytes instead of an undefined unit', () => {
     expect(formatBandwidth(0.5, SIZE_UNITS)).toBe('0.5 B')
+  })
+})
+
+describe('formatBandwidthTick', () => {
+  // base#411 note 616711: the axis read "1 Bytes".
+  it('writes the byte unit as B, also for one byte', () => {
+    expect(formatBandwidthTick(0)).toBe('0 B')
+    expect(formatBandwidthTick(1)).toBe('1 B')
+    expect(formatBandwidthTick(1023)).toBe('1023 B')
+    expect(formatBandwidthTick(2048)).toBe('2 KB')
   })
 })
 

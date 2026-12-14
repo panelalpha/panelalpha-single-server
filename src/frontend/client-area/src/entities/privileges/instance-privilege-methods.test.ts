@@ -37,11 +37,35 @@ describe('createInstancePrivilegeMethods', () => {
     expect(resource('custom', []).hasInstallationDetails()).toBe(false)
   })
 
+  it('offers no maintenance mode on WP Cloud', () => {
+    const privileges = [PRIVILEGES.MANAGE_MAINTENANCE_MODE]
+    const onServer = (serverType: string) => ({ type: 'wordpress', privileges, ...createInstancePrivilegeMethods('wordpress', serverType) })
+    expect(onServer('wp-cloud').hasManageMaintenanceModePrivilege()).toBe(false)
+    expect(onServer('cpanel').hasManageMaintenanceModePrivilege()).toBe(true)
+    expect(resource('wordpress', privileges).hasManageMaintenanceModePrivilege()).toBe(true)
+  })
+
   it('keeps the app and lite user privileges apart', () => {
     const instance = resource('wordpress', ['general.manage_users'])
     expect(instance.hasManageUsersPrivilege()).toBe(false)
     expect(instance.hasManageGeneralUsersPrivilege()).toBe(true)
     expect(resource('wordpress', ['wordpress.manage_users']).hasManageWordpressUsersPrivilege()).toBe(true)
+  })
+
+  it('isOwner is true only when the project is owned', () => {
+    expect(resource('wordpress', [], { owned: true }).isOwner()).toBe(true)
+    expect(resource('wordpress', [], { owned: false }).isOwner()).toBe(false)
+    expect(resource('wordpress', []).isOwner()).toBe(false)
+  })
+
+  // Legacy app `privilegeMethods.js:175-181`: the plan's switch and one card of the page.
+  it('gates the Security page on its own privilege and the certificate or indexing one', () => {
+    expect(resource('custom', ['wordpress.manage_security', 'hosting.manage_ssl']).hasSecuritySectionPrivilege()).toBe(true)
+    expect(resource('wordpress', ['wordpress.manage_security', 'wordpress.manage_search_engine_indexing']).hasSecuritySectionPrivilege()).toBe(true)
+    expect(resource('wordpress', ['hosting.manage_ssl', 'wordpress.manage_search_engine_indexing']).hasSecuritySectionPrivilege()).toBe(false)
+    expect(resource('wordpress', ['wordpress.manage_security']).hasSecuritySectionPrivilege()).toBe(false)
+    expect(resource('wordpress', ['wordpress.manage_security']).hasManageSecurityPrivilege()).toBe(true)
+    expect(resource('wordpress', ['general.manage_reporting']).hasManageReportingPrivilege()).toBe(true)
   })
 
   it('detects the git and files source of a custom project', () => {

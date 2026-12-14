@@ -124,6 +124,42 @@
       </div>
     </v-menu>
 
+    <template v-else-if="showOk">
+      <span
+        v-if="hasActionPending"
+        class="status-indicator-container"
+      >
+        <loader
+          color="primary"
+          no-margins
+          :size="20"
+        />
+      </span>
+
+      <span
+        v-else
+        class="status-indicator-container"
+      >
+        <v-icon
+          v-if="showWarning"
+          :aria-label="t('heading.instance.statusIndicator.warning', { defaultValue: 'Needs Attention' })"
+          color="warning"
+          data-testid="status-indicator-warning"
+          icon="$alertwarningfilled"
+          size="20"
+        />
+
+        <v-icon
+          v-else
+          :aria-label="t('heading.instance.statusIndicator.ok', { defaultValue: 'No Issues' })"
+          color="success"
+          data-testid="status-indicator-ok"
+          icon="$okcircle"
+          size="20"
+        />
+      </span>
+    </template>
+
     <issue-resolve-modal
       v-if="resolveOpen"
       v-model="resolveOpen"
@@ -138,9 +174,9 @@
 
 <script lang="ts" setup>
   import type { IssueResolvePayload } from './status-issues.types'
-  // The app version (always-visible
-  // green/red status list with WordPress/WooCommerce versions and backup status) is NOT ported: accepted
-  // difference from legacy for the app host.
+  // The list view asks for `showOk`: a green check for a fine row, a warning for a WordPress row whose legacy status rule
+  // (`status.value`: backup fine and the newest WordPress core) fails, the issues icon and menu when there are issues.
+  // The always-visible status list with the versions is not ported: accepted difference from legacy.
   import { useTranslation } from 'i18next-vue'
   import { computed, ref } from 'vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
@@ -158,10 +194,13 @@
     variant?: 'card' | 'tab'
     // The lite screen runs the upload + redeploy POSTs; it reports the progress here.
     submitting?: boolean
+    // List view: never empty (check, warning or loader when there are no issues).
+    showOk?: boolean
   }>(), {
     sameSize: false,
     variant: 'card',
     submitting: false,
+    showOk: false,
   })
 
   const emit = defineEmits<{
@@ -221,6 +260,9 @@
   })
 
   const hasActionPending = computed(() => hasBackupAction.value || hasWordpressAction.value)
+
+  // `status.value` is set for WordPress projects only; unknown counts as fine.
+  const showWarning = computed(() => (props.instance.type || 'wordpress') === 'wordpress' && props.instance.status?.value === false)
 
   function issueParams (issue: HydratedIssue): Record<string, unknown> {
     return (issue.params ?? {}) as Record<string, unknown>

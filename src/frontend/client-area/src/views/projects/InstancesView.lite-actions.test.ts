@@ -9,6 +9,7 @@ import * as actionsApi from '@/entities/project/instance-actions.api'
 import { type RawInstance, toInstanceResource } from '@/entities/project/instance-resource'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { resetAppEvents } from '@/shared/events/app-events'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import * as instancesApi from './instances.api'
@@ -78,7 +79,7 @@ async function mountView (items: RawInstance[], style: '0' | '1') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSessionStore()
-  session.hydrateHome({ app: { integrations: {}, single_server: { active: true } }, user: { name: 'Jane', services: [] } })
+  session.hydrateHome({ app: { integrations: {}, ...editionApp('single-server-pro'), single_server: { active: true } }, user: { name: 'Jane', services: [] } })
   vi.spyOn(session, 'ensureHome').mockResolvedValue(session.home!)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
   const host = document.createElement('div')

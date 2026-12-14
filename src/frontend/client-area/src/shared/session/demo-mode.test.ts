@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DEMO_EMAIL,
   DEMO_PASSWORD,
+  findLoginErrorMessageKey,
   getDemoCredentials,
-  hasAccountAlreadyExistsQuery,
   isDemoMode,
 } from './demo-mode'
 
@@ -25,15 +25,27 @@ describe('isDemoMode / getDemoCredentials', () => {
   })
 })
 
-describe('hasAccountAlreadyExistsQuery', () => {
-  it('detects presence of the query key even when empty', () => {
-    expect(hasAccountAlreadyExistsQuery({ account_already_exists: '' })).toBe(true)
-    expect(hasAccountAlreadyExistsQuery({ account_already_exists: '1' })).toBe(true)
-    expect(hasAccountAlreadyExistsQuery({ account_already_exists: null })).toBe(true)
+describe('findLoginErrorMessageKey', () => {
+  it('detects a flag even when its value is empty', () => {
+    const key = 'heading.loginPage.message.accountAlreadyExists'
+    expect(findLoginErrorMessageKey({ account_already_exists: '' })).toBe(key)
+    expect(findLoginErrorMessageKey({ account_already_exists: '1' })).toBe(key)
+    expect(findLoginErrorMessageKey({ account_already_exists: null })).toBe(key)
   })
 
-  it('is false when the key is absent', () => {
-    expect(hasAccountAlreadyExistsQuery({})).toBe(false)
-    expect(hasAccountAlreadyExistsQuery({ email: 'a@b.c' })).toBe(false)
+  it.each([
+    ['account_already_exists', 'heading.loginPage.message.accountAlreadyExists'],
+    ['registration_closed', 'heading.loginPage.message.registrationClosed'],
+    ['no_email', 'heading.loginPage.message.noEmail'],
+    ['two_factor_enabled', 'heading.loginPage.message.twoFactorEnabled'],
+    ['sso_link_invalid', 'heading.loginPage.message.ssoLinkInvalid'],
+  ])('maps the %s flag to its translation key', (flag, key) => {
+    expect(findLoginErrorMessageKey({ [flag]: 'true' })).toBe(key)
+    expect(findLoginErrorMessageKey({ [flag]: '' })).toBe(key)
+  })
+
+  it('is undefined when no known flag is present', () => {
+    expect(findLoginErrorMessageKey({})).toBeUndefined()
+    expect(findLoginErrorMessageKey({ email: 'a@b.c', other: 'true' })).toBeUndefined()
   })
 })

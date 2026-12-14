@@ -81,7 +81,7 @@
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ColorSwatch from '@/shared/ui/form/ColorSwatch.vue'
 
-  defineProps<{ error?: string }>()
+  const props = defineProps<{ error?: string, initialTitle?: string }>()
 
   const emit = defineEmits<{
     'close': []
@@ -91,7 +91,7 @@
 
   const { t } = useTranslation()
 
-  const labelTitle = ref('')
+  const labelTitle = ref(props.initialTitle ?? '')
   const activeColor = ref('')
   const validationError = ref<LabelValidationError | null>(null)
 

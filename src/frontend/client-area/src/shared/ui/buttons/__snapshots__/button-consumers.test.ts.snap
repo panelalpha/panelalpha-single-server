@@ -14,7 +14,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/app/shell/na
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/app/shell/navbar/AdminAreaDropdown.vue 1`] = `
 [
-  ":class="mdAndDown ? 'admin-area-btn-sm' : ''" :href="adminActivatorHref(session.home, mdAndDown)" class="admin-area-btn ml-2" data-testid="shell-admin-activator" target="_blank" v-bind="activatorProps" | appSingleServer.adminAreaDropdown.goTo",
+  ":aria-label="locked ? t('proFeature.adminArea.lockedLabel', { defaultValue: 'Admin Area, Pro Feature' }) : undefined" :class="mdAndDown ? 'admin-area-btn-sm' : ''" :href="locked ? undefined : (adminAppUrl(session.home) ?? undefined)" :rel="locked ? undefined : 'noopener'" :target="locked ? undefined : '_blank'" @click="onClick" @focusin="onFocusIn" @focusout="hovering = false" @mouseenter="hovering = true" @mouseleave="hovering = false" class="admin-area-btn ml-2" data-testid="shell-admin-activator" | appSingleServer.adminAreaDropdown.goTo",
 ]
 `;
 
@@ -59,14 +59,20 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/entities/lab
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/entities/label/ui/AssignExistingLabel.vue 1`] = `
 [
-  "@click="emit('change-view')" class="custom-button" | button.addNew",
+  "@click="emit('change-view', typed)" class="custom-button" | button.addNew",
+]
+`;
+
+exports[`button consumers keep their wiring (kit-button-rest) > src/entities/mcp/ui/McpToolSteps.vue 1`] = `
+[
+  ":data-testid="\`\${prefix}-create-token\`" @click="emit('create-token')" | heading.connectAi.createToken",
 ]
 `;
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/CancelInstallationDialog.vue 1`] = `
 [
   ":disabled="!confirmed || loading" :loading="loading" @click="confirm" block class="cancel-submit" data-testid="cancel-install-submit" | button.import.cancel, button.installation.cancel",
-  ":disabled="loading" @click="close" block class="mt-2" data-testid="cancel-install-resume" | button.import.resume, button.installation.resume",
+  ":disabled="loading" @click="resume" block class="mt-2" data-testid="cancel-install-resume" | button.import.resume, button.installation.resume",
 ]
 `;
 
@@ -124,7 +130,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/entities/pro
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/ShareInviteForm.vue 1`] = `
 [
-  ":loading="inviteLoading" @click="emit('invite')" class="share-invite__button" data-testid="share-invite"",
+  ":loading="inviteLoading" @click="emit('invite')" @mousedown.prevent class="share-invite__button" data-testid="share-invite"",
 ]
 `;
 
@@ -165,6 +171,14 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/entities/pro
 ]
 `;
 
+exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/deploy/DeployCancelAction.vue 1`] = `
+[
+  ":data-testid="cancelTestid" :disabled="cancelling" @click="confirming = true" v-bind="largeBindings" v-if="!confirming" | deployLogs.cancelDeploy",
+  ":data-testid="confirmTestid" :loading="cancelling" @click="onConfirm" v-bind="confirmRowBindings" | button.confirm",
+  ":disabled="cancelling" @click="confirming = false" v-bind="confirmRowBindings" | button.cancel",
+]
+`;
+
 exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/deploy/DeployKeyPanel.vue 1`] = `
 [
   ":disabled="loading" :loading="loading" @click="emit('connect')" v-if="!hideConnect"",
@@ -172,16 +186,14 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/entities/pro
 ]
 `;
 
-exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/deploy/DeployLogsModal.vue 1`] = `
+exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/deploy/DeployLogsActions.vue 1`] = `
 [
-  "@click="close" data-testid="deploy-logs-close-icon"",
-  ":disabled="cancelling" @click="confirmingCancel = true" data-testid="deploy-logs-cancel" v-if="!confirmingCancel" | deployLogs.cancelDeploy",
-  ":loading="cancelling" @click="emit('cancel-deploy')" data-testid="deploy-logs-cancel-confirm" | button.confirm",
-  ":disabled="cancelling" @click="confirmingCancel = false" | button.cancel",
-  ":loading="downloading" @click="emit('download')" data-testid="deploy-logs-download" v-if="downloadLogId" | deployLogs.downloadLog",
-  "@click="close" data-testid="deploy-logs-close" | button.close",
+  ":data-testid="ids.download" :loading="downloading" @click="emit('download')" v-if="downloadLogId" | deployLogs.downloadLog",
+  ":data-testid="ids.close" :disabled="closeDisabled" @click="emit('close')" | button.close",
 ]
 `;
+
+exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/deploy/DeployLogsModal.vue 1`] = `[]`;
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/entities/project/ui/status-issues/IssueResolveModal.vue 1`] = `
 [
@@ -207,7 +219,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/entities/ssl
 [
   ":loading="submitting" @click="onRemove" block data-testid="ssl-remove-confirm" | button.remove",
   ":disabled="submitting" @click="cancelRemove" block class="normal" | button.cancel",
-  ":disabled="isOrderBlocking" :loading="submitting" @click="onSubmit" block data-testid="ssl-edit-submit"",
+  ":disabled="isOrderBlocking || refusal !== null" :loading="submitting" @click="onSubmit" block data-testid="ssl-edit-submit"",
   ":disabled="submitting" @click="startRemove" block data-testid="ssl-edit-remove" | heading.instance.editSsl.modal.remove.title",
   ":disabled="submitting" @click="close" block class="normal" | button.cancel",
 ]
@@ -223,13 +235,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/entities/sso
 ]
 `;
 
-exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/alerts/ErrorAlert.vue 1`] = `
-[
-  ":aria-label="t('button.dismiss')" @click="removeAlert"",
-]
-`;
-
-exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/alerts/SuccessAlert.vue 1`] = `
+exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/alerts/AlertToast.vue 1`] = `
 [
   ":aria-label="t('button.dismiss')" @click="removeAlert"",
 ]
@@ -259,6 +265,12 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/da
 exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/data-iterator/DataIteratorNoResultsContainer.vue 1`] = `
 [
   "@click="emit('clear-all-filters')" class="px-3" | button.clearFilter",
+]
+`;
+
+exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/data-table/RowActionsMenu.vue 1`] = `
+[
+  ":aria-label="label" :data-testid="testid" v-bind="activatorProps"",
 ]
 `;
 
@@ -293,6 +305,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/shared/ui/se
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/account/billing/BillingView.vue 1`] = `
 [
+  ":to="preferredSpaBase()" data-testid="billing-not-set-up-back" | button.dashboard.back",
   ":href="upgradeUrl" block class="mt-2" target="_blank" v-if="upgradeUrl" | button.upgradeNow",
 ]
 `;
@@ -300,13 +313,13 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/accoun
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/account/billing/InvoicesTable.vue 1`] = `
 [
   ":loading="payInvoiceUrlLoading" @click="getPayInvoiceUrl(asInvoice(row).id)" class="px-2" data-testid="billing-pay-now" v-if="asInvoice(row).status == 'Unpaid'" | button.billing.pay_now",
-  ":aria-label="t('Download')" @click="downloadInvoice(asInvoice(row).id)" class="btn-icon invoice-download px-2" data-testid="billing-download" v-bind="activatorProps"",
+  ":aria-label="t('button.download')" @click="downloadInvoice(asInvoice(row).id)" class="btn-icon invoice-download px-2" data-testid="billing-download" v-bind="activatorProps"",
 ]
 `;
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/account/billing/NoAvailableInvoicesView.vue 1`] = `
 [
-  ":to="preferredSpaBase(session.home)" data-testid="billing-empty-back" | button.dashboard.back",
+  ":to="preferredSpaBase()" data-testid="billing-empty-back" | button.dashboard.back",
 ]
 `;
 
@@ -324,6 +337,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/accoun
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/account/profile/MyAccountView.vue 1`] = `
 [
+  ":to="{ name: ACCOUNT_API_DOCS_ROUTE }" data-testid="account-api-docs" v-if="referenceOffered" | settings.api.docs.open",
   ":class="smAndDown ? 'mt-0' : ''" @click="showChangeEmailModal" block class="v-input--btn" data-testid="account-change-email" | button.emailAddress.change",
   "@click="showChangePasswordModal" block class="v-input--lg" data-testid="account-change-password"",
   "@click="saveChanges" data-testid="account-save" | button.saveChanges",
@@ -419,9 +433,8 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/auth/V
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/connect-ai/McpToolPanel.vue 1`] = `
 [
+  ":href="oauth.connect.href" data-testid="connect-ai-connect-link" rel="noopener" target="_blank"",
   "@click="emit('go-claude-code')" class="mt-4" data-testid="connect-ai-claude-code-instead" | heading.connectAi.instructions.claude.setUpCodeInstead",
-  "@click="emit('create-token')" data-testid="connect-ai-create-token" | heading.connectAi.createToken",
-  "class="ml-auto" data-testid="connect-ai-copy" | button.copy",
   ":href="tool.docs" class="pl-0" data-testid="connect-ai-docs" rel="noopener" target="_blank" | heading.connectAi.tool.readDocs",
 ]
 `;
@@ -439,17 +452,28 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/hostin
 ]
 `;
 
+exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/containers/ContainerUrlsCell.vue 1`] = `
+[
+  "@click="emit('open')" class="px-0 containers-urls-count" data-testid="containers-urls-count"",
+]
+`;
+
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/containers/ContainersView.vue 1`] = `
 [
+  ":aria-label="copy.publicUrls" @click="projectGroup && openPublicUrls(projectGroup)" class="mr-2" data-testid="containers-public-urls" v-if="showSharedUrlsButton"",
   ":aria-label="t('heading.hosting.containers.action.up')" :disabled="!!actionLoading[group.account.id] || group.containers.length === 0" :loading="actionLoading[group.account.id] === 'up'" @click="doProjectAction(group, 'up')" class="mr-1 containers-group-btn" v-bind="activatorProps" | heading.hosting.containers.action.up",
   ":aria-label="t('heading.hosting.containers.action.restart')" :disabled="!!actionLoading[group.account.id] || group.containers.length === 0" :loading="actionLoading[group.account.id] === 'restart'" @click="confirmProjectAction(group, 'restart')" class="mr-1 containers-group-btn" v-bind="activatorProps" | heading.hosting.containers.action.restart",
   ":aria-label="t('heading.hosting.containers.action.stop')" :disabled="!!actionLoading[group.account.id] || group.containers.length === 0" :loading="actionLoading[group.account.id] === 'stop'" @click="confirmProjectAction(group, 'stop')" class="mr-1 containers-group-btn" v-bind="activatorProps" | heading.hosting.containers.action.stop",
   ":aria-label="t('heading.hosting.containers.action.pull')" :disabled="!!actionLoading[group.account.id] || group.containers.length === 0" :loading="actionLoading[group.account.id] === 'pull'" @click="confirmProjectAction(group, 'pull')" v-bind="activatorProps" | heading.hosting.containers.action.pull",
-  ":aria-label="toggleLabel(asContainer(container).State)" :disabled="rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), toggleAction(asContainer(container).State))" :loading="rowActing(group, asContainer(container), toggleAction(asContainer(container).State))" @click="requestServiceAction(group, asContainer(container).Service, toggleAction(asContainer(container).State))"",
-  ":aria-label="t('heading.hosting.containers.service.restart')" :disabled="(rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), 'restart')) || !canStop(asContainer(container).State)" :loading="rowActing(group, asContainer(container), 'restart')" @click="requestServiceAction(group, asContainer(container).Service, 'restart')"",
-  ":aria-label="copy.publicUrls" :disabled="rowBusy(group, asContainer(container)) || parseHostPorts(asContainer(container).Ports).length === 0" @click="openManageUrls(group, asContainer(container))" data-testid="containers-public-urls" v-if="canManageUrls"",
-  ":aria-label="t('heading.hosting.containers.logs.title')" :disabled="rowBusy(group, asContainer(container))" @click="openLogs(group, asContainer(container).Service)"",
-  ":aria-label="t('button.remove')" :loading="urlsDialog.deletingId === rule.id" @click="confirmRemoveUrl(rule)" class="urls-rule-remove"",
+  ":aria-label="copy.publicUrls" @click="openPublicUrls(group)" class="ml-1" data-testid="containers-public-urls" v-bind="activatorProps"",
+  ":aria-label="toggleLabel(asContainer(container).status)" :disabled="rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), toggleAction(asContainer(container).status))" :loading="rowActing(group, asContainer(container), toggleAction(asContainer(container).status))" @click="requestServiceAction(group, asContainer(container).service, toggleAction(asContainer(container).status))"",
+  ":aria-label="t('heading.hosting.containers.service.restart')" :disabled="(rowBusy(group, asContainer(container)) && !rowActing(group, asContainer(container), 'restart')) || !canStop(asContainer(container).status)" :loading="rowActing(group, asContainer(container), 'restart')" @click="requestServiceAction(group, asContainer(container).service, 'restart')"",
+  ":aria-label="copy.publicUrls" :disabled="!hasPublishedPorts(asContainer(container))" @click="openPublicUrls(group, asContainer(container))" data-testid="containers-row-public-urls" v-if="withPublicUrls"",
+  ":aria-label="t('heading.hosting.containers.logs.title')" :disabled="rowBusy(group, asContainer(container))" @click="openLogs(group, asContainer(container).service)"",
+  ":aria-label="\`\${copy.editUrlAria}: \${ruleAddress(rule, serverIp)}\`" :disabled="urlsBusy" @click="startEditUrl(rule)" class="urls-rule-edit" data-testid="containers-urls-edit"",
+  ":aria-label="\`\${t('button.remove')}: \${ruleAddress(rule, serverIp)}\`" :loading="urlsDialog.deletingId === rule.id" @click="confirmRemoveUrl(rule)" class="urls-rule-remove" data-testid="containers-urls-remove"",
+  "@click="stopEditUrl" data-testid="containers-urls-cancel-edit"",
+  ":key="port" @click="pickContainerPort(port)" v-for="port in urlsQuickPorts"",
 ]
 `;
 
@@ -462,14 +486,14 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/hostin
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/databases/DatabasesView.vue 1`] = `
 [
-  ":aria-label="t('button.database.edit')" @click="showRenameDatabaseModal(slotRow(row))" data-testid="databases-row-edit" v-if="row.can_rename && !mobile"",
+  ":aria-label="t('button.database.edit')" @click="showRenameDatabaseModal(slotRow(row))" data-testid="databases-row-edit" v-if="row.can_rename"",
   ":aria-label="t('button.database.delete')" @click="showDeleteDatabaseModal(slotRow(row))" data-testid="databases-row-delete"",
   "@click="loadDbPrivilegesModal(slotUserRow(row), db)" data-testid="users-row-database" v-bind="activatorProps"",
+  ":aria-label="t('button.login.phpmyadmin')" :loading="phpmyadminSso.state.loading && phpmyadminLoginUser === slotUserRow(row).user" @click="onPhpmyadminLogin(slotUserRow(row).user)" data-testid="users-row-phpmyadmin" v-if="canPhpmyadminSso"",
   ":aria-label="t('button.database.managePrivileges')" @click="loadUserPrivilegesModal(slotUserRow(row))" data-testid="users-row-privileges" v-if="usersMeta.privilegesSupported"",
   ":aria-label="t('button.user.edit')" @click="showEditUserModal(slotUserRow(row))" data-testid="users-row-edit"",
   ":aria-label="t('button.showAccessDetails')" @click="loadInfoModal(slotUserRow(row))" data-testid="users-row-info"",
   ":aria-label="t('button.user.delete')" @click="showDeleteUserModal(slotUserRow(row))" data-testid="users-row-delete"",
-  ":href="'#'" :loading="phpmyadminSso.state.loading" :target="'_blank'" @click.prevent="onPhpmyadminLogin" block data-testid="phpmyadmin-login" | button.login.phpmyadmin",
 ]
 `;
 
@@ -570,25 +594,6 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/hostin
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/sftp/SftpView.vue 1`] = `[]`;
 
-exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/summary/HostingInstancesCard.vue 1`] = `
-[
-  ":loading="loadingServices" @click="reloadInstances(99)" block class="load-more-btn" data-testid="summary-load-more" | button.loadMore",
-]
-`;
-
-exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/summary/HostingSummaryCard.vue 1`] = `
-[
-  "class="px-2" | button.manage",
-]
-`;
-
-exports[`button consumers keep their wiring (kit-button-rest) > src/views/hosting/summary/SummaryView.vue 1`] = `
-[
-  ":loading="sso.loading.value" @click.prevent="sso.open(selectedAccount!.id)" class="p-2 font-weight-bold ml-auto" data-testid="summary-sso" href="#" target="_blank" v-if="!loading && hasPrivilege(service, HOSTING_PRIVILEGES.CONTROL_PANEL_SSO)" | button.login.controlPanel",
-  ":href="\`\${service.plan_upgrade_link}?paupgradeserviceid=\${service.id}\`" class="summary-upgrade" data-testid="summary-plan-upgrade" target="_blank" v-if="service.plan_upgrade_link" | button.upgrade",
-]
-`;
-
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/not-found/PageNotFoundView.vue 1`] = `
 [
   ":to="{ name: 'home' }" data-testid="not-found-home"",
@@ -614,7 +619,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
   "@click.stop.prevent="emit('show-deploy-logs', instance)" block data-testid="instance-show-logs" | deployLogs.showLogs",
   "@click.stop.prevent="emit('cancel-deploy', instance)" block class="cancel-installation-btn" data-testid="instance-cancel-deploy" | deployLogs.cancelDeploy",
   "@click.stop.prevent="emit('import-details', instance)" data-testid="instance-import-details" v-if="isImport" | button.import.details",
-  "@click.stop.prevent="emit('cancel-install', instance)" class="cancel-installation-btn mt-4" data-testid="instance-cancel-install" | button.import.cancel, button.installation.cancel",
+  "@click.stop.prevent="emit('cancel-install', instance)" class="cancel-installation-btn mt-4" data-testid="instance-cancel-install" v-if="!isCustom" | button.import.cancel, button.installation.cancel",
 ]
 `;
 
@@ -624,17 +629,25 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 ]
 `;
 
-exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/InstanceNoData.vue 1`] = `
-[
-  ":loading="loadingServices" @click="loadServices" data-testid="instances-no-data-create" | button.instance.create",
-]
-`;
-
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/InstanceSubinstanceIndicator.vue 1`] = `
 [
   "@click="emit('restart-installation')" class="mr-2 px-2" | button.try",
   "@click="emit('cancel-installation')" class="px-2" | button.installation.cancel",
   "class="px-2" | button.action.cancel",
+]
+`;
+
+exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/InstancesView.vue 1`] = `
+[
+  ":aria-label="t('button.instance.add')" :loading="addProjectLoading" @click="startInstallation" class="ml-2" data-testid="instances-add-project" v-if="smAndDown"",
+  ":loading="store.itemsLoading" @click="loadInstances" data-testid="instances-load-retry" type="button" | button.retry",
+]
+`;
+
+exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/advanced/details/EditableHeader.vue 1`] = `
+[
+  ":aria-label="t('button.save')" :disabled="loading" @click="changeInput" class="ml-1 edit-icon edit-icon--submit"",
+  ":aria-label="t('button.cancel')" :disabled="loading" @click="inputOpen = false" class="edit-icon edit-icon--cancel"",
 ]
 `;
 
@@ -647,7 +660,8 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/advanced/developer-settings/PhpSettingsModal.vue 1`] = `
 [
   ":aria-label="t('button.edit')" @click="item.editing = true" v-bind="activatorProps"",
-  ":aria-label="t('button.cancel')" @click="item.editing = false" v-bind="activatorProps"",
+  ":aria-label="t('button.save')" @click="saveRow" v-bind="activatorProps"",
+  ":aria-label="t('button.cancel')" @click="cancelRow(item)" v-bind="activatorProps"",
   ":aria-label="t('button.delete')" @click="removeRecord(index)" v-bind="activatorProps"",
   "@click="addDirective" class="btn-default-color" | button.addDirective",
 ]
@@ -655,7 +669,10 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/advanced/env-file/EnvFileView.vue 1`] = `
 [
-  "@click="showImportModal" class="p-2 mr-2 page-title__add-button" data-testid="env-import" v-if="items.length > 0" | heading.instance.advanced.envFile.import",
+  "@click="showImportModal" class="p-2 mr-2 page-title__add-button" data-testid="env-import" v-if="isKeyValue && items.length > 0" | heading.instance.advanced.envFile.import",
+  ":disabled="busy" data-testid="env-mode-kv" value="kv"",
+  ":disabled="busy" data-testid="env-mode-raw" value="raw"",
+  ":disabled="busy || !rawDirty" @click="showConfirmModal" class="env-toolbar__save" data-testid="env-raw-save" v-if="!isKeyValue"",
   "@click="showImportModal" class="p-2" data-testid="env-empty-import" | heading.instance.advanced.envFile.import",
 ]
 `;
@@ -704,6 +721,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/advanced/security/SslCertificateCard.vue 1`] = `
 [
+  "@click="openSslCheck" class="security-ssl-check mt-0 pt-0 mr-2" data-testid="security-ssl-check" | button.sslCheck",
   ":disabled="isBlocking" :loading="isBlocking || sslButtonLoading" @click="openSslDialog" class="security-ssl-manage mt-0 pt-0" data-testid="security-ssl-manage" | button.manage",
 ]
 `;
@@ -740,6 +758,9 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
   ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))"",
   ":aria-label="t('button.restoreBackup')" @click="emit('action-button-restore', asRow(row))"",
   ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" v-if="!(usesOwnBackupSystem && asRow(row).type !== 'Manual')"",
+  "@click="emit('action-button-repeat', asRow(row))" class="try-again ml-3" data-testid="backups-row-retry" v-if="asyncView(row)?.failed" | button.try",
+  ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))" class="ml-2" data-testid="backups-row-failed-download" v-if="asyncView(row)?.downloadable"",
+  ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" data-testid="backups-row-failed-delete" v-if="asyncView(row)?.deletable && !(usesOwnBackupSystem && asRow(row).type !== 'Manual')"",
   ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))" data-testid="backups-mobile-download"",
   ":aria-label="t('button.restoreBackup')" @click="emit('action-button-restore', asRow(row))" data-testid="backups-mobile-restore"",
   ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" data-testid="backups-mobile-delete"",
@@ -748,22 +769,25 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/cards/FilesSourceInfoCard.vue 1`] = `
 [
-  "@click="emit('action-upload-version', instance)" block class="font-weight-bold text-white" v-if="instance.hasRedeployPrivilege()" | button.uploadNewVersion",
+  ":to="containersPath(route.path, instance.id)" | button.manage",
+  "@click="emit('action-upload-version', instance)" block class="font-weight-bold" | button.uploadNewVersion",
 ]
 `;
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/cards/GitSourceInfoCard.vue 1`] = `
 [
-  "@click="goToGitPage" block class="font-weight-bold text-white" v-if="action === 'manage'" | button.manageGit",
-  ":disabled="openingRedeploy" :loading="openingRedeploy" @click="openRedeploy" block class="font-weight-bold text-white" v-else | button.redeploy",
+  ":to="containersPath(route.path, instance.id)" | button.manage",
+  "@click="goToGitPage" block class="font-weight-bold" v-if="action === 'manage'" | button.manageGit",
+  ":disabled="openingRedeploy || deployRunning" :loading="openingRedeploy" @click="openRedeploy" block class="font-weight-bold" v-else",
 ]
 `;
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/cards/InstallationInfoCard.vue 1`] = `
 [
   "@click="emit('action-button-retry', instance)" data-testid="installation-retry" | button.try",
-  ":loading="instance.hasUpdateInProgress()" block class="font-weight-bold current-button" disabled key="current" v-if="!wordpress.updateAvailable && !woocommerce.updateAvailable && wordpress.version" | heading.instance.siteDetails.installation.current.system, heading.instance.siteDetails.installation.current.wordpress",
-  ":loading="instance.hasUpdateInProgress()" @click="onUpdateClick" block class="font-weight-bold text-white" key="update" v-else-if="(wordpress.updateAvailable || woocommerce.updateAvailable) && instance.hasWordPressUpdatePrivilege()" | button.wordpress.update, button.woocommerce.update",
+  "@click="emit('action-button-install-woocommerce', instance)" | button.installNow",
+  ":loading="instance.hasUpdateInProgress()" block class="font-weight-bold current-button" disabled key="current" v-if="action === 'current'" | heading.instance.siteDetails.installation.current.system, heading.instance.siteDetails.installation.current.wordpress",
+  ":loading="instance.hasUpdateInProgress()" @click="onUpdateClick" block class="font-weight-bold" key="update" v-else | button.wordpress.update, button.woocommerce.update",
 ]
 `;
 
@@ -781,25 +805,9 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 ]
 `;
 
-exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/modals/FilesUploadVersionModal.vue 1`] = `
-[
-  ":disabled="logs.cancelling.value" @click="confirmingCancel = true" data-testid="files-upload-cancel-deploy" v-if="!confirmingCancel" | deployLogs.cancelDeploy",
-  ":loading="logs.cancelling.value" @click="cancelDeploy" | button.confirm",
-  ":disabled="logs.cancelling.value" @click="confirmingCancel = false" | button.cancel",
-  ":loading="logs.downloading.value" @click="logs.download" v-if="viewerDownloadLogId" | deployLogs.downloadLog",
-  ":disabled="!logsTerminal" @click="close" data-testid="files-upload-close" | button.close",
-]
-`;
+exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/modals/FilesUploadVersionModal.vue 1`] = `[]`;
 
-exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/modals/GitRedeployModal.vue 1`] = `
-[
-  ":disabled="logs.cancelling.value" @click="confirmingCancel = true" data-testid="git-redeploy-cancel-deploy" v-if="!confirmingCancel" | deployLogs.cancelDeploy",
-  ":loading="logs.cancelling.value" @click="cancelDeploy" | button.confirm",
-  ":disabled="logs.cancelling.value" @click="confirmingCancel = false" | button.cancel",
-  ":loading="logs.downloading.value" @click="logs.download" v-if="viewerDownloadLogId" | deployLogs.downloadLog",
-  ":disabled="!logsTerminal" @click="close" data-testid="git-redeploy-close" | button.close",
-]
-`;
+exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/general/modals/GitRedeployModal.vue 1`] = `[]`;
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/plugins/NewPluginTable.vue 1`] = `
 [
@@ -809,7 +817,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/plugins/PluginsSelectSnackbar.vue 1`] = `
 [
-  "@click="emit('mass-action-remove')" | button.remove",
+  "@click="emit('mass-action-remove')" v-if="hasChangeable" | button.remove",
 ]
 `;
 
@@ -817,7 +825,6 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 [
   ":aria-label="t('button.back')" @click="closeAddNew" class="mr-2"",
   "@click="closeAddNew" block | button.back",
-  ":aria-label="t('button.back')" @click="closeAddNew" class="mr-2"",
 ]
 `;
 
@@ -862,10 +869,10 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/topbar/TopBarSubinstanceBar.vue 1`] = `
 [
-  ":class="[ item.hasActionInProgress() ? 'subinstance-bar__in-progress' : '', item.colorScheme ? \`subinstance-bar__item--\${item.colorScheme}\` : '', tabState(item) === 'in_progress' ? 'subinstance-bar__in-progress' : '', tabState(item) === 'error' ? 'subinstance-bar__error' : '', activeTab === String(item.id) ? 'v-btn--active' : '', isLive(item) ? '' : 'ml-2', ]" @click="switchTo(item)" class="subinstance-bar__item" v-bind="activatorProps"",
+  ":class="[ item.hasActionInProgress() ? 'subinstance-bar__in-progress' : '', item.colorScheme ? \`subinstance-bar__item--\${item.colorScheme}\` : '', tabState(item) === false && item.runningWithErrors ? 'subinstance-bar__item--warning' : '', tabState(item) === 'in_progress' ? 'subinstance-bar__in-progress' : '', tabState(item) === 'error' ? 'subinstance-bar__error' : '', activeTab === String(item.id) ? 'v-btn--active' : '', isLive(item) ? '' : 'ml-2', ]" @click="switchTo(item)" class="subinstance-bar__item" v-bind="activatorProps"",
   "class="px-2" | button.cancelClone",
-  "class="px-2" | button.try",
-  "class="ml-2 px-2" | button.cancel",
+  "@click="emit('action-button-retry-staging', item)" class="px-2" data-testid="subinstance-retry" | button.try",
+  "@click="emit('action-button-cancel-staging', item)" class="ml-2 px-2" data-testid="subinstance-cancel" | button.cancel",
   ":aria-label="t('notification.topBar.subInstance.newStaging')" @click="requestStaging" class="subinstance-bar__add"",
 ]
 `;
@@ -913,7 +920,7 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/style-
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/style-manager/StyleManagerMenu.vue 1`] = `
 [
-  ":loading="submitting" @click="saveColorsTheme" class="mb-2" data-testid="style-manager-save" | button.saveChanges",
+  ":disabled="!changed" :loading="submitting" @click="saveColorsTheme" class="mb-2" data-testid="style-manager-save" | button.saveChanges",
   "@click="restoreDefault" class="style-drawer__restore" data-testid="style-manager-restore" | button.restoreDefault",
 ]
 `;

@@ -42,6 +42,8 @@
           :data-testid="`${testidPrefix}-tabs`"
           next-icon="$chevronright"
           prev-icon="$chevronleft"
+          scroll-snap="start"
+          show-arrows
           @vue:mounted="centerActiveTabOnMount"
         >
           <v-tab

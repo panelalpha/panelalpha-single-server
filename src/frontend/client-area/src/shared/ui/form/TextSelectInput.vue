@@ -2,7 +2,7 @@
   <div
     class="text-select-input"
     :class="[
-      hasError ? 'text-select-input--error' : '',
+      hasError || errorMessages.length > 0 ? 'text-select-input--error' : '',
       isSelected ? 'text-select-input--focus' : '',
     ]"
   >
@@ -10,7 +10,7 @@
       v-model="textComputed"
       class="v-input--md text-select-input__text-input"
       density="compact"
-      :error-messages="errorsBag"
+      :error-messages="[...errorsBag, ...errorMessages]"
       hide-details="auto"
       :placeholder="placeholder"
       variant="outlined"
@@ -56,12 +56,15 @@
     placeholder?: string
     availableSelectOptions?: SelectOption[]
     rules?: FieldRule[]
+    /** Messages the screen holds for the field (a refused request), shown with the rules' own. */
+    errorMessages?: string[]
   }>(), {
     suffix: '',
     readonly: false,
     placeholder: '',
     availableSelectOptions: () => [],
     rules: () => [],
+    errorMessages: () => [],
   })
 
   const text = defineModel<string>('text', { default: '' })

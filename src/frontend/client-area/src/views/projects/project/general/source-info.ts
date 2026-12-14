@@ -1,5 +1,8 @@
+import type { StatusLabelStatus } from '@/shared/ui/status-label/status-label'
 import type { InstanceResource, InstanceSource } from '@/entities/project/instance-resource'
 import type { ProjectSource } from '@/entities/project/project-source.api'
+import { toRepositoryHref } from '@/views/projects/project/advanced/git/git-status'
+import { type AdvancedHostingSource, isAdvancedHostingSectionVisible } from '@/views/projects/project/advanced/hosting-context/advanced-hosting-sections'
 
 // What the two source cards of a
 // custom project show (repository, branch, live "behind" status, database, stack + archive size, deploy time) and which action button
@@ -151,4 +154,104 @@ export function sourceCardView (
     database: { present: Boolean(database.present), label: database.label || '' },
     deploy: deployView(real?.last_deploy || payload.last_deploy),
   }
+}
+
+/** The status chip of a source card: `key` is the full i18n key, the card turns it into text (`count` feeds the plural). */
+export interface SourceChip {
+  /** English text for a key that the backend may not serve yet (inline i18n default). */
+  defaultValue?: string
+  key: string
+  status: StatusLabelStatus
+  icon?: string
+  count?: number
+}
+
+const SOURCE_KEY = 'heading.instance.siteDetails.source'
+
+const DEPLOYING_CHIP: SourceChip = { key: `${SOURCE_KEY}.deploying`, status: 'info' }
+const DEPLOY_FAILED_CHIP: SourceChip = { key: `${SOURCE_KEY}.deployFailed`, status: 'error', icon: '$alerterror' }
+const UP_TO_DATE_CHIP: SourceChip = { key: `${SOURCE_KEY}.upToDate`, status: 'success', icon: '$check' }
+
+/** Git card chip: deploying, failed, new commits, up to date. No chip when the repository is not connected or the status is unknown. */
+export function gitSourceChip (connected: boolean, deploy: SourceDeployView, live: GitLiveStatus): SourceChip | null {
+  if (!connected) {
+    return null
+  }
+  if (deploy.state === 'running') {
+    return { ...DEPLOYING_CHIP }
+  }
+  if (deploy.state === 'failed') {
+    return { ...DEPLOY_FAILED_CHIP }
+  }
+  if (showBehind(live)) {
+    return { key: `${SOURCE_KEY}.newCommits`, status: 'warning', icon: '$arrowdown', count: live.commitsBehind ?? 0 }
+  }
+  if (showUpToDate(live)) {
+    return { ...UP_TO_DATE_CHIP }
+  }
+  return null
+}
+
+/** Files card chip: waiting for files, deploying, failed, deployed. */
+export function filesSourceChip (deploy: SourceDeployView): SourceChip | null {
+  if (deploy.waitingForFiles) {
+    return { key: `${SOURCE_KEY}.waitingForFiles`, status: 'gray', icon: '$clock' }
+  }
+  if (deploy.state === 'running') {
+    return { ...DEPLOYING_CHIP }
+  }
+  if (deploy.state === 'failed') {
+    return { ...DEPLOY_FAILED_CHIP }
+  }
+  if (deploy.state === 'finished' || deploy.at !== '') {
+    return { key: `${SOURCE_KEY}.deployed`, status: 'success', icon: '$check' }
+  }
+  return null
+}
+
+/** WordPress card chip: install failed, update in progress, update available, up to date. */
+export function installationChip (state: {
+  installFailed: boolean
+  updateInProgress: boolean
+  updateAvailable: boolean
+  wordpressVersion: string
+}): SourceChip | null {
+  if (state.installFailed) {
+    return { key: 'message.status.install.failed', status: 'error', icon: '$alerterror' }
+  }
+  if (state.updateInProgress) {
+    return { key: 'message.status.update.inProgress', status: 'info' }
+  }
+  if (state.updateAvailable) {
+    return { key: 'heading.instance.siteDetails.installation.updateAvailable', status: 'error', icon: '$arrowup', defaultValue: 'Update Available' }
+  }
+  if (state.wordpressVersion) {
+    return { ...UP_TO_DATE_CHIP }
+  }
+  return null
+}
+
+/** `owner/name` of an https or ssh repository URL (no `.git`), otherwise the fallback. */
+export function repositoryFullName (repoUrl: string | null | undefined, fallback: string): string {
+  const href = toRepositoryHref(repoUrl)
+  if (!href) {
+    return fallback
+  }
+  let path: string
+  try {
+    path = new URL(href).pathname
+  } catch {
+    return fallback
+  }
+  const parts = path.split('/').filter(Boolean)
+  return parts.length >= 2 ? parts.slice(-2).join('/') : fallback
+}
+
+/** The Manage row button: the database exists and the Containers page really opens for this project. */
+export function canManageContainers (
+  database: SourceDatabase,
+  instance: AdvancedHostingSource,
+  offeredSections: readonly string[],
+): boolean {
+  return database.present && isAdvancedHostingSectionVisible(instance, offeredSections, 'containers')
 }

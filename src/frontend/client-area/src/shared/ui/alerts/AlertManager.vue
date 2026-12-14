@@ -9,14 +9,7 @@
         :key="item.id"
         class="item"
       >
-        <SuccessAlert
-          v-if="item.success"
-          :item="item"
-          @remove-alert="store.removeAlert"
-        />
-
-        <ErrorAlert
-          v-else
+        <AlertToast
           :item="item"
           @remove-alert="store.removeAlert"
         />
@@ -28,8 +21,7 @@
 <script lang="ts" setup>
   // V2 transition classes `list-enter` / `list-leave-to` are `list-enter-from` / `list-leave-to`.
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
-  import ErrorAlert from './ErrorAlert.vue'
-  import SuccessAlert from './SuccessAlert.vue'
+  import AlertToast from './AlertToast.vue'
 
   const store = useAlertsStore()
 </script>

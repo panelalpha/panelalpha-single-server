@@ -17,7 +17,7 @@ describe('UploadArchiveWidget', () => {
   it('renders the empty drop zone', async () => {
     const wrapper = await mountKit(UploadArchiveWidget)
     const input = wrapper.get('input[type=file]')
-    expect(input.attributes('accept')).toBe('.zip,.tar.gz')
+    expect(input.attributes('accept')).toBe('.zip,.tar.gz,.tgz')
     expectLegacyClasses(input.element, ['d-none'])
     expect(wrapper.get('.drop-zone').classes()).toEqual(['drop-zone'])
     expectLegacyClasses(wrapper.get('.drop-zone__title').element, ['p-2', 'font-weight-medium', 'mb-1'])
@@ -35,7 +35,7 @@ describe('UploadArchiveWidget', () => {
     wrapper.unmount()
   })
 
-  it('accepts a .zip and a .tar.gz and renders the filled zone', async () => {
+  it('accepts a .zip, a .tar.gz and a .tgz and renders the filled zone', async () => {
     const wrapper = await mountKit(UploadArchiveWidget)
     const zip = new File(['x'], 'site.ZIP')
     await dropOn(wrapper, zip)
@@ -48,6 +48,9 @@ describe('UploadArchiveWidget', () => {
     const tar = new File(['x'], 'site.tar.gz')
     await dropOn(wrapper, tar)
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([tar])
+    const tgz = new File(['x'], 'site.tgz')
+    await dropOn(wrapper, tgz)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([tgz])
     wrapper.unmount()
   })
 

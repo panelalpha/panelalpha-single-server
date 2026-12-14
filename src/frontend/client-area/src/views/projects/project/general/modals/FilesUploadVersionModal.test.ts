@@ -19,8 +19,12 @@ vi.mock('@/entities/project/project-source.api', () => ({
   forgetProjectSource: vi.fn(),
 }))
 
+const logState = vi.hoisted(() => ({ running: null as { value: boolean } | null }))
+
 vi.mock('@/entities/project/use-deploy-logs', async () => {
   const { ref } = await import('vue')
+  const running = ref(true)
+  logState.running = running
   return {
     useDeployLogs: () => ({
       status: ref('running'),
@@ -29,7 +33,7 @@ vi.mock('@/entities/project/use-deploy-logs', async () => {
       lines: ref([]),
       error: ref(null),
       warning: ref(null),
-      isRunning: ref(true),
+      isRunning: running,
       downloadLogId: ref(null),
       finishedLogId: ref(null),
       cancelling: ref(false),
@@ -100,6 +104,7 @@ function fileInput (): HTMLInputElement {
 
 describe('FilesUploadVersionModal', () => {
   beforeEach(() => {
+    logState.running!.value = true
     vi.mocked(instanceApi.uploadVersionArchive).mockResolvedValue('/tmp/site.zip')
     vi.mocked(instanceApi.redeployUploadedArchive).mockResolvedValue({ target_id: 7, deploy_log_id: 3 })
     vi.mocked(projectSourceApi.getProjectSource).mockResolvedValue({
@@ -146,6 +151,13 @@ describe('FilesUploadVersionModal', () => {
     expect(bodyQuery('[data-testid="files-upload-close"]')).not.toBeNull()
     // the deploy just started: it stays `running` from here, and the footer must still offer to stop it
     expect((bodyQuery('[data-testid="files-upload-cancel-deploy"]') as HTMLButtonElement).textContent).toBe('deployLogs.cancelDeploy')
+    expect(bodyQuery('[data-testid="files-upload-modal"] [data-testid="deploy-logs-live"]')).not.toBeNull()
+    expect(bodyQuery('[data-testid="deploy-logs-live-hint"]')).not.toBeNull()
+    logState.running!.value = false
+    await flushPromises()
+    expect(bodyQuery('[data-testid="deploy-logs-live"]')).toBeNull()
+    expect(bodyQuery('[data-testid="deploy-logs-live-hint"]')).toBeNull()
+    expect(bodyQuery('[data-testid="files-upload-cancel-deploy"]')).toBeNull()
     wrapper.unmount()
   })
 

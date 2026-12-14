@@ -845,6 +845,32 @@ describe('GitView branch, last commit and auto-deploy', () => {
     wrapper.unmount()
   })
 
+  it('keeps a refused branch change in the branch dialog, and clears it on the next attempt', async () => {
+    const refusal = 'The remote has no branch named no-such-branch.'
+    vi.mocked(gitApi.changeBranch)
+      .mockRejectedValueOnce({ response: { status: 422, data: { message: refusal } } })
+      .mockReturnValueOnce(new Promise(() => {}))
+    const { wrapper } = await mountView(makeInstance(true))
+
+    await findButton(wrapper, manageLabel).trigger('click')
+    await flushPromises()
+    const host = modalHost(wrapper)
+    host.vm.$emit('update:values', { branch: 'no-such-branch' })
+    host.vm.$emit('button', 'submit')
+    await flushPromises()
+
+    // The toast alone is hidden behind the dialog's overlay.
+    expect(host.props('open')).toBe(true)
+    expect(host.props('modal')?.type).toBe('git-branch')
+    expect(host.props('error')).toBe(refusal)
+    expect(useAlertsStore().activeAlerts).toContainEqual(expect.objectContaining({ success: false, errorMessage: refusal }))
+
+    host.vm.$emit('button', 'submit')
+    await flushPromises()
+    expect(host.props('error') ?? null).toBeNull()
+    wrapper.unmount()
+  })
+
   it('swaps the branch dialog for the dirty-tree dialog when the tree has local changes', async () => {
     vi.mocked(gitApi.changeBranch).mockRejectedValueOnce({ response: { status: 422, data: { error_code: 'git_working_tree_dirty', message: 'Git said no.' } } })
     const { wrapper } = await mountView(makeInstance(true))
@@ -983,6 +1009,29 @@ describe('GitView branch, last commit and auto-deploy', () => {
     expect(wrapper.text()).toContain('heading.instance.advanced.git.lastCommit.subtitle')
     expect(buttonLabelled(wrapper, manageLabel)).toBeDefined()
     expect(buttonLabelled(wrapper, checkLabel)).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('labels the commit date as committed and shows the deploy time on its own row', async () => {
+    vi.mocked(gitApi.getGitStatus).mockResolvedValue(connectedStatus({ last_deployed_at: '2026-11-02T08:30:00Z' }) as never)
+    const { wrapper } = await mountView(makeInstance(true))
+
+    const rows = wrapper.findAll('.git-kv-row').map(row => row.findAll('.v-col').map(cell => cell.text()))
+    expect(rows).toEqual(expect.arrayContaining([
+      ['heading.instance.advanced.git.lastCommit.hash', expect.stringContaining('abc1234')],
+      ['heading.instance.advanced.git.lastCommit.message', 'Fix the footer'],
+      ['heading.instance.advanced.git.lastCommit.committedAt', expect.stringContaining('2026-10-19')],
+      ['heading.instance.advanced.git.lastCommit.date', expect.stringContaining('2026-11-02')],
+    ]))
+    wrapper.unmount()
+  })
+
+  it('leaves the Deployed row out when the panel has no deploy in its log', async () => {
+    const { wrapper } = await mountView(makeInstance(true))
+
+    const labels = wrapper.findAll('.git-kv-row').map(row => row.findAll('.v-col')[0]!.text())
+    expect(labels).toContain('heading.instance.advanced.git.lastCommit.committedAt')
+    expect(labels).not.toContain('heading.instance.advanced.git.lastCommit.date')
     wrapper.unmount()
   })
 
@@ -1356,6 +1405,29 @@ describe('GitView pull and push cards', () => {
 
     expect(gitApi.pullGit).toHaveBeenLastCalledWith(9, 'force')
     expect(host.props('open')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps a refused Force pull in the dirty-tree dialog, which stays open, and clears it on the next attempt', async () => {
+    vi.mocked(gitApi.pullGit)
+      .mockRejectedValueOnce(gitRejection('git_working_tree_dirty'))
+      .mockRejectedValueOnce({ response: { status: 422, data: { message: 'Git is managed by deploy.' } } })
+      .mockReturnValueOnce(new Promise(() => {}))
+    const { wrapper } = await mountView(makeInstance(true))
+
+    await findButton(wrapper, pullLabel).trigger('click')
+    await flushPromises()
+    const host = wrapper.findComponent(ActionModalHost)
+    host.vm.$emit('button', 'force')
+    await flushPromises()
+
+    expect(host.props('open')).toBe(true)
+    expect(host.props('error')).toBe('Git is managed by deploy.')
+    expect(useAlertsStore().activeAlerts).toContainEqual(expect.objectContaining({ success: false, errorMessage: 'Git is managed by deploy.' }))
+
+    host.vm.$emit('button', 'force')
+    await flushPromises()
+    expect(host.props('error') ?? null).toBeNull()
     wrapper.unmount()
   })
 
@@ -1969,7 +2041,7 @@ describe('GitView switch DOM', () => {
   })
 
   it('keeps the DOM of the auto-deploy switch while the save is in flight (loading)', async () => {
-    // The switch now shows the position that was clicked until the answer arrives (and goes back when the save is refused).
+    // The switch shows the position that was clicked until the answer arrives (and goes back when the save is refused).
     vi.mocked(gitApi.getGitStatus).mockResolvedValue({
       ...statusResponse(true, true),
       repo_url: 'https://example.test/acme.git',

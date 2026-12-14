@@ -14,6 +14,8 @@ export const PRIVILEGES = {
   VIEW_PHP_LOGS: 'general.view_php_logs',
   VIEW_WEBSERVER_LOGS: 'general.view_webserver_logs',
   VIEW_REPORTS: 'general.view_reports',
+  // The report provider's tracking tag switch (paid; old Advanced → Reporting).
+  MANAGE_REPORTING: 'general.manage_reporting',
   MANAGE_CDN: 'general.manage_cdn',
   DELETE_INSTANCE: 'general.delete_instance',
   COPY_INSTANCE: 'general.copy_instance',
@@ -44,6 +46,8 @@ export const PRIVILEGES = {
   MANAGE_WORDPRESS_USERS: 'wordpress.manage_users',
   MANAGE_EDGE_CACHE: 'wordpress.manage_edge_cache',
   MANAGE_SEARCH_ENGINE_INDEXING: 'wordpress.manage_search_engine_indexing',
+  // The Security page, which a plan can switch off.
+  MANAGE_SECURITY: 'wordpress.manage_security',
   WORDPRESS_VIEW_LOGS: 'wordpress.view_logs',
   VIEW_INSTALLATION_DETAILS: 'wordpress.view_installation_details',
   MANAGE_CLOUDFLARE: 'wordpress.manage_cloudflare',

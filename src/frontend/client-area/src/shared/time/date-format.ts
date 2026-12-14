@@ -13,9 +13,13 @@ export const EMPTY_DATE = '—'
 
 export type DateValue = string | number | Date | null | undefined
 
+export type DateFormatter = (value: DateValue, options?: FormatDateOptions) => string
+
 export interface FormatDateOptions {
   /** Appends ` HH:mm` after the date. */
   time?: boolean
+  /** Appends ` HH:mm:ss` after the date (instead of ` HH:mm`). */
+  seconds?: boolean
   /** One of `DATE_FORMATS`; anything else (or nothing) means `YYYY-MM-DD`. */
   format?: string
 }
@@ -48,7 +52,7 @@ const PATTERNS: Record<DateFormat, (year: string, month: string, day: string) =>
   'MM/DD/YYYY': (year, month, day) => `${month}/${day}/${year}`,
 }
 
-/** The date in the configured format, `HH:mm` appended with `time`. */
+/** The date in the configured format, `HH:mm` appended with `time` and `HH:mm:ss` with `seconds`. */
 export function formatDate (value: DateValue, options: FormatDateOptions = {}): string {
   const date = toDate(value)
   if (!date) {
@@ -56,6 +60,9 @@ export function formatDate (value: DateValue, options: FormatDateOptions = {}): 
   }
   const format = isDateFormat(options.format) ? options.format : DEFAULT_DATE_FORMAT
   const day = PATTERNS[format](String(date.getFullYear()), pad(date.getMonth() + 1), pad(date.getDate()))
+  if (options.seconds) {
+    return `${day} ${formatTime(date)}:${pad(date.getSeconds())}`
+  }
   return options.time ? `${day} ${formatTime(date)}` : day
 }
 

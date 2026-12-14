@@ -20,6 +20,8 @@
         />
 
         <span v-safe-html="title" />
+
+        <slot name="title-suffix" />
       </h6>
 
       <!-- An action in the title row, right before the X (Containers Logs: Refresh); empty by default, so the title row is as before. -->
@@ -84,6 +86,16 @@
           variant="warning"
         >
           <span>{{ submitReason }}</span>
+        </AppMessage>
+
+        <!-- A refused submit stays in the dialog: the reason the request gave (legacy `submittingError`, commented out there). -->
+        <AppMessage
+          v-if="error"
+          class="my-5"
+          data-testid="modal-error"
+          variant="error"
+        >
+          <span>{{ error }}</span>
         </AppMessage>
 
         <div
@@ -238,6 +250,8 @@
     alert?: string
     // Why the action buttons are off, as its own warning after `alert`.
     submitReason?: string
+    // Why the last submit was refused, as an error after it; cleared by the host when the dialog opens or submits again.
+    error?: string
     submitting?: boolean
     submittingProgressLog?: string
     messageLoader?: boolean
@@ -267,6 +281,7 @@
     customClass: undefined,
     alert: undefined,
     submitReason: undefined,
+    error: undefined,
     submitting: false,
     submittingProgressLog: undefined,
     messageLoader: false,

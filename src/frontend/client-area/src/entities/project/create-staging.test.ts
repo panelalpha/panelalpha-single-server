@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   availableDiskSpace,
-  forceSkipUploadsDir,
   hideDiskUsage,
   inPanelAlphaOnlineZone,
   isStagingBillable,
@@ -52,7 +51,23 @@ describe('stagingDomainParts', () => {
   it('uses the fixed domain of a fixed_subdomain plan as the parent', () => {
     const parts = stagingDomainParts({ domain: 'acme.com', plan_settings: { domain_for_staging: { type: 'fixed_subdomain', fixed_domain: 'sites.host.io' } } })
     expect(parts.parentDomain).toBe('sites.host.io')
-    expect(parts.domain).toBe('staging.sites.host.io')
+    expect(parts.domain).toBe('acme-com.sites.host.io')
+  })
+
+  it('names a fixed_subdomain copy after the live domain, so two projects on the fixed domain do not collide', () => {
+    const fixed = { domain_for_staging: { type: 'fixed_subdomain', fixed_domain: 'sites.host.io' } }
+    const shop = stagingDomainParts({ domain: 'shop.acme.com', plan_settings: fixed })
+    const blog = stagingDomainParts({ domain: 'blog.acme.com', plan_settings: fixed })
+    expect(shop.subdomain).toBe('shop-acme-com')
+    expect(blog.subdomain).toBe('blog-acme-com')
+    expect(shop.domain).not.toBe(blog.domain)
+  })
+
+  it('keeps the fixed_subdomain label within 63 characters and without a trailing dash', () => {
+    const fixed = { domain_for_staging: { type: 'fixed_subdomain', fixed_domain: 'sites.host.io' } }
+    const label = stagingDomainParts({ domain: `${'a'.repeat(62)}.example.com`, plan_settings: fixed }).subdomain
+    expect(label).toBe('a'.repeat(62))
+    expect(stagingDomainParts({ domain: '', plan_settings: fixed }).subdomain).toBe('staging')
   })
 
   it('allows any domain for an any_domain plan', () => {
@@ -102,15 +117,14 @@ describe('disk usage', () => {
     expect(availableDiskSpace(usage, 'Unlimited')).toBe('824 MB')
   })
 
+  it('shows no figure while the files are not measured yet, not the database alone (PA-1149 F8)', () => {
+    expect(wpDiskUsage({ ...usage, wordpress_dir_usage: null, wordpress_db_usage: 753_664 })).toBe('—')
+    expect(wpDiskUsage({ ...usage, wordpress_dir_usage: 0, wordpress_db_usage: 0 })).toBe('0 B')
+  })
+
   it('shows the unlimited label without a limit and 0 B past the limit', () => {
     expect(availableDiskSpace({ ...usage, account_limit: null }, 'Unlimited')).toBe('Unlimited')
     expect(availableDiskSpace({ ...usage, account_usage: 2048 * MB }, 'Unlimited')).toBe('0 B')
-  })
-
-  it('forces skipping uploads only when files plus database exceed the free space', () => {
-    expect(forceSkipUploadsDir(usage)).toBe(false)
-    expect(forceSkipUploadsDir({ ...usage, account_usage: 800 * MB })).toBe(true)
-    expect(forceSkipUploadsDir({ ...usage, account_limit: null })).toBe(false)
   })
 })
 

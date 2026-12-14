@@ -1,7 +1,11 @@
 <template>
   <div class="px-6">
     <v-container class="mt-10 top-bar__container px-0">
-      <v-row class="flex-row justify-space-between flex-nowrap mx-0 pb-12">
+      <!-- As the loaded top bar (InstanceTopBar.vue): the title and the buttons stack on a narrow window, and the buttons wrap. -->
+      <v-row
+        class="justify-space-between mx-0 pb-12"
+        :class="mdAndDown ? 'flex-column' : 'flex-row flex-nowrap'"
+      >
         <div class="d-flex align-center top-bar-title">
           <router-link
             v-if="!mobile"
@@ -31,7 +35,7 @@
           </div>
         </div>
 
-        <div class="d-flex justify-start justify-lg-end align-center">
+        <div class="d-flex justify-start justify-lg-end align-center flex-wrap">
           <BaseIconButtonSkeleton
             v-for="index in mobile ? 2 : 5"
             :key="index"
@@ -50,14 +54,12 @@
   import { computed } from 'vue'
   import { useDisplay } from 'vuetify'
   import { preferredSpaBaseLabels } from '@/shared/session/preferred-spa-base'
-  import { useSessionStore } from '@/shared/session/session.store'
   import BaseIconButtonSkeleton from '@/shared/ui/buttons/BaseIconButtonSkeleton.vue'
   import InstanceTopBarTabsSkeleton from './InstanceTopBarTabsSkeleton.vue'
 
   const { t } = useTranslation()
-  const { mobile } = useDisplay()
-  const session = useSessionStore()
-  const labels = computed(() => preferredSpaBaseLabels(session.home))
+  const { mobile, mdAndDown } = useDisplay()
+  const labels = computed(() => preferredSpaBaseLabels())
 </script>
 
 <style lang="scss" scoped>

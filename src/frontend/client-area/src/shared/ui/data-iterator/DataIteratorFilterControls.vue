@@ -36,7 +36,7 @@
     >
       <data-iterator-search
         v-model="searchTerm"
-        :aria-label="searchPlaceholder"
+        :aria-label="searchAriaLabel ?? searchPlaceholder"
         :full-width-search="fullWidthSearch"
         :placeholder="searchPlaceholder"
       />
@@ -66,6 +66,8 @@
     fullWidthSearch?: boolean
     /** The search field's hint (and its accessible name); the generic "Search" without it. */
     searchPlaceholder?: string
+    /** The search field's accessible name when it must say more than a short hint; the hint without it. */
+    searchAriaLabel?: string
     fullWidthLg?: boolean
     fullWidthMd?: boolean
   }>(), {
@@ -79,6 +81,7 @@
     availableLabels: () => [],
     fullWidthSearch: false,
     searchPlaceholder: undefined,
+    searchAriaLabel: undefined,
     fullWidthLg: true,
     fullWidthMd: false,
   })

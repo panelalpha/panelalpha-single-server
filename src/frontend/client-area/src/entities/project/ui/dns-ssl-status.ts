@@ -71,8 +71,8 @@ export function instanceAgeHours (createdAt: string | undefined, now: number = D
 
 /**
  * `refreshSsl`: whether the detected certificate has to be fetched again. Nothing is fetched without `domain_ssl_details`;
- * an instance younger than an hour always refreshes; otherwise the cached certificate lives 5 minutes (instance younger
- * than 24 hours) or 2880 minutes.
+ * the cached certificate lives 1 minute (instance younger than an hour), 5 minutes (younger than 24 hours) or 2880
+ * minutes, so list views do not ask once per row for every new project.
  */
 export function needsDetectedCertificate (
   details: SslDetailsLike | null | undefined,
@@ -83,10 +83,7 @@ export function needsDetectedCertificate (
     return false
   }
   const age = instanceAgeHours(createdAt, now)
-  if (age < 1) {
-    return true
-  }
-  const certMaxCacheMinutes = age < 24 ? 5 : 2880
+  const certMaxCacheMinutes = age < 1 ? 1 : (age < 24 ? 5 : 2880)
   // `moment.unix(checked ?? null)`: a missing checked time is the epoch, so it always expires.
   const detected = (details?.detected_ssl_cert_checked_time ?? 0) * 1000
   return (now - detected) / 1000 / 60 > certMaxCacheMinutes

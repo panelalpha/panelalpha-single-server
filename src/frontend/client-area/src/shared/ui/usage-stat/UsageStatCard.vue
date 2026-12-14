@@ -88,8 +88,7 @@
 </template>
 
 <script lang="ts" setup>
-  // One usage stat card (ring plus a label list or a note) for the Usage page and the Project details cards
-  // (decision of the user 2026-11-17).
+  // One usage stat card (ring plus a label list or a note) for the Usage page and the Project details cards.
   // The test ids default to `<testid>-ring`, `<testid>-row-<key>` and `<testid>-skeleton`. The override props exist so that Project details
   // keeps its `project-usage-*` ids, which its tests and the parity probes use.
   export interface UsageStatRow {
@@ -138,7 +137,7 @@
   padding: 24px;
   border-radius: 8px;
 
-  // Mockup width (`.mk-stat`), not a `$grid-breakpoints` value (decision of the user 2026-11-17).
+  // Mockup width (`.mk-stat`), not a `$grid-breakpoints` value.
   @media (max-width: 600px) {
     padding: 16px;
     gap: 16px;

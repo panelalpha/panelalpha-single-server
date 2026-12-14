@@ -15,15 +15,12 @@
 
     <label class="mb-2">{{ tokenLabel }}</label>
 
-    <div class="well well--gray py-3 px-4">
-      <ul class="record-box-list">
-        <CopyRecordItem
-          class="token-created-panel__token"
-          :data-testid="tokenTestid"
-          :value="token"
-        />
-      </ul>
-    </div>
+    <copy-field
+      :copy-testid="tokenTestid ? `${tokenTestid}-copy` : undefined"
+      :label="tokenLabel"
+      :value="token"
+      :value-testid="tokenTestid"
+    />
 
     <AppMessage
       class="mt-2"
@@ -51,14 +48,14 @@
 </template>
 
 <script lang="ts" setup>
-  // Step "token created" of the token modals: reseller API tokens (`ApiTokenCreateModal.vue`) and Connect AI
-  // (`McpTokenCreateModal.vue`).
-  // One look (the reseller one, already on the kit row `CopyRecordItem`); the props carry only the copy, the values, the test ids and a hook class.
-  // The modal owns the request and drops the token on `after-leave`: `v-if` on this panel unmounts the row, so "Copied" resets with it.
+  // Step "token created" of the token modals: reseller API tokens (`ApiTokenCreateModal.vue`) and the API and Connect AI tokens
+  // (`ApiTokenModal.vue`).
+  // One look (the token is a `CopyField`); the props carry only the copy, the values, the test ids and a hook class.
+  // The modal owns the request and drops the token on `after-leave`: `v-if` on this panel unmounts the box, so "Copied" resets with it.
   import { useTranslation } from 'i18next-vue'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
-  import CopyRecordItem from './CopyRecordItem.vue'
+  import CopyField from './CopyField.vue'
 
   withDefaults(defineProps<{
     name: string
@@ -101,11 +98,6 @@
   background-color: var(--v-gray-lighten6);
   color: var(--v-gray-base);
   opacity: 0.5;
-}
-
-// Legacy `word-break: break-all` on the token: a token without spaces wraps instead of overflowing.
-.token-created-panel__token :deep(.record-box-copy-element) {
-  word-break: break-all;
 }
 
 .modal-divider {

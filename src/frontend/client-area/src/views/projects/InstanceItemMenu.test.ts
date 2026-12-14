@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { toInstanceResource } from '@/entities/project/instance-resource'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import InstanceItemMenu from './InstanceItemMenu.vue'
@@ -51,13 +52,16 @@ interface MountOptions {
   overrides?: Partial<RawInstance>
   sub?: boolean
   props?: Record<string, unknown>
+  /** `true`: Pro (`single-server-pro`), else Multi (`multi-server-business`). */
   singleServer?: boolean
+  edition?: string
 }
 
-async function mountMenu ({ overrides = {}, sub = false, props = {}, singleServer = false }: MountOptions = {}) {
+async function mountMenu ({ overrides = {}, sub = false, props = {}, singleServer = false, edition }: MountOptions = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { integrations: {}, single_server: { active: singleServer } }, user: {} })
+  const name = edition ?? (singleServer ? 'single-server-pro' : 'multi-server-business')
+  useSessionStore().hydrateHome({ app: { integrations: {}, ...editionApp(name), single_server: { active: !name.startsWith('multi') } }, user: {} })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
 
   const item = toInstanceResource(raw(overrides))
@@ -99,13 +103,14 @@ describe('InstanceItemMenu', () => {
     wrapper.unmount()
   })
 
-  it('lists every item of a live instance for a full owner, in legacy order', async () => {
-    const { wrapper } = await mountMenu()
+  // The same menu in every edition: WP Admin is the Community item (`supports_admin_sso`), not a multi-server variant.
+  it.each(['single-server-community', 'single-server-pro', 'multi-server-business'])('lists every item of a live WordPress site for a full owner in %s, in legacy order', async edition => {
+    const { wrapper } = await mountMenu({ edition, overrides: { supports_admin_sso: true } })
     await openMenu(wrapper)
 
     expect(itemIds()).toEqual([
       'instance-menu-manage',
-      'instance-menu-wp-admin',
+      'instance-menu-admin-area',
       'instance-menu-staging',
       'instance-menu-copy',
       'instance-menu-update',
@@ -134,26 +139,45 @@ describe('InstanceItemMenu', () => {
     wrapper.unmount()
   })
 
-  it('hides Copy on single server even when the plan allows it and the privilege is there', async () => {
-    const { wrapper } = await mountMenu({ singleServer: true })
+  // Copy follows the plan flag and the privilege in every edition (old `InstanceItemMenu.vue:51` / `:64`).
+  it.each(['single-server-community', 'single-server-pro', 'single-server-business', 'multi-server-business', 'single', 'multi'])(
+    'shows Copy in %s when the plan allows it and the privilege is there',
+    async edition => {
+      const { wrapper } = await mountMenu({ edition })
+      await openMenu(wrapper)
+
+      expect(itemIds()).toContain('instance-menu-copy')
+      wrapper.unmount()
+    },
+  )
+
+  it.each(['single-server-pro', 'multi-server-business'])('hides Copy in %s without the copy privilege', async edition => {
+    const { wrapper } = await mountMenu({ edition, overrides: { privileges: ALL.filter(name => name !== 'general.copy_instance') } })
     await openMenu(wrapper)
 
     expect(itemIds()).not.toContain('instance-menu-copy')
     expect(itemIds()).toContain('instance-menu-staging')
-    expect(itemIds()).toContain('instance-menu-share')
+    wrapper.unmount()
+  })
+
+  it('hides Copy in Community, whose payload says copy_instance_allowed false', async () => {
+    const { wrapper } = await mountMenu({ edition: 'single-server-community', overrides: { plan_settings: { copy_instance_allowed: false } } })
+    await openMenu(wrapper)
+
+    expect(itemIds()).not.toContain('instance-menu-copy')
     wrapper.unmount()
   })
 
   it.each([
     ['general.create_staging', 'instance-menu-staging'],
     ['general.copy_instance', 'instance-menu-copy'],
-    ['wordpress.create_sso_link', 'instance-menu-wp-admin'],
+    ['wordpress.create_sso_link', 'instance-menu-admin-area'],
     ['wordpress.update', 'instance-menu-update'],
     ['wordpress.clear_cache', 'instance-menu-clear-cache'],
     ['general.delete_instance', 'instance-menu-delete'],
     ['general.manage_shared_access', 'instance-menu-share'],
   ])('shows %s -> %s only with its privilege', async (privilege, testId) => {
-    const { wrapper } = await mountMenu({ overrides: { privileges: [privilege] } })
+    const { wrapper } = await mountMenu({ overrides: { privileges: [privilege], supports_admin_sso: true } })
     await openMenu(wrapper)
 
     expect(itemIds()).toEqual(['instance-menu-manage', testId])
@@ -304,7 +328,7 @@ describe('InstanceItemMenu', () => {
     const { wrapper } = await mountMenu()
     await openMenu(wrapper)
 
-    expect(bodyQuery('[data-testid="instance-menu-manage"]')!.getAttribute('href')).toBe('/instances/7/general')
+    expect(bodyQuery('[data-testid="instance-menu-manage"]')!.getAttribute('href')).toBe('/projects/7')
     wrapper.unmount()
   })
 
@@ -342,17 +366,17 @@ describe('InstanceItemMenu', () => {
     })
 
     it('stays open while the WP Admin loader shows and closes when it stops', async () => {
-      const { wrapper } = await mountMenu({ props: { onWpAdmin: () => {
+      const { wrapper } = await mountMenu({ overrides: { supports_admin_sso: true }, props: { onWpAdmin: () => {
         void wrapper.setProps({ checkingWpLogin: true })
       } } })
       await openMenu(wrapper)
 
-      bodyQuery('[data-testid="instance-menu-wp-admin"]')!.click()
+      bodyQuery('[data-testid="instance-menu-admin-area"]')!.click()
       await flushPromises()
 
       expect(wrapper.emitted('wp-admin')).toHaveLength(1)
       expect(wrapper.get('button').attributes('aria-expanded')).toBe('true')
-      expect(bodyQuery('[data-testid="instance-menu-wp-admin"] .loader')).not.toBeNull()
+      expect(bodyQuery('[data-testid="instance-menu-admin-area"] .loader')).not.toBeNull()
 
       await wrapper.setProps({ checkingWpLogin: false })
       await flushPromises()

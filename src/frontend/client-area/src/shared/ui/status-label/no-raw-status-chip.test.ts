@@ -14,13 +14,12 @@ const FORMER_COPIES = [
   'views/account/billing/InvoiceStatusLabel.vue',
   'views/account/services/CustomLabel.vue',
   'views/account/tasks/TaskStatusLabel.vue',
-  'views/connect-ai/McpTokensTableCell.vue',
+  'entities/mcp/ui/McpTokensTableCell.vue',
   'views/connect-ai/McpActivityLogTableCell.vue',
   'views/projects/project/advanced/git/GitLogsTable.vue',
   'views/projects/project/topbar/InstanceStatusTabAlert.vue',
   'views/projects/project/topbar/InstanceTopBarTabs.vue',
   'views/hosting/containers/ContainersView.vue',
-  'views/hosting/containers/ContainerPorts.vue',
   'entities/project/ui/ImportInstanceDetailsModal.vue',
 ].map(file => join(SRC, file))
 

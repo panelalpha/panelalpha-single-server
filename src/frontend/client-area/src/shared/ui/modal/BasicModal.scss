@@ -152,7 +152,7 @@ b {
     overflow-wrap: anywhere;
 
     // A name in the title (domain, account, e-mail address) stays on one line while it fits and breaks anywhere only when it is
-    // longer than the line; the `text-no-wrap` it had let a long domain run out of the dialog.
+    // longer than the line; `text-no-wrap` would let a long domain run out of the dialog.
     // `inline-block` makes the name one box: when it does not fit after the label it moves whole to the next line (legacy
     // `text-no-wrap`), a plain inline span broke at the first hyphen (`preview.10-10-|25.…`).
     .text-break-long {

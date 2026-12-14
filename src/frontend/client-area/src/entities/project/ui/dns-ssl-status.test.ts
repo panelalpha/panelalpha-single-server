@@ -87,8 +87,9 @@ describe('needsDetectedCertificate', () => {
     expect(needsDetectedCertificate(null, created(0.5), NOW)).toBe(false)
   })
 
-  it('always fetches for an instance younger than an hour', () => {
-    expect(needsDetectedCertificate(details(0), created(0.5), NOW)).toBe(true)
+  it('caches for a minute while the instance is younger than an hour, so a list view does not ask once per row', () => {
+    expect(needsDetectedCertificate(details(0.5), created(0.5), NOW)).toBe(false)
+    expect(needsDetectedCertificate(details(2), created(0.5), NOW)).toBe(true)
   })
 
   it('caches for 5 minutes while the instance is younger than a day', () => {

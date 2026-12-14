@@ -1,4 +1,4 @@
-// Defaults of the `AppSwitch` `kind`. One place for the attributes the switches used to repeat in their templates.
+// Defaults of the `AppSwitch` `kind`. One place for the attributes of the switches.
 // Two families: settings switches (`toggle`) and form-field switches (`inset`). A key the consumer already passes (in the kebab or the camel
 // spelling) is never set here, so a consumer attribute always wins, and no key is ever set to `undefined`.
 

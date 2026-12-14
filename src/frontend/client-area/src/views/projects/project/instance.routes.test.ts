@@ -1,9 +1,6 @@
-import type { HomeResponse } from '@/shared/session/session.api'
 import type { RouteLocationNormalized } from 'vue-router'
-import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { useSessionStore } from '@/shared/session/session.store'
 import { instanceRoutes } from './instance.routes'
 
 function location (id: string): RouteLocationNormalized {
@@ -82,19 +79,13 @@ describe('instance routes: advanced users', () => {
       expect(typeof users.component).toBe('function')
     })
 
-    it(`sends /${segment}/:id/advanced/users to details unless single_server is active (app-lite only)`, () => {
-      setActivePinia(createPinia())
-      const session = useSessionStore()
+    // No edition guard; the page follows the Advanced sidebar's own list (privilege, project type) in every edition.
+    it(`has no edition guard on /${segment}/:id/advanced/users`, () => {
       const frame = instanceRoutes.find(route => route.name === frameName)!
       const advanced = frame.children!.find(route => route.path === `/${segment}/:id/advanced`)!
       const users = advanced.children!.find(route => route.path === `/${segment}/:id/advanced/users`)!
-      const guard = users.beforeEnter as (to: RouteLocationNormalized) => unknown
 
-      session.home = null
-      expect(guard(location('7'))).toEqual({ path: `/${segment}/7/advanced/details` })
-
-      session.home = { app: { single_server: { active: true } } } as unknown as HomeResponse
-      expect(guard(location('7'))).toBe(true)
+      expect(users.beforeEnter).toBeUndefined()
     })
   }
 })
@@ -120,19 +111,13 @@ describe('instance routes: advanced env-file', () => {
       expect(router.resolve(`/${segment}/7/advanced/env-file`).name).toBe(`${frameName}-env-file`)
     })
 
-    it(`sends /${segment}/:id/advanced/env-file to details unless single_server is active (app-lite only)`, () => {
-      setActivePinia(createPinia())
-      const session = useSessionStore()
+    // No edition guard; the page follows the Advanced sidebar's own list (privilege, project type) in every edition.
+    it(`has no edition guard on /${segment}/:id/advanced/env-file`, () => {
       const frame = instanceRoutes.find(route => route.name === frameName)!
       const advanced = frame.children!.find(route => route.path === `/${segment}/:id/advanced`)!
       const envFile = advanced.children!.find(route => route.path === `/${segment}/:id/advanced/env-file`)!
-      const guard = envFile.beforeEnter as (to: RouteLocationNormalized) => unknown
 
-      session.home = null
-      expect(guard(location('7'))).toEqual({ path: `/${segment}/7/advanced/details` })
-
-      session.home = { app: { single_server: { active: true } } } as unknown as HomeResponse
-      expect(guard(location('7'))).toBe(true)
+      expect(envFile.beforeEnter).toBeUndefined()
     })
   }
 })
@@ -414,7 +399,8 @@ describe('instance routes: advanced file-manager', () => {
       const fm = advanced.children!.find(route => route.path === `/${segment}/:id/advanced/file-manager`)!
 
       expect(fm.name).toBe(`${frameName}-file-manager`)
-      expect(fm.meta).toEqual({ title: 'advanced-file-manager', advancedHostingSection: 'file-manager' })
+      // `hideFloatingButton`: at 375 px the mobile Add Project button sits on the file manager's own navbar.
+      expect(fm.meta).toEqual({ title: 'advanced-file-manager', advancedHostingSection: 'file-manager', hideFloatingButton: true })
       expect(fm.beforeEnter).toBeUndefined()
       expect(typeof fm.component).toBe('function')
     })
@@ -539,6 +525,65 @@ describe('instance routes: advanced domains', () => {
       const router = createRouter({ history: createMemoryHistory(), routes: instanceRoutes })
 
       expect(router.resolve(`/${segment}/7/advanced/domains`).matched.some(record => record.meta.requiresAuth === true)).toBe(true)
+    })
+  }
+})
+
+describe('instance routes: locked Pro pages', () => {
+  for (const [segment, prefix] of [['instances', 'instance'], ['projects', 'project']] as const) {
+    for (const [page, feature] of [['pro-dns', 'dns'], ['pro-email', 'email']] as const) {
+      it(`has /${segment}/:id/advanced/${page} as a child of advanced with the ${feature} prop and a lazy view`, () => {
+        const frame = instanceRoutes.find(route => route.name === prefix)!
+        const advanced = frame.children!.find(route => route.path === `/${segment}/:id/advanced`)!
+        const names = advanced.children!.map(route => route.name)
+        const child = advanced.children!.find(route => route.path === `/${segment}/:id/advanced/${page}`)!
+        expect(child.name).toBe(`${prefix}-${page}`)
+        expect(child.props).toEqual({ feature })
+        expect(child.meta).toEqual({ title: page })
+        expect(typeof child.component).toBe('function')
+        // Before logs, as in the sidebar.
+        expect(names.indexOf(`${prefix}-${page}`)).toBeLessThan(names.indexOf(`${prefix}-logs`))
+      })
+    }
+  }
+})
+
+describe('instance routes: statistics', () => {
+  for (const [segment, frameName] of [
+    ['instances', 'instance'],
+    ['projects', 'project'],
+  ] as const) {
+    it(`has /${segment}/:id/statistics with the statistics title and a lazy view`, () => {
+      const frame = instanceRoutes.find(route => route.name === frameName)!
+      const statistics = frame.children!.find(route => route.path === `/${segment}/:id/statistics`)!
+
+      expect(statistics.name).toBe(`${frameName}-statistics`)
+      expect(statistics.meta).toEqual({ title: 'statistics' })
+      expect(typeof statistics.component).toBe('function')
+    })
+
+    it(`redirects /${segment}/:id/monitoring to /statistics and keeps id, query and hash`, async () => {
+      const router = createRouter({ history: createMemoryHistory(), routes: instanceRoutes })
+      await router.push(`/${segment}/7/monitoring?period=month#top`)
+
+      expect(router.currentRoute.value.path).toBe(`/${segment}/7/statistics`)
+      expect(router.currentRoute.value.name).toBe(`${frameName}-statistics`)
+      expect(router.currentRoute.value.params.id).toBe('7')
+      expect(router.currentRoute.value.query).toEqual({ period: 'month' })
+      expect(router.currentRoute.value.hash).toBe('#top')
+    })
+  }
+})
+
+describe('instance routes: mobile Add Project button', () => {
+  // At 375 px the floating button would cover Add Domain, Add Account and Download database; App.vue reads the merged meta.
+  for (const segment of ['instances', 'projects'] as const) {
+    it(`hides it on every /${segment}/:id page`, () => {
+      const router = createRouter({ history: createMemoryHistory(), routes: instanceRoutes })
+
+      for (const page of ['general', 'backups', 'advanced/domains', 'advanced/ftp', 'advanced/databases', 'advanced/cron', 'advanced/sftp']) {
+        expect(router.resolve(`/${segment}/7/${page}`).meta.hideFloatingButton).toBe(true)
+      }
     })
   }
 })

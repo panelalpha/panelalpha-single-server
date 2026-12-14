@@ -4,8 +4,8 @@
     data-testid="instance-table-sort"
   >
     <div
-      v-for="(item, index) in headers"
-      :key="index"
+      v-for="(item, index) in visibleHeaders"
+      :key="item.value"
       class="sort-item"
       :class="`item--${item.text ? item.text.toLowerCase() : 'select'} ${item.customClass ? ('item--' + item.customClass) : ''}`"
     >
@@ -21,7 +21,7 @@
       </div>
 
       <div
-        v-else-if="item.text && (item.isShowed === undefined || item.isShowed)"
+        v-else-if="item.text"
         class="custom-sort__item"
         :class="`${item.sortable ? 'custom-sort__item--sortable' : ''}`"
         @click="item.sortable ? handleSortClick(item) : undefined"
@@ -52,6 +52,7 @@
   import type { InstanceKey } from './instance-keys'
   import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
   import { useTranslation } from 'i18next-vue'
+  import { computed } from 'vue'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
 
   const props = withDefaults(defineProps<{
@@ -73,6 +74,11 @@
   }>()
 
   const { t } = useTranslation()
+
+  // A column the list hides (`isShowed: false`, e.g. Visitors while nothing measures it) keeps no cell either, so the header
+  // drops its column as well: a header that kept the width while the rows dropped the cell would move every later cell one column
+  // left.
+  const visibleHeaders = computed(() => props.headers.filter(item => item.isShowed !== false))
 
   function isSorted (item: InstanceKey): boolean {
     return Boolean(props.sortBy) && (props.sortBy as LegacySortHeader).value === item.value

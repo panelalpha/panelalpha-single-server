@@ -1,3 +1,4 @@
+import type { Translate } from '@/shared/i18n/translate'
 import type { SharedAccessEntry } from '@/entities/project/instance-resource'
 import type {
   InvitationSuggestion,
@@ -6,11 +7,10 @@ import type {
   WordpressUser,
 } from '@/entities/project/share-instance.api'
 import { PRIVILEGES } from '@/entities/privileges/privileges'
+import { isWordpressProject } from '@/entities/project/project-type'
 import { fromNow } from '@/shared/time/from-now'
 
 // The logic of the share dialog that needs no component state: the user list of one or several instances, the SSO rules and the requests of an invite and of a save.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** The "all users" option of the "Login as" dropdowns. */
 export const ALL_WORDPRESS_USERS_KEY = 0
@@ -83,6 +83,7 @@ export interface ShareUser {
 export interface ShareInstanceLike {
   id: number
   title?: string
+  type?: string
   sharedAccess?: SharedAccessEntry[]
   subInstances?: unknown[]
   privileges?: readonly string[]
@@ -315,6 +316,16 @@ export function buildMultiSavePlan (
   return operations
 }
 
+/**
+ * Where the staging checkbox starts: ticked when every share the dialog lists already reaches the stagings. Every save sends the
+ * box's value, and the panel takes `false` as a revoke, so an unticked default turned a plain role change into a silent loss of
+ * staging access. No share, or a panel that does not send the field, keeps the box unticked.
+ */
+export function sharesApplyToStagings (instances: ReadonlyArray<Pick<ShareInstanceLike, 'sharedAccess'>>): boolean {
+  const shares = instances.flatMap(instance => instance.sharedAccess ?? [])
+  return shares.length > 0 && shares.every(share => share.apply_to_stagings === true)
+}
+
 /** The "apply to stagings" checkbox shows only when an instance has a staging. */
 export function hasStagings (instance: ShareInstanceLike, many: ReadonlyArray<ShareInstanceLike>): boolean {
   if (many.length > 0) {
@@ -324,4 +335,15 @@ export function hasStagings (instance: ShareInstanceLike, many: ReadonlyArray<Sh
     return (instance.subInstances?.length ?? 0) > 0
   }
   return false
+}
+
+/**
+ * The WordPress-only parts of the share dialog (SSO roles, "Login as") show for a WordPress project. In multi mode `instance` is a
+ * placeholder without a type, so the selection decides: any WordPress project in it.
+ */
+export function shareShowsWordpress (instance: Pick<ShareInstanceLike, 'type'>, multiInstances: ReadonlyArray<Pick<ShareInstanceLike, 'type'>>): boolean {
+  if (multiInstances.length > 0) {
+    return multiInstances.some(item => isWordpressProject(item.type))
+  }
+  return isWordpressProject(instance.type)
 }

@@ -20,17 +20,21 @@
             <BackupAutomaticSwitcher
               as-button
               :editable="instance.automatic_backups_editable === true"
-              :free-panel="Boolean(session.home?.app?.community_panel)"
               :instance="instance"
               :loading="automaticBackupsLoading"
               :settings="autoBackupSettings"
               small
+              :store-setup="capability(session.home, 'backups').store_setup"
               @reload-settings="loadAutomaticBackups"
             />
           </div>
         </div>
 
-        <div class="d-flex justify-space-between align-center mt-3">
+        <div
+          v-if="canManageSsl"
+          class="d-flex justify-space-between align-center mt-3"
+          data-testid="security-ssl-row"
+        >
           <div class="w-100">
             <p class="mb-0 p-2 gray-text">
               {{ t('general.ssl') }}:
@@ -66,10 +70,7 @@
             </span>
           </div>
 
-          <span
-            v-if="instance.hasManageSslPrivilege()"
-            class="d-inline-block"
-          >
+          <span class="d-inline-block">
             <v-tooltip
               :disabled="!isBlocking"
               location="bottom"
@@ -148,6 +149,7 @@
 
     <SslEditModal
       ref="sslModal"
+      v-bind="sslOwnDomainActions"
       :order-link="orderCustomSslLink"
       @ssl-certificate-installed="onSslCertificateInstalled"
       @ssl-certificate-ordered="onSslCertificateOrdered"
@@ -162,17 +164,20 @@
 </template>
 
 <script lang="ts" setup>
-  // The lite variant (General of app-lite only). The SSL block is shown
-  // for every instance; the Manage button needs `hosting.manage_ssl`. The app variant (certificate select, server
-  // certificate row, app gating) is not ported here.
+  // The lite variant (General of app-lite only). The SSL row (status and Manage) needs `hosting.manage_ssl`, the privilege
+  // the SSL routes require, as in legacy app-lite; without it the certificate is not asked for either. The app variant
+  // (certificate select, server certificate row, app gating) is not ported here.
   import type { AutomaticBackupSettings } from '@/entities/project/instance-backups.api'
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import type { SslEditPayload } from '@/entities/ssl/ui/ssl-edit-modal'
   import type { SslInfo, SslOrderStatus } from '@/entities/ssl/ui/ssl-status'
   import { useTranslation } from 'i18next-vue'
   import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
+  import { useRoute, useRouter } from 'vue-router'
   import { useInstanceStore } from '@/views/projects/project/instance.store'
+  import { ownDomainActions } from '@/views/projects/project/own-domain-actions'
   import { getAutomaticBackupSettings } from '@/entities/project/instance-backups.api'
+  import { isOnEngine } from '@/entities/project/server-type'
   import { isBackupStoreMissing } from '@/entities/project/ui/backups/automatic-backup'
   import { backupStoreMissingTooltip } from '@/entities/project/ui/backups/backup-store-missing'
   import BackupAutomaticSwitcher from '@/entities/project/ui/backups/BackupAutomaticSwitcher.vue'
@@ -195,6 +200,8 @@
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { useAppEvent } from '@/shared/events/app-events'
+  import { capability } from '@/shared/session/capabilities'
+  import { projectHostingSections } from '@/shared/session/home-access'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
 
@@ -214,7 +221,7 @@
   const autoBackupSettings = ref<AutomaticBackupSettings>({})
   // No backup store: "Create backup" is blocked. Unknown (loading, failed GET) blocks nothing.
   const storeMissing = computed(() => isBackupStoreMissing(autoBackupSettings.value, props.instance.server_settings?.uses_own_backup_system))
-  const storeMissingTooltip = computed(() => backupStoreMissingTooltip('create', Boolean(session.home?.app?.community_panel)))
+  const storeMissingTooltip = computed(() => backupStoreMissingTooltip('create', capability(session.home, 'backups').store_setup))
 
   const fetchingSslInfo = ref(true)
   const sslInfo = ref<SslInfo>({ certificate_installed: false })
@@ -231,10 +238,25 @@
   const isBlocking = computed(() => isSslOrderBlocking(props.instance.ssl_order_status))
   const sslOrderBlockingTooltip = computed(() => t('tooltip.hosting.dns.status.pending.alert').replace('{domain}', props.instance.domain ?? ''))
   const sslOrderDomain = computed(() => ({ domain: props.instance.domain, ssl_order_status: props.instance.ssl_order_status }))
+  const route = useRoute()
+  const router = useRouter()
+  // A name that cannot get a trusted certificate: the SSL dialog offers Add Domain / Change Domain.
+  const sslOwnDomainActions = computed(() => ownDomainActions(props.instance, {
+    offeredSections: projectHostingSections(session.home),
+    base: () => route?.path.split('/', 2)[1] || 'projects',
+    push: path => router?.push(path),
+  }))
   const orderCustomSslLink = computed(() => String(session.home?.app?.order_custom_ssl_certificate_link ?? ''))
+
+  // Only an Engine has a backup schedule and detected certificates; a control panel (WP Cloud, cPanel…) refuses both requests.
+  const onControlPanel = computed(() => !isOnEngine(props.instance))
 
   /** The settings, then the instance's own backup flag. */
   async function loadAutomaticBackups (): Promise<void> {
+    if (onControlPanel.value) {
+      automaticBackupsLoading.value = false
+      return
+    }
     automaticBackupsLoading.value = true
     autoBackupSettings.value = await getAutomaticBackupSettings(props.instance.id)
     props.instance.setAutomaticBackup(autoBackupSettings.value.frequency !== 'never')
@@ -246,7 +268,18 @@
   // Only the newest request may write the result, the error flag and the loading state (as `latestInstanceLogsRequest` on Logs).
   let latestSslRequest = 0
 
+  const canManageSsl = computed(() => props.instance.hasManageSslPrivilege())
+
   async function fetchSslInfo (): Promise<void> {
+    if (!canManageSsl.value) {
+      return
+    }
+    if (onControlPanel.value) {
+      // The unknown state: a dash.
+      sslFetchFailed.value = true
+      fetchingSslInfo.value = false
+      return
+    }
     const request = ++latestSslRequest
     fetchingSslInfo.value = true
     sslFetchFailed.value = false

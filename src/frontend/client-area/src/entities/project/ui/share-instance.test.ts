@@ -15,6 +15,8 @@ import {
   momentFromNow,
   normalizeWordpressUserId,
   roleHasSso,
+  sharesApplyToStagings,
+  shareShowsWordpress,
   type ShareUser,
   suggestionMatches,
   wordpressUserIdOf,
@@ -274,5 +276,46 @@ describe('hasStagings', () => {
     expect(hasStagings({ id: 5, subInstances: [] }, [])).toBe(false)
     expect(hasStagings({ id: 0 }, [{ id: 1, subInstances: [] }, { id: 2, subInstances: [{}] }])).toBe(true)
     expect(hasStagings({ id: 5, subInstances: [{}] }, [{ id: 1, subInstances: [] }])).toBe(false)
+  })
+})
+
+describe('sharesApplyToStagings', () => {
+  const share = (email: string, extra: Partial<SharedAccessEntry> = {}): SharedAccessEntry => ({ email, role: 'view_only', ...extra })
+
+  it('is on only when every listed share reaches the stagings, over one project or a selection', () => {
+    expect(sharesApplyToStagings([{ sharedAccess: [share('a@x.io', { apply_to_stagings: true }), share('b@x.io', { apply_to_stagings: true })] }])).toBe(true)
+    expect(sharesApplyToStagings([{ sharedAccess: [share('a@x.io', { apply_to_stagings: true }), share('b@x.io', { apply_to_stagings: false })] }])).toBe(false)
+    expect(sharesApplyToStagings([
+      { sharedAccess: [share('a@x.io', { apply_to_stagings: true })] },
+      { sharedAccess: [share('a@x.io', { apply_to_stagings: true })] },
+    ])).toBe(true)
+    expect(sharesApplyToStagings([
+      { sharedAccess: [share('a@x.io', { apply_to_stagings: true })] },
+      { sharedAccess: [share('b@x.io', { apply_to_stagings: false })] },
+    ])).toBe(false)
+  })
+
+  it('stays off with no share or a share without the field', () => {
+    expect(sharesApplyToStagings([{ sharedAccess: [] }])).toBe(false)
+    expect(sharesApplyToStagings([{}])).toBe(false)
+    expect(sharesApplyToStagings([{ sharedAccess: [share('a@x.io', { apply_to_stagings: true }), share('b@x.io')] }])).toBe(false)
+  })
+})
+
+describe('shareShowsWordpress', () => {
+  it('follows the instance in single mode', () => {
+    expect(shareShowsWordpress({ type: 'custom' }, [])).toBe(false)
+    expect(shareShowsWordpress({ type: 'wordpress' }, [])).toBe(true)
+    expect(shareShowsWordpress({}, [])).toBe(true)
+  })
+
+  it('is true in multi mode when any selected project is WordPress', () => {
+    expect(shareShowsWordpress({}, [{ type: 'custom' }, { type: 'custom' }])).toBe(false)
+    expect(shareShowsWordpress({}, [{ type: 'custom' }, { type: 'wordpress' }])).toBe(true)
+  })
+
+  it('ignores the placeholder instance in multi mode', () => {
+    expect(shareShowsWordpress({ type: 'wordpress' }, [{ type: 'custom' }])).toBe(false)
+    expect(shareShowsWordpress({ type: 'custom' }, [{ type: 'wordpress' }])).toBe(true)
   })
 })

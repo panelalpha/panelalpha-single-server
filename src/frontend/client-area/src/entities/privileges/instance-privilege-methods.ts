@@ -20,6 +20,7 @@ const SIMPLE_METHODS = {
   hasViewPhpLogsPrivilege: PRIVILEGES.VIEW_PHP_LOGS,
   hasViewWebserverLogsPrivilege: PRIVILEGES.VIEW_WEBSERVER_LOGS,
   hasViewReportsPrivilege: PRIVILEGES.VIEW_REPORTS,
+  hasManageReportingPrivilege: PRIVILEGES.MANAGE_REPORTING,
   hasManageCdnPrivilege: PRIVILEGES.MANAGE_CDN,
   hasDeleteInstancePrivilege: PRIVILEGES.DELETE_INSTANCE,
   hasCopyInstancePrivilege: PRIVILEGES.COPY_INSTANCE,
@@ -47,6 +48,7 @@ const SIMPLE_METHODS = {
   hasManageWordpressUsersPrivilege: PRIVILEGES.MANAGE_WORDPRESS_USERS,
   hasManageEdgeCachePrivilege: PRIVILEGES.MANAGE_EDGE_CACHE,
   hasManageSearchEngineIndexingPrivilege: PRIVILEGES.MANAGE_SEARCH_ENGINE_INDEXING,
+  hasManageSecurityPrivilege: PRIVILEGES.MANAGE_SECURITY,
   hasWordPressViewLogsPrivilege: PRIVILEGES.WORDPRESS_VIEW_LOGS,
   hasManageCloudflarePrivilege: PRIVILEGES.MANAGE_CLOUDFLARE,
   hasManageMcpPrivilege: PRIVILEGES.MANAGE_MCP,
@@ -73,6 +75,7 @@ export type PrivilegeCarrier = {
   privileges: readonly string[] | null | undefined
   type?: string | null
   source?: { type?: string } | null
+  owned?: boolean
 }
 
 type SimpleMethods = { [K in keyof typeof SIMPLE_METHODS]: () => boolean }
@@ -80,6 +83,16 @@ type SimpleMethods = { [K in keyof typeof SIMPLE_METHODS]: () => boolean }
 export interface InstancePrivilegeMethods extends SimpleMethods {
   hasPrivilege: (permission: string) => boolean
   hasAnyHostingPrivilege: () => boolean
+  /**
+   * The Security page (legacy app `privilegeMethods.js:178-181`): its own privilege, which a plan can switch off, and one of its
+   * cards (the certificate and forced HTTPS ones need `hosting.manage_ssl`, search engine indexing its own).
+   */
+  hasSecuritySectionPrivilege: () => boolean
+  /**
+   * The user owns the project (`owned === true`). Owner-only writes (site password, project settings) are refused for anyone
+   * else, whatever privileges they have, so those controls gate on this and not on a privilege.
+   */
+  isOwner: () => boolean
   /** `type === 'wordpress'` (the type captured when the resource was built). */
   hasInstallationDetails: () => boolean
   hasViewInstallationDetailsPrivilege: () => boolean
@@ -90,7 +103,7 @@ export interface InstancePrivilegeMethods extends SimpleMethods {
 }
 
 /** `type` is the API `type` the resource was built from (legacy closes over `app.type`, not the lite `app_type`). */
-export function createInstancePrivilegeMethods (type: string | null | undefined): InstancePrivilegeMethods {
+export function createInstancePrivilegeMethods (type: string | null | undefined, serverType?: string): InstancePrivilegeMethods {
   const methods: Record<string, (this: PrivilegeCarrier, ...args: string[]) => boolean> = {}
 
   for (const [name, permission] of Object.entries(SIMPLE_METHODS)) {
@@ -104,6 +117,17 @@ export function createInstancePrivilegeMethods (type: string | null | undefined)
   }
   methods.hasAnyHostingPrivilege = function (this: PrivilegeCarrier) {
     return (this.privileges || []).some(privilege => privilege.startsWith('hosting.'))
+  }
+  methods.hasSecuritySectionPrivilege = function (this: PrivilegeCarrier) {
+    return checkPrivilege(this.privileges, PRIVILEGES.MANAGE_SECURITY)
+      && (checkPrivilege(this.privileges, PRIVILEGES.MANAGE_SSL) || checkPrivilege(this.privileges, PRIVILEGES.MANAGE_SEARCH_ENGINE_INDEXING))
+  }
+  methods.isOwner = function (this: PrivilegeCarrier) {
+    return this.owned === true
+  }
+  // WP Cloud's read-only WordPress root takes no `.maintenance` file, so the mode cannot be switched on there.
+  methods.hasManageMaintenanceModePrivilege = function (this: PrivilegeCarrier) {
+    return serverType !== 'wp-cloud' && checkPrivilege(this.privileges, PRIVILEGES.MANAGE_MAINTENANCE_MODE)
   }
   methods.hasInstallationDetails = function () {
     return type === 'wordpress'

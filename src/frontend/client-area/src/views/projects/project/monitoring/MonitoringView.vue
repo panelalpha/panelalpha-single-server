@@ -233,4 +233,12 @@
     min-width: 313px;
   }
 }
+
+// At 320px the 209px select and the longest word of the title need 331px of the 288px the title box has, so the page
+// would scroll sideways and clip the heading. Below 360px the select keeps the width of its own label.
+@media (max-width: 359.98px) {
+  .page-title .ml-auto > .v-input {
+    min-width: 0;
+  }
+}
 </style>

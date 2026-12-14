@@ -87,7 +87,6 @@
               @click="emit('action-install')"
             >
               <v-icon
-                color="white"
                 icon="$installIcon"
                 size="24"
               />
@@ -103,7 +102,6 @@
               @click="emit('action-activate')"
             >
               <v-icon
-                color="white"
                 icon="$checkcircle"
                 size="24"
               />

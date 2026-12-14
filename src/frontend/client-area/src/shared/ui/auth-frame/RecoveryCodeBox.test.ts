@@ -15,7 +15,7 @@ describe('RecoveryCodeBox', () => {
     expect(alert.text()).toContain('Save it')
     expect(alert.attributes('role')).toBeUndefined()
     expect(wrapper.get('h4').text()).toBe('message.confirmAction')
-    const label = wrapper.get('label.checkbox-label')
+    const label = wrapper.get('div.checkbox-label')
     expect(label.find('input[type="checkbox"]').exists()).toBe(true)
     expect(label.text()).toContain('I saved it')
     wrapper.unmount()

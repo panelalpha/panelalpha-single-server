@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAllCachedGet } from '@/shared/api/cached-get'
 import { api } from '@/shared/api/client'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { buildListQuery, listInstances, screenshotUrl } from './instances.api'
 
 vi.mock('@/shared/api/client', () => ({
@@ -86,7 +87,7 @@ describe('instances.api', () => {
       expect(result.data).toHaveLength(1)
       expect(result.data[0]!.title).toBe('Demo')
       expect(result.data[0]!.hasInstallStatus()).toBe(false)
-      expect(result.data[0]!.screenshot_url).toBe('/api/instances/1/screenshot.jpg?time=5')
+      expect(result.data[0]!.screenshot_url).toBe('/api/projects/1/screenshot.jpg?time=5')
       expect(result.meta.total).toBe(1)
     })
 
@@ -112,7 +113,7 @@ describe('instances.api', () => {
         data: { data: [{ id: 2, name: 'P', url: 'https://p.example', screenshot_time: 9 }], meta: { total: 1 } },
       })
 
-      const result = await listInstances({ home: { app: { single_server: { active: true } } } })
+      const result = await listInstances({ home: { app: { ...editionApp('single-server-pro'), single_server: { active: true } } } })
 
       expect(result.data[0]!.screenshot_url).toBe('/api/projects/2/screenshot.jpg?time=9')
     })
@@ -120,8 +121,7 @@ describe('instances.api', () => {
 
   describe('screenshotUrl', () => {
     it('builds the legacy screenshot url', () => {
-      expect(screenshotUrl(4, 12)).toBe('/api/instances/4/screenshot.jpg?time=12')
-      expect(screenshotUrl(4, 12, true)).toBe('/api/projects/4/screenshot.jpg?time=12')
+      expect(screenshotUrl(4, 12)).toBe('/api/projects/4/screenshot.jpg?time=12')
     })
   })
 })

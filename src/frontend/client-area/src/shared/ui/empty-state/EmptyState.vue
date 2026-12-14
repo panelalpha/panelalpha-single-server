@@ -80,46 +80,6 @@
   </div>
 
   <div
-    v-else-if="variant === 'welcome'"
-    class="nodata-container__box no-data--welcome"
-  >
-    <div
-      v-if="$slots.image"
-      class="nodata-container__img"
-    >
-      <slot name="image" />
-    </div>
-
-    <slot
-      v-if="$slots['above-title']"
-      name="above-title"
-    />
-
-    <component
-      :is="tag"
-      v-if="title"
-      class="nodata-container__title h1 mt-1"
-      :data-testid="titleTestid"
-    >
-      {{ title }}
-    </component>
-
-    <p
-      v-if="desc"
-      class="nodata-container__message mb-0 p-1 mt-4"
-    >
-      {{ desc }}
-    </p>
-
-    <div
-      v-if="$slots.action"
-      class="nodata-container__action mt-8"
-    >
-      <slot name="action" />
-    </div>
-  </div>
-
-  <div
     v-else-if="variant === 'panel'"
     class="no-data no-data--panel"
   >
@@ -382,7 +342,7 @@
   text-align: center;
 }
 
-// card (legacy LogsNoData / InstanceNoData `nodata-container`); welcome reuses the box.
+// card (legacy LogsNoData `nodata-container`).
 .nodata-container__box {
   margin: auto;
   max-width: 560px;

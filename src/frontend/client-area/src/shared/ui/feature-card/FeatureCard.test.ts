@@ -72,6 +72,29 @@ describe('FeatureCheckList', () => {
     expect(rich.text()).toBe('Bold · rest')
   })
 
+  it('renders { text, hint } as the text and an (i) button with the hint as its name and as the tooltip text', async () => {
+    const hint = 'The hint of the line.'
+    const wrapper = await mountKit(FeatureCheckList, { props: { items: [{ text: 'With hint', hint }] } })
+    const item = wrapper.get('li')
+    expect(item.text()).toBe('With hint')
+    const buttons = item.findAll('button.feature-checks__hint')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.attributes('type')).toBe('button')
+    expect(buttons[0]!.attributes('aria-label')).toBe(hint)
+    expect(buttons[0]!.attributes('aria-describedby')).toBeUndefined()
+    const tooltip = wrapper.findComponent({ name: 'VTooltip' })
+    expect(tooltip.props('text')).toBe(hint)
+    expect(tooltip.props('location')).toBe('top')
+    expect(tooltip.props('openOnClick')).toBe(true)
+    expect(tooltip.props('contentClass')).toBe('dropdown-top')
+  })
+
+  it('renders no hint button for a text and for { title, text }', async () => {
+    const wrapper = await mountKit(FeatureCheckList, { props: { items: ['Plain', { title: 'Bold', text: 'rest' }] } })
+    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'VTooltip' }).exists()).toBe(false)
+  })
+
   it('row and the wide layout add their classes', async () => {
     const wrapper = await mountKit(FeatureCheckList, { props: { items: ['a'], row: true, layout: 'wide' } })
     expect(wrapper.classes()).toEqual(expect.arrayContaining(['feature-checks--row', 'feature-checks--wide']))

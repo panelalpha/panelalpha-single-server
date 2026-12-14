@@ -16,11 +16,18 @@
       {{ shown === null ? t('button.secret.show') : t('button.secret.hide') }}
     </AppButton>
 
-    <password-confirm-modal
-      v-if="confirmOpen"
-      @confirmed="onConfirmed"
-      @modal-close="confirmOpen = false"
-    />
+    <!-- A dialog with the overlay, like the other modals: drawn inline it pushed the Installation Details rows apart (base#411). -->
+    <AppDialog
+      v-model="confirmOpen"
+      overlay
+      scroll-lock="mobile"
+      transition="custom-dialog-transition"
+    >
+      <password-confirm-modal
+        @confirmed="onConfirmed"
+        @modal-close="confirmOpen = false"
+      />
+    </AppDialog>
   </span>
 </template>
 
@@ -32,6 +39,7 @@
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
+  import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import PasswordConfirmModal from './PasswordConfirmModal.vue'
   import { apiErrorStatus, revealProjectSecret } from './secret.api'
 

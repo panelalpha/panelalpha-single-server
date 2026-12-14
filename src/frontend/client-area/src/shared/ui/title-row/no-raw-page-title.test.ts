@@ -24,7 +24,7 @@ function walk (directory: string): string[] {
 }
 
 const files = walk(join(SRC, 'views'))
-// `hosting-title-row.scss` has no importer since this change (kept on disk: no deletes in the autopilot).
+// `hosting-title-row.scss` has no importer.
 const EXEMPT = new Set([join(SRC, 'views', 'hosting', 'hosting-title-row.scss')])
 
 describe('page title contract', () => {

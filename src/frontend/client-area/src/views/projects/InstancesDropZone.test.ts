@@ -87,15 +87,15 @@ describe('InstancesDropZone', () => {
     wrapper.unmount()
   })
 
-  it('emits invalid-drop with the legacy key for a disallowed type, too many items and an empty drop', async () => {
+  it('emits invalid-drop with the legacy key for a database dump, too many items and an empty drop', async () => {
     const wrapper = await mountZone()
-    wrapper.element.dispatchEvent(dropEvent('drop', [new File(['x'], 'notes.txt')]))
+    wrapper.element.dispatchEvent(dropEvent('drop', [new File(['x'], 'dump.sql')]))
     await vi.waitFor(() => expect(wrapper.emitted('invalid-drop')).toHaveLength(1))
-    expect(wrapper.emitted('invalid-drop')![0]).toEqual(['heading.onboarding.zipDeploy.file.invalidType'])
+    expect(wrapper.emitted('invalid-drop')![0]).toEqual(['heading.onboarding.zipDeploy.file.databaseDump'])
 
-    wrapper.element.dispatchEvent(dropEvent('drop', Array.from({ length: 6 }, (_, i) => new File(['x'], `f${i}.zip`))))
+    wrapper.element.dispatchEvent(dropEvent('drop', Array.from({ length: 6 }, (_, i) => new File(['x'], `f${i}.txt`))))
     await vi.waitFor(() => expect(wrapper.emitted('invalid-drop')).toHaveLength(2))
-    expect(wrapper.emitted('invalid-drop')![1]).toEqual(['heading.onboarding.zipDeploy.file.maxSelections'])
+    expect(wrapper.emitted('invalid-drop')![1]).toEqual(['heading.onboarding.zipDeploy.file.maxSelections', { count: 5 }])
 
     wrapper.element.dispatchEvent(dropEvent('drop', []))
     await vi.waitFor(() => expect(wrapper.emitted('invalid-drop')).toHaveLength(3))

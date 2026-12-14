@@ -188,6 +188,20 @@ export const useInstanceStore = defineStore('instance', () => {
   }
 
   /** `ssl-certificate-installed` and the lite installation events: the SSL order status of the page's instance. */
+  /** The Reporting page's switch after the server accepted it (legacy app `Instances.js:409-412`). */
+  function patchReportProviderTagDisabled (disabled: boolean): void {
+    if (instance.value) {
+      instance.value.report_provider_tag_disabled = disabled
+    }
+  }
+
+  /** The site password switch after the server accepted it: `details.password_protection` of the page's instance. */
+  function patchPasswordProtection (enabled: boolean): void {
+    if (instance.value) {
+      instance.value.details = { ...instance.value.details, password_protection: enabled }
+    }
+  }
+
   function patchSslOrderStatus (status: string): void {
     if (instance.value) {
       instance.value.ssl_order_status = status
@@ -311,6 +325,8 @@ export const useInstanceStore = defineStore('instance', () => {
     setWordpressVersion,
     setWoocommerceInstalling,
     patchSslOrderStatus,
+    patchPasswordProtection,
+    patchReportProviderTagDisabled,
     refreshSslOrderStatus,
     setSharedAccess,
     fetchModes,

@@ -1,4 +1,5 @@
 import type * as InstancesApi from './instances.api'
+import type { HomeCapabilities } from '@/shared/session/capabilities'
 import type { VueWrapper } from '@vue/test-utils'
 import type * as LabelsApi from '@/entities/label/labels.api'
 import type * as ShareApi from '@/entities/project/share-instance.api'
@@ -14,7 +15,10 @@ import * as shareApi from '@/entities/project/share-instance.api'
 import CreateStagingModal from '@/entities/project/ui/CreateStagingModal.vue'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { emit, on, resetAppEvents } from '@/shared/events/app-events'
+import { resetRemovedProjects } from '@/shared/realtime/removed-projects'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
+import DataIterator from '@/shared/ui/data-iterator/DataIterator.vue'
 import { mountKit } from '@/test/mount-kit'
 import * as instancesApi from './instances.api'
 import { useInstancesStore } from './instances.store'
@@ -74,14 +78,20 @@ function listOf (ids: number[], total = ids.length, overrides: (id: number) => P
   return { data: ids.map(id => toInstanceResource(raw(id, overrides(id)))), meta: { total } }
 }
 
-async function mountView (singleServer = false) {
+// The list is the same in every edition; `overrides` changes single capabilities of `/home`.
+async function mountView (singleServer = false, overrides: Partial<HomeCapabilities> = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { integrations: {}, single_server: { active: singleServer } }, user: { name: 'Jane' } })
+  useSessionStore().hydrateHome({ app: { integrations: {}, ...editionApp(singleServer ? 'single-server-pro' : 'multi-server-business', overrides) }, user: { name: 'Jane' } })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
   const wrapper = await mountKit(InstancesView, { global: { plugins: [pinia, router] } })
   return wrapper
 }
+
+// A cancelled installation marks its project removed for a while (module state); every test starts with none.
+beforeEach(() => {
+  resetRemovedProjects()
+})
 
 describe('InstancesView', () => {
   beforeEach(() => {
@@ -98,7 +108,7 @@ describe('InstancesView', () => {
     const wrapper = await mountView()
     await flushPromises()
 
-    expect(wrapper.find('h1').text()).toBe('heading.instance.title')
+    expect(wrapper.find('h1').text()).toBe('heading.instance.titleProjects')
     expect(wrapper.findAll('[data-testid="instance-card-skeleton"]')).toHaveLength(8)
     expect(wrapper.find('[data-testid="instance-card"]').exists()).toBe(false)
     wrapper.unmount()
@@ -117,32 +127,90 @@ describe('InstancesView', () => {
     wrapper.unmount()
   })
 
-  it('shows the onboarding card for an empty, unfiltered list', async () => {
+  // The empty, unfiltered list is the same intro card in every edition.
+  async function mountEmpty (edition: 'community' | 'pro', style: '0' | '1') {
+    localStorage.setItem('instancesListStyle', style)
     vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([]))
-    const wrapper = await mountView()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const app = edition === 'community' ? editionApp('single-server-community') : editionApp('single-server-pro')
+    useSessionStore().hydrateHome({ app: { integrations: {}, ...app }, user: { name: 'Jane' } })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
+    const wrapper = await mountKit(InstancesView, { global: { plugins: [pinia, router] } })
     await flushPromises()
+    return wrapper
+  }
 
-    expect(wrapper.find('.no-data--instances').exists()).toBe(true)
-    expect(wrapper.find('h1.nodata-container__title').exists()).toBe(true)
-    expect(wrapper.classes()).toContain('instances-no-data-container')
-    expect(wrapper.find('.data-iterator-filter-controls').exists()).toBe(false)
+  const EMPTY_CASES = [
+    ['community', 'cards', '0'],
+    ['community', 'table', '1'],
+    ['pro', 'cards', '0'],
+    ['pro', 'table', '1'],
+  ] as const
+
+  it.each(EMPTY_CASES)('shows the intro card under the title, without switch, filters, grid or table (%s, %s)', async (edition, _name, style) => {
+    const wrapper = await mountEmpty(edition, style)
+
+    expect(wrapper.find('h1[data-testid="instances-title"]').text()).toBe('heading.instance.titleProjects')
+    expect(wrapper.find('[data-testid="instances-style-switch"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="instances-filter-controls"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="instances-drop-zone"] [data-testid="instances-content"] [data-testid="instances-no-data"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="instance-table"]').exists()).toBe(false)
+    expect(wrapper.findComponent(DataIterator).exists()).toBe(false)
+    expect(wrapper.findAll('.data-iterator-card')).toHaveLength(0)
+    expect(wrapper.find('.no-results-container').exists()).toBe(false)
+    expect(wrapper.classes()).not.toContain('instances-no-data-container')
+    expect(wrapper.get('h2[data-testid="instances-no-data-title"]').text()).toBe('message.emptyTable.instances.title')
+    expect(wrapper.get('[data-testid="instances-no-data"]').text()).toContain('Create a WordPress site, deploy from Git or upload your files. Your projects will be listed here.')
+    expect(wrapper.get('[data-testid="instances-no-data-create"]').text()).toContain('button.instance.create')
+    expect(wrapper.find('.first-project-illustration').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('shows the API error with Retry, not the onboarding card or an empty frame, when the load fails', async () => {
+  it.each(EMPTY_CASES)('Create First Project refreshes the services, then starts the installation flow (%s, %s)', async (edition, _name, style) => {
+    const wrapper = await mountEmpty(edition, style)
+    const order: string[] = []
+    const refreshServices = vi.spyOn(useSessionStore(), 'refreshServices').mockImplementation(async () => {
+      order.push('refresh')
+    })
+    on('start-installation-process', () => order.push('start'))
+
+    await wrapper.get('[data-testid="instances-no-data-create"]').trigger('click')
+    await flushPromises()
+
+    expect(refreshServices).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['refresh', 'start'])
+    wrapper.unmount()
+  })
+
+  it('keeps the title-row Add Project button below md next to the intro card', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 375
+    try {
+      const wrapper = await mountEmpty('community', '0')
+      expect(wrapper.find('[data-testid="instances-add-project"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="instances-no-data"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="instances-style-switch"]').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
+  it('shows the API error with Retry, not the intro card or an empty frame, when the load fails', async () => {
     vi.mocked(instancesApi.listInstances).mockRejectedValue({ response: { status: 500, data: { message: 'Engine #1 is unreachable' } } })
     const wrapper = await mountView()
     await flushPromises()
 
-    expect(wrapper.find('.no-data--instances').exists()).toBe(false)
-    expect(wrapper.find('h1').text()).toBe('heading.instance.title')
+    expect(wrapper.find('[data-testid="instances-no-data"]').exists()).toBe(false)
+    expect(wrapper.find('h1').text()).toBe('heading.instance.titleProjects')
     expect(wrapper.find('.no-results-container').exists()).toBe(false)
     expect(wrapper.get('[data-testid="instances-load-error"]').text()).toContain('Engine #1 is unreachable')
     expect(wrapper.get('[data-testid="instances-load-retry"]').text()).toBe('button.retry')
     wrapper.unmount()
   })
 
-  it('Retry reloads the list and an empty answer shows the onboarding card', async () => {
+  it('Retry reloads the list and an empty answer shows the intro card', async () => {
     vi.mocked(instancesApi.listInstances).mockRejectedValueOnce(new Error('500'))
     const wrapper = await mountView()
     await flushPromises()
@@ -152,7 +220,20 @@ describe('InstancesView', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="instances-load-error"]').exists()).toBe(false)
-    expect(wrapper.find('.no-data--instances').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="instances-no-data"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each(EMPTY_CASES)('keeps the switch, the filters and the no-results box for a search with no match (%s, %s)', async (edition, _name, style) => {
+    const wrapper = await mountEmpty(edition, style)
+
+    useInstancesStore().searchTerm = 'nothing-matches'
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="instances-no-data"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="instances-style-switch"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="instances-filter-controls"]').exists()).toBe(true)
+    expect(wrapper.find('.no-results-container').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -245,6 +326,23 @@ describe('InstancesView table and footer', () => {
     expect(wrapper.find('.custom-sort').exists()).toBe(true)
     expect(wrapper.findAll('.table-row')).toHaveLength(3)
     expect(wrapper.findAll('.table-row .item__title').map(title => title.text())).toEqual(['Site 1', 'Site 2', 'Site 3'])
+    wrapper.unmount()
+  })
+
+  it('hides the Visitors column while no listed project has a visitors count', async () => {
+    const wrapper = await mountList()
+
+    expect(wrapper.findAll('.custom-sort__item').map(item => item.text())).not.toContain('table.header.visitors')
+    expect(wrapper.find('.table-row .item--visitors').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the Visitors column when a listed project has a visitors count', async () => {
+    const wrapper = await mountList(listOf([1, 2], 2, id => (id === 1 ? { stats: { visitors: { unique: 42, unique_lastmonth: 21 } } } : {})))
+
+    expect(wrapper.findAll('.custom-sort__item').map(item => item.text())).toContain('table.header.visitors')
+    expect(wrapper.findAll('.table-row .item--visitors')).toHaveLength(2)
+    expect(wrapper.get('.table-row .item--visitors').text()).toContain('42')
     wrapper.unmount()
   })
 
@@ -468,7 +566,7 @@ describe('InstancesView selection and mass actions', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const session = useSessionStore()
-    session.hydrateHome({ app: { integrations: {}, single_server: { active: false } }, user: { name: 'Jane' } })
+    session.hydrateHome({ app: { integrations: {}, ...editionApp('multi-server-business'), single_server: { active: false } }, user: { name: 'Jane' } })
     const ensureHome = vi.spyOn(session, 'ensureHome').mockResolvedValue(session.home!)
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
     const wrapper = await mountKit(InstancesView, { global: { plugins: [pinia, router] }, attachTo: host })
@@ -582,10 +680,94 @@ describe('InstancesView selection and mass actions', () => {
     bodyQueryAll('[data-testid="instances-modal"] .v-card-actions .v-btn')[0]!.click()
     await flushPromises()
 
-    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Forbidden.'])
+    // A selection names the project it could not delete, one line each.
+    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Site 1: Forbidden.\nSite 2: Forbidden.'])
     expect([...store.checkedItems]).toEqual([1, 2])
     expect(bodyQuery('[data-testid="instances-modal"]')).not.toBeNull()
     wrapper.unmount()
+  })
+
+  it('drops a deleted project from the selection and keeps the refused one, so the next Delete finishes', async () => {
+    // The staging refusal: the first project goes, the WordPress one with a staging copy does not.
+    const stagingRefusal = Object.assign(new Error('staging'), {
+      response: { status: 422, data: { errors: { 0: ['Cannot remove instance with existing staging instance.'] } } },
+    })
+    vi.mocked(instancesApi.deleteInstance).mockImplementation(async (id: number) => {
+      if (Number(id) === 2) {
+        throw stagingRefusal
+      }
+    })
+    const { wrapper, store } = await mountSelected()
+    await clickBar('instances-snackbar-remove')
+
+    for (const checkbox of bodyQueryAll('[data-testid="instances-modal"] .v-card-text .checkbox input')) {
+      checkbox.click()
+    }
+    await flushPromises()
+    bodyQueryAll('[data-testid="instances-modal"] .v-card-actions .v-btn')[0]!.click()
+    await flushPromises()
+
+    // The deleted project leaves the selection, the refused one stays and the dialog names it.
+    expect([...store.checkedItems]).toEqual([2])
+    expect(bodyQuery('[data-testid="instances-modal"]')).not.toBeNull()
+    expect(bodyQuery('[data-testid="instances-modal"]')!.textContent).toContain('message.instance.delete.stagingFirst')
+    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Site 2: message.instance.delete.stagingFirst'])
+
+    // Once the staging copy is gone the same dialog finishes.
+    vi.mocked(instancesApi.deleteInstance).mockResolvedValue(undefined)
+    bodyQueryAll('[data-testid="instances-modal"] .v-card-actions .v-btn')[0]!.click()
+    await flushPromises()
+
+    expect(vi.mocked(instancesApi.deleteInstance).mock.calls.at(-1)).toEqual([2, { remove_data: true, remove_database: true, confirm: true }])
+    expect(useAlertsStore().activeAlerts.map(alert => alert.successMessage).filter(Boolean)).toEqual(['notification.instance.modal.delete.success'])
+    expect(store.checkedItems).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('relabels the dialog left open after a partial delete for the projects still selected (PA-494)', async () => {
+    // The dialog's own words, so the count shows in the text.
+    i18next.addResources('en', 'translation', {
+      'heading.instance.delete.title_one': 'Delete project',
+      'heading.instance.delete.title_other': 'Delete projects',
+      'heading.instance.delete.message_one': 'Delete {{count}} project?',
+      'heading.instance.delete.message_other': 'Delete {{count}} projects?',
+      'button.deleteInstance_one': 'Delete project',
+      'button.deleteInstance_other': 'Delete {{count}} projects',
+    })
+    try {
+      vi.mocked(instancesApi.deleteInstance).mockImplementation(async (id: number) => {
+        if (Number(id) === 2) {
+          throw Object.assign(new Error('staging'), {
+            response: { status: 422, data: { errors: { 0: ['Cannot remove instance with existing staging instance.'] } } },
+          })
+        }
+      })
+      const { wrapper, store } = await mountSelected()
+      await clickBar('instances-snackbar-remove')
+      const modalText = () => bodyQuery('[data-testid="instances-modal"]')!.textContent!.replace(/\s+/g, ' ')
+      const submit = () => bodyQueryAll('[data-testid="instances-modal"] .v-card-actions .v-btn')[0]!
+      expect(modalText()).toContain('Delete 2 projects?')
+      expect(submit().textContent).toContain('Delete 2 projects')
+
+      for (const checkbox of bodyQueryAll('[data-testid="instances-modal"] .v-card-text .checkbox input')) {
+        checkbox.click()
+      }
+      await flushPromises()
+      submit().click()
+      await flushPromises()
+
+      expect([...store.checkedItems]).toEqual([2])
+      expect(modalText()).toContain('Delete 1 project?')
+      expect(modalText()).not.toContain('Delete 2 projects')
+      expect(submit().textContent).toContain('Delete project')
+      // The refusal and the ticked acknowledgements stay, so the next press can go straight away.
+      expect(modalText()).toContain('message.instance.delete.stagingFirst')
+      expect(submit().hasAttribute('disabled')).toBe(false)
+      wrapper.unmount()
+    } finally {
+      i18next.removeResourceBundle('en', 'translation')
+      i18next.addResourceBundle('en', 'translation', {})
+    }
   })
 
   it('opens the unsuspend prompt from a suspended card and opens the link in a new tab', async () => {
@@ -596,7 +778,7 @@ describe('InstancesView selection and mass actions', () => {
     })
     const pinia = createPinia()
     setActivePinia(pinia)
-    useSessionStore().hydrateHome({ app: { integrations: {}, single_server: { active: false } }, user: { service_unsuspend_link: 'https://pay.example.com' } })
+    useSessionStore().hydrateHome({ app: { integrations: {}, ...editionApp('multi-server-business'), single_server: { active: false } }, user: { service_unsuspend_link: 'https://pay.example.com' } })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
     const host = document.createElement('div')
     document.body.append(host)
@@ -629,6 +811,43 @@ describe('InstancesView selection and mass actions', () => {
     expect(document.documentElement.classList.contains('scrollLock')).toBe(false)
   })
 
+  it('clears the cache of every selected project from the bar, alerts once and keeps the selection', async () => {
+    vi.mocked(instancesApi.clearInstanceCache).mockResolvedValue(undefined)
+    const { wrapper, store } = await mountSelected([1, 2, 3], [0, 1], () => ({ privileges: ['wordpress.clear_cache'] }))
+    await clickBar('instances-snackbar-clear-cache')
+
+    const modal = bodyQuery('[data-testid="instances-modal"]')!
+    expect(modal.textContent).toContain('heading.instance.clearCache.title')
+    bodyQueryAll('[data-testid="instances-modal"] .v-card-actions .v-btn')[0]!.click()
+    await flushPromises()
+
+    expect(vi.mocked(instancesApi.clearInstanceCache).mock.calls).toEqual([[1], [2]])
+    expect(useAlertsStore().activeAlerts.map(alert => alert.successMessage)).toEqual(['notification.instance.modal.clearCache.success'])
+    expect([...store.checkedItems]).toEqual([1, 2])
+    expect(bodyQuery('[data-testid="instances-modal"]')?.closest('.v-overlay--active') ?? null).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('shows the error of a refused bulk Clear cache and closes the dialog', async () => {
+    vi.mocked(instancesApi.clearInstanceCache).mockRejectedValue(Object.assign(new Error('nope'), { response: { status: 403, data: { message: 'Forbidden.' } } }))
+    const { wrapper } = await mountSelected([1, 2, 3], [0, 1], () => ({ privileges: ['wordpress.clear_cache'] }))
+    await clickBar('instances-snackbar-clear-cache')
+    bodyQueryAll('[data-testid="instances-modal"] .v-card-actions .v-btn')[0]!.click()
+    await flushPromises()
+
+    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Forbidden.'])
+    expect(bodyQuery('[data-testid="instances-modal"]')?.closest('.v-overlay--active') ?? null).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('hides the bulk Clear cache when a selected project lacks the clear-cache privilege', async () => {
+    const { wrapper } = await mountSelected([1, 2, 3], [0, 1], id => ({ privileges: id === 1 ? ['wordpress.clear_cache'] : [] }))
+
+    expect(bodyQuery('[data-testid="instances-snackbar"]')).not.toBeNull()
+    expect(bodyQuery('[data-testid="instances-snackbar-clear-cache"]')).toBeNull()
+    wrapper.unmount()
+  })
+
   it('hides the mass Share when a selected project lacks the share privilege', async () => {
     const { wrapper } = await mountSelected([1, 2, 3], [0, 1], id => ({ privileges: id === 1 ? ['general.manage_shared_access'] : [] }))
 
@@ -647,7 +866,7 @@ describe('InstancesView selection and mass actions', () => {
     document.body.append(host)
     const pinia = createPinia()
     setActivePinia(pinia)
-    useSessionStore().hydrateHome({ app: { integrations: {}, single_server: { active: false } }, user: { name: 'Jane' } })
+    useSessionStore().hydrateHome({ app: { integrations: {}, ...editionApp('multi-server-business'), single_server: { active: false } }, user: { name: 'Jane' } })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
     const wrapper = await mountKit(InstancesView, { global: { plugins: [pinia, router] }, attachTo: host })
     await flushPromises()
@@ -670,7 +889,8 @@ describe('InstancesView selection and mass actions', () => {
       return event
     }
 
-    it('uses the project heading under single server and the instance one otherwise', async () => {
+    // The project heading in every edition, Multi included.
+    it('uses the project heading in every edition', async () => {
       vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
       const lite = await mountView(true)
       await flushPromises()
@@ -679,29 +899,31 @@ describe('InstancesView selection and mass actions', () => {
 
       const app = await mountView(false)
       await flushPromises()
-      expect(app.find('h1').text()).toBe('heading.instance.title')
+      expect(app.find('h1').text()).toBe('heading.instance.titleProjects')
       app.unmount()
     })
 
-    it('wraps the list in the drop zone, and not on multi server', async () => {
+    it('wraps the list in the drop zone in every edition, and not where the panel offers no drag-and-drop deploy', async () => {
       vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
-      const lite = await mountView(true)
-      await flushPromises()
-      expect(lite.find('[data-testid="instances-drop-zone"] [data-testid="instances-content"]').exists()).toBe(true)
-      lite.unmount()
+      for (const singleServer of [true, false]) {
+        const offered = await mountView(singleServer)
+        await flushPromises()
+        expect(offered.find('[data-testid="instances-drop-zone"] [data-testid="instances-content"]').exists()).toBe(true)
+        offered.unmount()
+      }
 
-      const app = await mountView(false)
+      const app = await mountView(true, { drag_drop_deploy: false })
       await flushPromises()
       expect(app.find('[data-testid="instances-drop-zone"]').exists()).toBe(false)
       expect(app.find('[data-testid="instances-content"]').exists()).toBe(true)
       app.unmount()
     })
 
-    it('wraps the onboarding card of an empty list in the drop zone too', async () => {
+    it('wraps the intro card of an empty list in the drop zone too', async () => {
       vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([]))
       const wrapper = await mountView(true)
       await flushPromises()
-      expect(wrapper.find('[data-testid="instances-drop-zone"] .no-data--instances').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="instances-drop-zone"] [data-testid="instances-no-data"]').exists()).toBe(true)
       wrapper.unmount()
     })
 
@@ -743,14 +965,14 @@ describe('InstancesView selection and mass actions', () => {
       const seen = vi.fn()
       on('start-files-drop-install', seen)
 
-      dropOn(wrapper.get('[data-testid="instances-drop-zone"]').element, [new File(['x'], 'notes.txt')])
+      dropOn(wrapper.get('[data-testid="instances-drop-zone"]').element, [new File(['x'], 'dump.sql')])
       await vi.waitFor(() => expect(useAlertsStore().activeAlerts).toHaveLength(1))
-      expect(useAlertsStore().activeAlerts[0]).toMatchObject({ success: false, errorMessage: 'heading.onboarding.zipDeploy.file.invalidType' })
+      expect(useAlertsStore().activeAlerts[0]).toMatchObject({ success: false, errorMessage: 'heading.onboarding.zipDeploy.file.databaseDump' })
       expect(seen).not.toHaveBeenCalled()
       wrapper.unmount()
     })
 
-    it('stops the browser from opening a file dropped beside the zone, only while mounted and only on single server', async () => {
+    it('stops the browser from opening a file dropped beside the zone, only while mounted and only with drag-and-drop deploy', async () => {
       vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
       const lite = await mountView(true)
       await flushPromises()
@@ -763,7 +985,14 @@ describe('InstancesView selection and mass actions', () => {
       window.dispatchEvent(after)
       expect(after.defaultPrevented).toBe(false)
 
-      const app = await mountView(false)
+      const multi = await mountView(false)
+      await flushPromises()
+      const multiEvent = new Event('dragover', { cancelable: true })
+      window.dispatchEvent(multiEvent)
+      expect(multiEvent.defaultPrevented).toBe(true)
+      multi.unmount()
+
+      const app = await mountView(true, { drag_drop_deploy: false })
       await flushPromises()
       const appEvent = new Event('dragover', { cancelable: true })
       window.dispatchEvent(appEvent)
@@ -802,7 +1031,7 @@ describe('InstancesView installation flows (S-09b Phase 6)', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const session = useSessionStore()
-    session.hydrateHome({ app: { integrations: {}, single_server: { active: false } }, user: { name: 'Jane' } })
+    session.hydrateHome({ app: { integrations: {}, ...editionApp('multi-server-business'), single_server: { active: false } }, user: { name: 'Jane' } })
     vi.spyOn(session, 'ensureHome').mockResolvedValue(session.home!)
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
     const wrapper = await mountKit(InstancesView, { global: { plugins: [pinia, router] }, attachTo: host })
@@ -918,6 +1147,38 @@ describe('InstancesView installation flows (S-09b Phase 6)', () => {
     table.unmount()
   })
 
+  it('Resume Import in the cancel dialog of a failed import retries the import and cancels nothing', async () => {
+    const wrapper = await mountPending()
+    const seen = vi.fn()
+    on('instance-retry-install', seen)
+
+    wrapper.findComponent(InstanceItem).vm.$emit('cancel-installation', toInstanceResource(failedImport))
+    await flushPromises()
+    bodyQuery('[data-testid="cancel-install-resume"]')!.click()
+    await flushPromises()
+
+    expect(seen).toHaveBeenCalledOnce()
+    expect(seen.mock.calls[0]![0]).toMatchObject({ id: 2 })
+    expect(instancesApi.deleteInstance).not.toHaveBeenCalled()
+    expect(bodyQuery('[data-testid="cancel-install-dialog"]')?.closest('.v-overlay--active')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it('Resume Import in the cancel dialog of a running import only closes it', async () => {
+    const wrapper = await mountPending()
+    const seen = vi.fn()
+    on('instance-retry-install', seen)
+
+    wrapper.findComponent(InstanceItem).vm.$emit('cancel-installation', toInstanceResource(importing))
+    await flushPromises()
+    bodyQuery('[data-testid="cancel-install-resume"]')!.click()
+    await flushPromises()
+
+    expect(seen).not.toHaveBeenCalled()
+    expect(instancesApi.deleteInstance).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('opens the import details from the card overlay', async () => {
     const wrapper = await mountPending()
 
@@ -927,5 +1188,91 @@ describe('InstancesView installation flows (S-09b Phase 6)', () => {
     expect(bodyQuery('[data-testid="import-details-modal"]')).not.toBeNull()
     expect(bodyQuery('[data-testid="import-details-modal"]')!.textContent).toContain('message.importing.modal.title')
     wrapper.unmount()
+  })
+})
+
+describe('InstancesView add project in the title row (Multica PA-408)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.mocked(labelsApi.getLabels).mockResolvedValue([])
+    localStorage.clear()
+    sessionStorage.clear()
+    resetAppEvents()
+  })
+
+  it('shows the title-row Add Project button below md, where the page has no floating one', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 375
+    try {
+      vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
+      const wrapper = await mountView()
+      await flushPromises()
+
+      const button = wrapper.get('[data-testid="instances-add-project"]')
+      expect(button.attributes('aria-label')).toBe('button.instance.add')
+      expect(button.classes()).toContain('page-title__add-button')
+      wrapper.unmount()
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
+  it('keeps the navbar Add new on a desktop width, so the title row adds no second button', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 1500
+    try {
+      vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
+      const wrapper = await mountView()
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="instances-add-project"]').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
+  it('refreshes the services and starts the installation flow from the title row', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 375
+    try {
+      vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
+      const wrapper = await mountView()
+      await flushPromises()
+      const refreshServices = vi.spyOn(useSessionStore(), 'refreshServices').mockResolvedValue(undefined)
+      const seen = vi.fn()
+      on('start-installation-process', seen)
+
+      await wrapper.get('[data-testid="instances-add-project"]').trigger('click')
+      await flushPromises()
+
+      expect(refreshServices).toHaveBeenCalledTimes(1)
+      expect(seen).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
+  it('starts nothing when the services cannot be refreshed', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 375
+    try {
+      vi.mocked(instancesApi.listInstances).mockResolvedValue(listOf([1]))
+      const wrapper = await mountView()
+      await flushPromises()
+      vi.spyOn(useSessionStore(), 'refreshServices').mockRejectedValue(new Error('Down.'))
+      const seen = vi.fn()
+      on('start-installation-process', seen)
+
+      await wrapper.get('[data-testid="instances-add-project"]').trigger('click')
+      await flushPromises()
+
+      expect(seen).not.toHaveBeenCalled()
+      wrapper.unmount()
+    } finally {
+      window.innerWidth = width
+    }
   })
 })

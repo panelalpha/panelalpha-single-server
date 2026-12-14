@@ -1,21 +1,4 @@
-// Local-time date formatting that stands in for `moment(value).format('YYYY-MM-DD HH:mm')` (no `moment` dependency).
-// Moved out of `entities/project/ui/deploy/deploy-log-ui.ts` so the Connect AI token and log cells share it.
-
-const INVALID_DATE = 'Invalid date'
-
-function pad (value: number): string {
-  return String(value).padStart(2, '0')
-}
-
-export function formatLocal (date: Date, withSeconds: boolean): string {
-  if (Number.isNaN(date.getTime())) {
-    // moment(...).format(...) answers 'Invalid date' for an unparsable value.
-    return INVALID_DATE
-  }
-  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
-  return `${day} ${withSeconds ? `${time}:${pad(date.getSeconds())}` : time}`
-}
+// Date parsing that stands in for `moment(value)` (no `moment` dependency). Display goes through `date-format.ts`.
 
 // `moment('YYYY-MM-DD[ T]HH:mm[:ss]')` is local time (the API sends zone-less strings); `new Date()` parses
 // the date-only form as UTC and the space form implementation-dependently, so those are built from parts.
@@ -60,9 +43,4 @@ export function parseWordPressDate (value: string): Date {
     Number(minute),
     Number(second ?? 0),
   ))
-}
-
-/** `moment(value).format('YYYY-MM-DD HH:mm')`: local time, `'Invalid date'` for an unparsable value. */
-export function formatDateTime (value: string | number | Date): string {
-  return formatLocal(parseDate(value), false)
 }

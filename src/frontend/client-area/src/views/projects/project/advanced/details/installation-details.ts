@@ -1,6 +1,6 @@
 /** `GET /instances/{id}/installation-details` → `data.data`. */
 export interface InstallationDetails {
-  directory: string
+  directory: string | null
   database_name: string
   database_user: string
   database_password: string
@@ -8,6 +8,10 @@ export interface InstallationDetails {
   redis_host: string | null
   redis_port: string | number | null
   redis_password: string | null
+  /** A site made from a template: the WordPress login the server gave the customer's administrator. */
+  admin_login?: string | null
+  /** Why the administrator could not be set on a site made from a template. */
+  admin_login_error?: string | null
 }
 
 export type RedisField = 'host' | 'port' | 'password'

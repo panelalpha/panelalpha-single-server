@@ -1,7 +1,7 @@
 <template>
   <div>
     <drop-zone
-      accept=".zip,.tar.gz"
+      accept=".zip,.tar.gz,.tgz"
       :hint="t('heading.instance.statusIndicator.dropZone.hint', { size: uploadLimitLabel })"
       :items="items"
       :remove-label="t('button.remove')"
@@ -18,6 +18,7 @@
   import type { DropZoneItem } from '@/shared/ui/drop-zone/drop-zone'
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
+  import { isAllowedStandaloneFile } from '@/shared/files/drop-files'
   import { uploadMaxBytes, uploadMaxLabel } from '@/shared/files/upload-limit'
   import { useSessionStore } from '@/shared/session/session.store'
   import DropZone from '@/shared/ui/drop-zone/DropZone.vue'
@@ -43,16 +44,11 @@
     emit('complete', Boolean(file))
   }
 
-  function isAllowedArchive (file: File): boolean {
-    const name = (file.name || '').toLowerCase()
-    return name.endsWith('.tar.gz') || name.endsWith('.zip')
-  }
-
   function acceptFile (file: File | undefined): void {
     if (!file) {
       return
     }
-    if (!isAllowedArchive(file)) {
+    if (!isAllowedStandaloneFile(file)) {
       emit('error', 'heading.instance.siteDetails.uploadVersion.invalidType')
       return
     }

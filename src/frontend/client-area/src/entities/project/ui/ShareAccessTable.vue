@@ -2,6 +2,7 @@
   <DataTable
     :actions-sort="false"
     :card-below="SHARE_TABLE_CARD_BELOW"
+    class="share-access-table"
     data-testid="share-table"
     header-testid="share-table-header"
     :headers="headers"
@@ -113,9 +114,9 @@
 
 <script lang="ts" setup>
   // The access table of the share dialogs: the kit `DataTable` with the owner
-  // row and one row per user, the person, role and "Log in as" cells, and the mobile card below 768px. It replaces the hand-built grid
-  // of the legacy share dialog, which at 375px spilled out
-  // of the dialog and broke the counter header letter by letter. The rows and their pickers edit the users in place, as legacy did;
+  // row and one row per user, the person, role and "Log in as" cells, and the mobile card below 768px. Unlike the hand-built grid
+  // of the legacy share dialog, it stays inside the dialog at 375px
+  // and keeps the counter header whole. The rows and their pickers edit the users in place, as legacy did;
   // the dialog keeps the pending changes.
   import type { ShareTableRow } from './share-access-table'
   import type { ShareRole, ShareUser, WordpressUserDropdownItem } from './share-instance'
@@ -191,6 +192,15 @@
 <style lang="scss" scoped>
 @use 'sass:map';
 @use '@/app/styles/legacy/tokens/variables' as v;
+
+// The table card is a `.v-card.data-table`, so the dialog rule `.v-dialog ... .v-card` (src/app/styles/legacy/_dialog.scss:144-164,
+// specificity 0,4,0 with `!important`) gives it the dialog shadow. The legacy table had a 1px border instead
+// (app-lite ShareInstanceModal.scss:274). Four `.share-access-table` classes plus the scoped attribute put this rule above 0,4,0.
+.share-access-table.share-access-table.share-access-table.share-access-table {
+  box-shadow: none !important;
+  border: 1px solid var(--v-gray-lighten3);
+  border-radius: 8px;
+}
 
 // Below the card threshold (768px, `SHARE_TABLE_CARD_BELOW`) the table holds one cell per row; a fixed layout keeps that cell at the
 // width of the card (with the auto layout the min-content of a picker made the table 248px wide in a 199px card).

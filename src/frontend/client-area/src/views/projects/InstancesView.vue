@@ -1,129 +1,147 @@
 <template>
-  <div
-    class="px-6"
-    :class="showNoData ? 'instances-no-data-container' : ''"
-  >
-    <instances-drop-zone
-      v-if="showNoData"
-      :disabled="!isSingleServer"
-      @invalid-drop="onProjectsInvalidDrop"
-      @valid-drop="onProjectsValidDrop"
-    >
-      <instance-no-data />
-    </instances-drop-zone>
+  <div class="px-6">
+    <v-container class="px-0">
+      <div
+        class="d-flex justify-space-between flex-lg-row flex-column"
+        :class="lgAndDown ? 'mt-3 mb-3' : 'mt-7 mb-7'"
+      >
+        <div class="d-flex align-center justify-lg-start justify-space-between">
+          <h1
+            class="font-weight-800"
+            data-testid="instances-title"
+          >
+            {{ pageTitle }}
+          </h1>
 
-    <template v-else>
-      <v-container class="px-0">
-        <div
-          class="d-flex justify-space-between flex-lg-row flex-column"
-          :class="lgAndDown ? 'mt-3 mb-3' : 'mt-7 mb-7'"
-        >
-          <div class="d-flex align-center justify-lg-start justify-space-between">
-            <h1
-              class="font-weight-800"
-              data-testid="instances-title"
-            >
-              {{ pageTitle }}
-            </h1>
-
+          <div class="d-flex align-center">
             <list-grid-switch
+              v-if="!listEmpty"
               v-model:list-style="instancesListStyle"
               data-testid="instances-style-switch"
               :grid-label="t('button.grid')"
               :list-label="t('button.table')"
             />
-          </div>
 
-          <div
-            class="d-flex"
-            :class="lgAndDown ? 'mt-4' : ''"
-          >
-            <data-iterator-filter-controls
-              :available-labels="labels.availableLabels"
-              data-testid="instances-filter-controls"
-              filter
-              :filter-labels="store.filterLabels"
-              full-width-search
-              :keys="keys"
-              :search-term="store.searchTerm"
-              :show-search-term="true"
-              :sort-by="!instancesListStyle ? store.sortBy : false"
-              :sort-desc="store.sortDesc"
-              @update:filter-labels="handleFilterLabels"
-              @update:search-term="handleSearchTermChange"
-              @update:sort-by="changeSortBy"
-            />
+            <!-- The mobile Add Project button the other pages float has no place here: at 375 px it would cover the first
+                   card's WP Admin button, so this page adds a project from its title row. -->
+            <AppButton
+              v-if="smAndDown"
+              :aria-label="t('button.instance.add')"
+              class="ml-2"
+              data-testid="instances-add-project"
+              icon
+              kind="page-add"
+              :loading="addProjectLoading"
+              @click="startInstallation"
+            >
+              <v-icon
+                icon="$plus"
+                size="24"
+              />
+            </AppButton>
           </div>
         </div>
-      </v-container>
 
-      <v-divider :class="lgAndDown ? 'mb-3' : 'mb-10'" />
-
-      <instances-drop-zone
-        :disabled="!isSingleServer"
-        @invalid-drop="onProjectsInvalidDrop"
-        @valid-drop="onProjectsValidDrop"
-      >
         <div
-          :class="store.checkedItems.length > 0 ? 'pb-15' : ''"
-          data-testid="instances-content"
+          v-if="!listEmpty"
+          class="d-flex"
+          :class="lgAndDown ? 'mt-4' : ''"
         >
-          <error-card
-            v-if="store.loadingFailure"
-            class="mb-6"
-            data-testid="instances-load-error"
-            :message="store.loadingError"
-          >
-            <template #action>
-              <AppButton
-                data-testid="instances-load-retry"
-                kind="field"
-                :loading="store.itemsLoading"
-                type="button"
-                @click="loadInstances"
-              >
-                {{ t('button.retry') }}
-              </AppButton>
-            </template>
-          </error-card>
+          <data-iterator-filter-controls
+            :available-labels="labels.availableLabels"
+            data-testid="instances-filter-controls"
+            filter
+            :filter-labels="store.filterLabels"
+            full-width-search
+            :keys="keys"
+            :search-term="store.searchTerm"
+            :show-search-term="true"
+            :sort-by="!instancesListStyle ? store.sortBy : false"
+            :sort-desc="store.sortDesc"
+            @update:filter-labels="handleFilterLabels"
+            @update:search-term="handleSearchTermChange"
+            @update:sort-by="changeSortBy"
+          />
+        </div>
+      </div>
+    </v-container>
 
-          <template v-if="instancesListStyle === 0">
-            <data-iterator
-              :filter-labels="store.filterLabels"
-              :items="store.items"
-              :items-per-page="store.itemsPerPage as number"
-              :items-total="store.itemsTotal"
-              :keys="keys"
-              :list-style="instancesListStyle"
+    <v-divider :class="lgAndDown ? 'mb-3' : 'mb-10'" />
+
+    <instances-drop-zone
+      :disabled="!offered.drag_drop_deploy"
+      @invalid-drop="onProjectsInvalidDrop"
+      @valid-drop="onProjectsValidDrop"
+    >
+      <div
+        :class="store.checkedItems.length > 0 ? 'pb-15' : ''"
+        data-testid="instances-content"
+      >
+        <error-card
+          v-if="store.loadingFailure"
+          class="mb-6"
+          data-testid="instances-load-error"
+          :message="store.loadingError"
+        >
+          <template #action>
+            <AppButton
+              data-testid="instances-load-retry"
+              kind="field"
               :loading="store.itemsLoading"
-              :page="store.page"
-              :possible-items-per-page="[[8, 16, 32, t('general.all')]]"
-              :search-term="store.searchTerm"
-              :sort-by="store.sortBy"
-              :sort-desc="store.sortDesc"
-              @clear-all-filters="clearFilters"
-              @update:items-per-page="changePerPage"
-              @update:page="changePage"
+              type="button"
+              @click="loadInstances"
             >
-              <template #loading>
-                <v-row class="py-3">
-                  <v-col
-                    v-for="(_, key) in 8"
-                    :key="key"
-                    class="responsive-card"
-                    cols="12"
-                    md="6"
-                    sm="6"
-                    xl="3"
-                  >
-                    <instance-item-skeleton />
-                  </v-col>
-                </v-row>
-              </template>
+              {{ t('button.retry') }}
+            </AppButton>
+          </template>
+        </error-card>
 
-              <template #grid>
+        <EmptyState
+          v-if="listEmpty"
+          class="instances-no-data"
+          data-testid="instances-no-data"
+          :desc="t('message.emptyTable.projects.description', { defaultValue: 'Create a WordPress site, deploy from Git or upload your files. Your projects will be listed here.' })"
+          :title="t('message.emptyTable.instances.title')"
+          title-tag="h2"
+          title-testid="instances-no-data-title"
+          variant="intro"
+        >
+          <template #image>
+            <first-project-illustration />
+          </template>
+
+          <template #action>
+            <PageAddButton
+              data-testid="instances-no-data-create"
+              :label="t('button.instance.create')"
+              :loading="addProjectLoading"
+              @click="startInstallation"
+            />
+          </template>
+        </EmptyState>
+
+        <template v-if="instancesListStyle === 0 && !listEmpty">
+          <data-iterator
+            :filter-labels="store.filterLabels"
+            :items="store.items"
+            :items-per-page="store.itemsPerPage as number"
+            :items-total="store.itemsTotal"
+            :keys="keys"
+            :list-style="instancesListStyle"
+            :loading="store.itemsLoading"
+            :page="store.page"
+            :possible-items-per-page="[[8, 16, 32, t('general.all')]]"
+            :search-term="store.searchTerm"
+            :sort-by="store.sortBy"
+            :sort-desc="store.sortDesc"
+            @clear-all-filters="clearFilters"
+            @update:items-per-page="changePerPage"
+            @update:page="changePage"
+          >
+            <template #loading>
+              <v-row class="py-3">
                 <v-col
-                  v-for="(item, key) in store.items"
+                  v-for="(_, key) in 8"
                   :key="key"
                   class="responsive-card"
                   cols="12"
@@ -131,85 +149,102 @@
                   sm="6"
                   xl="3"
                 >
-                  <instance-item
-                    :key="item.id"
-                    :checked="store.checkedItems.includes(item.id)"
-                    :checking-app-login="checkingAppLoginId === item.id"
-                    :checking-wp-login="checkingWpLoginId === item.id"
-                    :item="item"
-                    @app-login="showAppLoginModal"
-                    @cancel-install="openCancelDialog"
-                    @cancel-installation="openCancelDialog"
-                    @checked="store.handleItemCheck(item)"
-                    @import-details="showImportDetails"
-                    @retry-install="retryInstall"
-                    @share="openShare"
-                    @toggle-filter="toggleFilterLabel"
-                    @unsuspend="showUnsuspendInstance"
-                    @wp-admin="showWpAdminModal"
-                  />
+                  <instance-item-skeleton />
                 </v-col>
-              </template>
-            </data-iterator>
-          </template>
+              </v-row>
+            </template>
 
-          <template v-if="instancesListStyle === 1">
-            <instance-table
-              ref="tableRef"
-              :checked-items="store.checkedItems"
-              :checking-updates-id="checkingUpdatesId"
-              :checking-wp-login-id="checkingWpLoginId"
-              :filter-labels="store.filterLabels"
-              :items="tableItems"
-              :items-loading="store.itemsLoading"
-              :items-per-page="store.itemsPerPage as number"
-              :items-total="store.itemsTotal"
-              :keys="keys"
-              :list-style="0"
-              :page="store.page"
-              :possible-items-per-page="[[8, 16, 32, t('general.all')]]"
-              :search-term="store.searchTerm"
-              :sort-by="store.sortBy"
-              :sort-desc="store.sortDesc"
-              @cancel-install="openCancelDialog"
-              @clear-all-filters="clearFilters"
-              @clear-cache="showClearCacheModal"
-              @copy="showCopyModal"
-              @delete="showDeleteModal"
-              @import-details="showImportDetails"
-              @log-in="showKebabLoginModal"
-              @push-to-live="showPushModal"
-              @retry-install="retryInstall"
-              @share="openShare"
-              @show-deploy-logs="showDeployLogs"
-              @staging="showStagingModal"
-              @toggle-filter="toggleFilterLabel"
-              @unsuspend="showUnsuspendInstance"
-              @update="showUpdateModal"
-              @update:check-all="store.handleSelectAll"
-              @update:checked-items="store.handleItemCheck"
-              @update:items-per-page="changePerPage"
-              @update:page="changePage"
-              @update:sort-by="changeSortBy"
-              @update:sort-desc="changeSortDesc"
-              @wp-admin="showWpAdminModal"
-            />
-          </template>
+            <template #grid>
+              <v-col
+                v-for="(item, key) in store.items"
+                :key="key"
+                class="responsive-card"
+                cols="12"
+                md="6"
+                sm="6"
+                xl="3"
+              >
+                <instance-item
+                  :key="item.id"
+                  :checked="store.checkedItems.includes(item.id)"
+                  :checking-app-login="checkingAppLoginId === item.id"
+                  :checking-wp-login="checkingWpLoginId === item.id"
+                  :item="item"
+                  @app-login="showAppLoginModal"
+                  @cancel-install="openCancelDialog"
+                  @cancel-installation="openCancelDialog"
+                  @checked="store.handleItemCheck(item)"
+                  @import-details="showImportDetails"
+                  @retry-install="retryInstall"
+                  @share="openShare"
+                  @toggle-filter="toggleFilterLabel"
+                  @unsuspend="showUnsuspendInstance"
+                  @wp-admin="showWpAdminModal"
+                />
+              </v-col>
+            </template>
+          </data-iterator>
+        </template>
 
-          <instance-action-snackbar
-            :can-share="canMassShare"
+        <template v-if="instancesListStyle === 1 && !listEmpty">
+          <instance-table
+            ref="tableRef"
             :checked-items="store.checkedItems"
-            :items="store.items"
-            @mass-action-remove="massActionRemove"
-            @mass-action-share="showShareInstanceModal"
+            :checking-updates-id="checkingUpdatesId"
+            :checking-wp-login-id="checkingWpLoginId"
+            :filter-labels="store.filterLabels"
+            :items="tableItems"
+            :items-loading="store.itemsLoading"
+            :items-per-page="store.itemsPerPage as number"
+            :items-total="store.itemsTotal"
+            :keys="keys"
+            :list-style="0"
+            :page="store.page"
+            :possible-items-per-page="[[8, 16, 32, t('general.all')]]"
+            :search-term="store.searchTerm"
+            :sort-by="store.sortBy"
+            :sort-desc="store.sortDesc"
+            @cancel-install="openCancelDialog"
+            @clear-all-filters="clearFilters"
+            @clear-cache="showClearCacheModal"
+            @copy="showCopyModal"
+            @delete="showDeleteModal"
+            @import-details="showImportDetails"
+            @log-in="showKebabLoginModal"
+            @push-to-live="showPushModal"
+            @retry-install="retryInstall"
+            @share="openShare"
+            @show-deploy-logs="showDeployLogs"
+            @staging="showStagingModal"
+            @toggle-filter="toggleFilterLabel"
+            @unsuspend="showUnsuspendInstance"
+            @update="showUpdateModal"
             @update:check-all="store.handleSelectAll"
+            @update:checked-items="store.handleItemCheck"
+            @update:items-per-page="changePerPage"
+            @update:page="changePage"
+            @update:sort-by="changeSortBy"
+            @update:sort-desc="changeSortDesc"
+            @wp-admin="showWpAdminModal"
           />
-        </div>
-      </instances-drop-zone>
-    </template>
+        </template>
+
+        <instance-action-snackbar
+          :can-clear-cache="canMassClearCache"
+          :can-share="canMassShare"
+          :checked-items="store.checkedItems"
+          :items="store.items"
+          @mass-action-clear-cache="massActionClearCache"
+          @mass-action-remove="massActionRemove"
+          @mass-action-share="showShareInstanceModal"
+          @update:check-all="store.handleSelectAll"
+        />
+      </div>
+    </instances-drop-zone>
 
     <action-modal-host
       :confirmed="Boolean(modalValues.confirm)"
+      :error="modalError"
       :modal="modal"
       :open="modalOpen"
       :persistent="modalPersistent"
@@ -224,14 +259,14 @@
 
     <wp-admin-sso-modal
       ref="ssoModal"
+      :preview-offered="offered.preview"
       :preview-provider-enabled="Boolean(session.home?.app?.integrations?.preview_site_provider_enabled)"
-      :single-server="isSingleServer"
     />
 
     <app-sso-modal
       ref="appLoginModal"
+      :preview-offered="offered.preview"
       :preview-provider-enabled="Boolean(session.home?.app?.integrations?.preview_site_provider_enabled)"
-      :single-server="isSingleServer"
     />
 
     <create-staging-modal
@@ -244,19 +279,16 @@
       :instance="cancelTarget"
       :loading="cancelLoading"
       @confirm="confirmCancel"
+      @resume="resumeImport"
     />
 
-    <import-instance-details-modal
-      ref="importModal"
-      :single-server="isSingleServer"
-    />
+    <import-instance-details-modal ref="importModal" />
 
     <share-instance-modal
       v-model="shareOpen"
       :current-user-email="session.home?.user?.email"
       :instance="shareInstance"
       :multi-instances="shareMulti"
-      :single-server="isSingleServer"
     />
   </div>
 </template>
@@ -270,7 +302,7 @@
   import { useRoute, useRouter } from 'vue-router'
   import { useDisplay } from 'vuetify'
   import { useLabelsStore } from '@/entities/label/labels.store'
-  import { buildMassDeleteModal, runMassDelete } from '@/entities/project/action-modal'
+  import { buildMassClearCacheModal, buildMassDeleteModal, relabelMassDeleteModal, runMassClearCache, runMassDelete } from '@/entities/project/action-modal'
   import { isContainerProject } from '@/entities/project/container-project'
   import { copyInstance, getAppSsoUsers, getPushToLiveDiff, getServiceInstanceOptions, getWordpressSsoUsers, getWordpressUpdates, pushToLive, updateWordpress } from '@/entities/project/instance-actions.api'
   import {
@@ -302,18 +334,21 @@
   import { getErrorMessage } from '@/shared/api/error-message'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ListGridSwitch from '@/shared/ui/buttons/ListGridSwitch.vue'
+  import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
   import DataIterator from '@/shared/ui/data-iterator/DataIterator.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
+  import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import ErrorCard from '@/shared/ui/error-card/ErrorCard.vue'
   import { type ActionContext, useActionModal } from '@/shared/ui/modal/use-action-modal'
-  import { buildInstanceKeys } from './instance-keys'
+  import FirstProjectIllustration from './illustrations/FirstProjectIllustration.vue'
+  import { buildInstanceKeys, visitorsColumnShown } from './instance-keys'
   import { buildUnsuspendModal, unsuspendInstance } from './instance-mass-actions'
   import InstanceActionSnackbar from './InstanceActionSnackbar.vue'
   import InstanceItem from './InstanceItem.vue'
   import InstanceItemSkeleton from './InstanceItemSkeleton.vue'
-  import InstanceNoData from './InstanceNoData.vue'
   import { clearInstanceCache, deleteInstance } from './instances.api'
   import { useInstancesStore } from './instances.store'
   import InstancesDropZone from './InstancesDropZone.vue'
@@ -322,7 +357,7 @@
   import { useDataIteratorPage } from './use-data-iterator-page'
 
   const { t } = useTranslation()
-  const { lgAndDown } = useDisplay()
+  const { lgAndDown, smAndDown } = useDisplay()
   const session = useSessionStore()
   const store = useInstancesStore()
   const labels = useLabelsStore()
@@ -342,14 +377,30 @@
 
   const { tableItems } = useCustomTablePage()
 
-  const keys = computed(() => buildInstanceKeys(Boolean(session.home?.app?.integrations?.atarim_enabled)))
+  const keys = computed(() => buildInstanceKeys(Boolean(session.home?.app?.integrations?.atarim_enabled), visitorsColumnShown(store.items)))
 
-  // The project heading under single server.
-  const pageTitle = computed(() => session.home?.app?.single_server?.active ? t('heading.instance.titleProjects') : t('heading.instance.title'))
+  // The project heading in every edition (v1's vocabulary).
+  const pageTitle = computed(() => t('heading.instance.titleProjects'))
 
-  const showNoData = computed(() => store.unfilteredEmpty)
+  // The title row's Add Project button (the mobile Add Project button the other pages float is off on this route): the
+  // services are refreshed from `/home` first, as `AddNewInstanceButton` does, then the onboarding takes over.
+  const addProjectLoading = ref(false)
+  async function startInstallation (): Promise<void> {
+    addProjectLoading.value = true
+    try {
+      await session.refreshServices()
+      emitAppEvent('start-installation-process')
+    } catch {
+      // A failed `/home` only releases the button (no unhandled rejection from the click handler).
+    } finally {
+      addProjectLoading.value = false
+    }
+  }
+  // The drop zone, the SSO dialogs' preview: app-lite's (the old multi-server app had neither).
+  const offered = useCapabilities()
 
-  const isSingleServer = computed(() => Boolean(session.home?.app?.single_server?.active))
+  // No projects and no filter: every edition shows the intro card instead of the grid/table, the switch and the filters.
+  const listEmpty = computed(() => store.unfilteredEmpty)
 
   // One dialog for the mass actions, the row actions and the unsuspend prompt. The state and the dispatch of its
   // buttons are in `useActionModal`; the handlers below are the list's (selection, `checkedItems`, `unsuspendLink`).
@@ -399,6 +450,7 @@
     open: openModal,
     close: modalClose,
     setValues: setModalValues,
+    error: modalError,
     onButton: onModalButton,
   } = useActionModal<InstanceResource>({
     'suspend': { run: () => unsuspendInstance(unsuspendLink), busy: false },
@@ -409,6 +461,13 @@
         }
         // The dialog closes in `finally`, whatever the outcome.
         await runClearCache(ctx.target, massActionDeps)
+        ctx.close()
+      },
+    },
+    'mass-clear-cache': {
+      async run (_values, ctx) {
+        // The dialog closes whatever the outcome, as the single Clear cache; the selection stays.
+        await runMassClearCache([...store.selectedInstances], massActionDeps)
         ctx.close()
       },
     },
@@ -427,7 +486,7 @@
         if (!target) {
           return
         }
-        if (await runPushToLive(target, values, massActionDeps) === 'success') {
+        if (await runPushToLive(target, values, { ...massActionDeps, setDialogError: (message: string) => ctx.setError(message) }) === 'success') {
           ctx.close()
           // The rows show the push as running until Echo reports `push-to-live-finished|failed`.
           store.setPushToLiveStatus(target.id, 'in_progress')
@@ -436,23 +495,38 @@
     },
     'mass-delete': {
       async run (values, ctx) {
+        // The refusal stays in the dialog as well as in the toast (the staging copy is the common one).
+        const deps = { ...massActionDeps, setDialogError: (message: string) => ctx.setError(message) }
         const target = ctx.target
         if (target) {
-          if (await runSingleDelete(target, values, massActionDeps) === 'deleted') {
+          if (await runSingleDelete(target, values, deps) === 'deleted') {
             ctx.close()
             emitAppEvent('instance-deleted', target as unknown as Record<string, unknown>)
           }
           return
         }
         const items = [...store.selectedInstances]
-        if (await runMassDelete(items, values, massActionDeps) === 'deleted') {
+        // Finished projects leave the selection either way, so pressing Delete again sends only the ones still there.
+        const outcomes = {
+          ...deps,
+          onDeleted: (ids: number[]) => {
+            store.checkedItems = store.checkedItems.filter(id => !ids.includes(Number(id)))
+            emitAppEvent('instance-deleted', items.filter(item => ids.includes(item.id)) as unknown as Array<Record<string, unknown>>)
+          },
+        }
+        if (await runMassDelete(items, values, outcomes) === 'deleted') {
           ctx.close()
-          emitAppEvent('instance-deleted', items as unknown as Array<Record<string, unknown>>)
-          store.checkedItems = []
+        } else if (modal.value?.type === 'mass-delete') {
+          // The dialog stays for the refused ones: its count follows what is still selected.
+          relabelMassDeleteModal(modal.value, store.selectedInstances, massActionDeps.t)
         }
       },
     },
   })
+
+  function massActionClearCache (): void {
+    openModal(buildMassClearCacheModal(store.selectedInstances.length, massActionDeps.t), null)
+  }
 
   function massActionRemove (): void {
     openModal(buildMassDeleteModal(store.selectedInstances, massActionDeps.t), null)
@@ -610,6 +684,12 @@
     }
   }
 
+  function resumeImport (): void {
+    if (cancelTarget.value) {
+      retryInstall(cancelTarget.value)
+    }
+  }
+
   // Import details and Try again. The retry runs in the shell (`useRetryInstall`); every source raises the bus event once.
   const importModal = useTemplateRef<InstanceType<typeof ImportInstanceDetailsModal>>('importModal')
 
@@ -635,6 +715,8 @@
 
   // The mass Share needs `general.manage_shared_access` on every selected project (the API refuses the others).
   const canMassShare = computed(() => store.selectedInstances.every(instance => instance.hasManageSharedAccessPrivilege()))
+  // The bulk Clear cache needs `wordpress.clear_cache` on every selected project, like the kebab (the API refuses the others).
+  const canMassClearCache = computed(() => store.selectedInstances.every(instance => instance.hasClearCachePrivilege()))
 
   function showShareInstanceModal (): void {
     shareMode.value = 'multi'
@@ -672,7 +754,7 @@
   onMounted(() => {
     void labels.loadLabels()
     void loadInstances()
-    if (isSingleServer.value) {
+    if (offered.value.drag_drop_deploy) {
       windowDropGuard = true
       window.addEventListener('dragover', preventWindowFileNavigation)
       window.addEventListener('drop', preventWindowFileNavigation)
@@ -698,12 +780,7 @@
   min-width: calc(100% + 48px);
 }
 
-.instances-no-data-container {
-  position: absolute;
-  // V2 `.v-main__wrap` is `position: relative` below the 88px bar padding; V4 `.v-main` is not positioned.
-  top: var(--v-layout-top, 88px);
-  left: 0;
-  right: 0px;
-  height: calc(100vh - 88px);
+.instances-no-data :deep(.intro-page__desc) {
+  max-width: 560px;
 }
 </style>

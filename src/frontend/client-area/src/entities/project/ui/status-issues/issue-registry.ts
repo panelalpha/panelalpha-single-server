@@ -1,6 +1,6 @@
 // Keys stay i18n keys, not text.
 
-export const CATEGORY_ORDER = ['deploy', 'wordpress', 'woocommerce', 'backup'] as const
+export const CATEGORY_ORDER = ['server', 'deploy', 'wordpress', 'woocommerce', 'backup'] as const
 
 export type IssueCategory = (typeof CATEGORY_ORDER)[number]
 
@@ -43,6 +43,8 @@ export interface InstanceLike {
   hasRecentBackup?: () => boolean
   shouldHaveRecentBackup?: () => boolean
   hasUpdateInProgress?: () => boolean
+  /** False while the project's server gives no answer (`engine_answering`); what the panel shows is the last synced copy. */
+  engineAnswering?: boolean
 }
 
 export interface IssueParams {
@@ -108,6 +110,13 @@ function canUpdateWordPress (inst: InstanceLike): boolean {
 }
 
 export const ISSUE_REGISTRY: Record<string, IssueDefinition> = {
+  // The project's server gives no answer: informational, nothing to do here but wait or tell the provider.
+  'server.not_answering': {
+    category: 'server',
+    severity: 'error',
+    titleKey: 'heading.instance.statusIndicator.server.notAnswering.title',
+    descriptionKey: 'heading.instance.statusIndicator.server.notAnswering.description',
+  },
   'wordpress.core_outdated': {
     category: 'wordpress',
     severity: 'warning',

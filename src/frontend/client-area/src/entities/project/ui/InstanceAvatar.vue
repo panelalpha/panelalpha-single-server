@@ -199,7 +199,7 @@
         <dns-ssl-indicator
           :documentation-link="documentationLink"
           :instance="instance"
-          :single-server="singleServer"
+          :preview-offered="previewOffered"
           @dns-propagation-in-progress="emit('dns-propagation-in-progress')"
         />
       </div>
@@ -227,15 +227,15 @@
     size?: number | string
     fetching?: boolean
     installFailed?: boolean
-    /** Passed to the DNS/SSL indicator: the Fix DNS dialog shows the preview box on single server. */
-    singleServer?: boolean
+    /** Passed to the DNS/SSL indicator: the Fix DNS dialog shows the preview box where the panel offers the preview. */
+    previewOffered?: boolean
     /** Passed to the DNS/SSL indicator: the link `DnsOptions` shows. */
     documentationLink?: string
   }>(), {
     size: 64,
     fetching: false,
     installFailed: false,
-    singleServer: false,
+    previewOffered: false,
     documentationLink: '',
   })
 

@@ -22,7 +22,7 @@
       <v-row>
         <template v-if="defined || pageSpeedEnabled">
           <v-col
-            class="mt-4 pt-2 pb-0"
+            class="mt-0 pt-0 pb-0"
             cols="6"
           >
             <div class="d-flex align-center flex-column">
@@ -41,7 +41,7 @@
           </v-col>
 
           <v-col
-            class="mt-4 pt-2 pb-0"
+            class="mt-0 pt-0 pb-0"
             cols="6"
           >
             <div class="d-flex align-center flex-column">
@@ -61,7 +61,7 @@
 
           <h6
             v-if="!defined"
-            class="p-2 font-weight-light text--heading text-center mb-0 mt-4 w-100"
+            class="p-2 font-weight-light text--heading text-center mb-0 mt-2 w-100"
           >
             {{ t('heading.instance.siteDetails.loadingSpeed.disabled') }}
 
@@ -69,6 +69,7 @@
               location="bottom"
               offset-overflow
               open-delay="150"
+              open-on-click
               transition="custom-tooltip"
               z-index="99"
             >
@@ -77,6 +78,7 @@
                   class="text-primary"
                   href="#"
                   v-bind="activatorProps"
+                  @click.prevent
                 >
                   {{ t('button.why') }}
                 </a>
@@ -88,7 +90,7 @@
         </template>
 
         <template v-else>
-          <v-col class="d-flex align-center justify-center flex-column mt-3 py-3">
+          <v-col class="d-flex align-center justify-center flex-column mt-0 py-2">
             <LoadingSpeedIllustration />
 
             <div class="p-4 base--text">
@@ -98,6 +100,7 @@
                 location="bottom"
                 offset-overflow
                 open-delay="150"
+                open-on-click
                 transition="custom-tooltip"
                 z-index="99"
               >
@@ -106,6 +109,7 @@
                     class="text-primary"
                     href="#"
                     v-bind="activatorProps"
+                    @click.prevent
                   >{{ t('button.why') }}</a>
                 </template>
 
@@ -161,19 +165,20 @@
   margin: 0 -16px;
 }
 
+// Link text in the text-safe brand shade: the brand base (#07C07E) was 2.37:1 on the white card (retest 7).
 .full-report-link {
-  color: map.get(v.$primary, base);
+  color: var(--v-primary-darken1);
   transition: color 0.24s ease;
 
   .v-icon {
-    color: map.get(v.$primary, base);
+    color: var(--v-primary-darken1);
   }
 
   &:hover {
-    color: map.get(v.$primary, lighten1);
+    color: map.get(v.$primary, base);
 
     .v-icon {
-      color: map.get(v.$primary, lighten1);
+      color: map.get(v.$primary, base);
     }
   }
 }

@@ -61,6 +61,7 @@
 
     <div class="d-flex">
       <v-autocomplete
+        ref="autocomplete"
         v-model="input"
         class="pt-0 mt-0 custom-input"
         hide-details
@@ -72,7 +73,7 @@
         persistent-placeholder
         :placeholder="t('form.placeholder.tag.assign')"
         variant="solo"
-        @update:search="input = null"
+        @update:search="onSearch"
       >
         <template #append-inner>
           <v-icon
@@ -94,7 +95,7 @@
               <template #link>
                 <a
                   class="info--text"
-                  @click="emit('change-view')"
+                  @click="emit('change-view', typed)"
                 >{{ t('button.tag.add') }}</a>
               </template>
             </i18next>
@@ -150,7 +151,7 @@
 
       <AppButton
         class="custom-button"
-        @click="emit('change-view')"
+        @click="emit('change-view', typed)"
       >
         {{ t('button.addNew') }}
       </AppButton>
@@ -164,7 +165,7 @@
   // Errors of the assign request are not shown here; the host turns them into an alert.
   import type { LabelChipItem } from '@/shared/ui/labels/labels.types'
   import { useTranslation } from 'i18next-vue'
-  import { ref } from 'vue'
+  import { ref, useTemplateRef } from 'vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import LabelChip from '@/shared/ui/labels/LabelChip.vue'
   import Loader from '@/shared/ui/loader/Loader.vue'
@@ -180,7 +181,7 @@
 
   const emit = defineEmits<{
     'close': []
-    'change-view': []
+    'change-view': [title: string]
     'assign-label': [label: LabelChipItem]
     'unassign-label': [label: LabelChipItem]
     'delete-label': [label: LabelChipItem]
@@ -189,6 +190,20 @@
   const { t } = useTranslation()
 
   const input = ref<string | null>(null)
+  const autocomplete = useTemplateRef<{ $el: HTMLElement }>('autocomplete')
+
+  // The text the user typed, which "Add New" takes as the new tag's name. The field clears its search when it
+  // loses focus (also on the press of "Add New"), and a picked tag writes its title into it: neither is typed text.
+  const typed = ref('')
+
+  function onSearch (value: string | null): void {
+    if (input.value !== null) {
+      typed.value = ''
+    } else if (autocomplete.value?.$el.contains(document.activeElement)) {
+      typed.value = (value ?? '').trim()
+    }
+    input.value = null
+  }
 
   // Legacy `nudge-bottom="24px"` without `offset-y` opens the menu over the 56px field. The offset is measured in the parity harness (list `y` 746px).
   // Legacy `.label-autocomplete { margin-top: 16px }` computes to 12px there, and

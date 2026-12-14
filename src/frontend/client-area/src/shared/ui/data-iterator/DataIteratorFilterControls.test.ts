@@ -75,4 +75,17 @@ describe('DataIteratorFilterControls', () => {
     expect(wrapper.emitted('update:searchTerm')?.[0]).toEqual(['abc'])
     wrapper.unmount()
   })
+  it('names the search by the placeholder, or by searchAriaLabel when one is given', async () => {
+    const hintOnly = await mountKit(DataIteratorFilterControls, { props: { searchPlaceholder: 'Search apps' } })
+    expect(hintOnly.get('input').attributes('placeholder')).toBe('Search apps')
+    expect(hintOnly.get('input').attributes('aria-label')).toBe('Search apps')
+    hintOnly.unmount()
+
+    const named = await mountKit(DataIteratorFilterControls, {
+      props: { searchPlaceholder: 'Search apps', searchAriaLabel: 'Search by name, category or what it replaces' },
+    })
+    expect(named.get('input').attributes('placeholder')).toBe('Search apps')
+    expect(named.get('input').attributes('aria-label')).toBe('Search by name, category or what it replaces')
+    named.unmount()
+  })
 })

@@ -2,6 +2,7 @@
 import type { StagingDiskUsage } from './instance-actions.api'
 import type psl from 'psl'
 import { formatBytes } from '@/shared/format/format-bytes'
+import { EMPTY_DATE } from '@/shared/time/date-format'
 
 const DOMAIN_REGEX = /[\w-]+(?:\.[\w-]+)*\.[a-z]{2,63}(?::\d{1,5})?(?:\/[\w~-]+)*$/i
 
@@ -58,9 +59,14 @@ export function inPanelAlphaOnlineZone (domain: string | null | undefined): bool
   return name === PANELALPHA_ONLINE || name.endsWith(`.${PANELALPHA_ONLINE}`)
 }
 
+/** `shop.acme.com` -> `shop-acme-com`: the live domain as a single DNS label. */
+function fixedSubdomainLabel (domain: string | null | undefined): string {
+  return String(domain ?? '').trim().replace(/\./g, '-').slice(0, 63).replace(/-+$/, '')
+}
+
 export function stagingDomainParts (instance: StagingInstanceSettings): StagingDomainParts {
   const settings = (instance.plan_settings?.domain_for_staging ?? {}) as { type?: string, fixed_domain?: string }
-  const subdomain = 'staging'
+  let subdomain = 'staging'
   let suffix = '.'
   let allowAnyDomain = false
   let parentDomain = instance.domain ?? ''
@@ -69,6 +75,12 @@ export function stagingDomainParts (instance: StagingInstanceSettings): StagingD
   if (settings.type === 'fixed_subdomain') {
     parentDomain = settings.fixed_domain ?? ''
     domain = parentDomain
+    // Every project of the plan shares the fixed domain, so a fixed `staging` label would make two copies collide.
+    // Default to the live domain as one label instead (dots to dashes, at most 63 characters, no trailing dash).
+    const label = fixedSubdomainLabel(instance.domain)
+    if (label) {
+      subdomain = label
+    }
   } else if (settings.type === 'any_domain') {
     allowAnyDomain = true
     domain = `staging.${domain}`
@@ -116,7 +128,14 @@ export function emptyUsage (): StagingDiskUsage {
   }
 }
 
+/**
+ * Files plus database. Files not measured yet (`wordpress_dir_usage` null before the project's first disk sample) is unknown, not
+ * zero: the sum would show the database alone as the site's usage (736 KB for a 183 MB site).
+ */
 export function wpDiskUsage (usage: StagingDiskUsage): string {
+  if (usage.wordpress_dir_usage === null || usage.wordpress_dir_usage === undefined) {
+    return EMPTY_DATE
+  }
   return formatBytes(num(usage.wordpress_dir_usage) + num(usage.wordpress_db_usage))
 }
 
@@ -132,13 +151,4 @@ export function availableDiskSpace (usage: StagingDiskUsage, unlimitedLabel: str
   }
   const free = limit - num(usage.account_usage)
   return free < 0 ? '0 B' : formatBytes(free)
-}
-
-/** `forceSkipUploadsDir`: WordPress files plus the database do not fit into the free space. */
-export function forceSkipUploadsDir (usage: StagingDiskUsage): boolean {
-  const limit = usage.account_limit as number | null | undefined
-  if (!limit) {
-    return false
-  }
-  return num(usage.wordpress_dir_usage) + num(usage.wordpress_db_usage) > limit - num(usage.account_usage)
 }

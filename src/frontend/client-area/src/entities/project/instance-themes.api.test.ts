@@ -25,7 +25,7 @@ describe('instance-themes.api', () => {
   it('gets the installed themes of the instance and returns the list', async () => {
     const themes = [{ name: 'twentytwentyfour', title: 'Twenty Twenty-Four' }]
     vi.mocked(api.get).mockResolvedValueOnce({ data: { data: themes } })
-    expect(await fetchThemes(5)).toBe(themes)
+    expect(await fetchThemes(5)).toEqual(themes)
     expect(api.get).toHaveBeenCalledWith('/instances/5/wordpress/themes')
   })
 

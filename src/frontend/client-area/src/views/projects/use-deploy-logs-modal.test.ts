@@ -36,7 +36,7 @@ describe('useDeployLogsModal', () => {
   })
 
   it('opens the newest run when no deploy runs, not an older cancelled one', async () => {
-    // Show Logs shows the newest run, as Advanced > Logs now does: the tester's finished-with-warnings run, a cancelled one behind it.
+    // Show Logs shows the newest run, as Advanced > Logs does: the tester's finished-with-warnings run, a cancelled one behind it.
     vi.mocked(listDeployLogs).mockResolvedValue([{ id: 31, status: 'finished' }, { id: 30, status: 'cancelled' }])
     const { modal } = setup()
     const opening = modal.openDeployLogs(idle)

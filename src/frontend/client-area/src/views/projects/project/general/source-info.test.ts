@@ -1,18 +1,26 @@
+import type { InstanceResource } from '@/entities/project/instance-resource'
 import { describe, expect, it } from 'vitest'
 import {
+  canManageContainers,
   containersPath,
+  filesSourceChip,
   gitCardAction,
+  type GitLiveStatus,
   gitPageRouteName,
+  gitSourceChip,
   initialGitLiveStatus,
+  installationChip,
   isGitConnected,
   parseCommitsBehind,
   repoName,
+  repositoryFullName,
   resourceBase,
   shortCommit,
   showBehind,
   showUpToDate,
   sourceBranch,
   sourceCardView,
+  type SourceDeployView,
 } from './source-info'
 
 describe('resourceBase / containersPath', () => {
@@ -151,5 +159,167 @@ describe('sourceCardView', () => {
   it('does not mark a deploy that only asked for files in the past', () => {
     const view = sourceCardView({ available: true, last_deploy: { status: 'finished', finished_at: '2026-11-14T10:00:00Z', waiting_for_files: false } }, instance)
     expect(view.deploy.waitingForFiles).toBe(false)
+  })
+})
+
+const SOURCE = 'heading.instance.siteDetails.source'
+
+function deploy (overrides: Partial<SourceDeployView> = {}): SourceDeployView {
+  return { state: '', commit: '', at: '', waitingForFiles: false, ...overrides }
+}
+
+function live (overrides: Partial<GitLiveStatus> = {}): GitLiveStatus {
+  return { loading: false, loaded: true, commitsBehind: null, ...overrides }
+}
+
+describe('gitSourceChip', () => {
+  it('has no chip when the repository is not connected, even for a running deploy', () => {
+    expect(gitSourceChip(false, deploy({ state: 'running' }), live({ commitsBehind: 0 }))).toBeNull()
+  })
+
+  it('shows deploying first, without an icon', () => {
+    expect(gitSourceChip(true, deploy({ state: 'running' }), live({ commitsBehind: 3 }))).toEqual({ key: `${SOURCE}.deploying`, status: 'info' })
+  })
+
+  it('shows a failed deploy before the commit status', () => {
+    expect(gitSourceChip(true, deploy({ state: 'failed' }), live({ commitsBehind: 3 }))).toEqual({ key: `${SOURCE}.deployFailed`, status: 'error', icon: '$alerterror' })
+  })
+
+  it('shows the new commits with the count', () => {
+    expect(gitSourceChip(true, deploy({ state: 'finished' }), live({ commitsBehind: 3 }))).toEqual({
+      key: `${SOURCE}.newCommits`,
+      status: 'warning',
+      icon: '$arrowdown',
+      count: 3,
+    })
+  })
+
+  it('shows up to date when nothing is behind', () => {
+    expect(gitSourceChip(true, deploy(), live({ commitsBehind: 0 }))).toEqual({ key: `${SOURCE}.upToDate`, status: 'success', icon: '$check' })
+  })
+
+  it('has no chip while the status loads or when it failed', () => {
+    expect(gitSourceChip(true, deploy(), live({ loading: true, loaded: false }))).toBeNull()
+    expect(gitSourceChip(true, deploy(), live({ commitsBehind: null }))).toBeNull()
+  })
+})
+
+describe('filesSourceChip', () => {
+  it('shows waiting for files first', () => {
+    expect(filesSourceChip(deploy({ state: 'running', waitingForFiles: true }))).toEqual({ key: `${SOURCE}.waitingForFiles`, status: 'gray', icon: '$clock' })
+  })
+
+  it('shows deploying for a running deploy', () => {
+    expect(filesSourceChip(deploy({ state: 'running' }))).toEqual({ key: `${SOURCE}.deploying`, status: 'info' })
+  })
+
+  it('shows a failed deploy', () => {
+    expect(filesSourceChip(deploy({ state: 'failed', at: '2026-10-05T14:03:00' }))).toEqual({ key: `${SOURCE}.deployFailed`, status: 'error', icon: '$alerterror' })
+  })
+
+  it('shows deployed for a finished deploy or a deploy time', () => {
+    const deployed = { key: `${SOURCE}.deployed`, status: 'success', icon: '$check' }
+    expect(filesSourceChip(deploy({ state: 'finished' }))).toEqual(deployed)
+    expect(filesSourceChip(deploy({ at: '2026-10-05T14:03:00' }))).toEqual(deployed)
+  })
+
+  it('has no chip without a deploy', () => {
+    expect(filesSourceChip(deploy())).toBeNull()
+  })
+})
+
+describe('installationChip', () => {
+  const idle = { installFailed: false, updateInProgress: false, updateAvailable: false, wordpressVersion: '6.5.1' }
+
+  it('shows a failed install first', () => {
+    expect(installationChip({ ...idle, installFailed: true, updateInProgress: true, updateAvailable: true })).toEqual({
+      key: 'message.status.install.failed',
+      status: 'error',
+      icon: '$alerterror',
+    })
+  })
+
+  it('shows the update in progress before the available update', () => {
+    expect(installationChip({ ...idle, updateInProgress: true, updateAvailable: true })).toEqual({ key: 'message.status.update.inProgress', status: 'info' })
+  })
+
+  it('shows the available update', () => {
+    expect(installationChip({ ...idle, updateAvailable: true })).toEqual({
+      key: 'heading.instance.siteDetails.installation.updateAvailable',
+      status: 'error',
+      icon: '$arrowup',
+      defaultValue: 'Update Available',
+    })
+  })
+
+  it('shows up to date with a WordPress version', () => {
+    expect(installationChip(idle)).toEqual({ key: `${SOURCE}.upToDate`, status: 'success', icon: '$check' })
+  })
+
+  it('has no chip without a WordPress version', () => {
+    expect(installationChip({ ...idle, wordpressVersion: '' })).toBeNull()
+  })
+})
+
+describe('repositoryFullName', () => {
+  it('reads owner/name from an https URL, with or without .git', () => {
+    expect(repositoryFullName('https://github.com/acme/site', 'fallback')).toBe('acme/site')
+    expect(repositoryFullName('https://github.com/acme/site.git', 'fallback')).toBe('acme/site')
+  })
+
+  it('keeps the last two path segments of a GitLab subgroup URL', () => {
+    expect(repositoryFullName('https://gitlab.com/group/sub/site.git', 'fallback')).toBe('sub/site')
+  })
+
+  it('reads owner/name from an ssh URL', () => {
+    expect(repositoryFullName('git@github.com:acme/site.git', 'fallback')).toBe('acme/site')
+    expect(repositoryFullName('ssh://git@github.com/acme/site.git', 'fallback')).toBe('acme/site')
+  })
+
+  it('uses the fallback for an empty or unknown URL', () => {
+    expect(repositoryFullName('', 'acme/old')).toBe('acme/old')
+    expect(repositoryFullName(null, 'acme/old')).toBe('acme/old')
+    expect(repositoryFullName(undefined, 'acme/old')).toBe('acme/old')
+    expect(repositoryFullName('not a url', 'acme/old')).toBe('acme/old')
+  })
+})
+
+describe('canManageContainers', () => {
+  const database = { present: true, label: 'MySQL 8' }
+
+  function instance (overrides: Partial<Pick<InstanceResource, 'hasManageContainersPrivilege' | 'isContainer'>> = {}) {
+    return {
+      hasManageFileManagerPrivilege: () => false,
+      hasManageDomainsPrivilege: () => false,
+      hasManageFtpPrivilege: () => false,
+      hasManageSftpPrivilege: () => false,
+      hasManageMysqlPrivilege: () => false,
+      hasPhpmyadminSsoPrivilege: () => false,
+      hasManageCronPrivilege: () => false,
+      hasManageContainersPrivilege: () => true,
+      isContainer: true,
+      ...overrides,
+    }
+  }
+
+  it('is true with a database, the privilege, a container project and an offered section', () => {
+    expect(canManageContainers(database, instance(), ['containers'])).toBe(true)
+  })
+
+  it('is false without a database', () => {
+    expect(canManageContainers({ present: false, label: '' }, instance(), ['containers'])).toBe(false)
+  })
+
+  it('is false without the privilege', () => {
+    expect(canManageContainers(database, instance({ hasManageContainersPrivilege: () => false }), ['containers'])).toBe(false)
+  })
+
+  it('is false for a project that is not a container', () => {
+    expect(canManageContainers(database, instance({ isContainer: false }), ['containers'])).toBe(false)
+  })
+
+  it('is false when the panel does not offer the containers section', () => {
+    expect(canManageContainers(database, instance(), ['cron', 'domains'])).toBe(false)
+    expect(canManageContainers(database, instance(), [])).toBe(false)
   })
 })

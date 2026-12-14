@@ -8,6 +8,8 @@ import {
   readXsrfToken,
   resolveEchoConfig,
 } from './echo-client'
+import { AI_CONSOLE_EVENT_NAMES } from './echo-events'
+import { markProjectRemoved, resetRemovedProjects } from './removed-projects'
 
 vi.mock('laravel-echo', () => ({ default: vi.fn() }))
 vi.mock('pusher-js', () => ({ default: class FakePusher {} }))
@@ -53,6 +55,7 @@ function setup () {
     return echo.instance
   })
   const addNotification = vi.fn()
+  const showRestoreNote = vi.fn()
   const refreshHome = vi.fn()
   const base = createEchoClient({
     createEcho,
@@ -62,12 +65,15 @@ function setup () {
   })
   // The shell passes the handler per connect; every test below connects through it.
   const client = Object.create(base, {
-    connect: { value: (home: Parameters<typeof base.connect>[0]) => base.connect(home, { addNotification }) },
+    connect: { value: (home: Parameters<typeof base.connect>[0]) => base.connect(home, { addNotification, showRestoreNote }) },
   }) as typeof base
-  return { client, echoes, createEcho, addNotification, refreshHome }
+  return { client, echoes, createEcho, addNotification, showRestoreNote, refreshHome }
 }
 
-afterEach(() => resetAppEvents())
+afterEach(() => {
+  resetAppEvents()
+  resetRemovedProjects()
+})
 
 describe('resolveEchoConfig', () => {
   const loc = { hostname: 'app.test', port: '', protocol: 'https:' }
@@ -158,7 +164,10 @@ describe('echo client', () => {
     expect(echoes[0].channel.notification).toHaveBeenCalledTimes(1)
     expect(echoes[0].channel.listen.mock.calls.map(c => c[0])).toEqual([
       'DiagnosticModeEnabled', 'SslCertificateInstalled', 'ImportStatusChanged', 'DeployLogUpdated',
+      ...AI_CONSOLE_EVENT_NAMES.map(name => `.${name}`),
     ])
+    expect(echoes[0].channel.listen.mock.calls.map(c => c[0])).toContain('.ai_console.turn_finished')
+    expect(echoes[0].channel.listen.mock.calls.map(c => c[0])).toContain('.text_delta')
     expect(client.connected).toBe(true)
   })
 
@@ -185,6 +194,17 @@ describe('echo client', () => {
     expect(client.connection).toBeNull()
   })
 
+  it('hands over the note of an installation restored or copied onto another server, also when the bell is off', async () => {
+    const { client, echoes, showRestoreNote } = setup()
+    await client.connect(home)
+
+    echoes[0].notify({ id: 'r1', type: 'user.instance.installation_finished', enabled: true, instance: { id: 1 } })
+    expect(showRestoreNote).not.toHaveBeenCalled()
+
+    echoes[0].notify({ id: 'r2', type: 'user.instance.installation_finished', enabled: false, instance: { id: 2 }, restore_note: 'Cron jobs were not restored.', not_restored: ['cron_jobs'] })
+    expect(showRestoreNote).toHaveBeenCalledExactlyOnceWith('Cron jobs were not restored.')
+  })
+
   it('adds a notification only when enabled, and always maps the type to the bus', async () => {
     const { client, echoes, addNotification } = setup()
     const seen = vi.fn()
@@ -200,6 +220,47 @@ describe('echo client', () => {
     expect(addNotification).toHaveBeenCalledTimes(1)
     expect(addNotification.mock.calls[0][0]).toMatchObject({ id: 'n2', type: body.type, data: body, read_at: null })
     expect(seen).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    // A login from a new device has no bus rule, it only lands in the bell.
+    [{ id: 'd1', type: 'user.system.new_device_login', enabled: true, html_text: 'New sign-in', device: { ip_address: '203.0.113.7' } }, 'backup-item-changed', []],
+    [{ id: 'a1', type: 'user.instance.automatic_backup.create_finished', enabled: true, backup: { id: 11 } }, 'backup-item-changed', [[{ id: 11 }]]],
+    [{ id: 'a2', type: 'user.instance.automatic_backup.create_failed', enabled: true, backup: { id: 12 } }, 'backup-item-changed', [[{ id: 12 }]]],
+    [{ id: 'i1', type: 'user.instance.import_finished', enabled: true, instance: { id: 3 } }, 'instance-installation-finished', [[{ id: 3 }]]],
+    [{ id: 'i2', type: 'user.instance.import_failed', enabled: true, instance: { id: 4 } }, 'instance-installation-failed', [[{ id: 4 }]]],
+  ] as Array<[{ id: string, type: string, enabled: boolean }, string, unknown[][]]>)('puts %o pushed on the private user channel in the bell at once', async (body, event, calls) => {
+    const { client, echoes, addNotification } = setup()
+    const seen = vi.fn()
+    on(event as never, seen)
+    await client.connect(home)
+
+    expect(echoes[0].privateChannel).toHaveBeenCalledWith('user.abc')
+    echoes[0].notify(body)
+
+    expect(addNotification).toHaveBeenCalledTimes(1)
+    expect(addNotification.mock.calls[0][0]).toMatchObject({ id: body.id, type: body.type, data: body, read_at: null })
+    expect(seen.mock.calls).toEqual(calls)
+  })
+
+  it('drops the late installation_failed of a create this tab cancelled and removed (PA-628 F3)', async () => {
+    const { client, echoes, addNotification } = setup()
+    const failed = vi.fn()
+    const changed = vi.fn()
+    on('instance-installation-failed', failed)
+    on('instance-item-changed', changed)
+    await client.connect(home)
+    markProjectRemoved(15)
+
+    echoes[0].notify({ id: 'f1', type: 'user.instance.installation_failed', enabled: true, html_text: 'Installation of shop failed.', instance: { id: 15 } })
+    expect(addNotification).not.toHaveBeenCalled()
+    expect(failed).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+
+    // Another project's failure still lands.
+    echoes[0].notify({ id: 'f2', type: 'user.instance.installation_failed', enabled: true, html_text: 'Installation of blog failed.', instance: { id: 16 } })
+    expect(addNotification).toHaveBeenCalledTimes(1)
+    expect(failed).toHaveBeenCalledWith({ id: 16 })
   })
 
   it('still reaches the bus and refreshes /home when connect gets no addNotification handler', async () => {
@@ -239,6 +300,8 @@ describe('echo client', () => {
     const ssl = vi.fn()
     const imported = vi.fn()
     const deploy = vi.fn()
+    const aiConsole = vi.fn()
+    on('ai-console-event', aiConsole)
     on('diagnostic-mode-enabled', diagnostic)
     on('ssl-certificate-installed', ssl)
     on('import-status-changed', imported)
@@ -249,7 +312,11 @@ describe('echo client', () => {
     echoes[0].deliver('SslCertificateInstalled', { application: { id: 3 } })
     echoes[0].deliver('ImportStatusChanged', { application: { id: 4 } })
     echoes[0].deliver('DeployLogUpdated', { log: 'x' })
+    echoes[0].deliver('.ai_console.turn_started', { type: 'turn_started', conversation_id: 'c1', invocation_id: 'i1' })
+    echoes[0].deliver('.text_delta', { type: 'text_delta', invocation_id: 'i1', delta: 'Hi' })
 
+    expect(aiConsole).toHaveBeenNthCalledWith(1, { name: 'ai_console.turn_started', event: { type: 'turn_started', conversation_id: 'c1', invocation_id: 'i1' } })
+    expect(aiConsole).toHaveBeenNthCalledWith(2, { name: 'text_delta', event: { type: 'text_delta', invocation_id: 'i1', delta: 'Hi' } })
     expect(diagnostic).toHaveBeenCalledTimes(2)
     expect(ssl).toHaveBeenCalledWith({ id: 3 })
     expect(imported).toHaveBeenCalledWith({ id: 4 })

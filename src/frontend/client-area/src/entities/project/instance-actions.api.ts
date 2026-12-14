@@ -2,7 +2,7 @@ import { api } from '@/shared/api/client'
 
 // The single-instance calls of the instance row actions: kebab, card overlay and, later, the instance page.
 // Every path starts at `/instances/`
-// so the client rewrites it to `/projects` under single server. Clear cache and delete stay in
+// so the client rewrites it to `/projects` (every edition). Clear cache and delete stay in
 // `@/views/projects/instances.api` (one copy).
 
 export interface WordpressUpdates {
@@ -147,7 +147,6 @@ export interface StagingDiskUsage {
 export interface CreateStagingBody {
   /** Optional: the Engine allocates (and registers) one for a copy of a site on panelalpha.online. */
   domain?: string
-  skip_uploads_dir?: boolean
 }
 
 /** `GET /instances/{id}/staging/pre-check-disk-usage`. */
@@ -159,6 +158,15 @@ export async function getStagingDiskUsage (id: number): Promise<StagingDiskUsage
 /** `POST /instances/{id}/staging`. Answers the new staging instance. */
 export async function createStaging (id: number, body: CreateStagingBody): Promise<Record<string, unknown>> {
   const { data } = await api.post<{ data: Record<string, unknown> }>(`/instances/${id}/staging`, body)
+  return data.data
+}
+
+/**
+ * `PUT /instances/{liveId}/retry-staging/{stagingId}` with the create body. The panel deletes the failed copy and creates it again
+ * (same username, same domain where the Engine can serve it); answers the new staging instance.
+ */
+export async function retryStaging (liveId: number, stagingId: number, body: CreateStagingBody): Promise<Record<string, unknown>> {
+  const { data } = await api.put<{ data: Record<string, unknown> }>(`/instances/${liveId}/retry-staging/${stagingId}`, body)
   return data.data
 }
 

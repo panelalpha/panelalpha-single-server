@@ -31,10 +31,11 @@
               />
             </template>
 
-            <!-- Legacy `no-data` slot (the `no-results` slot never fires: the list is paged by the server). -->
+            <!-- Legacy `no-data` slot (the `no-results` slot never fires: the list is paged by the server). Only a real filter picks
+                 the no-results container (an empty `filterLabels` array is no filter), as in `DataIterator`. -->
             <template #no-data>
               <data-iterator-no-results-container
-                v-if="searchTerm || filterLabels"
+                v-if="searchTerm || filterLabels?.length"
                 :filter-labels="filterLabels"
                 :search-term="searchTerm"
                 @clear-all-filters="emit('clear-all-filters')"
@@ -49,8 +50,11 @@
             </template>
 
             <template #item="{ item }">
+              <!-- One line per project at every width, under the header's columns (the header row never stacks). The rows stacked
+                   their cells in one column below xl while the header stayed a row, so values sat under no header; a narrow screen
+                   scrolls the table sideways instead. -->
               <div
-                class="d-flex table-row flex-xl-row flex-column position-relative"
+                class="d-flex table-row flex-row position-relative"
                 :class="isSuspended(item) ? 'table-row--suspended' : ''"
                 data-testid="instance-table-row"
               >
@@ -69,7 +73,7 @@
                     />
 
                     <p class="font-weight-600 p-2 text-sand-darken-1 text-center mb-0">
-                      {{ t('message.serviceSuspended') }}
+                      {{ t(inactiveServiceMessageKey(item.service_status)) }}
                     </p>
                   </div>
                 </div>
@@ -96,18 +100,21 @@
                 />
 
                 <visitors-item
+                  v-if="visitorsShown"
                   :item="item"
                   main
                 />
 
-                <bandwidth-item
+                <usage-item
                   :item="item"
                   main
+                  metric="bandwidth"
                 />
 
-                <storage-item
+                <usage-item
                   :item="item"
                   main
+                  metric="storage"
                 />
 
                 <tags-item
@@ -168,7 +175,7 @@
                 <div
                   v-for="(subinstance, subinstanceIndex) in item.subInstances.slice(1)"
                   :key="subinstanceIndex"
-                  class="d-flex table-subrow flex-column flex-xl-row"
+                  class="d-flex table-subrow flex-row"
                   data-testid="instance-table-subrow"
                 >
                   <select-item :id="item.id" />
@@ -180,11 +187,20 @@
 
                   <status-item :item="subinstance" />
 
-                  <visitors-item :item="item" />
+                  <visitors-item
+                    v-if="visitorsShown"
+                    :item="item"
+                  />
 
-                  <bandwidth-item :item="item" />
+                  <usage-item
+                    :item="item"
+                    metric="bandwidth"
+                  />
 
-                  <storage-item :item="item" />
+                  <usage-item
+                    :item="item"
+                    metric="storage"
+                  />
 
                   <tags-item
                     :key="subinstance.id"
@@ -278,23 +294,24 @@
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
+  import { inactiveServiceMessageKey } from '@/entities/project/service-status'
   import { useCollaborationLink } from '@/entities/project/use-collaboration-link'
   import { useSessionStore } from '@/shared/session/session.store'
   import DataIteratorFooter from '@/shared/ui/data-iterator/DataIteratorFooter.vue'
   import DataIteratorNoResultsContainer from '@/shared/ui/data-iterator/DataIteratorNoResultsContainer.vue'
   import { dataIteratorProps, useDataIterator } from '@/shared/ui/data-iterator/use-data-iterator'
+  import { showsVisitors } from './instance-keys'
   import InstanceDeployLogsModal from './InstanceDeployLogsModal.vue'
   import InstanceItemMenu from './InstanceItemMenu.vue'
   import InstanceTableCustomSort from './InstanceTableCustomSort.vue'
   import InstanceTableItemSkeleton from './InstanceTableItemSkeleton.vue'
-  import BandwidthItem from './table-items/BandwidthItem.vue'
   import CollaborateItem from './table-items/CollaborateItem.vue'
   import NameItem from './table-items/NameItem.vue'
   import SelectItem from './table-items/SelectItem.vue'
   import SharedItem from './table-items/SharedItem.vue'
   import StatusItem from './table-items/StatusItem.vue'
-  import StorageItem from './table-items/StorageItem.vue'
   import TagsItem from './table-items/TagsItem.vue'
+  import UsageItem from './table-items/UsageItem.vue'
   import VisitorsItem from './table-items/VisitorsItem.vue'
   import { useDeployLogsModal } from './use-deploy-logs-modal'
 
@@ -351,6 +368,8 @@
   const allSelected = computed(() => props.checkedItems.length === props.items.length)
 
   const isCollaborateEnabled = computed(() => session.home?.app?.integrations?.atarim_enabled)
+  // The Visitors cells follow their header (`instance-keys.ts`, `visitorsColumnShown`).
+  const visitorsShown = computed(() => showsVisitors(props.keys))
 
   // V2 `:headers="keys"` (`{ text, value, ... }`) become V4 columns (`{ title, key }`); only their count matters here (`colspan`).
   const v4Headers = computed(() => props.keys.map(key => ({ title: key.text, key: key.value, sortable: false })))

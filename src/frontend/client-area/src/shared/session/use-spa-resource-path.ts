@@ -1,23 +1,18 @@
-import { computed } from 'vue'
 import { spaResourcePath } from '@/shared/api/resource-paths'
-import { useSessionStore } from './session.store'
 
-/** The SPA path of a resource (`/projects/...` under single server, `/instances/...` otherwise), as a composable. */
+/** The SPA path of a resource (`/projects/...` in every edition), as a composable. */
 export function useSpaResourcePath () {
-  const session = useSessionStore()
-  const isSingleServer = computed(() => Boolean(session.home?.app?.single_server?.active))
-
   function spaPath (rest: string | number): string {
-    return spaResourcePath(rest, isSingleServer.value)
+    return spaResourcePath(rest)
   }
 
   /**
-   * Target of the "manage" overlay and button: app opens `/instances/:id/general`, app-lite `$spaResourcePath(instance.id)`,
-   * which the router sends on to `general`.
+   * Target of the "manage" overlay and button: `/projects/:id`, which the router sends on to `general` (app-lite
+   * `$spaResourcePath(instance.id)`; the old app opened `/instances/:id/general`, the same page).
    */
   function managePath (id: string | number): string {
-    return isSingleServer.value ? spaPath(id) : spaPath(`${id}/general`)
+    return spaPath(id)
   }
 
-  return { isSingleServer, spaPath, managePath }
+  return { spaPath, managePath }
 }

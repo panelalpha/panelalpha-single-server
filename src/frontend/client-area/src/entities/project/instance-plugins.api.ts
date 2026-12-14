@@ -10,7 +10,8 @@ export interface InstalledPlugin {
   title: string
   description: string
   version: string
-  status: 'active' | 'inactive'
+  /** `must-use`: WordPress always loads it (wp-content/mu-plugins); it cannot be disabled or removed. */
+  status: 'active' | 'inactive' | 'must-use'
   update?: 'available' | null
   update_version?: string | null
   async_status?: {
@@ -45,7 +46,9 @@ export interface RepositoryPlugin {
 /** `GET /instances/{id}/wordpress/plugins`. */
 export async function fetchPlugins (id: number): Promise<InstalledPlugin[]> {
   const { data } = await api.get<{ data: InstalledPlugin[] }>(`/instances/${id}/wordpress/plugins`)
-  return data.data ?? []
+  // A failed install stays listed a while for API callers; the screen learns it from the notification, and the row
+  // would stay as a plugin with no version that cannot be activated or removed.
+  return (data.data ?? []).filter(plugin => !(plugin.async_status?.install === 'failed' && !plugin.status))
 }
 
 /** `GET /instances/{id}/wordpress/plugins/new/featured`. */

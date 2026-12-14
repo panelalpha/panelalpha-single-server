@@ -4,7 +4,9 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { type InstanceResource, type RawInstance, toInstanceResource } from '@/entities/project/instance-resource'
 import { getDetectedCertificate } from '@/entities/project/instance-ssl.api'
+import { isOnEngine } from '@/entities/project/server-type'
 import { getErrorMessage } from '@/shared/api/error-message'
+import { isProjectRemoved } from '@/shared/realtime/removed-projects'
 import { useSessionStore } from '@/shared/session/session.store'
 import { toSortQuery } from './instance-sort'
 import { DEFAULT_INSTANCES_PER_PAGE, listInstances } from './instances.api'
@@ -47,8 +49,9 @@ export const useInstancesStore = defineStore('instances', () => {
 
   const selectedInstances = computed(() => items.value.filter(item => checkedItems.value.includes(item.id)))
 
+  // `itemsTotal` too: an empty later page (rows dropped as removed) is not "no projects" and keeps its pagination.
   const unfilteredEmpty = computed(() =>
-    items.value.length === 0 && !itemsLoading.value && !filtersActive.value && !loadingFailure.value,
+    items.value.length === 0 && itemsTotal.value === 0 && !itemsLoading.value && !filtersActive.value && !loadingFailure.value,
   )
 
   /** The legacy screen kept this state in component data, so every visit started from scratch; the view calls this on setup. */
@@ -104,8 +107,11 @@ export const useInstancesStore = defineStore('instances', () => {
     itemsLoading.value = false
     loadingFailure.value = false
     loadingError.value = ''
-    itemsTotal.value = result.meta.total as number
-    setInstances(result.data)
+    // A create this tab just cancelled and removed can still be listed while the panel finishes the removal (deferred while the
+    // Engine is busy): its card would come back as "Deploy failed".
+    const listed = result.data.filter(item => !isProjectRemoved(item.id))
+    itemsTotal.value = (result.meta.total as number) - (result.data.length - listed.length)
+    setInstances(listed)
   }
 
   function setInstances (data: InstanceResource[]): void {
@@ -146,7 +152,7 @@ export const useInstancesStore = defineStore('instances', () => {
    */
   async function refreshSslCertificate (id: number): Promise<void> {
     const target = items.value.find(item => item.id === id)
-    if (!target || target.domain === undefined || target.hostingId === undefined || target.hostingId === null) {
+    if (!target || !isOnEngine(target) || target.domain === undefined || target.hostingId === undefined || target.hostingId === null) {
       return
     }
     try {

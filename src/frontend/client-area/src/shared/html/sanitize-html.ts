@@ -12,8 +12,28 @@ import DOMPurify from 'dompurify'
  * - `external`: third-party content (plugin and theme descriptions from the catalogue): formatting tags and links only,
  *   no `class` (it could hit our CSS), no `style`, no images.
  * - `svg`: an SVG image from the API (2FA QR code): shapes only, no scripts, links, styles, classes, ids or outside references.
+ * - `markdown`: Markdown a language model wrote, rendered by `markdown.ts` (AI Console answers): text, lists, code, tables and links
+ *   (http, https or same-site only, always a new tab), no `class` or `style`, and images only from the console's own file endpoint
+ *   (`MARKDOWN_IMAGE_PREFIX`), so an answer cannot load a tracking pixel or an outside image.
  */
-export type HtmlProfile = 'copy' | 'rich' | 'external' | 'svg'
+export type HtmlProfile = 'copy' | 'rich' | 'external' | 'svg' | 'markdown'
+
+/** The one place a `markdown` image may come from: the files of an AI Console conversation (`GET /api/ai-console/conversations/{id}/files/{name}`). */
+export const MARKDOWN_IMAGE_PREFIX = '/api/ai-console/'
+
+const MARKDOWN_TAGS = [
+  'p', 'a', 'code', 'pre', 'ul', 'ol', 'li', 'strong', 'b', 'em', 'i', 'del', 's', 'blockquote', 'h1', 'h2', 'h3', 'h4',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'br', 'img',
+]
+/** A link of an answer: an absolute http(s) URL or a relative one (path, `?query`, `#fragment`); no other scheme, no `//host`. */
+export function isMarkdownHref (value: string): boolean {
+  const href = value.trim()
+  if (href.startsWith('//') || href.startsWith('\\')) {
+    return false
+  }
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)
+  return scheme === null || /^https?$/i.test(scheme[1]!)
+}
 
 const TEXT_TAGS = [
   'a', 'b', 'strong', 'i', 'em', 'u', 's', 'small', 'sub', 'sup', 'code', 'pre', 'kbd', 'span', 'div', 'p', 'br', 'hr',
@@ -36,6 +56,7 @@ const CONFIGS: Record<HtmlProfile, Config> = {
   copy: { ...COMMON, ALLOWED_TAGS: TEXT_TAGS, ALLOWED_ATTR: ['href', 'target', 'rel', 'title', 'class', 'style'] },
   rich: { ...COMMON, ALLOWED_TAGS: [...TEXT_TAGS, ...TABLE_TAGS], ALLOWED_ATTR: ['href', 'target', 'rel', 'title', 'class', 'style', 'colspan', 'rowspan'] },
   external: { ...COMMON, ALLOWED_TAGS: TEXT_TAGS, ALLOWED_ATTR: ['href', 'target', 'rel', 'title'] },
+  markdown: { ...COMMON, ALLOWED_TAGS: MARKDOWN_TAGS, ALLOWED_ATTR: ['href', 'target', 'rel', 'title', 'src', 'alt', 'start'] },
   svg: {
     ...COMMON,
     USE_PROFILES: { svg: true },
@@ -108,7 +129,15 @@ const purify = typeof window === 'undefined' ? DOMPurify : DOMPurify(window)
 // Hooks get the DOM node and the attribute, not the config; `sanitizeHtml` sets the profile for the one synchronous call.
 let activeProfile: HtmlProfile = 'copy'
 
-purify.addHook('uponSanitizeAttribute', (_node, data) => {
+purify.addHook('uponSanitizeAttribute', (node, data) => {
+  if (activeProfile === 'markdown') {
+    if (data.attrName === 'href' && !isMarkdownHref(data.attrValue)) {
+      data.keepAttr = false
+    } else if (data.attrName === 'src' && (node.nodeName !== 'IMG' || !data.attrValue.startsWith(MARKDOWN_IMAGE_PREFIX) || data.attrValue.includes('..'))) {
+      data.keepAttr = false
+    }
+    return
+  }
   if (data.attrName === 'style') {
     const filtered = filterStyle(data.attrValue)
     if (filtered) {
@@ -130,6 +159,16 @@ purify.addHook('uponSanitizeAttribute', (_node, data) => {
 })
 
 purify.addHook('afterSanitizeAttributes', node => {
+  if (activeProfile === 'markdown') {
+    // An image whose source was dropped (another host, a data URL) is removed with it; every link of an answer opens a new tab.
+    if (node.nodeName === 'IMG' && !node.hasAttribute('src')) {
+      node.remove()
+      return
+    }
+    if (node.nodeName === 'A' && node.hasAttribute('href')) {
+      node.setAttribute('target', '_blank')
+    }
+  }
   // A link that opens a new tab must not hand the page to the target (`window.opener`) or leak the referrer.
   if (node.nodeName === 'A' && node.hasAttribute('target')) {
     node.setAttribute('rel', 'noopener noreferrer')

@@ -73,6 +73,7 @@
                   class="details-value text-info font-weight-bold"
                   :href="siteHref || undefined"
                   target="_blank"
+                  @click="accessDetails.interceptLink($event, instance)"
                 >
                   {{ instance.url }}
                 </a>
@@ -97,6 +98,19 @@
                 <span class="details-value heading--text font-weight-bold">
                   <slot name="site-name">{{ instance.title }}</slot>
                 </span>
+              </div>
+            </div>
+
+            <!-- The parent fills the row and says when it shows: a WordPress project and the config privilege. -->
+            <div
+              v-if="languageRow"
+              class="p-3 details"
+              data-testid="site-details-language-row"
+            >
+              <span class="details-label">{{ t('heading.instance.advanced.siteDetails.card.site.language') }}</span>
+
+              <div>
+                <slot name="language" />
               </div>
             </div>
 
@@ -140,6 +154,7 @@
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
+  import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import { httpUrlOrEmpty } from '@/shared/url/http-url'
   import { showVersionRow, trialState } from './site-details'
@@ -148,9 +163,12 @@
     instance: InstanceResource
     loading: boolean
     limitsRow?: boolean
-  }>(), { limitsRow: false })
+    languageRow?: boolean
+  }>(), { limitsRow: false, languageRow: false })
 
   const { t } = useTranslation()
+  // A click on the site's address shows the access details popup first, when the app has a generated login.
+  const accessDetails = useAccessDetailsPopupStore()
 
   const trial = computed(() => trialState(props.instance, t))
   const showVersion = computed(() => showVersionRow(props.instance))

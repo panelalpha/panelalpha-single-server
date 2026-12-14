@@ -40,7 +40,7 @@ function raw (overrides: Partial<RawInstance> = {}): RawInstance {
   }
 }
 
-async function mountIndicator (overrides: Partial<RawInstance> = {}, props: { singleServer?: boolean } = {}) {
+async function mountIndicator (overrides: Partial<RawInstance> = {}, props: { previewOffered?: boolean } = {}) {
   const instance = toInstanceResource(raw(overrides))
   // The indicator reads the alerts store (the menu reports a failed alert toggle), so it needs a Pinia.
   const pinia = createPinia()
@@ -108,6 +108,15 @@ describe('DnsSslIndicator', () => {
     wrapper.unmount()
   })
 
+  it('does not refetch the certificate on a control panel', async () => {
+    const { wrapper } = await mountIndicator({
+      hosting_server_type: 'wp-cloud',
+      domain_ssl_details: { detected_ssl_cert: null, detected_ssl_cert_checked_time: unix(NOW.getTime() - 3 * 86_400_000), installed_ssl_cert: null, installed_ssl_cert_checked_time: 0 },
+    })
+    expect(api.getDetectedCertificate).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('checks DNS when there is no certificate and emits when it does not resolve', async () => {
     vi.mocked(dns.verifyDomainResolving).mockResolvedValueOnce(false)
     const { wrapper, instance } = await mountIndicator()
@@ -156,7 +165,7 @@ describe('DnsSslIndicator', () => {
   // "Generate URL" closes the Fix DNS dialog. A V4 lazy dialog unmounts its content after it closes, so a preview modal
   // nested in it would disappear with it. The modal lives outside the dialog, mounted while the dialog is closed.
   it('keeps the single-server preview modal outside the lazy Fix DNS dialog', async () => {
-    const { wrapper } = await mountIndicator({ host_ip_address: null }, { singleServer: true })
+    const { wrapper } = await mountIndicator({ host_ip_address: null }, { previewOffered: true })
     expect(wrapper.findComponent(PreviewSiteModal).exists()).toBe(true)
     wrapper.unmount()
   })

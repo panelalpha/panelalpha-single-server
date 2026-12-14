@@ -8,13 +8,13 @@ describe('formatBytes (legacy Helper.formatBytes)', () => {
     expect(formatBytes(null)).toBe('0 B')
   })
 
-  it('keeps one decimal and the long unit under one byte', () => {
-    expect(formatBytes(0.5)).toBe('0.5 Bytes')
+  it('keeps one decimal and the byte unit under one byte', () => {
+    expect(formatBytes(0.5)).toBe('0.5 B')
   })
 
   it('uses base 1024 and the unit of the largest fitting power', () => {
-    expect(formatBytes(1)).toBe('1 Bytes')
-    expect(formatBytes(1023)).toBe('1023 Bytes')
+    expect(formatBytes(1)).toBe('1 B')
+    expect(formatBytes(1023)).toBe('1023 B')
     expect(formatBytes(1024)).toBe('1 KB')
     expect(formatBytes(1024 ** 2)).toBe('1 MB')
     expect(formatBytes(1024 ** 3)).toBe('1 GB')

@@ -10,6 +10,7 @@
         :label="t('form.label.user.choose')"
       >
         <v-combobox
+          ref="combobox"
           :aria-label="t('form.label.user.choose')"
           chips
           class="share-invite__combobox"
@@ -127,6 +128,7 @@
           :loading="inviteLoading"
           size="large"
           @click="emit('invite')"
+          @mousedown.prevent
         >
           {{ inviteLabel }}
         </AppButton>
@@ -146,6 +148,7 @@
   import type { ShareRole, WordpressUserDropdownItem } from './share-instance'
   import type { InvitationSuggestion } from '@/entities/project/share-instance.api'
   import { useTranslation } from 'i18next-vue'
+  import { useTemplateRef, watch } from 'vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import LabeledField from '@/shared/ui/form/LabeledField.vue'
   import SelectDropdown from '@/shared/ui/form/SelectDropdown.vue'
@@ -187,6 +190,15 @@
   }>()
 
   const { t } = useTranslation()
+
+  // The combobox keeps its own typed text and turns what is left of it into a chip when it loses the focus: a sent address
+  // came back as a pending invite, and Save sent it again.
+  const combobox = useTemplateRef<{ search: string }>('combobox')
+  watch(() => props.search, search => {
+    if (search === '' && combobox.value?.search) {
+      combobox.value.search = ''
+    }
+  })
 
   function chipLabel (entry: InviteEntry): string {
     return typeof entry === 'object' ? entry.name ?? entry.email : entry

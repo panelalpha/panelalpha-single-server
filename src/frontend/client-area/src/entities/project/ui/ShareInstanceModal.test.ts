@@ -8,9 +8,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/entities/project/share-instance.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { on, resetAppEvents } from '@/shared/events/app-events'
+import Checkbox from '@/shared/ui/form/Checkbox.vue'
 import { mountKit } from '@/test/mount-kit'
 import ShareAccessTable from './ShareAccessTable.vue'
 import ShareInstanceModal from './ShareInstanceModal.vue'
+import ShareInviteForm from './ShareInviteForm.vue'
 
 vi.mock('@/entities/project/share-instance.api', async importOriginal => {
   const actual: typeof InstancesApi = await importOriginal()
@@ -102,6 +104,15 @@ describe('ShareInstanceModal', () => {
     wrapper.unmount()
   })
 
+  it('asks for no WordPress users on a project that is not WordPress', async () => {
+    const instance = makeInstance(8, [entry('ann@example.com', 'developer')], { type: 'custom' })
+    const wrapper = await mountModal({ instance })
+
+    expect(api.fetchWordpressUsers).not.toHaveBeenCalled()
+    expect(api.fetchInvitationSuggestions).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('shows the Login as column for an SSO role', async () => {
     const instance = makeInstance(7, [entry('ann@example.com', 'developer'), entry('bob@example.com', 'view_only')])
     const wrapper = await mountModal({ instance })
@@ -109,6 +120,19 @@ describe('ShareInstanceModal', () => {
     // Ann (developer) has an SSO role, Bob (view only) not: the column shows, with one picker.
     expect(bodyQuery('[data-testid="share-table-header"]')!.textContent).toContain('form.label.loginAs')
     expect(document.body.querySelectorAll('[data-testid="share-user-row"] .share-login-as')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('has no Login as column or picker on a project that is not WordPress, whatever the roles', async () => {
+    const instance = makeInstance(8, [entry('ann@example.com', 'developer')], { type: 'custom' })
+    const wrapper = await mountModal({ instance })
+    wrapper.findComponent(ShareInviteForm).vm.$emit('role-change', 'full_access')
+    await flushPromises()
+
+    expect(wrapper.findComponent(ShareInviteForm).props('showSso')).toBe(false)
+    expect(wrapper.findComponent(ShareAccessTable).props('showSso')).toBe(false)
+    expect(bodyQuery('[data-testid="share-table-header"]')!.textContent).not.toContain('form.label.loginAs')
+    expect(document.body.querySelectorAll('.share-login-as')).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -134,6 +158,56 @@ describe('ShareInstanceModal', () => {
     expect(events).toEqual(['updated:7', 'reload'])
     expect(useAlertsStore().activeAlerts.map(alert => alert.successMessage)).toEqual(['notification.instance.sharedAccess.update.success'])
     expect(wrapper.emitted('update:model-value')?.at(-1)).toEqual([false])
+    wrapper.unmount()
+  })
+
+  it('starts the staging box ticked when every share reaches the stagings, so a role change keeps that access', async () => {
+    const instance = makeInstance(7, [
+      entry('ann@example.com', 'view_only', { apply_to_stagings: true }),
+      entry('bob@example.com', 'developer', { apply_to_stagings: true }),
+    ], { subInstances: [{ id: 8 }] })
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
+    const wrapper = await mountModal({ instance })
+
+    expect(wrapper.findComponent(Checkbox).props('modelValue')).toBe(true)
+
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'full_access')
+    await flushPromises()
+    expect(wrapper.findComponent(Checkbox).props('modelValue')).toBe(true)
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    expect(api.updateSharedAccess).toHaveBeenCalledWith(7, {
+      users: [expect.objectContaining({ email: 'ann@example.com', role: 'full_access', apply_to_stagings: true })],
+    })
+    wrapper.unmount()
+  })
+
+  it('keeps the staging box unticked when one share does not reach the stagings, and keeps a toggle until the list changes', async () => {
+    const instance = makeInstance(7, [
+      entry('ann@example.com', 'view_only', { apply_to_stagings: true }),
+      entry('bob@example.com', 'developer', { apply_to_stagings: false }),
+    ], { subInstances: [{ id: 8 }] })
+    const wrapper = await mountModal({ instance })
+    const box = () => wrapper.findComponent(Checkbox)
+
+    expect(box().props('modelValue')).toBe(false)
+    box().vm.$emit('update:modelValue', true)
+    await flushPromises()
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'full_access')
+    await flushPromises()
+    expect(box().props('modelValue')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('starts the staging box from every share of a selection', async () => {
+    const a = makeInstance(1, [entry('ann@example.com', 'developer', { apply_to_stagings: true })], { owner: undefined, subInstances: [{ id: 3 }] })
+    const b = makeInstance(2, [entry('bob@example.com', 'view_only', { apply_to_stagings: true })], { owner: undefined })
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
+    vi.mocked(api.inviteSharedAccess).mockResolvedValue([] as never)
+    const wrapper = await mountModal({ multiInstances: [a, b] })
+
+    expect(wrapper.findComponent(Checkbox).props('modelValue')).toBe(true)
     wrapper.unmount()
   })
 
@@ -189,6 +263,74 @@ describe('ShareInstanceModal', () => {
     })
     expect(useAlertsStore().activeAlerts.map(alert => alert.successMessage)).toEqual(['notification.instance.sharedAccess.invite.success'])
     expect(instance.sharedAccess).toEqual([entry('new@example.com', 'view_only')])
+    wrapper.unmount()
+  })
+
+  it('Invite User sends the address still being typed, and pressing it keeps the focus in the field (PA-990 M2)', async () => {
+    const instance = makeInstance(7, [])
+    vi.mocked(api.inviteSharedAccess).mockResolvedValue([entry('typed@example.com', 'view_only')] as never)
+    const wrapper = await mountModal({ instance })
+
+    const combobox = wrapper.findComponent({ name: 'VCombobox' })
+    combobox.vm.$emit('update:search', 'typed@example.com')
+    await flushPromises()
+    const button = bodyQuery('[data-testid="share-invite"]')!
+    // A pressed button that took the focus made the combobox turn the text into a chip, which moved the button
+    // away under the tap at 375 px: the press must not move the focus.
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    button.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    button.click()
+    await flushPromises()
+
+    expect(api.inviteSharedAccess).toHaveBeenCalledWith(7, {
+      role: 'view_only',
+      emails: ['typed@example.com'],
+      apply_to_stagings: false,
+    })
+    wrapper.unmount()
+  })
+
+  it('Save sends the chosen and the typed addresses that Invite User has not sent, then closes (pitest16-44)', async () => {
+    const instance = makeInstance(7, [])
+    vi.mocked(api.inviteSharedAccess).mockResolvedValue([entry('new@example.com', 'view_only'), entry('typed@example.com', 'view_only')] as never)
+    const wrapper = await mountModal({ instance })
+
+    const combobox = wrapper.findComponent({ name: 'VCombobox' })
+    combobox.vm.$emit('update:modelValue', [{ email: 'new@example.com', name: 'New' }])
+    combobox.vm.$emit('update:search', 'typed@example.com')
+    await flushPromises()
+    expect(bodyQuery('[data-testid="share-save"]')!.textContent).toContain('button.sharedAccess.pending')
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    expect(api.inviteSharedAccess).toHaveBeenCalledWith(7, {
+      role: 'view_only',
+      emails: ['new@example.com', 'typed@example.com'],
+      apply_to_stagings: false,
+    })
+    expect(wrapper.emitted('update:model-value')?.at(-1)).toEqual([false])
+    expect(api.updateSharedAccess).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('Save keeps the dialog open when the staged invite is refused, and a search that is no address is no invite', async () => {
+    const instance = makeInstance(7, [])
+    vi.mocked(api.inviteSharedAccess).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 422, data: { message: 'Already invited.' } } }))
+    const wrapper = await mountModal({ instance })
+
+    const combobox = wrapper.findComponent({ name: 'VCombobox' })
+    combobox.vm.$emit('update:search', 'car')
+    await flushPromises()
+    expect(bodyQuery('[data-testid="share-save"]')!.textContent).toContain('button.save')
+
+    combobox.vm.$emit('update:search', 'a@example.com')
+    await flushPromises()
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Already invited.'])
+    expect(wrapper.emitted('update:model-value')?.at(-1)).not.toEqual([false])
     wrapper.unmount()
   })
 
@@ -255,9 +397,9 @@ describe('ShareInstanceModal', () => {
     expect(bodyQuery('[data-testid="share-custom-privileges"]')).not.toBeNull()
     expect(bodyQuery('[data-testid="share-modal"]')).toBeNull()
 
-    document.body.querySelector<HTMLElement>('.v-expansion-panel-title')!.click()
+    bodyQuery('[data-testid="share-privileges-group-general-toggle"]')!.click()
     await flushPromises()
-    document.body.querySelector<HTMLInputElement>('.v-expansion-panel-text .checkbox input')!.click()
+    bodyQuery('[data-testid="share-privileges-item-general.manage_labels"] input')!.click()
     await flushPromises()
     bodyQuery('[data-testid="share-privileges-save"]')!.click()
     await flushPromises()
@@ -268,6 +410,90 @@ describe('ShareInstanceModal', () => {
     expect(api.updateSharedAccess).toHaveBeenCalledWith(7, {
       users: [expect.objectContaining({ email: 'ann@example.com', role: 'custom', custom_privileges: ['general.manage_labels'] })],
     })
+    wrapper.unmount()
+  })
+
+  // Flat list test ids, kept in these helpers so a markup change touches one place. Groups are not an accordion.
+  async function expandCustomPrivileges (group: string): Promise<void> {
+    bodyQuery(`[data-testid="share-privileges-group-${group}-toggle"]`)!.click()
+    await flushPromises()
+  }
+
+  function privilegeGroups (): string[] {
+    return [...document.body.querySelectorAll<HTMLElement>('[data-testid^="share-privileges-group-"]:not([data-testid$="-check"]):not([data-testid$="-toggle"])')]
+      .map(node => node.dataset.testid!.replace('share-privileges-group-', ''))
+  }
+
+  function privilegeItems (): string[] {
+    return [...document.body.querySelectorAll<HTMLElement>('[data-testid^="share-privileges-item-"]')]
+      .map(node => node.dataset.testid!.replace('share-privileges-item-', ''))
+  }
+
+  function privilegeInput (key: string): HTMLInputElement {
+    return bodyQuery(`[data-testid="share-privileges-item-${key}"] input`) as HTMLInputElement
+  }
+
+  function customUser (privileges: string[]) {
+    return entry('ann@example.com', 'custom', { custom_privileges: privileges })
+  }
+
+  it('keeps a saved WordPress key that the list does not offer when a General key is added', async () => {
+    const instance = makeInstance(7, [customUser(['general.manage_labels', 'wordpress.manage_edge_cache'])], { type: 'custom' })
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
+    const wrapper = await mountModal({ instance })
+
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'custom')
+    await flushPromises()
+    expect(privilegeGroups()).not.toContain('wordpress')
+    await expandCustomPrivileges('general')
+    privilegeInput('general.refresh_thumbnail').click()
+    await flushPromises()
+    bodyQuery('[data-testid="share-privileges-save"]')!.click()
+    await flushPromises()
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    const request = vi.mocked(api.updateSharedAccess).mock.calls[0]![1] as { users: Array<{ custom_privileges: string[] }> }
+    expect(request.users[0]!.custom_privileges).toContain('wordpress.manage_edge_cache')
+    expect(request.users[0]!.custom_privileges).toContain('general.manage_labels')
+    expect(request.users[0]!.custom_privileges).toContain('general.refresh_thumbnail')
+    wrapper.unmount()
+  })
+
+  it('shows a saved WordPress item on a custom project, and Save no longer sends it after it is unticked', async () => {
+    const instance = makeInstance(7, [customUser(['general.manage_labels', 'wordpress.manage_backups'])], { type: 'custom' })
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
+    const wrapper = await mountModal({ instance })
+
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'custom')
+    await flushPromises()
+    await expandCustomPrivileges('wordpress')
+    expect(privilegeItems().filter(key => key.startsWith('wordpress.'))).toEqual(['wordpress.manage_backups'])
+    expect(privilegeInput('wordpress.manage_backups').checked).toBe(true)
+
+    privilegeInput('wordpress.manage_backups').click()
+    await flushPromises()
+    bodyQuery('[data-testid="share-privileges-save"]')!.click()
+    await flushPromises()
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    const request = vi.mocked(api.updateSharedAccess).mock.calls[0]![1] as { users: Array<{ custom_privileges: string[] }> }
+    expect(request.users[0]!.custom_privileges).toEqual(['general.manage_labels'])
+    wrapper.unmount()
+  })
+
+  it('opens Custom on a custom project with no saved WordPress key without a WordPress group', async () => {
+    const instance = makeInstance(7, [entry('ann@example.com', 'view_only')], { type: 'custom' })
+    const wrapper = await mountModal({ instance })
+
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'custom')
+    await flushPromises()
+    await expandCustomPrivileges('general')
+
+    expect(privilegeItems().length).toBeGreaterThan(0)
+    expect(privilegeGroups()).toEqual(['general', 'hosting'])
+    expect(document.body.textContent).not.toContain('privileges.group.wordpress')
     wrapper.unmount()
   })
 

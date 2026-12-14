@@ -5,7 +5,7 @@ import { mountKit } from '@/test/mount-kit'
 import { type FormRules, useFormRules } from './use-form-rules'
 
 const labels = {
-  email: 'Email', name: 'Name', siteName: 'Site name', domain: 'Domain',
+  email: 'Email', name: 'Name', siteName: 'Site name', projectName: 'Project name', domain: 'Domain',
   item: 'Item', password: 'Password', url: 'URL', username: 'Username',
 }
 
@@ -78,7 +78,7 @@ describe('useFormRules', () => {
   it('exposes exactly the legacy rule sets', () => {
     expect(Object.keys(rules).toSorted()).toEqual([
       'adminPasswordRules', 'checkboxRules', 'domainRules', 'domainRulesTld', 'emailRules',
-      'nameRules', 'passwordRules', 'policyPasswordRules', 'setupPasswordRules', 'siteNameRules', 'urlRules', 'usernameRules',
+      'nameRules', 'passwordRules', 'policyPasswordRules', 'projectNameRules', 'setupPasswordRules', 'siteNameRules', 'urlRules', 'usernameRules',
     ])
   })
 
@@ -142,6 +142,23 @@ describe('useFormRules', () => {
     expect(run(rules.siteNameRules, '')).toBe(req('Site name'))
     expect(run(rules.siteNameRules, 'a'.repeat(25))).toBe(true)
     expect(run(rules.siteNameRules, 'a'.repeat(26))).toBe(max('Site name', 25))
+  })
+
+  // The server counts characters (`mb_strlen`); an emoji is two UTF-16 units, so 24 characters with two emoji were refused.
+  it('siteNameRules: counts an emoji as one character', () => {
+    expect(run(rules.siteNameRules, `${'a'.repeat(23)}😀🚀`)).toBe(true)
+    expect(run(rules.siteNameRules, `${'a'.repeat(24)}😀🚀`)).toBe(max('Site name', 25))
+  })
+
+  it('projectNameRules: max 25, named as the project', () => {
+    expect(run(rules.projectNameRules, '')).toBe(req('Project name'))
+    expect(run(rules.projectNameRules, 'a'.repeat(25))).toBe(true)
+    expect(run(rules.projectNameRules, 'a'.repeat(26))).toBe(max('Project name', 25))
+    expect(run(rules.projectNameRules, `${'a'.repeat(23)}😀🚀`)).toBe(true)
+  })
+
+  it('nameRules: counts an emoji as one character', () => {
+    expect(run(rules.nameRules, `${'a'.repeat(9)}😀`)).toBe(true)
   })
 
   it('domainRules: max 255, min 4, charset', () => {

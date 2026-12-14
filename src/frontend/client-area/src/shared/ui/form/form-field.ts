@@ -1,5 +1,5 @@
 // Defaults of the form field patterns: `PasswordField` and `EmailField` (session screens) and `SettingsSelect`
-// (settings selects). One place for the attributes the templates used to repeat. A consumer attribute always wins because Vue merges the
+// (settings selects). One place for these attributes. A consumer attribute always wins because Vue merges the
 // fallthrough attributes over the root props (`mergeProps(root.props, attrs)`); the filter below only keeps the bound defaults free of keys the
 // consumer passes (kebab or camel spelling). `Object.keys(attrs)` is read once (the attrs proxy does not track keys), so a key a consumer adds
 // later is still covered by that merge. No key is ever set to `undefined`.

@@ -7,7 +7,6 @@ import {
   canShowPushToLive,
   deleteFollowUp,
   hasWordPressUpdate,
-  isWordpressProject,
   pushStatusPatches,
   pushToStagingStatusPatches,
   updateStatusPatches,
@@ -46,14 +45,6 @@ describe('canShowCopy', () => {
     expect(canShowCopy({ lgAndDown: false, planSettings: { copy_instance_allowed: false }, hasPrivilege: true })).toBe(false)
     expect(canShowCopy({ lgAndDown: false, planSettings: null, hasPrivilege: true })).toBe(false)
     expect(canShowCopy({ lgAndDown: false, planSettings: allowed, hasPrivilege: false })).toBe(false)
-  })
-})
-
-describe('isWordpressProject', () => {
-  it('treats a missing type as WordPress and only custom as not', () => {
-    expect(isWordpressProject(undefined)).toBe(true)
-    expect(isWordpressProject('wordpress')).toBe(true)
-    expect(isWordpressProject('custom')).toBe(false)
   })
 })
 

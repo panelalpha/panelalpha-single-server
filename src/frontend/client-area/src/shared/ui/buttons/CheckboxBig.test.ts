@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { mountKit } from '@/test/mount-kit'
 import CheckboxBig from './CheckboxBig.vue'
@@ -76,5 +78,50 @@ describe('CheckboxBig', () => {
     await wrapper.get('.checkbox-big').trigger('click')
     expect(clicks).toBe(1)
     wrapper.unmount()
+  })
+
+  it('draws the hover and checked ring as one real 2px border with 1px less padding and no shadow', () => {
+    const source = readFileSync(resolve(__dirname, 'CheckboxBig.vue'), 'utf8')
+    const style = source.slice(source.indexOf('<style'))
+    expect(style).not.toContain('box-shadow')
+    expect(style).toMatch(/padding: var\(--checkbox-big-padding-y, 16px\) var\(--checkbox-big-padding-x, 16px\);\s*flex-direction/)
+    const ring = style.slice(style.indexOf('&:hover,'), style.indexOf('&--disabled'))
+    expect(ring).toContain('border-width: 2px')
+    expect(ring).toContain('border-color: rgb(var(--v-theme-primary))')
+    expect(ring).toContain('calc(var(--checkbox-big-padding-y, 16px) - 1px)')
+    expect(ring).toContain('calc(var(--checkbox-big-padding-x, 16px) - 1px)')
+    // The disabled card keeps the 1px gray border and the base padding on hover.
+    const disabled = style.slice(style.indexOf('&--disabled'), style.indexOf('/* Visually hidden'))
+    expect(disabled).toContain('border-width: 1px')
+    expect(disabled).toContain('padding: var(--checkbox-big-padding-y, 16px) var(--checkbox-big-padding-x, 16px)')
+    // The check icon sits 3px from the corner.
+    const icon = style.slice(style.indexOf('.v-icon {'))
+    expect(icon).toMatch(/top: 3px;\s*right: 3px;/)
+    // In RTL the corner mark sits flush with the padding box too; 1px would leave a white line next to the 2px border.
+    const rtl = style.slice(style.indexOf('[dir=rtl] .checkbox-big__check'))
+    expect(rtl).toMatch(/left: 0;\s*top: 0;/)
+    // The card only reads the padding properties; a declaration here would compete with the parent's class.
+    expect(style).not.toMatch(/--checkbox-big-padding-[xy]:/)
+    expect(style).not.toMatch(/&::after\s*\{[^}]*calc\(100% \+ 2px\)/)
+  })
+
+  it('keeps parents from setting the card padding themselves (it would bring the 1px shift back)', () => {
+    const modals = [
+      'OnboardingChooseInstallationTypeModal.vue',
+      'OnboardingChooseCreationTypeModal.vue',
+      'OnboardingChooseImportMethodModal.vue',
+      'OnboardingChooseBackupModal.vue',
+    ]
+    for (const file of modals) {
+      const source = readFileSync(resolve(__dirname, '../../../views/onboarding/modals', file), 'utf8')
+      const tags = source.match(/<CheckboxBig\b(?:"[^"]*"|'[^']*'|[^>"'])*>/g) ?? []
+      expect(tags.length).toBeGreaterThan(0)
+      for (const tag of tags) {
+        expect(tag).not.toMatch(/\b(?:pa|px|py|pt|pb|ps|pe)-\d/)
+      }
+    }
+    const tiles = readFileSync(resolve(__dirname, '../../../entities/mcp/ui/AiToolTiles.vue'), 'utf8')
+    const rule = tiles.slice(tiles.indexOf('.ai-tiles__card.checkbox-big {'))
+    expect(rule.slice(0, rule.indexOf('}'))).not.toMatch(/(^|[\s;])padding:/)
   })
 })

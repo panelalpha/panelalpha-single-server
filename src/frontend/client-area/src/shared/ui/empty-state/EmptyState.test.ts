@@ -57,24 +57,6 @@ describe('EmptyState', () => {
     wrapper.unmount()
   })
 
-  it('welcome: renders the box of the empty project list with an h1 look, without the card padding (K-39)', async () => {
-    const wrapper = await mountKit(EmptyState, {
-      props: { variant: 'welcome', title: 'Create your first project', desc: 'Nothing yet' },
-      slots: { 'image': '<i class="img" />', 'above-title': '<p class="greet">Hi</p>', 'action': '<button class="act">go</button>' },
-    })
-    expectLegacyClasses(wrapper.element, ['nodata-container__box', 'no-data--welcome'])
-    expect(wrapper.classes()).not.toContain('pt-15')
-    expect(wrapper.get('.nodata-container__img .img').exists()).toBe(true)
-    expectLegacyClasses(wrapper.get('.nodata-container__title').element, ['nodata-container__title', 'h1', 'mt-1'])
-    expect(wrapper.get('.nodata-container__title').element.tagName).toBe('H1')
-    expectLegacyClasses(wrapper.get('.nodata-container__message').element, ['nodata-container__message', 'mb-0', 'p-1', 'mt-4'])
-    expect(wrapper.get('.nodata-container__message').text()).toBe('Nothing yet')
-    expectLegacyClasses(wrapper.get('.nodata-container__action').element, ['nodata-container__action', 'mt-8'])
-    const html = wrapper.html()
-    expect(html.indexOf('greet')).toBeLessThan(html.indexOf('nodata-container__title'))
-    wrapper.unmount()
-  })
-
   it('panel: renders the OLD card text of Connect AI tokens and Reseller API with an h6, a p-2 text and the action (#12)', async () => {
     const wrapper = await mountKit(EmptyState, {
       props: { variant: 'panel', title: 'No tokens yet', desc: 'Create a token' },

@@ -37,20 +37,21 @@ function pageRaw (staging: Record<string, unknown> = {}): RawInstance {
 
 describe('useInstanceFrameEvents', () => {
   let scope: EffectScope
-  let singleServer: boolean
-  let hooks: InstanceFrameEventHooks & { openInstance: ReturnType<typeof vi.fn>, leave: ReturnType<typeof vi.fn>, onUpdateFinished: ReturnType<typeof vi.fn>, onWoocommerceChanged: ReturnType<typeof vi.fn>, onWoocommerceInstallFailed: ReturnType<typeof vi.fn> }
+  let sslLiveUpdates: boolean
+  let hooks: InstanceFrameEventHooks & { openInstance: ReturnType<typeof vi.fn>, leave: ReturnType<typeof vi.fn>, onUpdateFinished: ReturnType<typeof vi.fn>, onInstallationEnded: ReturnType<typeof vi.fn>, onWoocommerceChanged: ReturnType<typeof vi.fn>, onWoocommerceInstallFailed: ReturnType<typeof vi.fn> }
 
   beforeEach(() => {
     setActivePinia(createPinia())
     resetAppEvents()
     vi.mocked(getInstance).mockReset()
-    singleServer = false
+    sslLiveUpdates = false
     hooks = {
       currentId: () => useInstanceStore().instance?.id ?? null,
-      singleServer: () => singleServer,
+      sslLiveUpdates: () => sslLiveUpdates,
       openInstance: vi.fn(),
       leave: vi.fn(),
       onUpdateFinished: vi.fn(),
+      onInstallationEnded: vi.fn(),
       onWoocommerceChanged: vi.fn(),
       onWoocommerceInstallFailed: vi.fn(),
     }
@@ -224,6 +225,20 @@ describe('useInstanceFrameEvents', () => {
     })
   })
 
+  // A page opened while its install ran kept "Not Installed" until a manual reload.
+  describe('installation end', () => {
+    it.each(['instance-installation-finished', 'instance-installation-failed'] as const)('%s of the page instance asks the page to read it again', event => {
+      emit(event, { id: 1 })
+      expect(hooks.onInstallationEnded).toHaveBeenCalledOnce()
+    })
+
+    it('ignores the installation end of another instance', () => {
+      emit('instance-installation-finished', { id: 41 })
+      emit('instance-installation-failed', { id: 41 })
+      expect(hooks.onInstallationEnded).not.toHaveBeenCalled()
+    })
+  })
+
   describe('diagnostic-mode-enabled', () => {
     it('leaves the page of the instance in diagnostic mode', () => {
       emit('diagnostic-mode-enabled', { id: 1 })
@@ -237,28 +252,28 @@ describe('useInstanceFrameEvents', () => {
   })
 
   describe('app-lite SSL order events', () => {
-    it('ignores ssl-certificate-installed outside single server', () => {
+    it('ignores ssl-certificate-installed without live updates', () => {
       page().ssl_order_status = 'pending'
       emit('ssl-certificate-installed', { id: 1 })
       expect(page().ssl_order_status).toBe('pending')
     })
 
-    it('clears the SSL order of the page instance under single server', () => {
-      singleServer = true
+    it('clears the SSL order of the page instance where the panel offers live updates', () => {
+      sslLiveUpdates = true
       page().ssl_order_status = 'pending'
       emit('ssl-certificate-installed', { id: 1 })
       expect(page().ssl_order_status).toBe('none')
     })
 
     it('takes ssl_order_status from an installation payload', () => {
-      singleServer = true
+      sslLiveUpdates = true
       emit('instance-item-changed', { id: 1, ssl_order_status: 'awaiting_dns_propagation' })
       expect(page().ssl_order_status).toBe('awaiting_dns_propagation')
       expect(getInstance).not.toHaveBeenCalled()
     })
 
     it('reads the instance again when the installation payload has no SSL order status', async () => {
-      singleServer = true
+      sslLiveUpdates = true
       vi.mocked(getInstance).mockResolvedValue(toInstanceResource(raw(1, { ssl_order_status: 'failed' }), null))
 
       emit('instance-installation-finished', { id: 1 })
@@ -267,13 +282,13 @@ describe('useInstanceFrameEvents', () => {
     })
 
     it('ignores an installation payload of another instance', () => {
-      singleServer = true
+      sslLiveUpdates = true
       emit('instance-item-changed', { id: 41, ssl_order_status: 'failed' })
       expect(page().ssl_order_status).toBe('none')
       expect(getInstance).not.toHaveBeenCalled()
     })
 
-    it('ignores installation events outside single server', () => {
+    it('ignores installation events without live updates', () => {
       emit('instance-item-changed', { id: 1, ssl_order_status: 'failed' })
       expect(page().ssl_order_status).toBe('none')
     })

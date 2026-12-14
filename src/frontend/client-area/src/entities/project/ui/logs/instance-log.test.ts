@@ -10,6 +10,7 @@ import {
   logUserRole,
   payloadValue,
   payloadValues,
+  toolName,
 } from './instance-log'
 
 // `t(key)` echoes the key with its options, so assertions read as "key(arguments)".
@@ -77,6 +78,49 @@ describe('actionName', () => {
 
   it('falls back to Title Case for an action nobody knows', () => {
     expect(actionName('user.instance.some_new-thing', tDefault)).toBe('User Instance Some New Thing')
+  })
+})
+
+describe('tool actions (base#411 note 616827)', () => {
+  // A real `t`: the bundle from `src/backend/resources/lang/en/clientarea/translation.json`, `defaultValue` otherwise.
+  const bundle: Record<string, string> = {
+    'activityLog.action.user.instance.tool': 'Ran Project Tool',
+    'activityLog.toolAction.cdn_purge': 'Purged Cloudflare Cache',
+  }
+  const tBundle: LogTranslate = (key, options) => bundle[key] ?? String(options?.defaultValue)
+
+  it('reads the tool from the payload of a tool action only', () => {
+    expect(toolName('user.instance.tool', { tool: 'cdn_purge' })).toBe('cdn_purge')
+    expect(toolName('user.server.tool', { tool: 'firewall_reload' })).toBe('firewall_reload')
+    expect(toolName('user.instance.theme.install', { tool: 'cdn_purge' })).toBeNull()
+    expect(toolName('user.instance.tool', null)).toBeNull()
+    expect(toolName('user.instance.tool', [])).toBeNull()
+    expect(toolName('user.instance.tool', { tool: 5 })).toBeNull()
+    expect(toolName('user.instance.tool', { tool: '' })).toBeNull()
+    expect(toolName('user.instance.tool', { tool: 'x<b>' })).toBeNull()
+  })
+
+  it('names the tool in the chip', () => {
+    expect(actionName('user.instance.tool', tBundle, { tool: 'cdn_purge' })).toBe('Purged Cloudflare Cache')
+  })
+
+  it('falls back to the generic label for a tool without its own', () => {
+    expect(actionName('user.instance.tool', tBundle, { tool: 'new_tool' })).toBe('Ran Project Tool')
+    expect(actionName('user.instance.tool', tBundle, null)).toBe('Ran Project Tool')
+    expect(actionName('user.instance.tool', tBundle)).toBe('Ran Project Tool')
+  })
+
+  it('uses the English default when the API has no generic label', () => {
+    const tNone: LogTranslate = (key, options) => String(options?.defaultValue)
+    expect(actionName('user.instance.tool', tNone, { tool: 'new_tool' })).toBe('Ran Project Tool')
+    expect(actionName('user.server.tool', tNone, { tool: 'new_tool' })).toBe('Ran Server Tool')
+  })
+
+  it('shows the tool name next to the chip only when the tool has no label', () => {
+    expect(actionInformation(row('user.instance.tool', { tool: 'cdn_purge' }), tBundle)).toBe('')
+    expect(actionInformation(row('user.instance.tool', { tool: 'new_tool' }), tBundle)).toBe('<b>new_tool</b>')
+    expect(actionInformation(row('user.server.tool', { tool: 'firewall_reload' }), tBundle)).toBe('<b>firewall_reload</b>')
+    expect(actionInformation(row('user.instance.tool', { tool: 'x<b>' }), tBundle)).toBe('')
   })
 })
 

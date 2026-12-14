@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildMassDeleteModal } from '@/entities/project/action-modal'
+import { isProjectRemoved, resetRemovedProjects } from '@/shared/realtime/removed-projects'
 import {
+  buildCancelStagingModal,
   buildClearCacheModal,
   buildCopyModal,
   buildPushBody,
@@ -13,10 +15,12 @@ import {
   deleteButtonText,
   loadPushModal,
   loadPushStagingModal,
+  nothingToPush,
   prefetchUpdates,
   type PushToStagingDeps,
   type RowActionDeps,
   runCancelInstallation,
+  runCancelStaging,
   runClearCache,
   runCopy,
   runPushToLive,
@@ -151,6 +155,39 @@ describe('buildSingleDeleteModal', () => {
   })
 })
 
+describe('buildCancelStagingModal', () => {
+  it('is the staging delete dialog under its own type', () => {
+    const staging = { ...wp, id: 41, domain: 'staging.example.com' }
+    const modal = buildCancelStagingModal(staging, t)
+
+    expect(modal).toEqual({ ...buildSingleDeleteModal({ ...staging, subinstanceLabel: 'staging' }, t), type: 'cancel-staging' })
+    expect(modal.props.title).toBe('heading.instance.delete.staging.title')
+    expect(modal.props.confirmRequired).toBe(true)
+    expect(modal.fields.map(field => ('name' in field ? field.name : undefined))).toEqual(['remove_data', 'remove_database', 'confirm'])
+  })
+})
+
+describe('runCancelStaging', () => {
+  it('deletes the copy with both data flags and alerts the legacy cancel text', async () => {
+    const deps = makeDeps()
+
+    await expect(runCancelStaging({ id: 41 }, {}, deps)).resolves.toBe('deleted')
+
+    expect(deps.deleteInstance).toHaveBeenCalledExactlyOnceWith(41, { remove_data: true, remove_database: true, confirm: true })
+    expect(deps.refreshHome).toHaveBeenCalledOnce()
+    expect(deps.addSuccessAlert).toHaveBeenCalledExactlyOnceWith('notification.instance.modal.staging.cancel.success')
+  })
+
+  it('shows the API error and keeps the dialog open', async () => {
+    const deps = makeDeps({ deleteInstance: vi.fn().mockRejectedValue(new Error('nope')) })
+
+    await expect(runCancelStaging({ id: 41 }, {}, deps)).resolves.toBe('error')
+
+    expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('msg:nope')
+    expect(deps.addSuccessAlert).not.toHaveBeenCalled()
+  })
+})
+
 describe('deleteButtonText', () => {
   it('is Delete Staging for a staging copy and Delete Instance otherwise', () => {
     expect(deleteButtonText({ subinstanceLabel: 'staging' }, t)).toBe('button.deleteStaging')
@@ -216,8 +253,8 @@ describe('prefetchUpdates', () => {
     expect(result.modal.props).toMatchObject({ title: 'heading.instance.update.title', icon: '$update' })
     expect(result.modal.values).toEqual({ version: '6.5.0' })
     expect(result.modal.fields).toMatchObject([
-      { name: 'version', type: 'select', tooltip: 'Version', options: [{ label: '6.5.0', value: '6.5.0' }, { label: '6.4.2', value: '6.4.2' }] },
-      { name: 'create_backup', type: 'checkbox', tooltip: 'Create Backup' },
+      { name: 'version', type: 'select', tooltip: 'form.label.version', options: [{ label: '6.5.0', value: '6.5.0' }, { label: '6.4.2', value: '6.4.2' }] },
+      { name: 'create_backup', type: 'checkbox', tooltip: 'form.label.createBackup' },
     ])
     expect(result.modal.props.buttons.map(button => button.label)).toEqual(['button.update', 'button.cancel'])
   })
@@ -286,10 +323,18 @@ describe('buildCopyModal', () => {
       type: 'select',
       customClass: 'select-truncate-100',
       options: [
-        { label: 'Starter (heading.onboarding.chooseProduct.product.instancesLimit|{"count":1,"limit":"5"}) - a.example.com', value: 10 },
-        { label: 'Pro (heading.onboarding.chooseProduct.product.instancesLimit|{"count":2,"limit":"9"})', value: 11 },
+        { label: 'Starter #10 (heading.onboarding.chooseProduct.product.instancesLimit|{"count":1,"limit":"5"}) - a.example.com', value: 10 },
+        { label: 'Pro #11 (heading.onboarding.chooseProduct.product.instancesLimit|{"count":2,"limit":"9"})', value: 11 },
       ],
     }])
+  })
+})
+
+describe('buildCopyModal with services on several servers', () => {
+  it('keeps the plain message: the dialog says nothing about servers', () => {
+    const modal = buildCopyModal([{ ...plain, server_id: 1 } as never, { ...configurable, server_id: 2 } as never], t)
+
+    expect(modal.props.message).toBe('heading.instance.advanced.copyInstance.modal.selectService.message')
   })
 })
 
@@ -377,7 +422,7 @@ describe('push to live modals', () => {
     expect(modal.props.buttons.map(button => button.label)).toEqual(['button.pushToLive', 'button.cancel'])
     expect(modal.props.alert).toBeUndefined()
     expect(modal.fields).toMatchObject([
-      { name: 'overwrite_files', type: 'checkbox', label: 'form.label.overwriteFiles' },
+      { name: 'overwrite_files', type: 'checkbox', label: 'form.label.overwriteFiles', description: 'heading.instance.pushToLive.overwriteFilesWarning' },
       { name: 'push_db', type: 'checkbox', label: 'form.label.pushDatabase' },
       { name: 'structural_change_tables', type: 'select', multiple: true, tooltip: 'tooltip.instance.pushToLive.structuralChangeTables', options: [{ label: 'wp_a', value: 'wp_a' }] },
       { name: 'datachange_tables', type: 'select', multiple: true, tooltip: 'tooltip.instance.pushToLive.dataChangeTables', options: [{ label: 'wp_x', value: 'wp_x' }, { label: 'wp_y', value: 'wp_y' }] },
@@ -388,7 +433,7 @@ describe('push to live modals', () => {
     const modal = buildPushModal({ databaseDiffUnavailable: true }, t)
 
     expect(modal.props.alert).toBe('heading.instance.pushToLive.databaseDiffUnavailable')
-    expect(modal.values).toEqual({ structural_change_tables: [], datachange_tables: [] })
+    expect(modal.values).toEqual({ overwrite_files: true, structural_change_tables: [], datachange_tables: [] })
     expect(modal.fields.filter(field => field.hidden).map(field => 'name' in field && field.name)).toEqual(['structural_change_tables', 'datachange_tables'])
   })
 
@@ -400,7 +445,18 @@ describe('push to live modals', () => {
       { name: 'overwrite_files' },
       { name: 'push_db', label: 'form.label.pushVolumes' },
     ])
-    expect(modal.values).toBeUndefined()
+    expect(modal.values).toEqual({ overwrite_files: true })
+  })
+
+  // The default form must be a valid push: the API refuses "nothing to push" (both boxes clear) with a 422.
+  it('starts with "Overwrite Files" ticked in both directions and every branch', () => {
+    for (const direction of ['live', 'staging'] as const) {
+      for (const options of [{ databaseDiff: { tables_structure_diff: [], tables_data_diff: [] } }, { databaseDiffUnavailable: true }, { isContainerPush: true }]) {
+        const modal = buildPushModal(options, t, direction)
+        expect(modal.values?.overwrite_files).toBe(true)
+        expect(nothingToPush({ ...modal.values })).toBe(false)
+      }
+    }
   })
 })
 
@@ -473,7 +529,7 @@ describe('push to staging modals', () => {
     expect(modal.props.buttons.map(button => button.label)).toEqual(['button.pushToStaging', 'button.cancel'])
     expect(modal.props.alert).toBeUndefined()
     expect(modal.fields).toMatchObject([
-      { name: 'overwrite_files', type: 'checkbox', label: 'form.label.overwriteFiles' },
+      { name: 'overwrite_files', type: 'checkbox', label: 'form.label.overwriteFiles', description: 'heading.instance.pushToLive.overwriteFilesWarning' },
       { name: 'push_db', type: 'checkbox', label: 'form.label.pushDatabase' },
       { name: 'structural_change_tables', type: 'select', multiple: true, options: [{ label: 'wp_a', value: 'wp_a' }] },
       { name: 'datachange_tables', type: 'select', multiple: true, options: [{ label: 'wp_x', value: 'wp_x' }, { label: 'wp_y', value: 'wp_y' }] },
@@ -484,7 +540,7 @@ describe('push to staging modals', () => {
     const modal = buildPushModal({ databaseDiffUnavailable: true }, t, 'staging')
 
     expect(modal.props.alert).toBe('heading.instance.pushToStaging.databaseDiffUnavailable')
-    expect(modal.values).toEqual({ structural_change_tables: [], datachange_tables: [] })
+    expect(modal.values).toEqual({ overwrite_files: true, structural_change_tables: [], datachange_tables: [] })
   })
 })
 
@@ -532,10 +588,81 @@ describe('runPushToStaging', () => {
   it('shows the error alert and no success alert on a failure', async () => {
     const deps = makeStagingDeps({ pushToStaging: vi.fn().mockRejectedValue(new Error('bad')) })
 
-    await expect(runPushToStaging({ id: 7 }, {}, deps)).resolves.toBe('error')
+    await expect(runPushToStaging({ id: 7 }, { overwrite_files: true }, deps)).resolves.toBe('error')
 
     expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('msg:bad')
     expect(deps.addSuccessAlert).not.toHaveBeenCalled()
+  })
+
+  it('keeps the API refusal in the dialog as well as in the toast', async () => {
+    const setDialogError = vi.fn()
+    const deps = makeStagingDeps({ pushToStaging: vi.fn().mockRejectedValue(new Error('bad')), setDialogError })
+
+    await expect(runPushToStaging({ id: 7 }, { overwrite_files: true }, deps)).resolves.toBe('error')
+
+    expect(setDialogError).toHaveBeenCalledExactlyOnceWith('msg:bad')
+  })
+})
+
+describe('nothing to push', () => {
+  it('both boxes clear (untouched or unticked) sends no request and says what to pick, for live and staging', async () => {
+    for (const values of [{}, { overwrite_files: null, push_db: null }, { overwrite_files: false, push_db: false, datachange_tables: [] }]) {
+      const deps = makeStagingDeps()
+
+      await expect(runPushToLive({ id: 41 }, values, deps)).resolves.toBe('error')
+      await expect(runPushToStaging({ id: 7 }, values, deps)).resolves.toBe('error')
+
+      expect(deps.pushToLive).not.toHaveBeenCalled()
+      expect(deps.pushToStaging).not.toHaveBeenCalled()
+      expect(deps.addErrorAlert.mock.calls).toEqual([['notification.instance.modal.pushToLive.nothingSelected'], ['notification.instance.modal.pushToStaging.nothingSelected']])
+      expect(deps.addSuccessAlert).not.toHaveBeenCalled()
+    }
+  })
+
+  it('either box alone is enough', () => {
+    expect(nothingToPush({ overwrite_files: true })).toBe(false)
+    expect(nothingToPush({ push_db: true })).toBe(false)
+  })
+
+  it('keeps the reason in the dialog as well as in the toast', async () => {
+    const setDialogError = vi.fn()
+    const deps = makeStagingDeps({ setDialogError })
+
+    await expect(runPushToLive({ id: 41 }, {}, deps)).resolves.toBe('error')
+    await expect(runPushToStaging({ id: 7 }, {}, deps)).resolves.toBe('error')
+
+    expect(setDialogError.mock.calls).toEqual([['notification.instance.modal.pushToLive.nothingSelected'], ['notification.instance.modal.pushToStaging.nothingSelected']])
+  })
+})
+
+describe('push table selections', () => {
+  // The API refuses tables without `push_db` (422 "Selecting tables requires the databases flag."), so a picked table pushes the database.
+  it('a picked table with "Push Full Database" unticked is sent as a database push of that table, in both directions', async () => {
+    const deps = makeStagingDeps()
+    const values = { overwrite_files: true, push_db: false, structural_change_tables: null, datachange_tables: ['site_db.wp_options'] }
+
+    await expect(runPushToLive({ id: 41 }, values, deps)).resolves.toBe('success')
+    await expect(runPushToStaging({ id: 7 }, values, deps)).resolves.toBe('success')
+
+    const body = { overwrite_files: true, push_db: true, structural_change_tables: null, datachange_tables: ['site_db.wp_options'] }
+    expect(deps.pushToLive).toHaveBeenCalledExactlyOnceWith(41, body)
+    expect(deps.pushToStaging).toHaveBeenCalledExactlyOnceWith(7, body)
+  })
+
+  it('a table alone (both boxes clear) is still a push', () => {
+    expect(nothingToPush({ overwrite_files: false, push_db: false, structural_change_tables: ['site_db.wp_posts'] })).toBe(false)
+  })
+
+  // The API reads an empty list as no tables and `null` as the whole database; an emptied select means the whole database.
+  it('an empty table select is sent as null, the whole database', () => {
+    expect(buildPushBody({ overwrite_files: true, push_db: true, structural_change_tables: [], datachange_tables: [] }))
+      .toEqual({ overwrite_files: true, push_db: true, structural_change_tables: null, datachange_tables: null })
+  })
+
+  it('the unavailable-diff dialog pushes the whole database', () => {
+    const modal = buildPushModal({ databaseDiffUnavailable: true }, t)
+
+    expect(buildPushBody({ ...modal.values, push_db: true })).toEqual({ overwrite_files: true, push_db: true, structural_change_tables: null, datachange_tables: null })
   })
 })
 
@@ -552,10 +679,19 @@ describe('runPushToLive', () => {
   it('shows the error alert and no success alert on a failure', async () => {
     const deps = makeDeps({ pushToLive: vi.fn().mockRejectedValue(new Error('bad')) })
 
-    await expect(runPushToLive({ id: 41 }, {}, deps)).resolves.toBe('error')
+    await expect(runPushToLive({ id: 41 }, { overwrite_files: true }, deps)).resolves.toBe('error')
 
     expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('msg:bad')
     expect(deps.addSuccessAlert).not.toHaveBeenCalled()
+  })
+
+  it('keeps the API refusal in the dialog as well as in the toast', async () => {
+    const setDialogError = vi.fn()
+    const deps = makeDeps({ pushToLive: vi.fn().mockRejectedValue(new Error('bad')), setDialogError })
+
+    await expect(runPushToLive({ id: 41 }, { overwrite_files: true }, deps)).resolves.toBe('error')
+
+    expect(setDialogError).toHaveBeenCalledExactlyOnceWith('msg:bad')
   })
 
   it('a custom push body has only the two checkboxes', () => {
@@ -589,14 +725,47 @@ describe('runCancelInstallation', () => {
     expect(vi.mocked(deps.setInstallationStatus).mock.calls.at(-1)).toEqual([1, 'finished'])
   })
 
-  it('marks the row failed and shows the error when the request fails', async () => {
+  it('gives the row back its state and shows the error when the request fails', async () => {
     const deps = cancelDeps({ deleteInstance: vi.fn().mockRejectedValue(new Error('nope')) })
 
-    await expect(runCancelInstallation(wp, deps)).resolves.toBe('error')
+    await expect(runCancelInstallation({ ...wp, async_status: { installation: 'failed' } }, deps)).resolves.toBe('error')
 
     expect(vi.mocked(deps.setInstallationStatus).mock.calls).toEqual([[1, 'in_progress'], [1, 'failed']])
     expect(deps.addErrorAlert).toHaveBeenCalledExactlyOnceWith('msg:nope')
     expect(deps.addSuccessAlert).not.toHaveBeenCalled()
     expect(deps.refreshHome).not.toHaveBeenCalled()
+  })
+
+  // The cancel is refused while the install still runs: the card must not turn "Installation failed".
+  it('keeps a running install in progress when the cancel is refused as busy (409)', async () => {
+    const busy = { response: { status: 409, data: { message: 'The project is busy with another operation. Please try again later.' } } }
+    const deps = cancelDeps({ deleteInstance: vi.fn().mockRejectedValue(busy) })
+
+    await expect(runCancelInstallation({ id: 15, async_status: { installation: 'in_progress' } }, deps)).resolves.toBe('error')
+
+    expect(vi.mocked(deps.setInstallationStatus).mock.calls).toEqual([[15, 'in_progress'], [15, 'in_progress']])
+    expect(deps.addErrorAlert).toHaveBeenCalledOnce()
+    expect(isProjectRemoved(15)).toBe(false)
+  })
+
+  // The install the delete ends fails before the delete answers; its "Installation of X failed" must not follow the green alert.
+  it('drops the project\'s notifications from the start of the delete, and keeps them when the delete is refused', async () => {
+    resetRemovedProjects()
+    let removedWhileDeleting: boolean | undefined
+    const deleting = cancelDeps({
+      deleteInstance: vi.fn().mockImplementation(async () => {
+        removedWhileDeleting = isProjectRemoved(17)
+      }),
+    })
+
+    await expect(runCancelInstallation({ id: 17, async_status: { installation: 'in_progress' } }, deleting)).resolves.toBe('cancelled')
+
+    expect(removedWhileDeleting).toBe(true)
+    expect(isProjectRemoved(17)).toBe(true)
+
+    const refused = cancelDeps({ deleteInstance: vi.fn().mockRejectedValue({ response: { status: 409 } }) })
+    await runCancelInstallation({ id: 18, async_status: { installation: 'in_progress' } }, refused)
+    expect(isProjectRemoved(18)).toBe(false)
+    resetRemovedProjects()
   })
 })

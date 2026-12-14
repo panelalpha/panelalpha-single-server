@@ -79,9 +79,9 @@ export async function listInstances (
   }
 }
 
-/** `GET /instances/{id}/screenshot.jpg?time=` (the path reads `projects` under app-lite single server). */
-export function screenshotUrl (id: number, time: number, singleServer = false): string {
-  return buildScreenshotUrl(apiBaseUrl(), id, time, singleServer)
+/** `GET /projects/{id}/screenshot.jpg?time=` (every edition). */
+export function screenshotUrl (id: number, time: number): string {
+  return buildScreenshotUrl(apiBaseUrl(), id, time)
 }
 
 export async function clearInstanceCache (id: number): Promise<void> {

@@ -95,7 +95,7 @@
           @click="getPreviewSite"
         >
           <template #loader>
-            <loader color="white" no-margins :size="20" />
+            <loader color="inherit" no-margins :size="20" />
           </template>
 
           {{ t('button.temporaryUrl.get') }}

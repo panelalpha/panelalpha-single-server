@@ -1,4 +1,5 @@
 import type { InstanceLogRow } from '@/entities/project/instance-logs.api'
+import i18next from 'i18next'
 import { describe, expect, it } from 'vitest'
 import { mountKit } from '@/test/mount-kit'
 import LogItem from './LogItem.vue'
@@ -56,6 +57,26 @@ describe('LogItem', () => {
     expect(wrapper.find('.information').exists()).toBe(false)
     expect(wrapper.get('.action-name').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('names the tool of a project tool run (base#411 note 616827)', async () => {
+    const generic = await mountKit(LogItem, { props: { action: row({ action: 'user.instance.tool', payload: { tool: 'cdn_purge' } }) } })
+    // No label in the bundle yet: the generic English default and the tool name, never "User Instance Tool".
+    expect(generic.get('.action-name').text()).toBe('Ran Project Tool')
+    expect(generic.get('.information').text()).toBe('cdn_purge')
+    generic.unmount()
+
+    // The shape of src/backend/resources/lang/en/clientarea/translation.json (`activityLog.toolAction`).
+    i18next.addResourceBundle('en', 'translation', {
+      activityLog: {
+        action: { 'user.instance.tool': 'Ran Project Tool' },
+        toolAction: { cdn_purge: 'Purged Cloudflare Cache' },
+      },
+    }, true, true)
+    const labelled = await mountKit(LogItem, { props: { action: row({ action: 'user.instance.tool', payload: { tool: 'cdn_purge' } }) } })
+    expect(labelled.get('.action-name').text()).toBe('Purged Cloudflare Cache')
+    expect(labelled.get('.information').text()).toBe('')
+    labelled.unmount()
   })
 
   it('keeps the chip and empty information for an unknown action (D2)', async () => {

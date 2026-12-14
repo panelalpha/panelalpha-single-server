@@ -22,6 +22,12 @@ describe('formatDate', () => {
     expect(formatDate(OCT_5_MORNING, { format: 'DD.MM.YYYY', time: true })).toBe('05.10.2026 09:07')
   })
 
+  it('appends HH:mm:ss with the seconds option', () => {
+    expect(formatDate(OCT_5_MORNING, { format: 'DD.MM.YYYY', seconds: true })).toBe('05.10.2026 09:07:03')
+    expect(formatDate(OCT_5_MORNING, { seconds: true, time: true })).toBe('2026-10-05 09:07:03')
+    expect(formatDate('nope', { seconds: true })).toBe('—')
+  })
+
   it('answers the dash for an empty or unparsable value', () => {
     expect(formatDate(null)).toBe('—')
     expect(formatDate(undefined)).toBe('—')

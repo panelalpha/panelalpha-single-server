@@ -2,10 +2,11 @@ import type { InstanceResource } from '@/entities/project/instance-resource'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { VDialog } from 'vuetify/components'
+import { VDialog, VIcon } from 'vuetify/components'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
 import DataIteratorNoResultsContainer from '@/shared/ui/data-iterator/DataIteratorNoResultsContainer.vue'
+import NoDataTableUsers from '@/shared/ui/illustrations/NoDataTableUsers.vue'
 import BasicModal from '@/shared/ui/modal/BasicModal.vue'
 import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
 import { clickOverlay, expectLegacyTransition, expectOverlayBeforeCard, openDialogs } from '@/shared/ui/modal/dialog-shell.fixtures'
@@ -24,18 +25,18 @@ vi.mock('./users.api', () => ({
 
 const INSTANCE_ID = 9
 
-function makeInstance (): InstanceResource {
-  return { id: INSTANCE_ID } as unknown as InstanceResource
+function makeInstance (overrides: Partial<InstanceResource> = {}): InstanceResource {
+  return { id: INSTANCE_ID, type: 'custom', supports_admin_sso: true, ...overrides } as unknown as InstanceResource
 }
 
 function makeUser (id: string, overrides: Partial<usersApi.InstanceAppUser> = {}): usersApi.InstanceAppUser {
   return { id, username: `user${id}`, email: `user${id}@example.com`, role: 'admin', ...overrides }
 }
 
-async function mountUsers () {
+async function mountUsers (instance: Partial<InstanceResource> = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = await mountKit(UsersView, { props: { instance: makeInstance() }, global: { plugins: [pinia] } })
+  const wrapper = await mountKit(UsersView, { props: { instance: makeInstance(instance) }, global: { plugins: [pinia] } })
   await flushPromises()
   return { wrapper, alerts: useAlertsStore() }
 }
@@ -95,6 +96,40 @@ describe('UsersView', () => {
     expect(wrapper.findComponent(DataIteratorFilterControls).exists()).toBe(true)
     expect(wrapper.get('[data-testid="users-add"]').text()).toContain('button.user.create')
     expect(usersApi.listUsers).toHaveBeenCalledWith(INSTANCE_ID)
+    wrapper.unmount()
+  })
+
+  // An app whose user script cannot manage its users keeps the page (as the old panel did) with a notice, and asks the Engine nothing.
+  it.each([false, undefined])('shows the notice instead of the table when supports_admin_sso is %s, with no request', async supports => {
+    const { wrapper, alerts } = await mountUsers({ supports_admin_sso: supports as boolean })
+
+    expect(wrapper.find('.page-title__title').text()).toBe('heading.instance.advanced.users.title')
+    // The key is not on the lite deploy yet: the view passes its copy as `defaultValue` (`users-i18n-keys.test.ts`).
+    const notice = wrapper.get('[data-testid="users-unsupported"]')
+    expect(notice.text()).toContain('User management is not available')
+    expect(notice.text()).toContain('This application does not support managing its users from the panel.')
+    // The notice is a plain empty state with the users picture: no fake table, no Docker mark, no action.
+    expect(notice.findComponent(NoDataTableUsers).exists()).toBe(true)
+    expect(wrapper.find('.table-preview').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="users-unsupported-preview"]').exists()).toBe(false)
+    expect(notice.findComponent(VIcon).exists()).toBe(false)
+    expect(notice.find('.no-data__action').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="users-table"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="users-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="users-add"]').exists()).toBe(false)
+    expect(wrapper.findComponent(DataIteratorFilterControls).exists()).toBe(false)
+    for (const call of Object.values(usersApi)) {
+      expect(call).not.toHaveBeenCalled()
+    }
+    expect(alerts.activeAlerts).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('does not show the notice when the app supports it', async () => {
+    const { wrapper } = await mountUsers()
+
+    expect(wrapper.find('[data-testid="users-unsupported"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="users-table"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

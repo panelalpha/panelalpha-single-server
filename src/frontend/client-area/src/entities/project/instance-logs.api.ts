@@ -2,7 +2,7 @@ import { api, apiBaseUrl } from '@/shared/api/client'
 import { isApiError } from '@/shared/api/error-message'
 
 // The downloads are opened with `window.open(_blank)`.
-// The client rewrites `instances` to `projects` under single server, the download URLs do not go through it (app-lite does not either).
+// The client rewrites `instances` to `projects` (every edition), the download URLs do not go through it (app-lite does not either).
 
 export interface InstanceLogUser {
   email: string
