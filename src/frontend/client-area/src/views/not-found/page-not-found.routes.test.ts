@@ -27,17 +27,17 @@ describe('page-not-found routes', () => {
     expect(meta).toMatchObject({ requiresAuth: false, displayNavbar: false, title: 'page-not-found' })
   })
 
-  it('leads the home route to /instances in the guard, which then sends a guest to login', () => {
+  it('leads the home route to /projects in the guard, which then sends a guest to login', () => {
     const router = memoryRouter()
     const home = router.resolve('/')
     expect(home.name).toBe('home')
     expect(home.matched[0]!.redirect).toBeUndefined()
 
-    const root = resolveRootRedirect(home, null)
-    expect(root).toEqual({ path: '/instances', replace: true })
+    const root = resolveRootRedirect(home)
+    expect(root).toEqual({ path: '/projects', replace: true })
 
     const target = router.resolve(root!.path)
-    expect(resolveAuthGuardRedirect(target, false)).toEqual({ path: '/login', query: { redirect: '/instances' } })
+    expect(resolveAuthGuardRedirect(target, false)).toEqual({ path: '/login', query: { redirect: '/projects' } })
     expect(resolveAuthGuardRedirect(target, true)).toBe(true)
   })
 })

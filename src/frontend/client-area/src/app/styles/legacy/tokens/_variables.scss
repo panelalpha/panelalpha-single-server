@@ -57,6 +57,5 @@ $box-shadow-v2-list-flat: 0 0 0 0 rgba(0, 0, 0, 0.2), 0 0 0 0 rgba(0, 0, 0, 0.14
 // Height of the signed-in shell footer (`AppFooter`, 48px); published as `--shell-footer-height` by `.has-shell-footer`.
 $shell-footer-height: 48px;
 // Width of the Bandwidth and Storage columns of the project table, shared by the header (`_tables.scss`, `.item--bandwidth`,
-// `.item--storage`) and the cells (`BandwidthItem.vue`, `StorageItem.vue`), so the data sits under its header. Legacy had 126px
-// in the header and 132 / 152px in the cells, so every column after Bandwidth drifted right.
+// `.item--storage`) and the cells (`UsageItem.vue`), so the data sits under its header.
 $instance-usage-column-width: 142px;

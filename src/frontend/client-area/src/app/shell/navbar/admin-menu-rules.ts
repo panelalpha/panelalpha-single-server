@@ -1,29 +1,25 @@
 import type { HomeResponse } from '@/shared/session/session.api'
-import { isUserSingleServerAdmin } from '@/shared/session/home-access'
+import { adminAreaOffered, showUpgrade } from '@/shared/session/home-access'
 
 /**
- * Pure rules of the single-server admin area dropdown (`adminAppUrl`, `hasRunningTasks`, `hasUncompletedImports`, `hasBadge`).
+ * Pure rules of the Admin Area gear (`admin_area`) (`adminAppUrl`, `hasRunningTasks`, `hasUncompletedImports`, `hasBadge`).
  */
 
-export type AdminMenuItemKey = 'migrations' | 'logs' | 'tasks' | 'configuration'
-
-export interface AdminMenuItem {
-  key: AdminMenuItemKey
-  /** i18n key under `appSingleServer.adminAreaDropdown.*`. */
-  labelKey: string
-  /** Path appended to `home.admin.app_url`. */
-  path: string
-  /** Red inline dot next to the label. */
-  badge: boolean
-}
-
-/** `adminAppUrl`: only the default single-server user gets the link; otherwise `null`. */
+/** `adminAppUrl`: only the panel's own administrator gets the link (`admin_area`); otherwise `null`. */
 export function adminAppUrl (home: HomeResponse | null | undefined): string | null {
-  if (!isUserSingleServerAdmin(home)) {
+  if (!adminAreaOffered(home)) {
     return null
   }
   const admin = home?.admin as { app_url?: string } | null | undefined
   return admin?.app_url ?? null
+}
+
+/**
+ * The panel's own user without an admin in the session (`admin.app_url` missing, e.g. right after a Community panel's upgrade):
+ * the gear asks the server for the Admin Area's address, which also signs the admin in where it can.
+ */
+export function adminSignInNeeded (home: HomeResponse | null | undefined): boolean {
+  return adminAreaOffered(home) && adminAppUrl(home) === null
 }
 
 export function hasRunningTasks (home: HomeResponse | null | undefined): boolean {
@@ -39,23 +35,10 @@ export function adminHasBadge (home: HomeResponse | null | undefined): boolean {
   return hasRunningTasks(home) || hasUncompletedImports(home)
 }
 
-/** The activator is a link on desktop (`mdAndDown` false) and a plain menu button below; the menu then carries a "go to" item. */
-export function adminActivatorHref (home: HomeResponse | null | undefined, mdAndDown: boolean): string | undefined {
-  return mdAndDown ? undefined : (adminAppUrl(home) ?? undefined)
-}
-
-/** Shortcut items in legacy order (migrations, logs, tasks, configuration) with their dot flags. */
-export function adminMenuItems (home: HomeResponse | null | undefined): AdminMenuItem[] {
-  const prefix = 'appSingleServer.adminAreaDropdown'
-  return [
-    { key: 'migrations', labelKey: `${prefix}.migrations`, path: '/migrations', badge: hasUncompletedImports(home) },
-    { key: 'logs', labelKey: `${prefix}.logs`, path: '/logs', badge: false },
-    { key: 'tasks', labelKey: `${prefix}.tasks`, path: '/tasks', badge: hasRunningTasks(home) },
-    { key: 'configuration', labelKey: `${prefix}.configuration`, path: '/configuration', badge: false },
-  ]
-}
-
-export function adminItemHref (home: HomeResponse | null | undefined, item: Pick<AdminMenuItem, 'path'>): string | undefined {
-  const base = adminAppUrl(home)
-  return base === null ? undefined : base + item.path
+/** The gear: a link to the Admin Area, a locked copy that opens the Pro teaser (Community with Upgrade on), or nothing. */
+export function adminAreaMode (home: HomeResponse | null | undefined): 'full' | 'locked' | null {
+  if (adminAreaOffered(home)) {
+    return 'full'
+  }
+  return showUpgrade(home) ? 'locked' : null
 }

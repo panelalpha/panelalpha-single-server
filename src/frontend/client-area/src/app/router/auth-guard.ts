@@ -46,8 +46,8 @@ export function resolveAuthGuardRedirect (
 
 /**
  * Pre-login GET /home before every navigation until the app is hydrated. A `standalone` route (SSO login) skips it:
- * legacy calls nothing before its own POST there, so the route starts its flow itself. A paid area's page boots it
- * even so: only `/home` says whether the edition serves it.
+ * legacy calls nothing before its own POST there, so the route starts its flow itself. A page of an offered area boots it
+ * even so: only `/home` says whether the panel offers it.
  */
 export function shouldBootHome (
   to: Pick<AuthGuardRouteLike, 'matched'>,
@@ -57,7 +57,7 @@ export function shouldBootHome (
     return false
   }
 
-  if (to.matched.some(record => record.meta.paidArea !== undefined)) {
+  if (to.matched.some(record => record.meta.offeredArea !== undefined)) {
     return true
   }
 

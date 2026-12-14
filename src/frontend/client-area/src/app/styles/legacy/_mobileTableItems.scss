@@ -40,6 +40,11 @@
       margin-bottom: 12px;
     }
   }
+  // A value with no break point (a 32-character FTP user, a long path or host) pushed the card wider than the phone, because the
+  // card is a table cell that grows to its longest word. Such a value breaks where it has to, and the cell stays the screen's width.
+  &__value {
+    overflow-wrap: anywhere;
+  }
   &__group {
     display: flex;
     flex-direction: column;

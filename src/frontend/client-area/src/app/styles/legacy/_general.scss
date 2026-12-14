@@ -17,6 +17,12 @@ body {
   --shell-footer-height: #{v.$shell-footer-height};
 }
 
+// The mobile Add Project button (`NewInstanceFloatingButton`, fixed 16px above the bottom) would cover the
+// footer's language switch and the last controls of a page. The page ends above it: its 40px, its 16px and a gap.
+.v-application.has-fab .v-application__wrap {
+  padding-bottom: 72px;
+}
+
 .bg-success-lighten-5 {
   background-color: var(--v-success-base) !important;
 }

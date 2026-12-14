@@ -4,7 +4,7 @@ import { applyBodyThemeClass } from '@/app/shell/app-head'
 import { useSessionStore } from '@/shared/session/session.store'
 import { useThemeStore } from '@/shared/theme/theme.store'
 import { applyDocumentFavicon, readDocumentFaviconHref } from './favicon'
-import { toVuetifyPrimary, writePrimaryVars } from './primary-shades'
+import { onBrandColor, toVuetifyPrimary, writePrimaryVars } from './primary-shades'
 
 /** `localStorage` may throw on access itself (blocked site data); then the theme stays from `/home`. */
 function browserStorage (): Pick<Storage, 'getItem'> {
@@ -20,7 +20,7 @@ function browserStorage (): Pick<Storage, 'getItem'> {
  *
  * - A new `/home` hydrates `theme.store`. `refreshServices` keeps the `home.app` object, so it does not hydrate again, as in legacy.
  * - Once per page load `localStorage.theme` is laid over the theme from `/home`, with `style.darkMode` always from `/home`.
- * - Primary shades from the store: the base of the V4 `primary` keys of both themes and `<style id="brand-primary-vars">` with `--v-primary-*`.
+ * - Primary shades from the store: the base of the V4 `primary` keys and the readable `on-primary` label color of both themes, and `<style id="brand-primary-vars">` with `--v-primary-*`.
  *   It works from the start and on every change, also from the Style Manager drawer.
  * - The favicon from the store is set on every change (app-lite variant); an empty one goes back to the href from the start.
  * - `forceLight` (a route with `meta.forceLightTheme`, the wizard) forces a light theme without changing the preference in the store; after the route is left, dark comes back.
@@ -62,6 +62,9 @@ export function useThemeSync (forceLight: () => boolean = () => false): void {
       const shades = toVuetifyPrimary(primary)
       theme.themes.value.light.colors.primary = shades.primary
       theme.themes.value.dark.colors.primary = shades.primary
+      const label = onBrandColor(shades.primary)
+      theme.themes.value.light.colors['on-primary'] = label
+      theme.themes.value.dark.colors['on-primary'] = label
       writePrimaryVars(document, primary)
     },
     { immediate: true, deep: true },

@@ -14,7 +14,7 @@ import { useAlertsStore } from '@/shared/alerts/alerts.store'
 
 export const CHUNK_ERROR_ALERT_KEY = 'message.alertManager.pageLoadFailed'
 // Key is not in the backend translations yet (same as `setup.wizard.*`); `defaultValue` is used until it is.
-export const CHUNK_ERROR_ALERT_DEFAULT = 'We could not load this page. Check your internet connection and refresh the page. If the problem stays, the application may have been updated: refreshing loads the new version.'
+export const CHUNK_ERROR_ALERT_DEFAULT = 'We could not load this page. Check your internet connection and refresh the page. If the problem stays, the application may have been updated. Refresh again to load the new version.'
 
 // The text of the notice that is on screen. `clear` matches on it, not on a fresh translation: the language can change meanwhile.
 let shownMessage: string | null = null

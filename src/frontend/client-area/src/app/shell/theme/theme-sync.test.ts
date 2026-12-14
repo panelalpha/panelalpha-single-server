@@ -127,6 +127,20 @@ describe('useThemeSync', () => {
     expect(css).toContain('--v-primary-darken1: #555555;')
   })
 
+  it('writes on-primary in both themes and follows a brand change', async () => {
+    const { session, themeStore, vuetifyTheme } = await setup()
+    session.hydrateHome(home({ colors, style: { darkMode: false } }))
+    await nextTick()
+    expect(vuetifyTheme.themes.value.light.colors['on-primary']).toBe('#FFFFFF')
+    expect(vuetifyTheme.themes.value.dark.colors['on-primary']).toBe('#FFFFFF')
+
+    themeStore.changeColorsTheme({ colors: { base: '#FFC107' } })
+    await nextTick()
+    expect(vuetifyTheme.themes.value.light.colors['on-primary']).toBe('#21212B')
+    expect(vuetifyTheme.themes.value.dark.colors['on-primary']).toBe('#21212B')
+    expect(vuetifyTheme.themes.value.dark.colors['on-warning']).toBe('#FFFFFF')
+  })
+
   it('localStorage.theme colors reach Vuetify and the style element, and later store changes follow', async () => {
     localStorage.setItem('theme', JSON.stringify({ colors: { ...colors, base: '#999999' } }))
     const { session, themeStore, vuetifyTheme } = await setup()

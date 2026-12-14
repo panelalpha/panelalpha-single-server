@@ -8,7 +8,7 @@
     @click="loadServices"
   >
     <v-icon
-      class="add-new-icon text-white"
+      class="add-new-icon"
       size="24"
     >
       $plus

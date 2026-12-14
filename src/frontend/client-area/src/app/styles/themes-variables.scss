@@ -10,20 +10,6 @@
   --v-sand-lighten5: #FFF7E5;
   // 15% sand fill of the Admin Area outlined button (legacy `.v-btn--outlined` background); the same in both themes.
   --v-sand-alpha-15: rgba(255, 205, 81, 0.15);
-  // Connect AI tab label gradient; the same in both themes.
-  --v-connect-ai-gradient: linear-gradient(
-    90deg,
-    #E23AB8 0%,
-    #B94BE3 18%,
-    #8E5DF4 35%,
-    #6C6EF4 45%,
-    #4781F3 55%,
-    #3A96CB 66%,
-    #2EAE9B 74%,
-    #2ABA83 81%,
-    #7FAD4D 90%,
-    #7FAD4D 100%
-  );
   --v-info-lighten4: #CCDFFB;
   --v-anchor-base: #07C07E;
   // `.back-button .v-icon` of the project page top bar: a static grey, the same in both themes.
@@ -53,6 +39,7 @@
   --v-color-indicator-base: 1px solid rgba(0, 0, 0, 0.10);
   --v-black-base: #000000;
   --v-white-base: #FFFFFF;
+  // The light theme overrides it with a darker text-safe shade (see `.v-theme--light`).
   --v-primary-darken1: #0AAA71;
   // Style Manager drawer `::before` shadow. Static: app-lite has no dark override.
   --v-style-drawer-shadow: 0px 12px 32px 6px rgba(0, 0, 0, 0.06), 0px 16px 72px 8px rgba(0, 0, 0, 0.08);
@@ -107,10 +94,15 @@
   --v-custom-label-orange-bg: #FF7A2F26;
   --v-custom-label-orange-text: #FF7A2F;
   --v-custom-label-gray-bg: #F2F2F7;
-  --v-custom-label-gray-text: #797997;
+  // On the static `#F2F2F7` chip in both themes: #797997 is only 3.72:1 there.
+  --v-custom-label-gray-text: #61617E;
 }
 
 .v-theme--light {
+  // Text tokens of the light theme meet WCAG AA (4.5:1) on white and on #F2F2F7, which the legacy values did not:
+  // #0AAA71 (3.00:1), #797997 (4.20:1), #9494AD (2.96:1). Icons keep #797997 (`--v-icon-base`).
+  // A custom brand gets the same treatment from `textSafePrimary` (primary-shades.ts).
+  --v-primary-darken1: #117E5B;
   // Disabled/loading buttons follow the app host. Values are the Vuetify 2 vendor
   // `.v-btn--disabled` colours the app stylesheet gives; consumed by legacy/_buttons.scss.
   --v-btn-disabled-border: rgba(118, 118, 118, 0.3);
@@ -175,6 +167,7 @@
   --v-illustrations-lighten1: #EEEEF4;
   --v-illustrations-lighten2: #F9F9FB;
   --v-illustrations-lighten3: #FFFFFF;
+  --v-docker-mark: #101010;
   --v-role5-bg: #005EEA26;
   --v-role5-text: #005EEA;
   --v-role6-bg: #8E24AA26;
@@ -184,6 +177,7 @@
   --v-scrollbar-thumb-bg: #E5E5F0;
   --v-scrollbar-hover: #CBCBDC;
   --v-primary-base: #07C07E;
+  --v-primary-text: var(--v-primary-base);
   --v-primary-lighten2: #CDF2E5;
   --v-primary-lighten4: #E6F9F2;
   --v-gray-lighten2: #E5E5F0;
@@ -193,7 +187,7 @@
   --v-gray-lighten4-shade: #E5E5F0;
   --v-gray-lighten6: #F9F9FB;
   --v-gray-base: #CBCBDC;
-  --v-gray-darken1: #797997;
+  --v-gray-darken1: #61617E;
   --v-success-base: #07C07E;
   --v-link-base: #005EEA;
   --v-sand-darken1: #FFB600;
@@ -208,7 +202,7 @@
   --v-text-base: #49495F;
   --v-text-darken1: #333342;
   --v-text-darken2: #21212B;
-  --v-gray-lighten1: #9494AD;
+  --v-gray-lighten1: #6B6B8C;
   --v-gray-lighten5: #F2F2F7;
   --v-gray-darken2: #49495F;
   --v-massaction-base: #21212B;
@@ -253,6 +247,12 @@
   --v-table-group-bg: var(--v-gray-lighten6);
   // File manager: selection of the row, tile and active folder; it follows the brand colour (`primary-shades.ts` overrides `--v-primary-lighten4`).
   --v-row-selected: var(--v-primary-lighten4);
+  // AI Console (ai-console): the user's bubble, the shadow of the composer card and the console popups, the tint of the approval card and
+  // the drop overlay of the composer.
+  --v-ai-console-bubble-bg: #F2F2F7;
+  --v-ai-console-composer-shadow: 0 6px 24px rgba(73, 73, 95, 0.08), 0 1px 3px rgba(73, 73, 95, 0.08);
+  --v-ai-console-approval-bg: #FF7A2F0F;
+  --v-ai-console-overlay-bg: rgba(255, 255, 255, 0.86);
 
   // First-run wizard: the look of the app-lite admin area. The admin area palette sits under the wizard roles,
   // because the same names have other values there than in the client area.
@@ -263,22 +263,22 @@
   --v-wizard-bg: #FFFFFF;
   // Step circle, upcoming: border `gray-lighten1`, number `gray-darken1`.
   --v-wizard-step-border: #A9A9C5;
-  --v-wizard-step-text: #797997;
+  --v-wizard-step-text: #61617E;
   // Step name, finished: `gray-lighten1`.
-  --v-wizard-step-done-text: #A9A9C5;
+  --v-wizard-step-done-text: #6B6B8C;
   // Accent (marks in the Hub card): colour `primary`, as `color="primary"` in the admin area.
   --v-wizard-accent: rgb(var(--v-theme-primary));
   // Step title: `gray-darken4`.
   --v-wizard-title: #212121;
   // Step description and field label: `gray-darken1`; the secondary part of the label is `gray-lighten1`.
-  --v-wizard-desc: #797997;
-  --v-wizard-label: #797997;
-  --v-wizard-label-muted: #A9A9C5;
+  --v-wizard-desc: #61617E;
+  --v-wizard-label: #61617E;
+  --v-wizard-label-muted: #6B6B8C;
   // Password hint rows: `gray-darken2`.
   --v-wizard-checker-text: #49495F;
   // Field: border `gray-lighten3`, placeholder `gray-lighten1`.
   --v-wizard-field-border: #E5E5F0;
-  --v-wizard-field-placeholder: #9494AD;
+  --v-wizard-field-placeholder: #6B6B8C;
   // Footer line: `gray-lighten4`.
   --v-wizard-footer-line: #EFEFF6;
   // Hub card: border `primary` like `.hub-status--ok` with the accent; the "Recommended" flag in `primary`.
@@ -294,14 +294,27 @@
   // `.hub-status--ok`.
   --v-wizard-hub-ok-bg: #F4FCF8;
   --v-wizard-hub-ok-border: #B9ECD6;
-  // Background under the `hub-diagram.gif` animation: `.preview-placeholder`.
+  // Background of the diagram frame in the wizard: `.preview-placeholder`.
   --v-wizard-diagram-bg: #F7F8FA;
   // Secondary button (Previous Step): border `gray-lighten3`, text `gray-darken1`.
   --v-wizard-ghost-border: #E5E5F0;
-  --v-wizard-ghost-text: #797997;
+  --v-wizard-ghost-text: #61617E;
   // Radius: fields, buttons and the Summary frame 5px (`$border-radius`), cards 12px (`.preview-placeholder`).
   --v-wizard-radius: 5px;
   --v-wizard-radius-lg: 12px;
+  // Colours of the shared Hub picture (`HubIllustration.vue`) and of its frame (`HubDiagram.vue`).
+  --v-hub-illustration-frame: #F7F8FA;
+  --v-hub-illustration-frame-ok: #EBFAF5;
+  --v-hub-illustration-card: #FFFFFF;
+  --v-hub-illustration-field: #F9F9FB;
+  --v-hub-illustration-outline: #797997;
+  --v-hub-illustration-detail: #9494AD;
+  --v-hub-illustration-line: #E5E5F0;
+  --v-hub-illustration-accent: rgb(var(--v-deploy-accent));
+  --v-hub-illustration-accent-soft: #F3FFFB;
+  --v-hub-illustration-link: #93ECCC;
+  --v-hub-illustration-link-faint: #B5FCE3;
+  --v-hub-illustration-on-accent: #FFFFFF;
 }
 
 .v-theme--dark {
@@ -388,6 +401,7 @@
   --v-illustrations-lighten1: #414158;
   --v-illustrations-lighten2: #373748;
   --v-illustrations-lighten3: #2F2F3D;
+  --v-docker-mark: #fffdfa;
   --v-role5-bg: #0C9EF126;
   --v-role5-text: #0C9EF1;
   --v-role6-bg: #B545F226;
@@ -397,6 +411,7 @@
   --v-scrollbar-thumb-bg: #333342;
   --v-scrollbar-hover: #505068;
   --v-primary-base: #07C07E;
+  --v-primary-text: var(--v-primary-base);
   --v-gray-lighten3: #7B7A8B;
   --v-gray-lighten4: #49495F;
   // The share item reads var(--v-gray-lighten4) in a detached dialog: V2 resolves it to the generated Vuetify shade of gray #333342, not the custom property above.
@@ -455,6 +470,24 @@
   // Background of a group row and of the details row of the kit `DataTable`; dark follows the row hover colour.
   --v-table-group-bg: var(--v-row-hover);
   --v-row-selected: rgba(var(--v-theme-primary), 0.15);
+  // AI Console (ai-console): see the light block.
+  --v-ai-console-bubble-bg: #2F2F3D;
+  --v-ai-console-composer-shadow: 0 6px 24px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --v-ai-console-approval-bg: rgba(255, 193, 7, 0.07);
+  --v-ai-console-overlay-bg: rgba(33, 33, 43, 0.88);
+  // Colours of the shared Hub picture: see the light block. The middle server stays green.
+  --v-hub-illustration-frame: var(--v-illustrations-lighten2);
+  --v-hub-illustration-frame-ok: rgba(var(--v-deploy-accent), 0.12);
+  --v-hub-illustration-card: var(--v-illustrations-lighten1);
+  --v-hub-illustration-field: var(--v-illustrations-lighten2);
+  --v-hub-illustration-outline: var(--v-illustrations-darken2);
+  --v-hub-illustration-detail: var(--v-illustrations-darken1);
+  --v-hub-illustration-line: var(--v-gray-lighten4);
+  --v-hub-illustration-accent: rgb(var(--v-deploy-accent));
+  --v-hub-illustration-accent-soft: rgba(var(--v-deploy-accent), 0.14);
+  --v-hub-illustration-link: rgba(var(--v-deploy-accent), 0.55);
+  --v-hub-illustration-link-faint: rgba(var(--v-deploy-accent), 0.35);
+  --v-hub-illustration-on-accent: #FFFFFF;
 
 }
 
@@ -554,12 +587,25 @@
   --v-feature-card-ok-border: rgba(var(--v-deploy-accent), 0.45);
   --v-feature-card-ok-bg: rgba(var(--v-deploy-accent), 0.08);
   --v-feature-card-busy-border: var(--v-gray-lighten2);
-  // The diagram GIF has a light background burnt in, so its box stays light in dark too.
-  --v-feature-card-diagram-bg: #F7F8FA;
-  // The connected card's diagram (`hub-diagram-ok.gif`): `--v-feature-card-ok-bg` over white, the colour the GIF has burnt in.
-  --v-feature-card-ok-diagram-bg: #EBFAF5;
+  // Frame of the Hub picture: light in light mode, dark in dark mode.
+  --v-feature-card-diagram-bg: var(--v-hub-illustration-frame);
+  // Frame of the Hub picture on the connected card: a green tint.
+  --v-feature-card-ok-diagram-bg: var(--v-hub-illustration-frame-ok);
   --v-feature-card-diagram-radius: 5px;
   --v-feature-card-radius: 12px;
 
   --v-progress-brand-gradient: linear-gradient(180deg, var(--v-primary-lighten1) 0%, rgb(var(--v-theme-primary)) 100%);
+
+  // Hub pill and popover of the navbar (`HubStatusMenu`): the grey dot while the state is not known, the grey badge and hover fills, and
+  // the popover shadow. One block serves both themes (the mock-up uses the same values in both).
+  --v-hub-dot-idle: #9494AD;
+  --v-hub-dot-ring: rgba(var(--v-deploy-accent), 0.18);
+  --v-hub-badge-idle-bg: #9494AD29;
+  --v-hub-pill-hover-bg: #9494AD1A;
+  --v-hub-menu-shadow: #0000001F;
+  // The Pro and Business tags after the License points.
+  --v-license-tag-pro-bg: rgba(var(--v-theme-primary), 0.12);
+  --v-license-tag-pro-text: var(--v-primary-text);
+  --v-license-tag-business-bg: #9494AD29;
+  --v-license-tag-business-text: var(--v-gray-darken1);
 }

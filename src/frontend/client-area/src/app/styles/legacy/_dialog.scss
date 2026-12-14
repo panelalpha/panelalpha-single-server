@@ -199,10 +199,11 @@ html.scrollLock {
       width: 724px;
     }
 
-    // Legacy inline `width: 640px; max-width: 95vw` (env vars modal).
+    // Legacy inline `width: 640px; max-width: 95vw` (env vars modal). The 95vw is wider than the V4 dialog box on a phone (its 48px
+    // padding leaves less), so the card lost its right edge; the box width caps it as well (Public address, Public URLs, Pro feature).
     &.card-width-640 {
       width: 640px;
-      max-width: 95vw;
+      max-width: 100%;
     }
   }
 }

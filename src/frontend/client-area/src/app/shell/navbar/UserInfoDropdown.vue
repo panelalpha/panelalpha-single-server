@@ -124,7 +124,7 @@
       </v-list-item>
 
       <v-list-item
-        v-if="freePanel"
+        v-if="settingsOffered"
         class="text-primary"
         to="/settings"
       >
@@ -135,14 +135,6 @@
           >
             $settingsLight
           </v-icon>
-
-          <v-badge
-            bordered
-            class="user-dropdown-dot-badge"
-            color="warning"
-            dot
-            :model-value="hubDisconnected"
-          />
           {{ t('general.settings') }}
         </v-list-item-title>
       </v-list-item>
@@ -196,15 +188,15 @@
       </v-list-item>
 
       <v-list-item
-        v-if="singleServer"
+        v-if="helpItem?.key === 'discord'"
         class="text-primary"
-        :href="DISCORD_URL"
+        :href="helpItem.href"
         target="_blank"
       >
         <v-list-item-title class="p-2">
           <v-icon
             class="mr-4 gray--icon"
-            size="22"
+            size="20"
           >
             $discordIcon
           </v-icon>
@@ -213,9 +205,9 @@
       </v-list-item>
 
       <v-list-item
-        v-else
+        v-else-if="helpItem"
         class="text-primary"
-        :href="supportUrl"
+        :href="helpItem.href"
         target="_blank"
       >
         <v-list-item-title class="p-2">
@@ -255,14 +247,14 @@
   import { computed } from 'vue'
   import { useRouter } from 'vue-router'
   import { useDisplay, useTheme } from 'vuetify'
-  import { isSingleServer, servicesPageVisible } from '@/shared/session/home-access'
+  import { servicesPageVisible } from '@/shared/session/home-access'
   import { useSessionStore } from '@/shared/session/session.store'
   import { useThemeStore } from '@/shared/theme/theme.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DarkModeSwitch from '@/shared/ui/dark-mode-switch/DarkModeSwitch.vue'
   import UserAvatar from '@/shared/ui/user-avatar/UserAvatar.vue'
   import { changeDarkMode } from './dark-mode'
-  import { allowToChangeMode, DISCORD_URL, hubNotConnected, isFreePanel, showMyServerItem, showTasksItem, tasksDot, userBadge, userBadgeWarning } from './user-menu-rules'
+  import { allowToChangeMode, helpMenuItem, showMyServerItem, showSettingsItem, showTasksItem, tasksDot, userBadge, userBadgeWarning } from './user-menu-rules'
 
   const { t } = useTranslation()
   const router = useRouter()
@@ -274,15 +266,13 @@
   const email = computed(() => session.user?.email ?? '')
   const badge = computed(() => userBadge(session.home))
   const plansDot = computed(() => userBadgeWarning(session.home))
-  const freePanel = computed(() => isFreePanel(session.home))
-  const hubDisconnected = computed(() => hubNotConnected(session.home))
+  const settingsOffered = computed(() => showSettingsItem(session.home))
   // My Plans follows `servicesPageVisible`; Billing stays on `billing_enabled`.
   const plansVisible = computed(() => servicesPageVisible(session.home))
   const billingEnabled = computed(() => Boolean(session.home?.app?.billing_enabled))
-  const singleServer = computed(() => isSingleServer(session.home))
-  const allowChangeMode = computed(() => allowToChangeMode(session.home, themeStore.style))
+  const allowChangeMode = computed(() => allowToChangeMode(session.home))
   const darkMode = computed(() => themeStore.isDark)
-  const supportUrl = computed(() => session.home?.app?.support_link)
+  const helpItem = computed(() => helpMenuItem(session.home))
 
   // One call per activation of the row.
   function toggleDarkMode () {

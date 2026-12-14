@@ -1,36 +1,9 @@
-import type { PostProcessorModule } from 'i18next'
 import i18next from 'i18next'
 import HttpBackend from 'i18next-http-backend'
-import { getActivePinia } from 'pinia'
 import vuetify from '@/app/plugins/vuetify'
-import { rebrandCopy } from '@/shared/api/resource-paths'
-import { useSessionStore } from '@/shared/session/session.store'
 import { LANGUAGE_STORAGE_KEY } from '@/shared/ui/language/apply-language'
 
 const apiBase = import.meta.env.VITE_API_URL || '/api'
-
-const projectTerminologyPostProcessor: PostProcessorModule = {
-  type: 'postProcessor',
-  name: 'projectTerminology',
-  process (value: string) {
-    if (typeof value !== 'string') {
-      return value
-    }
-
-    try {
-      if (!getActivePinia()) {
-        return value
-      }
-      const session = useSessionStore()
-      if (session.home?.app?.single_server?.active !== true) {
-        return value
-      }
-      return rebrandCopy(value)
-    } catch {
-      return value
-    }
-  },
-}
 
 function setDirection (lang: string) {
   const dir = i18next.dir(lang)
@@ -79,11 +52,9 @@ export function readStartLanguage (): string {
  */
 export const i18nReady = i18next
   .use(HttpBackend)
-  .use(projectTerminologyPostProcessor)
   .init({
     fallbackLng: 'en',
     lng: readStartLanguage(),
-    postProcess: ['projectTerminology'],
     backend: {
       loadPath: `${apiBase}/{{lng}}/translation.json`,
       requestOptions: {

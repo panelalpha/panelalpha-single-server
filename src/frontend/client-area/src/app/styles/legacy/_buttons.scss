@@ -261,7 +261,15 @@
     transition: background-color 0.24s ease, border-color 0.24s ease;
 
     .v-btn__content {
-      color: map.get(v.$primary, base);
+      color: var(--v-primary-text);
+    }
+
+    // A real outlined primary button (`AppButton kind="outlined"`, `ListGridSwitch`) also has `.text-primary` on the button (the
+    // `!important` app utility of `theme-utilities.scss`, specificity (0,2,0)), and the loader, `prepend`/`append` and overlay outside
+    // `.v-btn__content` take that raw brand. (0,3,0) with `!important` wins over it.
+    &.text-primary {
+      color: var(--v-primary-text) !important;
+      caret-color: var(--v-primary-text) !important;
     }
 
     &:hover {
@@ -380,8 +388,8 @@
   background-image: none !important;
   border-color: transparent !important;
   box-shadow: none !important;
-  color: rgb(var(--v-theme-primary)) !important;
-  -webkit-text-fill-color: rgb(var(--v-theme-primary)) !important;
+  color: var(--v-primary-text) !important;
+  -webkit-text-fill-color: var(--v-primary-text) !important;
 
   // V2 painted no state layer on a disabled button; V4 shows `.v-btn__overlay` at 46% in the text colour.
   .v-btn__overlay {
@@ -392,8 +400,8 @@
   .v-btn__content span,
   .v-btn__loader,
   .v-icon {
-    color: rgb(var(--v-theme-primary)) !important;
-    -webkit-text-fill-color: rgb(var(--v-theme-primary)) !important;
+    color: var(--v-primary-text) !important;
+    -webkit-text-fill-color: var(--v-primary-text) !important;
   }
 }
 
@@ -472,8 +480,9 @@
   border-radius: 50%;
 }
 
+// `gray-darken2`: `gray-darken1` (#797997) is 4.2:1 on the white card, below the 4.5:1 WCAG AA asks of text.
 .instance-domain-link {
-  color: map.get(v.$gray, darken1) !important;
+  color: map.get(v.$gray, darken2) !important;
   transition: color 0.24s ease;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -500,7 +509,7 @@
   // The disabled chip has brand text (disabled elevated/flat rule above), so its icons (the Actions chevron of `QuickActionsButton`)
   // take the same colour instead of the light icon colour set on the svg.
   &.v-btn--disabled svg {
-    color: rgb(var(--v-theme-primary));
+    color: var(--v-primary-text);
   }
 }
 
@@ -512,17 +521,12 @@
 // opt-in by the `v-btn-toggle-v2` class on a `v-btn-toggle` (V4 `.v-btn-group`), because V4 paints a pressed button with the full
 // toggle colour and no borders. V2: a white (dark `#1e1e1e`) group with a 4px radius and the V2 button text colour, `#f5f5f5` (dark
 // `#272727`) buttons with thin borders, an 0.8 opacity off and 1 on, `min-width: 48px`, 40px tall (the app's default button height);
-// the pressed button takes the group colour and the 0.18 `::before` tint (V4: the overlay). `v-btn-toggle-v2--primary` is V2
-// `color="primary"` on the toggle: the group (and so the pressed button) is primary.
+// the pressed button takes the group colour and the 0.18 `::before` tint (V4: the overlay).
 .v-btn-group.v-btn-toggle-v2 {
   height: 40px;
   border-radius: 4px;
   background: var(--v-sheet-surface);
   color: var(--v-text-default);
-
-  &.v-btn-toggle-v2--primary {
-    color: rgb(var(--v-theme-primary));
-  }
 
   > .v-btn {
     height: 40px;

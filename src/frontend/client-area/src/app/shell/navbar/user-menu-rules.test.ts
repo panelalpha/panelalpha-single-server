@@ -1,14 +1,15 @@
+import type { HomeCapabilities } from '@/shared/session/capabilities'
 import type { HomeResponse } from '@/shared/session/session.api'
 import { describe, expect, it } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import {
   allowToChangeMode,
   DISCORD_URL,
   hasTrialOrSuspendedService,
-  hubNotConnected,
-  isFreePanel,
+  helpMenuItem,
   showMyServerItem,
+  showSettingsItem,
   showTasksItem,
-  supportHref,
   tasksDot,
   userBadge,
   userBadgeWarning,
@@ -18,6 +19,14 @@ import {
 function home (over: Record<string, unknown> = {}, user: Record<string, unknown> = {}): HomeResponse {
   return { app: { name: 'x', ...over }, user: { email: 'a@b.c', ...user } } as unknown as HomeResponse
 }
+
+// What the backend sends on each kind of panel (`capabilities.fixtures`).
+const COMMUNITY = editionApp('single-server-community')
+const DEMO = { ...editionApp('single-server-community', { upgrade: false }), demo_mode: true }
+const PRO = editionApp('single-server-pro')
+const BUSINESS = editionApp('single-server-business')
+const MULTI = editionApp('multi-server-business')
+const paid = (edition: string, overrides: Partial<HomeCapabilities> = {}) => editionApp(edition, overrides)
 
 describe('user-menu-rules', () => {
   it('hasTrialOrSuspendedService: suspended or active trial', () => {
@@ -36,75 +45,100 @@ describe('user-menu-rules', () => {
     expect(userBadge(null)).toBe('')
   })
 
-  it('hubNotConnected: only on a Free panel with hub_paired explicitly false', () => {
-    expect(isFreePanel(home({ community_panel: true }))).toBe(true)
-    expect(isFreePanel(home())).toBe(false)
-    expect(hubNotConnected(home({ community_panel: true, hub_paired: false }))).toBe(true)
-    expect(hubNotConnected(home({ community_panel: true, hub_paired: true }))).toBe(false)
-    expect(hubNotConnected(home({ community_panel: true }))).toBe(false)
-    expect(hubNotConnected(home({ hub_paired: false }))).toBe(false)
-    expect(hubNotConnected(null)).toBe(false)
-  })
-
-  it('badge: hubNotConnected gives warning, the My Plans dot (userBadgeWarning) stays independent of the Hub', () => {
-    const hubOnly = home({ community_panel: true, hub_paired: false })
-    expect(userBadge(hubOnly)).toBe('warning')
+  it('badge: hub_paired false gives no badge, only a trial or suspended service does (the same as the My Plans dot)', () => {
+    const hubOnly = home({ ...COMMUNITY, hub_paired: false })
+    expect(userBadge(hubOnly)).toBe('')
     expect(userBadgeWarning(hubOnly)).toBe(false)
     const services = [{ status: 'suspended' }]
-    const billing = home({ community_panel: true, hub_paired: true, billing_enabled: true }, { services })
+    const billing = home({ ...COMMUNITY, hub_paired: true, billing_enabled: true }, { services })
     expect(userBadge(billing)).toBe('warning')
     expect(userBadgeWarning(billing)).toBe(true)
-    expect(userBadge(home({ community_panel: true, hub_paired: true }))).toBe('')
+    expect(userBadge(home({ ...COMMUNITY, hub_paired: true }))).toBe('')
   })
 
-  it('allowToChangeMode: always on single server, otherwise flag and no admin', () => {
-    expect(allowToChangeMode(home({ single_server: { active: true } }), undefined)).toBe(true)
-    expect(allowToChangeMode(home({ single_server: { active: true } }) as never, {})).toBe(true)
-    expect(allowToChangeMode(home(), { allowToChangeMode: true })).toBe(true)
-    expect(allowToChangeMode(home(), { allowToChangeMode: false })).toBe(false)
-    expect(allowToChangeMode(home(), undefined)).toBe(false)
-    const impersonated = { ...home(), admin: { app_url: 'x' } } as HomeResponse
-    expect(allowToChangeMode(impersonated, { allowToChangeMode: true })).toBe(false)
-    const impersonatedSs = { ...home({ single_server: { active: true } }), admin: {} } as HomeResponse
-    expect(allowToChangeMode(impersonatedSs, undefined)).toBe(true)
+  it('allowToChangeMode: the capability the backend sends, in every edition', () => {
+    for (const app of [COMMUNITY, DEMO, PRO, BUSINESS, MULTI]) {
+      expect(allowToChangeMode(home(app))).toBe(true)
+    }
+    // The saved theme forbids the switch: the backend turns the capability off.
+    for (const edition of ['single-server-business', 'multi-server-business']) {
+      expect(allowToChangeMode(home(paid(edition, { dark_mode_switch: false })))).toBe(false)
+    }
+    // Neither the theme's own flag nor an impersonating admin is read here.
+    expect(allowToChangeMode({ ...home(MULTI), admin: { app_url: 'x' } } as HomeResponse)).toBe(true)
+    expect(allowToChangeMode(home({ theme: { style: { allowToChangeMode: true } } }))).toBe(false)
+    expect(allowToChangeMode(home())).toBe(false)
+    expect(allowToChangeMode(null)).toBe(false)
   })
 
-  it('menu items keep the legacy order', () => {
-    expect(userMenuItems(home(), undefined)).toEqual(['account', 'support', 'logout'])
-    expect(userMenuItems(home({ billing_enabled: true }), { allowToChangeMode: true }))
+  it('menu items keep the order', () => {
+    expect(userMenuItems(home())).toEqual(['account', 'logout'])
+    expect(userMenuItems(home({ billing_enabled: true, support_link: 'https://s', capabilities: { dark_mode_switch: true, services_page: true } })))
       .toEqual(['dark-mode', 'account', 'plans', 'billing', 'support', 'logout'])
   })
 
-  it('plans on the services page rule, billing on billing_enabled only (ID-56)', () => {
-    expect(userMenuItems(home({ community_panel: false, billing_enabled: false }), undefined))
-      .toEqual(['account', 'plans', 'support', 'logout'])
-    expect(userMenuItems(home({ community_panel: true, billing_enabled: false }), undefined))
-      .toEqual(['account', 'tasks', 'settings', 'support', 'logout'])
-    expect(userBadgeWarning(home({ community_panel: false, billing_enabled: false }, { services: [{ status: 'suspended' }] }))).toBe(false)
+  it('the matrix: one menu, more or less of it on each panel', () => {
+    expect(userMenuItems(home(COMMUNITY))).toEqual(['dark-mode', 'account', 'tasks', 'settings', 'support', 'logout'])
+    expect(userMenuItems(home(DEMO))).toEqual(['dark-mode', 'account', 'tasks', 'settings', 'support', 'logout'])
+    // A paid panel's client: no help item without a support link, Support with one.
+    for (const edition of ['single-server-pro', 'single-server-business', 'multi-server-business']) {
+      expect(userMenuItems(home(paid(edition)))).toEqual(['dark-mode', 'account', 'tasks', 'plans', 'logout'])
+      expect(userMenuItems(home({ ...paid(edition, { help: 'support' }), support_link: 'https://s' })))
+        .toEqual(['dark-mode', 'account', 'tasks', 'plans', 'support', 'logout'])
+    }
   })
 
-  it('my-server item: single-server with hosting access, second after account', () => {
-    const single = { single_server: { active: true } }
-    expect(showMyServerItem(home(single, { has_hosting_access: true }))).toBe(true)
-    expect(showMyServerItem(home(single, { has_hosting_access: false }))).toBe(false)
-    expect(showMyServerItem(home({}, { has_hosting_access: true }))).toBe(false)
+  it('plans on the services page capability, billing on billing_enabled only (ID-56)', () => {
+    expect(userMenuItems(home({ ...PRO, billing_enabled: false }))).toEqual(['dark-mode', 'account', 'tasks', 'plans', 'logout'])
+    expect(userMenuItems(home({ ...MULTI, billing_enabled: true }))).toEqual(['dark-mode', 'account', 'tasks', 'plans', 'billing', 'logout'])
+    expect(userMenuItems(home({ ...COMMUNITY, billing_enabled: false }))).not.toContain('plans')
+    expect(userBadgeWarning(home({ ...PRO, billing_enabled: false }, { services: [{ status: 'suspended' }] }))).toBe(false)
+  })
+
+  // My Server wherever the backend offers a page its menu lists (`user.hosting.pages`).
+  const usage = { has_hosting_access: true, hosting: { pages: ['usage', 'containers'], service_switcher: false } }
+
+  it('my-server item: with hosting access and Usage, second after account', () => {
+    expect(showMyServerItem(home(COMMUNITY, usage))).toBe(true)
+    expect(showMyServerItem(home(COMMUNITY, { ...usage, has_hosting_access: false }))).toBe(false)
     expect(showMyServerItem(null)).toBe(false)
-    expect(userMenuItems(home({ ...single, billing_enabled: false }, { has_hosting_access: true }), undefined))
-      .toEqual(['dark-mode', 'account', 'my-server', 'support', 'logout'])
-    expect(userMenuItems(home({ ...single, community_panel: true }, { has_hosting_access: true }), undefined))
+    expect(userMenuItems(home(COMMUNITY, usage)))
       .toEqual(['dark-mode', 'account', 'my-server', 'tasks', 'settings', 'support', 'logout'])
-    expect(userMenuItems(home(single, { has_hosting_access: false }), undefined)).not.toContain('my-server')
-    expect(userMenuItems(home({ billing_enabled: true }, { has_hosting_access: true }), undefined)).not.toContain('my-server')
+    expect(userMenuItems(home(COMMUNITY, { ...usage, has_hosting_access: false }))).not.toContain('my-server')
   })
 
-  it('tasks item: only on the Community panel, after account and before plans', () => {
-    expect(showTasksItem(home({ community_panel: true }))).toBe(true)
-    expect(showTasksItem(home({ community_panel: false }))).toBe(false)
+  it('my-server item: the same rule in Pro, Business and Multi, by the offered pages a client may open (no server Usage)', () => {
+    const withDns = { has_hosting_access: true, hosting: { pages: ['usage', 'containers', 'dns'], service_switcher: false } }
+    for (const app of [PRO, BUSINESS]) {
+      // Usage is the only page the backend lists, and a paid panel shows a client none: no item rather than an empty frame.
+      expect(showMyServerItem(home(app, usage))).toBe(false)
+      expect(userMenuItems(home(app, usage))).toEqual(['dark-mode', 'account', 'tasks', 'plans', 'logout'])
+      expect(showMyServerItem(home(app, withDns))).toBe(true)
+      expect(userMenuItems(home(app, withDns))).toEqual(['dark-mode', 'account', 'my-server', 'tasks', 'plans', 'logout'])
+      expect(showMyServerItem(home(app, { has_hosting_access: true }))).toBe(false)
+      expect(showMyServerItem(home(app, { ...usage, hosting: { pages: [], service_switcher: false } }))).toBe(false)
+    }
+    // Multi: no Usage. The all-projects Containers page has no menu item, so it alone gives no My Server; DNS or e-mail does.
+    const multi = (pages: string[]) => ({ has_hosting_access: true, hosting: { pages, service_switcher: true } })
+    expect(showMyServerItem(home(MULTI, multi(['containers'])))).toBe(false)
+    expect(showMyServerItem(home(MULTI, multi(['containers', 'dns'])))).toBe(true)
+    expect(showMyServerItem(home(MULTI, multi(['containers', 'email-addresses', 'email-forwarders'])))).toBe(true)
+    // The edition name decides nothing.
+    expect(showMyServerItem(home({ edition: 'multi-server-business' }, usage))).toBe(true)
+  })
+
+  it('tasks item: where the backend offers the Tasks page, after account and before plans', () => {
+    expect(showTasksItem(home(COMMUNITY))).toBe(true)
+    expect(showTasksItem(home(DEMO))).toBe(true)
+    // A paid client's own and shared projects' tasks.
+    expect(showTasksItem(home(PRO))).toBe(true)
+    expect(showTasksItem(home(MULTI))).toBe(true)
+    expect(showTasksItem(home(editionApp('multi-server-business', { tasks_page: false })))).toBe(false)
     expect(showTasksItem(home())).toBe(false)
     expect(showTasksItem(null)).toBe(false)
-    expect(userMenuItems(home({ community_panel: true, billing_enabled: true }), undefined))
-      .toEqual(['account', 'tasks', 'settings', 'plans', 'billing', 'support', 'logout'])
-    expect(userMenuItems(home({ billing_enabled: true }), undefined)).not.toContain('tasks')
+    expect(userMenuItems(home({ ...editionApp('single-server-community', { services_page: true }), billing_enabled: true })))
+      .toEqual(['dark-mode', 'account', 'tasks', 'settings', 'plans', 'billing', 'support', 'logout'])
+    expect(userMenuItems(home({ billing_enabled: true }))).not.toContain('tasks')
   })
 
   it('tasks dot: running tasks only', () => {
@@ -114,14 +148,40 @@ describe('user-menu-rules', () => {
     expect(tasksDot(undefined)).toBe(false)
   })
 
-  it('Settings item only on a Free panel, after Tasks (LITE `UserInfoDropdown.vue:99-122`)', () => {
-    expect(userMenuItems(home({ community_panel: true, billing_enabled: true }), undefined))
-      .toEqual(['account', 'tasks', 'settings', 'plans', 'billing', 'support', 'logout'])
-    expect(userMenuItems(home({ community_panel: false }), undefined)).not.toContain('settings')
+  it('Settings item where the backend offers any Settings tab, after Tasks', () => {
+    expect(showSettingsItem(home(COMMUNITY))).toBe(true)
+    expect(showSettingsItem(home(editionApp('single-server-community', { settings: ['api'] })))).toBe(true)
+    expect(showSettingsItem(home(editionApp('single-server-community', { settings: [] })))).toBe(false)
+    for (const app of [PRO, BUSINESS, MULTI]) {
+      expect(showSettingsItem(home(app))).toBe(false)
+      expect(userMenuItems(home(app))).not.toContain('settings')
+    }
+    expect(showSettingsItem(null)).toBe(false)
   })
 
-  it('support href: Discord on single server, otherwise support_link', () => {
-    expect(supportHref(home({ single_server: { active: true }, support_link: 'https://s' }))).toBe(DISCORD_URL)
-    expect(supportHref(home({ support_link: 'https://s' }))).toBe('https://s')
+  it('help item: Support with the link when support_link is set, on every panel', () => {
+    for (const app of [COMMUNITY, DEMO, PRO, BUSINESS, MULTI, paid('multi-server-business', { help: 'support' }), {}]) {
+      expect(helpMenuItem(home({ ...app, support_link: 'https://s' }))).toEqual({ key: 'support', href: 'https://s' })
+    }
+  })
+
+  it('help item: PanelAlpha\'s community (Discord) without a support link where the backend names it (the Community panel)', () => {
+    for (const app of [COMMUNITY, DEMO]) {
+      expect(helpMenuItem(home({ ...app, support_link: null }))).toEqual({ key: 'discord', href: DISCORD_URL })
+      expect(helpMenuItem(home({ ...app, support_link: '' }))).toEqual({ key: 'discord', href: DISCORD_URL })
+      expect(helpMenuItem(home(app))).toEqual({ key: 'discord', href: DISCORD_URL })
+    }
+  })
+
+  it('help item: none for a paid panel\'s client without a support link, nor where the help is unknown', () => {
+    for (const app of [PRO, BUSINESS, MULTI]) {
+      expect(helpMenuItem(home({ ...app, support_link: null }))).toBeNull()
+      expect(helpMenuItem(home({ ...app, support_link: '' }))).toBeNull()
+    }
+    // `support` names the provider's link: without one there is nothing to open.
+    expect(helpMenuItem(home({ ...paid('single-server-business', { help: 'support' }), support_link: null }))).toBeNull()
+    expect(helpMenuItem(home({ support_link: null }))).toBeNull()
+    expect(helpMenuItem(home())).toBeNull()
+    expect(helpMenuItem(null)).toBeNull()
   })
 })

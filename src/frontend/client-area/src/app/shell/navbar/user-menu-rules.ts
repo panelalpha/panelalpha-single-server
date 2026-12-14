@@ -1,5 +1,6 @@
-import type { HomeResponse, HomeService, HomeThemeStyle } from '@/shared/session/session.api'
-import { hasHostingAccess, isSingleServer, servicesPageVisible } from '@/shared/session/home-access'
+import type { HomeResponse, HomeService } from '@/shared/session/session.api'
+import { capability } from '@/shared/session/capabilities'
+import { hasHostingAccess, myServerMenuPages, servicesPageVisible, settingsPageOffered } from '@/shared/session/home-access'
 import { hasRunningTasks } from './admin-menu-rules'
 
 export function hasTrialOrSuspendedService (services: readonly HomeService[] | undefined): boolean {
@@ -16,38 +17,22 @@ export function userBadgeError (): boolean {
   return false
 }
 
-/** The Community panel's own Settings page (a paid panel has it in the Admin Area). */
-export function isFreePanel (home: HomeResponse | null | undefined): boolean {
-  return Boolean(home?.app?.community_panel)
-}
-
-/** Reminder to pair the Community panel with the Hub; an absent `hub_paired` shows nothing. */
-export function hubNotConnected (home: HomeResponse | null | undefined): boolean {
-  return isFreePanel(home) && home?.app?.hub_paired === false
-}
-
-/** The `badge` colour passed to `UserAvatar` (`''` hides it); the My Plans dot is `userBadgeWarning` alone, without the Hub. */
+/** The `badge` colour passed to `UserAvatar` (`''` hides it) (the same as the My Plans dot). */
 export function userBadge (home: HomeResponse | null | undefined): '' | 'error' | 'warning' {
   if (userBadgeError()) {
     return 'error'
   }
-  return userBadgeWarning(home) || hubNotConnected(home) ? 'warning' : ''
+  return userBadgeWarning(home) ? 'warning' : ''
 }
 
-/**
- * Always on a single-server install, otherwise the theme flag (`style` of `theme.store`)
- * unless an admin is impersonating.
- */
-export function allowToChangeMode (home: HomeResponse | null | undefined, style: HomeThemeStyle | undefined): boolean {
-  if (home?.app?.single_server?.active) {
-    return true
-  }
-  return Boolean(style?.allowToChangeMode) && !home?.admin
+/** The dark mode switch of the user menu (`dark_mode_switch`: on unless the theme the administrator saved forbids it). */
+export function allowToChangeMode (home: HomeResponse | null | undefined): boolean {
+  return capability(home, 'dark_mode_switch')
 }
 
-/** The Community panel keeps its own Tasks page in the user menu. */
+/** The Tasks page in the user menu (`tasks_page`). */
 export function showTasksItem (home: HomeResponse | null | undefined): boolean {
-  return Boolean(home?.app?.community_panel)
+  return capability(home, 'tasks_page')
 }
 
 /** Warning dot on the Tasks item while a task runs. */
@@ -55,35 +40,52 @@ export function tasksDot (home: HomeResponse | null | undefined): boolean {
   return hasRunningTasks(home)
 }
 
-/** Single-server has no hosting tab, so "My Server" is a user menu item. */
+/** "My Server" is a user menu item wherever the backend offers a page its menu lists (`user.hosting.pages`). */
 export function showMyServerItem (home: HomeResponse | null | undefined): boolean {
-  return isSingleServer(home) && hasHostingAccess(home)
+  return hasHostingAccess(home) && myServerMenuPages(home).length > 0
+}
+
+/** The panel's Settings page in the user menu (`settings`). */
+export function showSettingsItem (home: HomeResponse | null | undefined): boolean {
+  return settingsPageOffered(home)
 }
 
 export const DISCORD_URL = 'https://discord.gg/9twHWR7xGX'
 
 export type UserMenuItemKey = 'dark-mode' | 'account' | 'my-server' | 'tasks' | 'settings' | 'plans' | 'billing' | 'support' | 'logout'
 
-/** Ordered items of the user menu; `support` is the Discord item on a single server. */
-export function userMenuItems (home: HomeResponse | null | undefined, style: HomeThemeStyle | undefined): UserMenuItemKey[] {
+/**
+ * Ordered items of the user menu; `support` is the help item, absent where `helpMenuItem` gives none.
+ */
+export function userMenuItems (home: HomeResponse | null | undefined): UserMenuItemKey[] {
   const billing = Boolean(home?.app?.billing_enabled)
   return [
-    ...(allowToChangeMode(home, style) ? ['dark-mode' as const] : []),
+    ...(allowToChangeMode(home) ? ['dark-mode' as const] : []),
     'account',
     ...(showMyServerItem(home) ? ['my-server' as const] : []),
     ...(showTasksItem(home) ? ['tasks' as const] : []),
-    ...(isFreePanel(home) ? ['settings' as const] : []),
+    ...(showSettingsItem(home) ? ['settings' as const] : []),
     ...(servicesPageVisible(home) ? ['plans' as const] : []),
     ...(billing ? ['billing' as const] : []),
-    'support',
+    ...(helpMenuItem(home) ? ['support' as const] : []),
     'logout',
   ]
 }
 
-/** Discord link on a single server, otherwise `support_link`. */
-export function supportHref (home: HomeResponse | null | undefined): string | undefined {
-  if (home?.app?.single_server?.active) {
-    return DISCORD_URL
+export type HelpMenuItem = { key: 'support' | 'discord', href: string }
+
+/**
+ * The help item of the user menu: "Support" with `support_link` when the panel sends one, else PanelAlpha's community (Discord)
+ * where the server names it (`help: 'community'`, the Community panel), else none: a paid panel's client whose administrator set
+ * no support link has no help item.
+ */
+export function helpMenuItem (home: HomeResponse | null | undefined): HelpMenuItem | null {
+  const link = home?.app?.support_link
+  if (typeof link === 'string' && link !== '') {
+    return { key: 'support', href: link }
   }
-  return home?.app?.support_link as string | undefined
+  if (capability(home, 'help') === 'community') {
+    return { key: 'discord', href: DISCORD_URL }
+  }
+  return null
 }

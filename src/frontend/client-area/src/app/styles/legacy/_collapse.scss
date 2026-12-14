@@ -55,6 +55,21 @@
               }
             }
           }
+          // In a phone dialog the 24px panel padding on both sides and the 24px list indent left the record steps about
+          // half the card wide, so a record value broke every few characters. Below sm the panel pads 12px, the list
+          // indents only as far as its numbers need, and a long value (a TXT token, a host) wraps anywhere inside its box.
+          @media (max-width: #{map.get(v.$grid-breakpoints, sm) - 0.02}) {
+            .v-expansion-panel-text__wrapper {
+              padding-left: 12px;
+              padding-right: 12px;
+            }
+            ol {
+              padding-left: 16px;
+            }
+            .well {
+              overflow-wrap: anywhere;
+            }
+          }
         }
       }
       &--active {
@@ -63,7 +78,8 @@
           border-radius: 6px 6px 6px 6px !important;
           .v-expansion-panel {
             &-title {
-              color: map.get(v.$primary, base);
+              // The open panel's title is text: the text-safe brand shade.
+              color: var(--v-primary-darken1);
               .v-icon {
                 > svg {
                   path:first-child {

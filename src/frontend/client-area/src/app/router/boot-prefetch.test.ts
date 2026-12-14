@@ -12,7 +12,7 @@ describe('prefetchBootHome', () => {
   const router = makeRouter([
     { path: '/projects', component: Plain },
     { path: '/hub-login', name: 'hub-login', component: Plain },
-    { path: '/sso-login', component: Plain, meta: { standalone: true, paidArea: 'admin-area' } },
+    { path: '/sso-login', component: Plain, meta: { standalone: true, offeredArea: 'admin-area' } },
     { path: '/standalone', component: Plain, meta: { standalone: true } },
     { path: '/:pathMatch(.*)*', component: Plain },
   ])

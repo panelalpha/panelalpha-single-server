@@ -6,7 +6,7 @@
     :height="height"
   >
     <v-container class="px-1">
-      <div class="d-flex justify-space-between align-center">
+      <div class="navbar__row d-flex justify-space-between align-center">
         <v-toolbar-title class="d-flex align-center">
           <router-link
             :aria-label="t(labels.name)"
@@ -14,7 +14,9 @@
             data-testid="shell-logo"
             to="/"
           >
+            <!-- The link carries the name, so the logo itself is decorative. -->
             <v-img
+              alt=""
               :height="mobile ? 36 : 44"
               :position="isRtl ? 'center right' : 'center left'"
               :src="logo"
@@ -34,11 +36,18 @@
         >
           <AddNewInstanceButton v-if="showAddNewButton(mobile)" />
 
+          <HubStatusMenu v-if="hubOffered" />
+
           <NotificationsDropdown />
 
           <UserInfoDropdown />
 
-          <AdminAreaDropdown v-if="showAdminArea" />
+          <AdminAreaDropdown
+            v-if="adminMode"
+            :locked="adminMode === 'locked'"
+          />
+
+          <ProFeatureModal v-if="upgradeOffered" />
         </div>
       </div>
 
@@ -57,12 +66,16 @@
   import { computed } from 'vue'
   import { useDisplay, useRtl } from 'vuetify'
   import NotificationsDropdown from '@/app/shell/notifications/NotificationsDropdown.vue'
-  import { isUserSingleServerAdmin } from '@/shared/session/home-access'
+  import ProFeatureModal from '@/app/shell/upgrade/ProFeatureModal.vue'
+  import { showUpgrade } from '@/shared/session/home-access'
   import { preferredSpaBaseLabels } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import { useThemeStore } from '@/shared/theme/theme.store'
   import AddNewInstanceButton from './AddNewInstanceButton.vue'
+  import { adminAreaMode } from './admin-menu-rules'
   import AdminAreaDropdown from './AdminAreaDropdown.vue'
+  import { hubPillOffered } from './hub-status-rules'
+  import HubStatusMenu from './HubStatusMenu.vue'
   import { navbarHeight, resolveNavbarLogo, showAddNewButton, tabsPlacement } from './navbar-rules'
   import NavbarTopNavigation from './NavbarTopNavigation.vue'
   import UserInfoDropdown from './UserInfoDropdown.vue'
@@ -75,9 +88,13 @@
 
   // Legacy `loggedIn` starts from `Auth.isLoggedIn()`; next derives the session from `/home` `user`.
   const loggedIn = computed(() => Boolean(session.user))
-  const showAdminArea = computed(() => isUserSingleServerAdmin(session.home))
+  const adminMode = computed(() => adminAreaMode(session.home))
+  // "Upgrade" (`upgrade`): the License part of the Hub popover and the user menu item; `ProFeatureModal` opens from either.
+  const upgradeOffered = computed(() => showUpgrade(session.home))
+  // The Hub pill (`hub_pairing`) on every width.
+  const hubOffered = computed(() => hubPillOffered(session.home))
   const height = computed(() => navbarHeight({ smAndDown: smAndDown.value, mobile: mobile.value }))
-  const labels = computed(() => preferredSpaBaseLabels(session.home))
+  const labels = computed(() => preferredSpaBaseLabels())
   const logo = computed(() => resolveNavbarLogo({ logo: themeStore.lightLogo, darkLogo: themeStore.darkLogo }, themeStore.isDark))
 </script>
 
@@ -108,6 +125,11 @@
 // V2 `.container` padding is 12px (the sides come from `px-1`); V4 `.v-container` is 16px.
 .v-container {
   padding-block: 12px;
+}
+
+// At 375 px the logo shrinks to the room the menu leaves; without a gap it touches the Hub pill.
+.navbar__row {
+  column-gap: 12px;
 }
 
 .navbar__menu-items {

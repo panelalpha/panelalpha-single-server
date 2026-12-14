@@ -1,74 +1,105 @@
 import type { HomeResponse } from '@/shared/session/session.api'
 import { describe, expect, it } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import {
-  adminActivatorHref,
   adminAppUrl,
+  adminAreaMode,
   adminHasBadge,
-  adminItemHref,
-  adminMenuItems,
+  adminSignInNeeded,
 } from './admin-menu-rules'
 
 const DEFAULT_ADMIN = { app_url: 'https://admin.example.com' }
 
-function home (singleServer: Record<string, unknown> | undefined, user?: Record<string, unknown>, admin?: unknown, noAdmin = false, app: Record<string, unknown> = {}): HomeResponse {
+/**
+ * A `/home` whose server answers `admin_area` (the panel's own administrator: the default user of a single-server panel with an
+ * Admin Area), with the Admin Area's address in `admin`.
+ */
+function home ({ adminArea = true, singleServer = {}, edition = 'single-server-pro', admin = DEFAULT_ADMIN as unknown }: {
+  adminArea?: boolean
+  singleServer?: Record<string, unknown>
+  edition?: string
+  admin?: unknown
+} = {}): HomeResponse {
   return {
-    app: singleServer ? { ...app, single_server: { active: true, ...singleServer } } : { ...app },
-    user: { email: 'a@b.c', ...(user ?? { is_ss_default: true }) },
-    ...(noAdmin ? {} : { admin: admin ?? DEFAULT_ADMIN }),
+    app: { ...editionApp(edition, { admin_area: adminArea }), single_server: { active: true, ...singleServer } },
+    user: { email: 'a@b.c' },
+    ...(admin === null ? {} : { admin }),
   } as HomeResponse
 }
 
-describe('adminAppUrl', () => {
-  it('is admin.app_url for the default single-server user', () => {
-    expect(adminAppUrl(home({}))).toBe('https://admin.example.com')
+describe('adminSignInNeeded', () => {
+  it('is true for the panel\'s own user without an admin in the session', () => {
+    expect(adminSignInNeeded(home({ admin: null }))).toBe(true)
   })
 
-  it('is null for a non-default user, a non-single-server app or a missing admin', () => {
-    expect(adminAppUrl(home({}, { is_ss_default: false }))).toBeNull()
-    expect(adminAppUrl(home(undefined))).toBeNull()
-    expect(adminAppUrl(home({}, { is_ss_default: true }, undefined, true))).toBeNull()
+  it('is false with the address, or without admin_area', () => {
+    expect(adminSignInNeeded(home())).toBe(false)
+    expect(adminSignInNeeded(home({ adminArea: false, admin: null }))).toBe(false)
+    expect(adminSignInNeeded(home({ edition: 'single-server-community', adminArea: false, admin: null }))).toBe(false)
   })
 })
 
-describe('Free panel', () => {
-  it('has no Admin Area: no app url, no item or activator href', () => {
-    const free = home({}, undefined, undefined, false, { community_panel: true })
-    expect(adminAppUrl(free)).toBeNull()
-    expect(adminItemHref(free, { path: '/logs' })).toBeUndefined()
-    expect(adminActivatorHref(free, false)).toBeUndefined()
+describe('adminAppUrl', () => {
+  it('is admin.app_url where /home offers the Admin Area (admin_area)', () => {
+    expect(adminAppUrl(home())).toBe('https://admin.example.com')
+  })
+
+  it('is null without admin_area, without a capability map, or without the address', () => {
+    expect(adminAppUrl(home({ adminArea: false }))).toBeNull()
+    expect(adminAppUrl({ app: {}, user: {}, admin: DEFAULT_ADMIN } as HomeResponse)).toBeNull()
+    expect(adminAppUrl(home({ admin: null }))).toBeNull()
+  })
+
+  it('follows the capability on each panel of the matrix: Community, a client of a paid panel, multi-server, demo', () => {
+    for (const edition of ['single-server-community', 'single-server-pro', 'single-server-business', 'multi-server-business']) {
+      expect(adminAppUrl({ app: editionApp(edition), user: {}, admin: DEFAULT_ADMIN } as HomeResponse)).toBeNull()
+    }
+    expect(adminAppUrl({ app: editionApp('single-server-community', { upgrade: false }), user: {}, admin: DEFAULT_ADMIN } as HomeResponse)).toBeNull()
+  })
+})
+
+describe('without admin_area', () => {
+  it('has no app url', () => {
+    const off = home({ adminArea: false, edition: 'single-server-community' })
+    expect(adminAppUrl(off)).toBeNull()
   })
 })
 
 describe('adminHasBadge', () => {
   it('shows the dot for running tasks or uncompleted imports', () => {
-    expect(adminHasBadge(home({}))).toBe(false)
-    expect(adminHasBadge(home({ has_running_tasks: true }))).toBe(true)
-    expect(adminHasBadge(home({ has_uncompleted_imports: true }))).toBe(true)
+    expect(adminHasBadge(home())).toBe(false)
+    expect(adminHasBadge(home({ singleServer: { has_running_tasks: true } }))).toBe(true)
+    expect(adminHasBadge(home({ singleServer: { has_uncompleted_imports: true } }))).toBe(true)
   })
 })
 
-describe('adminActivatorHref', () => {
-  it('links the activator on desktop only', () => {
-    expect(adminActivatorHref(home({}), false)).toBe('https://admin.example.com')
-    expect(adminActivatorHref(home({}), true)).toBeUndefined()
-  })
-})
+describe('adminAreaMode', () => {
+  const mode = (app: unknown) => adminAreaMode({ app, user: {}, admin: DEFAULT_ADMIN } as HomeResponse)
 
-describe('adminMenuItems', () => {
-  it('lists migrations, logs, tasks and configuration with the lite badges', () => {
-    const items = adminMenuItems(home({ has_running_tasks: true, has_uncompleted_imports: false }))
-    expect(items.map(item => [item.key, item.labelKey, item.badge])).toEqual([
-      ['migrations', 'appSingleServer.adminAreaDropdown.migrations', false],
-      ['logs', 'appSingleServer.adminAreaDropdown.logs', false],
-      ['tasks', 'appSingleServer.adminAreaDropdown.tasks', true],
-      ['configuration', 'appSingleServer.adminAreaDropdown.configuration', false],
-    ])
-    expect(adminMenuItems(home({ has_uncompleted_imports: true }))[0]?.badge).toBe(true)
+  it('is locked on the Community panel, where Upgrade is offered but not the Admin Area', () => {
+    expect(mode(editionApp('single-server-community'))).toBe('locked')
   })
 
-  it('builds hrefs from admin.app_url', () => {
-    const h = home({})
-    expect(adminItemHref(h, { path: '/logs' })).toBe('https://admin.example.com/logs')
-    expect(adminItemHref(home({}, { is_ss_default: false }), { path: '/logs' })).toBeUndefined()
+  it('is none on the demo panel (no Upgrade)', () => {
+    expect(mode(editionApp('single-server-community', { upgrade: false }))).toBeNull()
+  })
+
+  it('is full for the administrator of a Pro or Business single-server panel', () => {
+    expect(mode(editionApp('single-server-pro', { admin_area: true }))).toBe('full')
+    expect(mode(editionApp('single-server-business', { admin_area: true }))).toBe('full')
+  })
+
+  it('is none for a client of a paid panel', () => {
+    expect(mode(editionApp('single-server-pro'))).toBeNull()
+    expect(mode(editionApp('multi-server-business'))).toBeNull()
+  })
+
+  it('is full when admin_area and upgrade are both on', () => {
+    expect(mode(editionApp('single-server-community', { admin_area: true, upgrade: true }))).toBe('full')
+  })
+
+  it('is none without a capability map', () => {
+    expect(adminAreaMode(null)).toBeNull()
+    expect(adminAreaMode({ app: {}, user: {} } as HomeResponse)).toBeNull()
   })
 })

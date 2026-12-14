@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { navTabs } from './navbar-rules'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -11,13 +12,13 @@ const read = (name: string) => readFileSync(join(here, name), 'utf8')
 describe('shell navbar legacy i18n keys', () => {
   it('uses the legacy tab keys through the tab rules', () => {
     const keys = navTabs({
-      app: {},
+      app: { ...editionApp('single-server-community', { reseller_area: true }) },
       user: { has_hosting_access: true, reseller_settings: {} },
     }).map(tab => tab.labelKey)
     expect(keys).toEqual([
-      'heading.navbar.tab.myInstances',
-      'heading.navbar.tab.myHosting',
+      'heading.navbar.tab.myProjects',
       'heading.navbar.tab.resellerArea',
+      'heading.navbar.tab.connectAi',
     ])
     expect(read('NavbarTopNavigation.vue')).toContain('t(tab.labelKey)')
   })
@@ -45,18 +46,25 @@ describe('shell navbar legacy i18n keys', () => {
     expect(navbar).not.toContain('app?.name')
   })
 
-  it('uses the lite-only keys by name (single-server branches)', () => {
-    const keys = navTabs({ app: { single_server: { active: true } }, user: { has_hosting_access: true } }).map(tab => tab.labelKey)
+  it('uses the Connect AI, AI Console, Admin Area and My Server keys by name', () => {
+    const keys = navTabs({ app: { ...editionApp('single-server-community') }, user: { has_hosting_access: true } }).map(tab => tab.labelKey)
     expect(keys).toEqual([
       'heading.navbar.tab.myProjects',
       'heading.navbar.tab.connectAi',
     ])
-    expect(read('NavbarTopNavigation.vue')).toContain('connect-ai-label')
+    expect(navTabs({ app: { ai_console: true } }).map(tab => tab.labelKey)).toContain('heading.navbar.tab.aiConsole')
     const admin = read('AdminAreaDropdown.vue')
     expect(admin).toContain(`t('appSingleServer.adminAreaDropdown.goTo')`)
-    expect(admin).toContain(`t('appSingleServer.adminAreaDropdown.shortcuts')`)
-    expect(read('admin-menu-rules.ts')).toMatch(/appSingleServer\.adminAreaDropdown/)
     expect(read('UserInfoDropdown.vue')).toContain(`t('general.joinOurCommunity')`)
     expect(read('UserInfoDropdown.vue')).toContain(`t('heading.navbar.tab.myServer')`)
+  })
+
+  it('names the tabs with their own keys: no API tab, the keys are My Account\'s', () => {
+    const keys = navTabs({ app: { ...editionApp('single-server-pro') }, user: {} })
+      .map(tab => tab.labelKey)
+    expect(keys).toEqual([
+      'heading.navbar.tab.myProjects',
+      'heading.navbar.tab.connectAi',
+    ])
   })
 })

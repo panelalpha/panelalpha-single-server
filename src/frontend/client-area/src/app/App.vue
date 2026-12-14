@@ -1,13 +1,18 @@
 <template>
-  <router-view v-if="route.meta.standalone === true" />
+  <!-- The boot `GET /home` failed: no shell without its settings, only the connection-error page (`connection-error.ts`). -->
+  <v-app v-if="homeConnectionFailed">
+    <ConnectionErrorView />
+  </v-app>
+
+  <router-view v-else-if="route.meta.standalone === true" />
 
   <v-app
     v-else
     :key="appKey"
-    :class="{ 'disable-shadow': themeStore.style.disableShadows, 'has-shell-footer': shellFooter }"
+    :class="{ 'disable-shadow': themeStore.style.disableShadows, 'has-shell-footer': shellFooter, 'has-fab': floatingButton }"
   >
     <AppNavbar v-if="displayNavbar && readyToRender" />
-    <NewInstanceFloatingButton v-if="showFloatingButton(displayNavbar, mobile)" />
+    <NewInstanceFloatingButton v-if="floatingButton" />
 
     <v-main v-if="readyToRender">
       <TrialInfoBox v-if="displayNavbar" />
@@ -17,9 +22,12 @@
         <router-view />
       </div>
 
+      <!-- With the floating Add Project button the page keeps room under its last controls, so they scroll clear of it. -->
       <div
         v-if="displayNavbar"
-        class="mt-10 w-100"
+        class="w-100"
+        :class="showFloatingButton(displayNavbar, mobile) ? 'shell-fab-inset' : 'mt-10'"
+        data-testid="shell-bottom-inset"
       />
     </v-main>
 
@@ -31,6 +39,9 @@
     />
 
     <OnboardingModalWrapper />
+
+    <!-- The access details popup every "Open Project" and project address click can show (`access-details-popup.store`). -->
+    <AccessDetailsPopup />
 
     <AppFooter
       v-if="shellFooter"
@@ -44,11 +55,14 @@
   import { useRoute } from 'vue-router'
   import { useDisplay } from 'vuetify'
   import { i18next } from '@/app/i18n'
+  import { homeConnectionFailed } from '@/app/router/connection-error'
   import { updateDocumentTitle } from '@/app/router/document-title'
+  import ConnectionErrorView from '@/views/connection-error/ConnectionErrorView.vue'
   import OnboardingModalWrapper from '@/views/onboarding/OnboardingModalWrapper.vue'
   import { useOnboardingEvents } from '@/views/onboarding/use-onboarding-events'
   import { useRetryInstall } from '@/views/onboarding/use-retry-install'
   import { resolveStyleManagerRole } from '@/views/style-manager/style-manager-rules'
+  import AccessDetailsPopup from '@/entities/project/ui/app-credentials/AccessDetailsPopup.vue'
   import { useAppEvent } from '@/shared/events/app-events'
   import { resolveBootLanguage } from '@/shared/session/resolve-boot-language'
   import { useSessionStore } from '@/shared/session/session.store'
@@ -77,6 +91,8 @@
 
   // Standalone routes (SSO login) render bare into #app without v-app, like legacy before Vue mounts.
   const displayNavbar = computed(() => route.meta.displayNavbar === true)
+  // The mobile Add Project button; `has-fab` keeps the end of the page (the last card, the footer's language switch) clear of it.
+  const floatingButton = computed(() => showFloatingButton(displayNavbar.value, mobile.value, route.meta.hideFloatingButton === true))
 
   // The footer of the signed-in shell; a route can hide it (`meta.hideShellFooter`: the first-run wizard is a full page of its own).
   const shellFooter = computed(() => !!session.home?.user && route.meta.hideShellFooter !== true)
@@ -144,3 +160,10 @@
   i18next.on('languageChanged', onLanguageChanged)
   onScopeDispose(() => i18next.off('languageChanged', onLanguageChanged))
 </script>
+
+<style lang="scss">
+// The floating Add Project button: 40px high, 16px from the bottom; the inset leaves the last controls a clear band above it.
+.shell-fab-inset {
+  height: 88px;
+}
+</style>

@@ -26,8 +26,8 @@ export function toNotificationItem (item: NotificationDto): NotificationItem {
 
 /**
  * The legacy quirks are kept on purpose and pinned in the tests:
- * `allNotificationsLoaded` is decided from the length before the response (it lags one fetch), the page after an Echo push
- * is fractional, an unknown id removes the last item, and delete-all is sent only for a non-empty list.
+ * `allNotificationsLoaded` is decided from the length before the response (it lags one fetch), an unknown id removes the
+ * last item, and delete-all is sent only for a non-empty list.
  */
 export const useNotificationsStore = defineStore('notifications', () => {
   const notifications = ref<NotificationDto[]>([])
@@ -55,11 +55,15 @@ export const useNotificationsStore = defineStore('notifications', () => {
     const numberOfNotifications = notifications.value.length
     const requestGeneration = generation
 
-    void fetchNotificationsPage(numberOfNotifications / 10 + 1).then(response => {
+    // A whole page: after a push or a dismiss `length / 10 + 1` was fractional (2.1), which the API refuses (422), and the
+    // rest of the list could not be reached. The page that holds the next unseen row may repeat rows already listed (the
+    // push or dismiss moved them), so those are dropped by id.
+    void fetchNotificationsPage(Math.floor(numberOfNotifications / 10) + 1).then(response => {
       if (requestGeneration !== generation) {
         return
       }
-      notifications.value = notifications.value.concat(response.data)
+      const listed = new Set(notifications.value.map(item => String(item.id)))
+      notifications.value = notifications.value.concat(response.data.filter(item => !listed.has(String(item.id))))
       total.value = response.meta.total
     }).catch(() => {})
 

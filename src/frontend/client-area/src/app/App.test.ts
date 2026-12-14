@@ -6,6 +6,7 @@ import { emit } from '@/shared/events/app-events'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import App from './App.vue'
+import { homeConnectionFailed } from './router/connection-error'
 
 vi.mock('@/shared/realtime/echo-client', () => ({ echoClient: { connect: vi.fn(async () => undefined), disconnect: vi.fn() } }))
 vi.mock('./shell/notifications/notifications.api', () => ({
@@ -100,6 +101,27 @@ describe('App trial modal', () => {
     expect(wrapper.find('[data-testid="shell-alert-manager"]').exists()).toBe(true)
   })
 
+  it('ends the page above the mobile Add Project button, and only where it shows', async () => {
+    const width = window.innerWidth
+    try {
+      window.innerWidth = 375
+      const phone = await setup()
+      phone.session.hydrateHome(home([]))
+      await nextTick()
+      expect(phone.wrapper.findComponent({ name: 'NewInstanceFloatingButton' }).exists()).toBe(true)
+      expect(phone.wrapper.find('.v-application').classes()).toContain('has-fab')
+
+      window.innerWidth = 1440
+      const desktop = await setup()
+      desktop.session.hydrateHome(home([]))
+      await nextTick()
+      expect(desktop.wrapper.findComponent({ name: 'NewInstanceFloatingButton' }).exists()).toBe(false)
+      expect(desktop.wrapper.find('.v-application').classes()).not.toContain('has-fab')
+    } finally {
+      window.innerWidth = width
+    }
+  })
+
   it('shows the shell footer to a signed-in user, but not on a route with hideShellFooter (the wizard)', async () => {
     const shown = await setup()
     shown.session.hydrateHome(home([]))
@@ -124,5 +146,26 @@ describe('App document title', () => {
     session.home!.app.name = 'After'
     emit('document-title-update')
     expect(document.title).toBe('After')
+  })
+})
+
+describe('App connection error', () => {
+  it('shows only the connection-error page, without the shell, when the boot /home failed', async () => {
+    homeConnectionFailed.value = true
+    try {
+      const { wrapper } = await setup()
+      expect(wrapper.find('[data-testid="connection-error"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="shell-routed-view"]').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      homeConnectionFailed.value = false
+    }
+  })
+
+  it('shows the shell otherwise', async () => {
+    const { wrapper } = await setup()
+    expect(wrapper.find('[data-testid="connection-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="shell-routed-view"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 })

@@ -1,9 +1,13 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { requestUpgradeModal } from '@/app/shell/upgrade/upgrade-request'
+import { upgradeRoutes } from '@/app/shell/upgrade/upgrade.routes'
+import { apiAccessRoutes } from '@/views/account/api-access/api-access.routes'
 import { billingRoutes } from '@/views/account/billing/billing.routes'
 import { accountRoutes } from '@/views/account/profile/account.routes'
 import { servicesRoutes } from '@/views/account/services/services.routes'
 import { settingsRoutes } from '@/views/account/settings/settings.routes'
 import { tasksRoutes } from '@/views/account/tasks/tasks.routes'
+import { aiConsoleRoutes } from '@/views/ai-console/ai-console.routes'
 import { authRoutes } from '@/views/auth/auth.routes'
 import { connectAiRoutes } from '@/views/connect-ai/connect-ai.routes'
 import { hostingRoutes } from '@/views/hosting/hosting.routes'
@@ -15,19 +19,24 @@ import { wizardRoutes } from '@/views/wizard/wizard.routes'
 import { hubLoginRedirect, readHubTicket } from '@/shared/session/hub-login-exchange'
 import { useSessionStore } from '@/shared/session/session.store'
 import { isWizardFlowInProgress, markWizardFlowInProgress } from '@/shared/session/wizard-path'
+import { resolveAiConsoleRedirect } from './ai-console-guard'
 import { resolveAuthGuardRedirect, shouldBootHome } from './auth-guard'
 import { prefetchRouteComponents } from './boot-prefetch'
 import { installChunkReload } from './chunk-reload'
+import { homeConnectionFailed, isConnectionFailure } from './connection-error'
 import { updateDocumentTitle } from './document-title'
-import { resolvePaidAreaRedirect } from './paid-area-guard'
+import { resolveOfferedAreaRedirect } from './offered-area-guard'
+import { resolvePaidPageUpgrade } from './paid-pages'
+import { resolvePanelPageRedirect } from './panel-page-guard'
 import { resolveRootRedirect } from './root-redirect'
 import { isWizardSetupPath, resolveSetupGuardRedirect } from './setup-guard'
+import { resolveUnknownAddressRedirect } from './unknown-address-guard'
 
 export const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'home',
-    // Never rendered: `router.beforeEach` leads it to `/projects` or `/instances` once `/home` is known (`root-redirect.ts`).
+    // Never rendered: `router.beforeEach` leads it to `/projects` (`root-redirect.ts`).
     component: { render: () => null },
   },
   ...authRoutes,
@@ -38,10 +47,13 @@ export const routes: RouteRecordRaw[] = [
   ...instanceRoutes,
   ...hostingRoutes,
   ...connectAiRoutes,
+  ...aiConsoleRoutes,
+  ...apiAccessRoutes,
   ...servicesRoutes,
   ...resellerRoutes,
   ...settingsRoutes,
   ...tasksRoutes,
+  ...upgradeRoutes,
   // Catch-all stays last.
   ...pageNotFoundRoutes,
 ]
@@ -77,15 +89,34 @@ router.beforeEach(async to => {
   if (shouldBootHome(to, Boolean(session.home?.app))) {
     try {
       await session.ensureHome()
+      homeConnectionFailed.value = false
       // `beforeEnter` of /login, /register and /forgot-password reuses this `/home` instead of a second GET.
       session.markBootHome(true)
-    } catch {
-      // GET /home can fail offline; auth gate still applies below.
+    } catch (error) {
+      // Offline or a server error: the shell shows the connection-error page at this URL (`connection-error.ts`) instead of
+      // a screen without `/home`, and the guards below are skipped. A 401 goes on to the auth gate.
+      if (isConnectionFailure(error)) {
+        homeConnectionFailed.value = true
+        return true
+      }
     }
+  }
+
+  // Community: a page of the paid editions is answered with the Upgrade popup over My Projects. Before the setup guard, which would
+  // send a page the panel does not offer (My Plans) to / without it.
+  const paidPage = resolvePaidPageUpgrade(to, session.home)
+  if (paidPage) {
+    requestUpgradeModal()
+    return paidPage
   }
 
   // The setup guard runs after /home and before the auth gate.
   const setup = resolveSetupGuardRedirect(to, session.home, Boolean(session.user), isWizardFlowInProgress())
+  if (setup && 'href' in setup) {
+    // Another SPA (the Admin Area): a full page load, and this navigation stops.
+    window.location.assign(setup.href)
+    return false
+  }
   if (setup) {
     return setup
   }
@@ -95,14 +126,31 @@ router.beforeEach(async to => {
     markWizardFlowInProgress()
   }
 
-  const root = resolveRootRedirect(to, session.home)
+  const root = resolveRootRedirect(to)
   if (root) {
     return root
   }
 
-  const paidArea = resolvePaidAreaRedirect(to, session.home)
-  if (paidArea) {
-    return paidArea
+  const offeredArea = resolveOfferedAreaRedirect(to, session.home)
+  if (offeredArea) {
+    return offeredArea
+  }
+
+  // A page of the panel that lives in its Admin Area, opened on this app on a paid panel: My Projects, never "Page Not Found".
+  const panelPage = resolvePanelPageRedirect(to, session.home)
+  if (panelPage) {
+    return panelPage
+  }
+
+  // Any other address with no page, on a paid panel, for a signed-in user: My Projects too (the Community panel and a guest keep the page).
+  const unknownAddress = resolveUnknownAddressRedirect(to, session.home)
+  if (unknownAddress) {
+    return unknownAddress
+  }
+
+  const aiConsole = resolveAiConsoleRedirect(to, session.home, Boolean(session.user))
+  if (aiConsole) {
+    return aiConsole
   }
 
   // Require hydrated session.user, not merely localStorage+XSRF gate.

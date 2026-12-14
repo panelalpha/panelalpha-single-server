@@ -1,6 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useSessionStore } from '@/shared/session/session.store'
 
 function mockOkFetch (body: Record<string, unknown> = {}) {
   return vi.fn(async (_input?: RequestInfo | URL, _init?: RequestInit) => {
@@ -137,8 +136,9 @@ describe('i18n runtime', () => {
     expect(stored.filter(k => k === missing)).toHaveLength(1)
   })
 
-  it('rewrites Instance to Project only when single_server.active is true', async () => {
-    globalThis.fetch = mockOkFetch({ title: 'My Instances' })
+  // The texts of the translation file already say "project", so no word is rewritten after the text is made: a name typed by a user stays as typed.
+  it('does not rewrite the word Instance in a text or in a value put into it', async () => {
+    globalThis.fetch = mockOkFetch({ title: 'My Instances', deleted: '{{name}} deleted' })
     localStorage.clear()
     setActivePinia(createPinia())
 
@@ -147,29 +147,7 @@ describe('i18n runtime', () => {
     const i18next = (await import('i18next')).default
     await i18next.changeLanguage('en')
 
-    const session = useSessionStore()
-
-    session.hydrateHome({
-      app: { name: 'Test', single_server: { active: false } },
-    })
     expect(i18next.t('title')).toBe('My Instances')
-
-    session.hydrateHome({
-      app: { name: 'Test', single_server: { active: true } },
-    })
-    expect(i18next.t('title')).toBe('My Projects')
-  })
-
-  it('leaves Instance unchanged when pinia store is unset', async () => {
-    globalThis.fetch = mockOkFetch({ title: 'My Instances' })
-    localStorage.clear()
-    setActivePinia(undefined as never)
-
-    const { i18nReady } = await import('./i18n')
-    await i18nReady
-    const i18next = (await import('i18next')).default
-    await i18next.changeLanguage('en')
-
-    expect(i18next.t('title')).toBe('My Instances')
+    expect(i18next.t('deleted', { name: 'Instance Manager' })).toBe('Instance Manager deleted')
   })
 })

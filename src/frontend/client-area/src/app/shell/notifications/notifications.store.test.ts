@@ -101,16 +101,40 @@ describe('notifications store', () => {
       expect(store.allNotificationsLoaded).toBe(true)
     })
 
-    it('after an Echo push the page is fractional and is sent that way', async () => {
+    // The page was `length / 10 + 1`: after a push or a dismiss it was fractional (2.1), the API refused it (422) and the
+    // rest of the bell could not be reached.
+    it('after an Echo push asks for a whole page and does not list the overlapping row twice', async () => {
       const store = useNotificationsStore()
-      vi.mocked(api.fetchNotifications).mockResolvedValue({ data: many(10), meta: { total: 30 } })
+      const first = many(10)
+      // A copy: the store keeps the array it is given and changes it, and the expectation is built from `first`.
+      vi.mocked(api.fetchNotifications).mockResolvedValue({ data: [...first], meta: { total: 30 } })
       await store.load()
       store.addNotification(dto('pushed'))
+      // The push moved every row one down: page 2 starts with the tenth row loaded already.
+      vi.mocked(api.fetchNotificationsPage).mockResolvedValue({ data: [first[9]!, ...many(9, 'p')], meta: { total: 31 } })
 
       store.loadNextPage()
+      await flush()
 
-      expect(api.fetchNotificationsPage).toHaveBeenCalledWith(11 / 10 + 1)
-      expect(11 / 10 + 1).toBe(2.1)
+      expect(api.fetchNotificationsPage).toHaveBeenCalledWith(2)
+      expect(store.notifications.map(item => item.id)).toEqual(['pushed', ...first.map(item => item.id), ...many(9, 'p').map(item => item.id)])
+    })
+
+    it('after a dismiss asks for the page again and appends only the rows it did not have', async () => {
+      const store = useNotificationsStore()
+      const first = many(10)
+      // A copy: the store keeps the array it is given and changes it, and the expectation is built from `first`.
+      vi.mocked(api.fetchNotifications).mockResolvedValue({ data: [...first], meta: { total: 30 } })
+      await store.load()
+      store.remove('n0')
+      // The dismiss moved every row one up: page 1 now ends with the eleventh row.
+      vi.mocked(api.fetchNotificationsPage).mockResolvedValue({ data: [...first.slice(1), dto('p0')], meta: { total: 29 } })
+
+      store.loadNextPage()
+      await flush()
+
+      expect(api.fetchNotificationsPage).toHaveBeenCalledWith(1)
+      expect(store.notifications.map(item => item.id)).toEqual([...first.slice(1).map(item => item.id), 'p0'])
     })
   })
 

@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
+import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { echoClient } from '@/shared/realtime/echo-client'
 import * as api from './notifications/notifications.api'
 import { useNotificationsStore } from './notifications/notifications.store'
@@ -189,5 +190,32 @@ describe('useShellSessionLifecycle', () => {
     options!.addNotification!({ id: 'pushed', type: 'x', data: {} as never, read_at: null, created_at: new Date().toISOString() })
 
     expect(useNotificationsStore().notifications.map(n => n.id)).toEqual(['pushed', 'a'])
+  })
+
+  it('hands Echo a handler that shows the note of a restore onto another server as an alert', async () => {
+    const user = ref<{ id: number } | null>(null)
+    mountShell(() => user.value)
+    user.value = { id: 1 }
+    await vi.waitFor(() => expect(echoClient.connect).toHaveBeenCalledTimes(1))
+
+    vi.mocked(echoClient.connect).mock.calls[0][1]!.showRestoreNote!('Cron jobs were not restored.')
+
+    expect(useAlertsStore().activeAlerts).toEqual([expect.objectContaining({ success: true, successMessage: 'Cron jobs were not restored.', sticky: true })])
+  })
+
+  it('hands Echo a failure handler whose alert shows again when the same failure comes back (a retried install)', async () => {
+    const user = ref<{ id: number } | null>(null)
+    mountShell(() => user.value)
+    user.value = { id: 1 }
+    await vi.waitFor(() => expect(echoClient.connect).toHaveBeenCalledTimes(1))
+    const showFailure = vi.mocked(echoClient.connect).mock.calls[0][1]!.showFailure!
+    const reason = 'Error during installation shop instance. Message: container shop is not running'
+
+    showFailure(reason)
+    const first = useAlertsStore().activeAlerts[0]!.id
+    showFailure(reason)
+
+    expect(useAlertsStore().activeAlerts).toEqual([expect.objectContaining({ success: false, html_text: reason })])
+    expect(useAlertsStore().activeAlerts[0]!.id).not.toBe(first)
   })
 })

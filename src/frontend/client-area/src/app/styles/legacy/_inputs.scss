@@ -105,6 +105,14 @@
   color: var(--v-primary-base);
 }
 
+.v-theme--light .v-input:has(.v-field--focused:not(.v-field--error)) .v-input__details {
+  color: rgba(0, 0, 0, 0.87);
+}
+
+.v-theme--dark .v-input:has(.v-field--focused:not(.v-field--error)) .v-input__details {
+  color: #fff;
+}
+
 // V2 vendor: `.theme--light.v-label` was `rgba(0, 0, 0, 0.6)` (dark stayed white); V4 inherits the 0.87 text colour.
 .v-theme--light .v-input.v-checkbox .v-label {
   color: rgba(0, 0, 0, 0.6);

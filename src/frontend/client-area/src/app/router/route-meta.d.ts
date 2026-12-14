@@ -8,10 +8,14 @@ declare module 'vue-router' {
     requiresAuth?: boolean
     /** Read by `App.vue`: show the navbar around the route. */
     displayNavbar?: boolean
-    /** Read by `setup-guard.ts`: Free-panel page, redirected to / on a paid panel. */
-    freePanel?: boolean
-    /** A paid edition's area: not reached where `/home` does not offer it. */
-    paidArea?: 'reseller-area' | 'admin-area'
+    /** Read by `App.vue`: no mobile Add Project button on this page (a form whose fields it would cover). */
+    hideFloatingButton?: boolean
+    /** Read by `setup-guard.ts`: the page needs this capability of `/home` (`OfferedPage`), and leads to / without it. */
+    capability?: 'setup_wizard' | 'settings' | 'tasks_page' | 'services_page' | 'connect_ai' | 'connect_ai_oauth' | 'upgrade'
+    /** Read by `ai-console-guard.ts`: an AI Console page, led to / where `/home` does not turn the console on. */
+    aiConsole?: boolean
+    /** An area only some panels have: where `/home` does not offer it, My Projects on a paid panel and the not-found page elsewhere (`offered-area-guard.ts`). */
+    offeredArea?: 'reseller-area' | 'admin-area' | 'api-access-rest'
     /** Read by `theme-sync.ts`: the route is always light, whatever the stored dark mode says (the wizard). */
     forceLightTheme?: boolean
     /** Read by `App.vue` and `auth-guard.ts`: page rendered without the app frame. */

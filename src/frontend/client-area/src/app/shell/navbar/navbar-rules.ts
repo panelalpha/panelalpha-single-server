@@ -1,12 +1,13 @@
 import type { HomeResponse } from '@/shared/session/session.api'
-import { hasHostingAccess, isSingleServer } from '@/shared/session/home-access'
+import { capability } from '@/shared/session/capabilities'
 import { type BrandLogoValues, resolveBrandLogoSrc } from '@/shared/ui/logo/brand-logo'
 
 /**
- * Pure visibility rules of the signed-in frame. The single-server branches are the app-lite ones (`single_server.active`).
+ * Pure visibility rules of the signed-in frame: one navigation in every edition (the Community panel's), each tab shown by the
+ * capability or the data `/home` sends.
  */
 
-export type NavTabKey = 'my-instances' | 'my-hosting' | 'reseller-area' | 'connect-ai'
+export type NavTabKey = 'my-instances' | 'reseller-area' | 'connect-ai' | 'ai-console'
 
 export interface NavTab {
   key: NavTabKey
@@ -14,48 +15,45 @@ export interface NavTab {
   labelKey: string
   route: string
   exact?: boolean
-  /** App-lite Connect AI tab: the label gets the gradient `span.connect-ai-label`. */
-  gradient?: boolean
 }
 
-/**  `"reseller_settings" in user && reseller_settings !== null`. */
+/** The Reseller Area: the panel has one (`reseller_area`) and the user is a reseller (`user.reseller_settings`). */
 export function hasResellerAreaAccess (home: HomeResponse | null | undefined): boolean {
   const user = home?.user
-  return Boolean(user) && 'reseller_settings' in user! && user!.reseller_settings !== null
+  return capability(home, 'reseller_area') && Boolean(user) && 'reseller_settings' in user! && user!.reseller_settings !== null
 }
 
 export function navTabs (home: HomeResponse | null | undefined): NavTab[] {
-  const singleServer = isSingleServer(home)
+  // The list is "My Projects" on `/projects/` in every edition.
   const tabs: NavTab[] = [
-    singleServer
-      ? { key: 'my-instances', labelKey: 'heading.navbar.tab.myProjects', route: '/projects/', exact: true }
-      : { key: 'my-instances', labelKey: 'heading.navbar.tab.myInstances', route: '/instances/', exact: true },
+    { key: 'my-instances', labelKey: 'heading.navbar.tab.myProjects', route: '/projects/', exact: true },
   ]
-  // Single-server has no hosting tab; "My Server" is a user menu item instead.
-  if (hasHostingAccess(home) && !singleServer) {
-    tabs.push({ key: 'my-hosting', labelKey: 'heading.navbar.tab.myHosting', route: '/hosting/' })
-  }
+  // A reseller's own area: the user's data (`user.reseller_settings`).
   if (hasResellerAreaAccess(home)) {
     tabs.push({ key: 'reseller-area', labelKey: 'heading.navbar.tab.resellerArea', route: '/reseller-area/' })
   }
-  if (singleServer) {
-    tabs.push({ key: 'connect-ai', labelKey: 'heading.navbar.tab.connectAi', route: '/connect-ai', gradient: true })
+  if (capability(home, 'connect_ai') !== false) {
+    tabs.push({ key: 'connect-ai', labelKey: 'heading.navbar.tab.connectAi', route: '/connect-ai' })
+  }
+  // The AI Console (package `panelalpha/ai-console`), right after Connect AI, wherever `/home` says it is on.
+  if (home?.app?.ai_console) {
+    tabs.push({ key: 'ai-console', labelKey: 'heading.navbar.tab.aiConsole', route: '/ai-console' })
   }
   return tabs
 }
 
 /**
- * Below an instance (or, single-server, a project) page no tab is active
- * and the slider is hidden. The list screens themselves (`instances`, `projects`) keep the tab.
+ * Below a project page (`/projects/...`, or an old `/instances/...` link) no tab is active and the slider is hidden, in every
+ * edition (old single-server `NavbarTopNavigation.vue:87-95`). The list screens themselves (`instances`, `projects`) keep the tab.
  */
-export function isInstanceDetails (path: string, routeName: string | symbol | null | undefined, singleServer: boolean): boolean {
-  const onResource = path.includes('/instances') || (singleServer && path.includes('/projects'))
-  return onResource && routeName !== 'instances' && !(singleServer && routeName === 'projects')
+export function isInstanceDetails (path: string, routeName: string | symbol | null | undefined): boolean {
+  const onResource = path.includes('/instances') || path.includes('/projects')
+  return onResource && routeName !== 'instances' && routeName !== 'projects'
 }
 
 /**
  * The tab V2 `router-link` marks active for `path`: an `exact` tab matches its own path (with or without the trailing slash), any
- * other tab its path and everything below it (`/hosting/` is active on `/hosting/summary`). Without a model V4 `v-tabs` force-selects
+ * other tab its path and everything below it (`/connect-ai` is active on `/connect-ai/authorize`). Without a model V4 `v-tabs` force-selects
  * the first tab on mount, so the slider would sit under My Instances on a hosting page. `null` when no tab matches.
  */
 export function activeTabKey (path: string, tabs: NavTab[]): NavTabKey | null {
@@ -82,8 +80,8 @@ export function showAddNewButton (mobile: boolean): boolean {
   return !mobile
 }
 
-export function showFloatingButton (displayNavbar: boolean, mobile: boolean): boolean {
-  return displayNavbar && mobile
+export function showFloatingButton (displayNavbar: boolean, mobile: boolean, hiddenByRoute = false): boolean {
+  return displayNavbar && mobile && !hiddenByRoute
 }
 
 /** The tabs sit next to the logo on desktop and in a second row at `smAndDown`. */

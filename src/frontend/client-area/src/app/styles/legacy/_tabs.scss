@@ -136,10 +136,51 @@
       color: var(--v-text-darken2) !important;
     }
   }
+
+  // At 375 px a stat's label ends in an ellipsis inside its tab instead of being cut mid-word ("Average Sessi").
+  .v-tab .d-flex {
+    min-width: 0;
+  }
+
+  .analytics-card__title {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .domain-info {
   .v-tabs {
     background-color: var(--v-panel-base) !important;
+  }
+}
+
+// A tab strip wider than its box (the project tabs, Settings, Tasks and the Advanced sub-tabs at 375 px): the strips set
+// `show-arrows`, so V4 renders the arrows only while the strip overflows (`--has-affixes`). They show that the strip scrolls,
+// and the side that has more tabs fades out, so no label ends mid-word at a hard edge. A strip that fits keeps no arrows.
+.v-tabs.v-slide-group.v-slide-group--has-affixes.v-slide-group--is-overflowing {
+  .v-slide-group__prev,
+  .v-slide-group__next {
+    display: flex !important;
+  }
+
+  .v-slide-group__prev:not(.v-slide-group__prev--disabled) + .v-slide-group__container {
+    mask-image: linear-gradient(to right, transparent 0, #000 48px);
+  }
+
+  .v-slide-group__container:has(+ .v-slide-group__next:not(.v-slide-group__next--disabled)) {
+    mask-image: linear-gradient(to left, transparent 0, #000 48px);
+  }
+
+  .v-slide-group__prev:not(.v-slide-group__prev--disabled) + .v-slide-group__container:has(+ .v-slide-group__next:not(.v-slide-group__next--disabled)) {
+    mask-image: linear-gradient(to right, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%);
+  }
+
+  // On a phone the strip stopped anywhere, so the tab beside the left arrow was cut mid-word ("counts" of SFTP Accounts). The strips
+  // snap (`scroll-snap="start"`): every scroll and swipe ends with a whole tab at the left edge, so there the fade would only dim a whole
+  // label. Only the side with more tabs, where one can be cut, fades. At the end of the strip the left side keeps its fade.
+  &.v-slide-group--snap .v-slide-group__prev:not(.v-slide-group__prev--disabled) + .v-slide-group__container:has(+ .v-slide-group__next:not(.v-slide-group__next--disabled)) {
+    mask-image: linear-gradient(to left, transparent 0, #000 48px);
   }
 }

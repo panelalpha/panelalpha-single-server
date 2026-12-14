@@ -79,7 +79,7 @@ describe('shouldBootHome', () => {
   })
 
   it('boots /home on a standalone route gated on the edition (the gate needs it before the page starts)', () => {
-    expect(shouldBootHome({ matched: [{ meta: { requiresAuth: false, standalone: true, paidArea: 'admin-area' } }] }, false)).toBe(true)
+    expect(shouldBootHome({ matched: [{ meta: { requiresAuth: false, standalone: true, offeredArea: 'admin-area' } }] }, false)).toBe(true)
   })
 
   it('boots /home on a regular route while home is not hydrated', () => {

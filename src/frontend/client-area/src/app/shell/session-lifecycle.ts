@@ -1,4 +1,6 @@
 import { watch } from 'vue'
+import { showRestoreNote } from '@/entities/project/other-server-restore'
+import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { runWhenIdle } from '@/shared/browser/idle'
 import { reportError } from '@/shared/errors/report-error'
 import { echoClient } from '@/shared/realtime/echo-client'
@@ -32,7 +34,8 @@ export function watchSessionLifecycle (
 
 /**
  * The shell's wiring of that watcher. `null -> user` loads the notifications (cold start and every sign-in, a deliberate
- * deviation from legacy) and connects Echo; `user -> null` clears them and disconnects. Echo is one connection per
+ * deviation from legacy) and connects Echo (the note of a project restored onto another server becomes an alert);
+ * `user -> null` clears them and disconnects. Echo is one connection per
  * session: `connect` drops an existing client first.
  */
 export function useShellSessionLifecycle (user: () => unknown, idle: typeof runWhenIdle = runWhenIdle): void {
@@ -47,7 +50,11 @@ export function useShellSessionLifecycle (user: () => unknown, idle: typeof runW
       cancelConnect?.()
       cancelConnect = idle(() => {
         cancelConnect = null
-        echoClient.connect(session.home, { addNotification: n => notifications.addNotification(n) }).catch((error: unknown) => {
+        echoClient.connect(session.home, {
+          addNotification: n => notifications.addNotification(n),
+          showRestoreNote,
+          showFailure: htmlText => useAlertsStore().addAlert({ success: false, html_text: htmlText, event: true }),
+        }).catch((error: unknown) => {
           reportError(error)
         })
       })
