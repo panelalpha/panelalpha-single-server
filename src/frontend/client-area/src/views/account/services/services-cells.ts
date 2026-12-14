@@ -1,6 +1,5 @@
 import type { Service } from './services.types'
-
-type Translate = (key: string) => string
+import type { Translate } from '@/shared/i18n/translate'
 
 export interface StatusChip {
   type: 'expires' | 'disabled'
@@ -21,7 +20,7 @@ export function statusChip (
     return { type: 'disabled', text: t('general.suspended') }
   }
   if ((options?.trial ?? true) && service.is_trial) {
-    return { type: 'expires', text: `${t('Expires')} ${fromNow(service.trial_expiry_at ?? '')}` }
+    return { type: 'expires', text: `${t('general.expires')} ${fromNow(service.trial_expiry_at ?? '')}` }
   }
   return null
 }

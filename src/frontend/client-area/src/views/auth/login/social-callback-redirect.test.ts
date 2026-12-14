@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import {
   resolveSocialCallbackDestination,
   resolveSocialCallbackFailure,
@@ -23,39 +24,23 @@ describe('resolveSocialCallbackDestination', () => {
     })
   })
 
-  it('defaults to /instances without redirect_to or query honor', () => {
-    expect(resolveSocialCallbackDestination({
-      app: { name: 'PanelAlpha' },
-      user: { email: 'a@b.c' },
-    } as never)).toEqual({ path: '/instances' })
+  // /projects in every edition, Multi included.
+  it('defaults to /projects without redirect_to or query honor, in every edition', () => {
+    for (const edition of ['single-server-community', 'single-server-pro', 'multi-server-business', 'multi']) {
+      expect(resolveSocialCallbackDestination({
+        app: { name: 'PanelAlpha', edition },
+        user: { email: 'a@b.c' },
+      })).toEqual({ path: '/projects' })
+    }
 
     expect(resolveSocialCallbackDestination({
-      user: { email: 'a@b.c' },
-    })).toEqual({ path: '/instances' })
-  })
-
-  it('routes to /projects when single_server is active (app-lite)', () => {
-    expect(resolveSocialCallbackDestination({
-      app: { name: 'PanelAlpha', single_server: { active: true } },
       user: { email: 'a@b.c' },
     })).toEqual({ path: '/projects' })
   })
 
-  it('routes to /instances when single_server is inactive or missing', () => {
-    expect(resolveSocialCallbackDestination({
-      app: { name: 'PanelAlpha', single_server: { active: false } },
-      user: { email: 'a@b.c' },
-    })).toEqual({ path: '/instances' })
-
-    expect(resolveSocialCallbackDestination({
-      app: { name: 'PanelAlpha' },
-      user: { email: 'a@b.c' },
-    })).toEqual({ path: '/instances' })
-  })
-
   it('keeps forced my-account redirect ahead of /projects', () => {
     expect(resolveSocialCallbackDestination({
-      app: { name: 'PanelAlpha', single_server: { active: true } },
+      app: { name: 'PanelAlpha', ...editionApp('single-server-pro') },
       user: { email: 'a@b.c', password_change_required: true },
     })).toEqual({
       path: '/my-account',
@@ -67,12 +52,12 @@ describe('resolveSocialCallbackDestination', () => {
     expect(resolveSocialCallbackDestination({
       admin: { id: 1 },
       user: { email: 'a@b.c', password_change_required: true },
-    })).toEqual({ path: '/instances' })
+    })).toEqual({ path: '/projects' })
 
     expect(resolveSocialCallbackDestination({
       admin: { id: 1 },
       user: { email: 'a@b.c', two_factor_auth_required: true },
-    })).toEqual({ path: '/instances' })
+    })).toEqual({ path: '/projects' })
   })
 })
 
@@ -83,6 +68,15 @@ describe('resolveSocialCallbackFailure', () => {
     })).toEqual({
       path: '/login',
       query: { account_already_exists: 'true' },
+    })
+  })
+
+  it.each(['registration_closed', 'no_email', 'two_factor_enabled'])('maps %s to its login query flag', errorType => {
+    expect(resolveSocialCallbackFailure({
+      response: { data: { error_type: errorType } },
+    })).toEqual({
+      path: '/login',
+      query: { [errorType]: 'true' },
     })
   })
 

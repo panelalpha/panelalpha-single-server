@@ -1,4 +1,5 @@
 import type { HomeResponse } from '@/shared/session/session.api'
+import { LOGIN_ERROR_FLAG_MESSAGES } from '@/shared/session/demo-mode'
 
 export type SocialCallbackDestination = {
   path: string
@@ -7,7 +8,7 @@ export type SocialCallbackDestination = {
 
 /**
  * Locked SocialLogin success matrix: forced account flags → /my-account;
- * else /projects for app-lite (single_server.active) or /instances for app.
+ * else /projects in every edition (app-lite went to /projects, the old app to /instances).
  * Does not honor redirect_to / ?redirect= (unlike resolvePostLoginDestination).
  * Forced-account admin/pwd/2FA branches stay aligned with resolvePostLoginDestination.
  */
@@ -32,11 +33,7 @@ export function resolveSocialCallbackDestination (
     }
   }
 
-  if (response.app?.single_server?.active === true) {
-    return { path: '/projects' }
-  }
-
-  return { path: '/instances' }
+  return { path: '/projects' }
 }
 
 function readErrorType (error: unknown): string | undefined {
@@ -64,12 +61,13 @@ function readErrorType (error: unknown): string | undefined {
   return typeof errorType === 'string' ? errorType : undefined
 }
 
-/** Null-safe failure matrix: account_already_exists → login query; else plain /login. */
+/** Null-safe failure matrix: a known error_type → login query flag of the same name; else plain /login. */
 export function resolveSocialCallbackFailure (error: unknown): SocialCallbackDestination {
-  if (readErrorType(error) === 'account_already_exists') {
+  const errorType = readErrorType(error)
+  if (errorType !== undefined && Object.hasOwn(LOGIN_ERROR_FLAG_MESSAGES, errorType)) {
     return {
       path: '/login',
-      query: { account_already_exists: 'true' },
+      query: { [errorType]: 'true' },
     }
   }
 

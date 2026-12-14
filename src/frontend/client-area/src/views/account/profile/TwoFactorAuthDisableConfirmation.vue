@@ -31,13 +31,15 @@
     'modal-close': []
     /** The 2FA was disabled; the screen patches the cached user, then closes and reloads. */
     'disabled': []
+    /** The panel wants the password first (423); the screen asks for it and sends the disable again. */
+    'password-required': []
   }>()
 
   const { t } = useTranslation()
   const alerts = useAlertsStore()
 
   async function deactivate (): Promise<void> {
-    if (await deactivateTwoFactor({ alert: alerts.addAlert, t })) {
+    if (await deactivateTwoFactor({ alert: alerts.addAlert, t }, () => emit('password-required'))) {
       emit('disabled')
     }
   }

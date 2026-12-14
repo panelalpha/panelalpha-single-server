@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loginSubmitErrors, twoFactorErrors } from './login-errors'
+import { lockoutSeconds, loginSubmitErrors, twoFactorErrors } from './login-errors'
 
 function responseError (status: number, data: unknown) {
   return { response: { status, data } }
@@ -39,5 +39,32 @@ describe('twoFactorErrors', () => {
 
   it('uses the message for 429', () => {
     expect(twoFactorErrors(responseError(429, { message: 'Slow. down.' }), '123')).toEqual(['Slow down.'])
+  })
+})
+
+describe('lockoutSeconds', () => {
+  function throttled (status: number, retryAfter: unknown) {
+    return { response: { status, headers: { 'retry-after': retryAfter }, data: { message: 'Too Many Attempts.' } } }
+  }
+
+  it('reads the Retry-After seconds of a 429', () => {
+    expect(lockoutSeconds(throttled(429, '45'))).toBe(45)
+    expect(lockoutSeconds(throttled(429, 45))).toBe(45)
+    expect(lockoutSeconds(throttled(429, ' 7 '))).toBe(7)
+  })
+
+  it('is null for a 429 without a usable wait', () => {
+    expect(lockoutSeconds({ response: { status: 429, data: { message: 'Too Many Attempts.' } } })).toBeNull()
+    expect(lockoutSeconds(throttled(429, 'abc'))).toBeNull()
+    expect(lockoutSeconds(throttled(429, '0'))).toBeNull()
+    expect(lockoutSeconds(throttled(429, '-5'))).toBeNull()
+    expect(lockoutSeconds(throttled(429, '1.5'))).toBeNull()
+    expect(lockoutSeconds(throttled(429, 'Wed, 21 Oct 2026 07:28:00 GMT'))).toBeNull()
+  })
+
+  it('is null for any other answer', () => {
+    expect(lockoutSeconds(throttled(422, '45'))).toBeNull()
+    expect(lockoutSeconds(new Error('network'))).toBeNull()
+    expect(lockoutSeconds(null)).toBeNull()
   })
 })

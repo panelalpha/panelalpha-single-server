@@ -15,7 +15,7 @@ describe('statusChip', () => {
 
   it('trial shows "Expires <fromNow>"', () => {
     expect(statusChip({ status: 'active', is_trial: true, trial_expiry_at: '2026-11-01' }, t, fromNow))
-      .toEqual({ type: 'expires', text: 'Expires in 2026-11-01' })
+      .toEqual({ type: 'expires', text: 'general.expires in 2026-11-01' })
   })
 
   it('billing off (trial: false) leaves the trial chip out and keeps cancelled and suspended (ID-56)', () => {

@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { FAST_POLL_MS, formatTaskDuration, nextPollDelay, SLOW_POLL_MS, TASK_ACTIONS, TASK_STATUS_TABS, TASK_TABLE_COLUMNS, taskActionFilterItems, taskDayLabel, taskDetails, taskDuration, taskErrorLine, taskLabelKey, taskStartedAt, taskStatusTabItems } from './tasks-table'
+import { formatDate } from '@/shared/time/date-format'
+import { FAST_POLL_MS, formatTaskDuration, humanizeTaskType, nextPollDelay, PUSH_DIRECTION_ACTIONS, SLOW_POLL_MS, TASK_ACTIONS, TASK_JOB_TYPES, TASK_STATUS_TABS, TASK_TABLE_COLUMNS, taskActionFilterItems, taskDayLabel, taskDetails, taskDuration, taskErrorLine, taskLabelKey, taskStartedAt, taskStatusTabItems } from './tasks-table'
 
 // Every action needs its English name in the bundle the panel serves (`tasks.actions.<action>`), or the list shows a raw key.
 const here = dirname(fileURLToPath(import.meta.url))
-const liteBundle = JSON.parse(readFileSync(join(here, '../../../../parity/fixtures/lite/translation.en.json'), 'utf8')) as { tasks: { actions: Record<string, string> } }
+const liteBundle = JSON.parse(readFileSync(join(here, '../../../../parity/fixtures/lite/translation.en.json'), 'utf8')) as { tasks: { actions: Record<string, string>, jobTypes: Record<string, string> } }
 
 function task (overrides: Partial<FreeTask> = {}): FreeTask {
   return {
@@ -27,11 +28,11 @@ function task (overrides: Partial<FreeTask> = {}): FreeTask {
 
 describe('tasks-table constants', () => {
   it('keeps the 16 legacy actions, adds copy, then the Engine housekeeping actions', () => {
-    expect(TASK_ACTIONS).toHaveLength(21)
+    expect(TASK_ACTIONS).toHaveLength(30)
     expect(TASK_ACTIONS[0]).toBe('deploy')
     expect(TASK_ACTIONS[15]).toBe('mysql_database_rename')
     expect(TASK_ACTIONS[16]).toBe('copy')
-    expect(TASK_ACTIONS.slice(17)).toEqual(['operator_image_publish', 'operator_image_refresh', 'operator_image_remove', 'build_cache_build'])
+    expect(TASK_ACTIONS.slice(17, 21)).toEqual(['operator_image_publish', 'operator_image_refresh', 'operator_image_remove', 'build_cache_build'])
   })
 
   it('has an English name in the legacy bundle for every legacy action', () => {
@@ -62,12 +63,12 @@ describe('taskLabelKey', () => {
     expect(taskLabelKey(task({ action: 'unknown', job_type: String.raw`App\Jobs\RunHookDelivery` }))).toEqual({ key: 'tasks.jobTypes.RunHookDelivery' })
   })
 
-  it('shows the raw segment of an unknown job type', () => {
-    expect(taskLabelKey(task({ job_type: String.raw`App\Jobs\SomethingElse` }))).toEqual({ text: 'SomethingElse' })
+  it('puts an unknown job type into words', () => {
+    expect(taskLabelKey(task({ job_type: String.raw`App\Jobs\SomethingElse` }))).toEqual({ text: 'Something else' })
   })
 
-  it('falls back to the raw action, then to a dash', () => {
-    expect(taskLabelKey(task({ action: 'custom', job_type: null }))).toEqual({ text: 'custom' })
+  it('falls back to the action in words, then to a dash', () => {
+    expect(taskLabelKey(task({ action: 'custom', job_type: null }))).toEqual({ text: 'Custom' })
     expect(taskLabelKey(task({ action: null, job_type: null }))).toEqual({ text: '—' })
   })
 })
@@ -125,12 +126,12 @@ describe('filter items', () => {
 
   it('lists the 16 legacy actions, copy, then the Engine housekeeping actions, after "All" in legacy order', () => {
     const items = taskActionFilterItems(t)
-    expect(items).toHaveLength(22)
+    expect(items).toHaveLength(31)
     expect(items[0]).toEqual({ title: 'tasks.filters.all', value: '' })
     expect(items.slice(1).map(item => item.value)).toEqual([...TASK_ACTIONS])
     expect(items[1]).toEqual({ title: 'tasks.actions.deploy', value: 'deploy' })
     expect(items[17]).toEqual({ title: 'tasks.actions.copy', value: 'copy' })
-    expect(items.slice(18)).toEqual([
+    expect(items.slice(18, 22)).toEqual([
       { title: 'tasks.actions.operator_image_publish', value: 'operator_image_publish' },
       { title: 'tasks.actions.operator_image_refresh', value: 'operator_image_refresh' },
       { title: 'tasks.actions.operator_image_remove', value: 'operator_image_remove' },
@@ -176,38 +177,36 @@ describe('taskDayLabel', () => {
   const at = (y: number, m: number, d: number, h = 0, min = 0, s = 0) => new Date(y, m, d, h, min, s).toISOString()
 
   it('is today from midnight to the last second of the day', () => {
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 24, 0, 0, 0), started_at: at(2026, 9, 24, 0, 0, 0) }), now)).toEqual({ kind: 'today' })
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 24, 23, 59, 59), started_at: at(2026, 9, 24, 23, 59, 59) }), now)).toEqual({ kind: 'today' })
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 24, 0, 0, 0), started_at: at(2026, 9, 24, 0, 0, 0) }), now, formatDate)).toEqual({ kind: 'today' })
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 24, 23, 59, 59), started_at: at(2026, 9, 24, 23, 59, 59) }), now, formatDate)).toEqual({ kind: 'today' })
   })
 
   it('is yesterday from the start of the previous day to just before midnight', () => {
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 23, 23, 59, 59), started_at: at(2026, 9, 23, 23, 59, 59) }), now)).toEqual({ kind: 'yesterday' })
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 23, 0, 0, 0), started_at: at(2026, 9, 23, 0, 0, 0) }), now)).toEqual({ kind: 'yesterday' })
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 23, 23, 59, 59), started_at: at(2026, 9, 23, 23, 59, 59) }), now, formatDate)).toEqual({ kind: 'yesterday' })
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 23, 0, 0, 0), started_at: at(2026, 9, 23, 0, 0, 0) }), now, formatDate)).toEqual({ kind: 'yesterday' })
   })
 
-  it('uses D Mon YYYY from the day before yesterday on', () => {
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 22, 23, 59, 59), started_at: at(2026, 9, 22, 23, 59, 59) }), now)).toEqual({ kind: 'date', label: '22 Oct 2026' })
-    expect(taskDayLabel(task({ queued_at: at(2025, 0, 5, 10), started_at: at(2025, 0, 5, 10) }), now)).toEqual({ kind: 'date', label: '5 Jan 2025' })
+  it('uses the date format from the day before yesterday on', () => {
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 22, 23, 59, 59), started_at: at(2026, 9, 22, 23, 59, 59) }), now, formatDate)).toEqual({ kind: 'date', label: '2026-10-22' })
+    expect(taskDayLabel(task({ queued_at: at(2025, 0, 5, 10), started_at: at(2025, 0, 5, 10) }), now, formatDate)).toEqual({ kind: 'date', label: '2025-01-05' })
   })
 
   it('takes the day the task was queued (the server order), started_at only without it', () => {
-    expect(taskDayLabel(task({ started_at: null, queued_at: at(2026, 9, 23, 8) }), now)).toEqual({ kind: 'yesterday' })
+    expect(taskDayLabel(task({ started_at: null, queued_at: at(2026, 9, 23, 8) }), now, formatDate)).toEqual({ kind: 'yesterday' })
     // Queued yesterday before midnight, started today: it stays in the group of the rows around it (yesterday).
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 23, 23, 58), started_at: at(2026, 9, 24, 0, 5) }), now)).toEqual({ kind: 'yesterday' })
-    expect(taskDayLabel(task({ queued_at: null, started_at: at(2026, 9, 24, 8) }), now)).toEqual({ kind: 'today' })
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 23, 23, 58), started_at: at(2026, 9, 24, 0, 5) }), now, formatDate)).toEqual({ kind: 'yesterday' })
+    expect(taskDayLabel(task({ queued_at: null, started_at: at(2026, 9, 24, 8) }), now, formatDate)).toEqual({ kind: 'today' })
   })
 
-  it('names the month in the app language, in the order of the mock', () => {
+  it('follows the configured date format', () => {
     const day = task({ queued_at: at(2026, 9, 22, 10), started_at: at(2026, 9, 22, 10) })
-    const polish = new Intl.DateTimeFormat('pl', { month: 'short' }).format(new Date(2026, 9, 22))
-    expect(taskDayLabel(day, now, 'pl')).toEqual({ kind: 'date', label: `22 ${polish} 2026` })
-    expect(taskDayLabel(day, now, 'en')).toEqual({ kind: 'date', label: '22 Oct 2026' })
-    expect(taskDayLabel(day, now, 'not a locale!')).toEqual({ kind: 'date', label: '22 Oct 2026' })
+    expect(taskDayLabel(day, now, (value, options) => formatDate(value, { ...options, format: 'DD.MM.YYYY' }))).toEqual({ kind: 'date', label: '22.10.2026' })
+    expect(taskDayLabel(day, now, (value, options) => formatDate(value, { ...options, format: 'MM/DD/YYYY' }))).toEqual({ kind: 'date', label: '10/22/2026' })
   })
 
   it('gives a dash for a task without a valid date and counts a future start as today', () => {
-    expect(taskDayLabel(task({ started_at: null, queued_at: null }), now)).toEqual({ kind: 'date', label: '—' })
-    expect(taskDayLabel(task({ queued_at: at(2026, 9, 25, 3), started_at: at(2026, 9, 25, 3) }), now)).toEqual({ kind: 'today' })
+    expect(taskDayLabel(task({ started_at: null, queued_at: null }), now, formatDate)).toEqual({ kind: 'date', label: '—' })
+    expect(taskDayLabel(task({ queued_at: at(2026, 9, 25, 3), started_at: at(2026, 9, 25, 3) }), now, formatDate)).toEqual({ kind: 'today' })
   })
 })
 
@@ -243,5 +242,57 @@ describe('taskDetails', () => {
   it('shows Still running for a running task and a dash for another unfinished one', () => {
     expect(taskDetails(task({ status: 'running', finished_at: null }))[2]).toMatchObject({ date: null, textKey: 'tasks.details.stillRunning', defaultText: 'Still running' })
     expect(taskDetails(task({ status: 'failed', finished_at: null }))[2]).toMatchObject({ date: null, text: '—' })
+  })
+})
+
+// `RestoreBackupInto` must not show raw, and the two push directions must not both read "Push staging".
+describe('every Engine task type has a name', () => {
+  // Engine develop-2-5-0: the `action` and `jobType` of every `Task::start` (base LangTest keeps the same list against the bundle).
+  const ENGINE_ACTIONS = [
+    'deploy', 'rebuild', 'deploy_archive', 'attach_source', 'git_pull', 'change_branch', 'revert',
+    'backup', 'restore', 'delete', 'delete_container', 'staging', 'push', 'env_apply', 'api_access_apply',
+    'mysql_database_rename', 'pgsql_database_rename', 'copy', 'attach_copy', 'restore_into',
+    'template_create', 'template_delete', 'create_from_template', 'create_from_backup', 'fill_from_template', 'fill_from_backup',
+    'operator_image_publish', 'operator_image_refresh', 'operator_image_remove', 'build_cache_build',
+  ]
+  const ENGINE_JOBS = [
+    'ApplyEnvVars', 'ApplyOperatorImage', 'BuildRepositoryCache', 'CopyProject', 'CreateBackup', 'CreateStaging',
+    'CreateTemplate', 'DeleteBackup', 'DeleteBackupContainer', 'DeleteTemplate', 'DeployProject', 'FillFromStored',
+    'FillProject', 'PushState', 'RebuildProject', 'RenameMysqlDatabase', 'RenamePgsqlDatabase', 'RestoreBackup',
+    'RestoreBackupInto', 'RestoreStoredInto', 'RunHookDelivery',
+  ]
+
+  it.each(ENGINE_ACTIONS)('action %s is a named key, not raw text', action => {
+    const label = taskLabelKey(task({ action, job_type: String.raw`App\Jobs\Unknown` }))
+    expect(label).toEqual({ key: `tasks.actions.${action}` })
+    expect(liteBundle.tasks.actions[action]).toBeTruthy()
+  })
+
+  it.each(ENGINE_JOBS)('job %s without a known action is a named key, not raw text', job => {
+    const label = taskLabelKey(task({ action: null, job_type: `App\\Jobs\\${job}` }))
+    expect(label).toEqual({ key: `tasks.jobTypes.${job}` })
+    expect(liteBundle.tasks.jobTypes[job]).toBeTruthy()
+  })
+
+  it('lists exactly the Engine actions and jobs', () => {
+    expect([...TASK_ACTIONS].toSorted()).toEqual([...ENGINE_ACTIONS].toSorted())
+    expect([...TASK_JOB_TYPES].toSorted()).toEqual([...ENGINE_JOBS].toSorted())
+  })
+
+  it('names the push by its direction', () => {
+    expect(taskLabelKey({ action: 'push', job_type: null, push_direction: 'to_staging' })).toEqual({ key: 'tasks.actions.push_to_staging' })
+    expect(taskLabelKey({ action: 'push', job_type: null, push_direction: 'to_live' })).toEqual({ key: 'tasks.actions.push_to_live' })
+    expect(taskLabelKey({ action: 'push', job_type: null, push_direction: null })).toEqual({ key: 'tasks.actions.push' })
+    for (const key of Object.values(PUSH_DIRECTION_ACTIONS)) {
+      expect(liteBundle.tasks.actions[key]).toBeTruthy()
+    }
+    expect(liteBundle.tasks.actions.push_to_staging).not.toBe(liteBundle.tasks.actions.push_to_live)
+  })
+
+  it('puts a type a newer Engine adds into words instead of showing it raw', () => {
+    expect(taskLabelKey(task({ action: null, job_type: String.raw`App\Jobs\MigrateDnsZoneIntoRecords` }))).toEqual({ text: 'Migrate dns zone into records' })
+    expect(taskLabelKey(task({ action: 'cache_warm_up', job_type: null }))).toEqual({ text: 'Cache warm up' })
+    expect(humanizeTaskType('RestoreBackupInto')).toBe('Restore backup into')
+    expect(humanizeTaskType('')).toBe('')
   })
 })

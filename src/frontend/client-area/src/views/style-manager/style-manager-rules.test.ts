@@ -34,6 +34,17 @@ describe('resolveStyleManagerRole', () => {
     expect(resolveStyleManagerRole(home({ admin: {} }, { reseller_settings: {} }))).toBe('reseller')
   })
 
+  it('returns null for admin and reseller when branding_enabled is false', () => {
+    expect(resolveStyleManagerRole(home({ app: { branding_enabled: false }, admin: {} }))).toBeNull()
+    expect(resolveStyleManagerRole(home({ app: { branding_enabled: false } }, { reseller_settings: { id: 1 } }))).toBeNull()
+  })
+
+  it('keeps the old rule when branding_enabled is true or missing', () => {
+    expect(resolveStyleManagerRole(home({ app: { branding_enabled: true }, admin: {} }))).toBe('admin')
+    expect(resolveStyleManagerRole(home({ app: { branding_enabled: true } }, { reseller_settings: { id: 1 } }))).toBe('reseller')
+    expect(resolveStyleManagerRole(home({ app: {}, admin: {} }))).toBe('admin')
+  })
+
   it('returns null for a plain user, a missing user and no home', () => {
     expect(resolveStyleManagerRole(home())).toBeNull()
     expect(resolveStyleManagerRole(home({}, null))).toBeNull()

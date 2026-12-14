@@ -1,5 +1,8 @@
 // The pure half of the General form.
+import type { Translate } from '@/shared/i18n/translate'
 import { formatDate } from '@/shared/time/date-format'
+
+// The AI Console settings take `Translate` from this module.
 
 /** The request keys whose 422 errors show under a field of the General form. */
 export const GENERAL_FIELDS = ['name', 'default_language', 'default_date_format']
@@ -14,8 +17,6 @@ export interface SelectItem {
   title: string
   value: string
 }
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Save is active only while some field differs (strictly) from the last load or save. */
 export function generalChanged (form: GeneralForm, saved: GeneralForm): boolean {
@@ -43,3 +44,5 @@ export function languageItems (languages: string[], t: Translate): SelectItem[] 
 export function dateFormatItems (formats: string[], now: Date = new Date()): SelectItem[] {
   return formats.map(format => ({ title: `${format} — ${formatDate(now, { format })}`, value: format }))
 }
+
+export { type Translate } from '@/shared/i18n/translate'

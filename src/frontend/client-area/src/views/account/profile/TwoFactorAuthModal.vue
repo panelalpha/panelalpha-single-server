@@ -137,7 +137,7 @@
 
   const step = ref(1)
   const code = ref('')
-  // The codes the second step shows, empty until the server sends them: a placeholder here used to be shown as the user's own recovery code.
+  // The codes the second step shows, empty until the server sends them: a placeholder here would show as the user's own recovery code.
   const recoveryCodes = ref<string[]>([])
   // The second step needs at least one code. Without one (a failed or empty answer) the dialog stays on the first step and says how to get them.
   const recoveryCodesFailed = ref(false)

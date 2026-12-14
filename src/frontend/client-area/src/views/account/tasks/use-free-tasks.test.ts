@@ -130,6 +130,70 @@ describe('useFreeTasks (project filter, status tab, expanded row)', () => {
     expect(state.expandedKey.value).toBe(1)
   })
 
+  describe('loading flag', () => {
+    function pendingList () {
+      let resolve!: (value: { items: FreeTask[], total: number, lastPage: number }) => void
+      const promise = new Promise<{ items: FreeTask[], total: number, lastPage: number }>(res => {
+        resolve = res
+      })
+      vi.mocked(freeApi.listFreeTasks).mockReturnValueOnce(promise)
+      return () => resolve({ items: [task()], total: 100, lastPage: 2 })
+    }
+
+    it('is true before the first answer and false after it', async () => {
+      const { state } = setup()
+      expect(state.loading.value).toBe(true)
+      await flushPromises()
+      expect(state.loading.value).toBe(false)
+    })
+
+    it.each([
+      ['changeFilter', (state: ReturnType<typeof useFreeTasks>) => state.changeFilter()],
+      ['changePage', (state: ReturnType<typeof useFreeTasks>) => state.changePage(2)],
+      ['changePerPage', (state: ReturnType<typeof useFreeTasks>) => state.changePerPage(15)],
+    ])('is true while a load from %s is pending and false after it', async (_name, run) => {
+      const { state } = setup()
+      await flushPromises()
+      const answer = pendingList()
+
+      run(state)
+      expect(state.loading.value).toBe(true)
+
+      answer()
+      await flushPromises()
+      expect(state.loading.value).toBe(false)
+    })
+
+    it('stays false while a poll is pending', async () => {
+      vi.useFakeTimers()
+      vi.mocked(freeApi.listFreeTasks).mockResolvedValue({ items: [task({ status: 'running' })], total: 1, lastPage: 1 })
+      const { state } = setup()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.loading.value).toBe(false)
+
+      const answer = pendingList()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(vi.mocked(freeApi.listFreeTasks)).toHaveBeenCalledTimes(2)
+      expect(state.loading.value).toBe(false)
+
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.loading.value).toBe(false)
+    })
+
+    it('is false after a failed user load', async () => {
+      const { state } = setup()
+      await flushPromises()
+      vi.mocked(freeApi.listFreeTasks).mockRejectedValueOnce(new Error('boom'))
+
+      state.changeFilter()
+      expect(state.loading.value).toBe(true)
+      await flushPromises()
+
+      expect(state.loading.value).toBe(false)
+    })
+  })
+
   describe('a project that no longer exists (404)', () => {
     const notFound = () => Object.assign(new Error('Not Found'), { isAxiosError: true, response: { status: 404, data: { message: 'No query results' } } })
 

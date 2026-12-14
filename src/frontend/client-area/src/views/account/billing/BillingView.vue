@@ -8,7 +8,30 @@
       v-if="items.length === 0 && !loading"
       #empty
     >
-      <no-available-invoices-view />
+      <!-- No billing system configured (409) or billing switched off (422): the panel's own message is the whole
+               state of the page; the trial invitation below would be untrue for a client
+               who is not on a trial. -->
+      <EmptyState
+        v-if="notSetUpMessage"
+        data-testid="billing-not-set-up"
+        :desc="notSetUpMessage"
+        variant="intro"
+      >
+        <template #action>
+          <AppButton
+            data-testid="billing-not-set-up-back"
+            kind="primary"
+            size="x-large"
+            :to="preferredSpaBase()"
+          >
+            <span>
+              {{ ' ' + t('button.dashboard.back') + ' ' }}
+            </span>
+          </AppButton>
+        </template>
+      </EmptyState>
+
+      <no-available-invoices-view v-else />
     </template>
 
     <template #sidebar>
@@ -132,13 +155,14 @@
   import { computed, onMounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
-  import { getErrorMessage } from '@/shared/api/error-message'
+  import { getErrorMessage, isApiError } from '@/shared/api/error-message'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import { getTrialService, trialUpgradeUrl } from '@/shared/session/trial-rules'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
   import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
+  import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import PageFrame from '@/shared/ui/page-frame/PageFrame.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
   import { getBilling } from './billing.api'
@@ -155,6 +179,9 @@
   const items = ref<Invoice[]>([])
   const loading = ref(false)
   const noBillingAccount = ref(false)
+  // The message of the 409 "Billing isn't set up yet": the panel has no billing
+  // system, which is not a failed request but the page's own state.
+  const notSetUpMessage = ref('')
 
   // The upgrade link only for a trial service.
   const hasTrialService = computed(() => Boolean(getTrialService(session.home?.user?.services)))
@@ -178,6 +205,12 @@
       details.value = data
       items.value = data.invoices
     } catch (error) {
+      // 409: no billing system is configured. 422 "Data is not available.": billing is switched off in the panel settings (the
+      // legacy answer the API keeps). Both are the page's state, not a failed request.
+      if (seq === loadSeq && isApiError(error) && (error.response?.status === 409 || error.response?.status === 422)) {
+        notSetUpMessage.value = getErrorMessage(error)
+        return
+      }
       if (seq === loadSeq) {
         alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
       }
@@ -215,7 +248,7 @@
   // A disabled billing leaves for the list before any request (`router.push`, not `replace`).
   onMounted(() => {
     if (!session.home?.app?.billing_enabled) {
-      void router.push(preferredSpaBase(session.home))
+      void router.push(preferredSpaBase())
       return
     }
     void loadDetails()

@@ -125,8 +125,8 @@ describe('UsersTable', () => {
     const { wrapper } = await mountTable()
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="reseller-users-empty"]').text()).toContain('reseller.logs.noLogs')
-    expect(wrapper.text()).toContain('reseller.logs.noLogsDesc')
+    expect(wrapper.get('[data-testid="reseller-users-empty"]').text()).toContain('reseller.user.noUsers')
+    expect(wrapper.text()).toContain('reseller.user.noUsersDesc')
 
     const controls = wrapper.getComponent({ name: 'DataIteratorFilterControls' })
     controls.vm.$emit('update:searchTerm', 'zzz')

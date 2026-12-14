@@ -7,6 +7,11 @@
       <p class="p-lg text-darken2 font-weight-bold mb-0">
         {{ service.plan_name }}
       </p>
+      <!-- The service id tells apart several services of one plan. -->
+      <span
+        class="p-lg text-gray ml-2"
+        data-testid="services-id"
+      >#{{ service.id }}</span>
 
       <custom-label
         v-if="chipOf()"
@@ -51,7 +56,7 @@
             class="ml-2 text-info cursor-pointer"
             data-testid="services-more-sites"
           >
-            + {{ service.instances.length - 1 }} {{ t('more') }}
+            + {{ service.instances.length - 1 }} {{ t('general.more') }}
           </div>
         </template>
 

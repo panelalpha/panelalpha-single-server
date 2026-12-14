@@ -2,8 +2,8 @@ import type { ServiceInstance, ServiceRow } from './services.types'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import { limitsSummary, type Translate } from '@/entities/project/project-usage'
 
-// Limits of a plan's project on My plans (paid editions): the Limits column and the Manage limits action, the same summary and modal
-// as Project details > Limits. A plan holds one project.
+// Limits of a plan's project on My plans: the Limits column and, where the user may change them, the Manage limits action, the same
+// summary and modal as Project details > Limits. A plan holds one project.
 
 /** A save from the Limits modal of a plan row: the project and whether a limit waits for a rebuild. */
 export interface LimitsSaved {
@@ -28,12 +28,21 @@ export function hasLimits (service: Pick<ServiceRow, 'instances' | 'status'>, en
   return enabled && service.status !== 'cancelled' && limitsProject(service) !== null
 }
 
-/** The fetched project, when it has limits to show: not a staging copy, and a payload with the `resources` block. */
+/** The fetched project, when it has limits to show: a container project, not a staging copy, and a payload with the `resources` block. */
 export function limitsInstance (state: ProjectState | undefined): InstanceResource | null {
-  if (state?.status !== 'ready' || state.instance.staging || !state.instance.resources) {
+  if (state?.status !== 'ready' || !state.instance.isContainer || state.instance.staging || !state.instance.resources) {
     return null
   }
   return state.instance
+}
+
+/**
+ * The fetched project when this user may change its limits (`general.manage_limits`, which only a panel whose user owns the server
+ * grants): the Manage limits action. Elsewhere the Limits column and the Usage action show them.
+ */
+export function manageableLimitsInstance (state: ProjectState | undefined): InstanceResource | null {
+  const instance = limitsInstance(state)
+  return instance?.hasManageLimitsPrivilege() ? instance : null
 }
 
 export type LimitsCell

@@ -24,15 +24,19 @@ describe('account-form', () => {
     ])
   })
 
-  it('requires the names and limits them to 20 characters', () => {
-    const [first] = buildPersonalInformation(t, [])
-    const [required, max] = first!.rules!
+  it('takes the API\'s name rules: both names optional, at most 255 characters (PA-495 Q-1)', () => {
+    for (const field of buildPersonalInformation(t, []).slice(0, 2)) {
+      const [max] = field.rules!
 
-    expect(required!('')).toContain('form.validation.required')
-    expect(required!('Jane')).toBe(true)
-    expect(max!('a'.repeat(20))).toBe(true)
-    expect(max!('a'.repeat(21))).toContain('form.validation.maxLength')
-    expect(max!('a'.repeat(21))).toContain('"length":20')
+      expect(field.rules).toHaveLength(1)
+      expect(max!('')).toBe(true)
+      expect(max!(null)).toBe(true)
+      // What the setup wizard writes: the e-mail address as the first name.
+      expect(max!('owner.with.a.long.address@example-hosting.com')).toBe(true)
+      expect(max!('a'.repeat(255))).toBe(true)
+      expect(max!('a'.repeat(256))).toContain('form.validation.maxLength')
+      expect(max!('a'.repeat(256))).toContain('"length":255')
+    }
   })
 
   it('has no rules on the company name', () => {

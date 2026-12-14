@@ -7,7 +7,7 @@ describe('services route', () => {
     expect(index).toBeGreaterThan(-1)
     expect(routes[index]).toMatchObject({
       name: 'services',
-      meta: { requiresAuth: true, displayNavbar: true, title: 'services' },
+      meta: { requiresAuth: true, displayNavbar: true, title: 'services', capability: 'services_page' },
     })
     expect(routes.findIndex(route => route.path.includes('(.*)'))).toBeGreaterThan(index)
   })

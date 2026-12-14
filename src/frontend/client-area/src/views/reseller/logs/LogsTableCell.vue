@@ -34,7 +34,7 @@
         </span>
       </template>
 
-      <span>{{ formatDateTime(item.date) }}</span>
+      <span>{{ formatDate(item.date, { time: true }) }}</span>
     </v-tooltip>
   </div>
 
@@ -51,8 +51,8 @@
   import { computed } from 'vue'
   import LogItem from '@/entities/project/ui/logs/LogItem.vue'
   import UserItem from '@/entities/project/ui/logs/UserItem.vue'
-  import { formatDateTime } from '@/shared/time/format-date'
   import { fromNow } from '@/shared/time/from-now'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import { logInstance } from './logs-table'
 
   const props = withDefaults(defineProps<{
@@ -63,5 +63,6 @@
     isMobile: false,
   })
 
+  const formatDate = useDateFormat()
   const instance = computed(() => logInstance(props.item.payload))
 </script>

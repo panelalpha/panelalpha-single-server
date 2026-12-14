@@ -10,6 +10,10 @@ describe('my-account route entry', () => {
     expect(myAccount?.meta).toMatchObject({ requiresAuth: true, displayNavbar: true })
   })
 
+  it('hides the mobile Add Project button, which covered the Language select at 375 px (pitest28-44 M4)', () => {
+    expect(myAccount?.meta?.hideFloatingButton).toBe(true)
+  })
+
   it('redirects a signed-out visitor to login with the my-account redirect', () => {
     expect(resolveAuthGuardRedirect(
       {

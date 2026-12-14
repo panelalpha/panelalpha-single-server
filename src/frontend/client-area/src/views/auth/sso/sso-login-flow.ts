@@ -2,10 +2,7 @@ import type { HomeResponse } from '@/shared/session/session.api'
 import { isReseller, syncStyleManagerFlag } from '@/shared/session/style-manager-flag'
 import { resolveSsoLoginDestination } from './sso-login-redirect'
 
-/**
- * Pending copy on /sso-login. Legacy writes it straight into `#app` as a plain English string,
- * not an i18n key, so it stays a constant outside the template.
- */
+/** Pending copy on /sso-login: the English default of `message.sso.redirecting`, shown while the translation file is not loaded yet. */
 export const SSO_PENDING_TEXT = 'Redirecting... Please wait.'
 
 export type SsoLoginFlowResult = 'navigated' | 'no-user' | 'failed'
@@ -43,7 +40,7 @@ export async function runSsoLoginFlow (deps: SsoLoginFlowDeps): Promise<SsoLogin
   }
 
   try {
-    await deps.navigate(resolveSsoLoginDestination(home, deps.query.redirect))
+    await deps.navigate(resolveSsoLoginDestination(deps.query.redirect))
   } catch {
     // A rejected navigation (e.g. aborted by a guard) keeps legacy's behavior: nothing more to do.
   }

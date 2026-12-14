@@ -10,7 +10,7 @@
 </template>
 
 <script lang="ts" setup>
-  // The status chip of a task on the kit `StatusLabel`. The error no longer sits in a tooltip of the chip: it is in the details row of
+  // The status chip of a task on the kit `StatusLabel`. The error is not in a tooltip of the chip but in the details row of
   // the table. `task-status-label--<modifier>` stays as a hook (tests).
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'

@@ -10,7 +10,9 @@
     :width="280"
   >
     <!-- The directive sits on a plain element: `v-navigation-drawer` has a fragment root, directives do not work on it. -->
+    <!-- Drawn only once it has been opened: a closed drawer must not leave a live "Save Changes" on every page. -->
     <div
+      v-if="opened"
       v-click-outside="{ handler: closeOnClickOutside, closeConditional: () => open, include: outsideIncludes }"
       class="style-drawer__scroll"
     >
@@ -131,6 +133,7 @@
           <AppButton
             class="mb-2"
             data-testid="style-manager-save"
+            :disabled="!changed"
             kind="primary"
             :loading="submitting"
             size="large"
@@ -232,6 +235,19 @@
   const showActivator = ref(false)
   const submitting = ref(false)
 
+  // The theme as it was when the drawer opened (or was last saved). Save sends only a theme the user changed
+  // here, never the defaults the store holds before anything was chosen.
+  const opened = ref(false)
+  const themeKey = () => JSON.stringify(buildThemePayload(themeStore))
+  const savedTheme = ref<string | null>(null)
+  const changed = computed(() => open.value && savedTheme.value !== null && themeKey() !== savedTheme.value)
+  watch(open, value => {
+    if (value) {
+      opened.value = true
+      savedTheme.value = themeKey()
+    }
+  }, { immediate: true })
+
   // Legacy commits the whole drawer state; here the store already holds it, so only
   // the changed `style` / `colors` are written and the logos and favicon are passed through (the store resets them to `false` otherwise).
   function commitStyle (
@@ -287,7 +303,7 @@
   // Commit, `localStorage.theme` and `isDarkMode`, then the PUT for the role.
   // Without an endpoint (no `home.admin`, e.g. the demo) only `localStorage` is written and `submitting` is not set.
   async function saveColorsTheme () {
-    if (submitting.value) {
+    if (submitting.value || !changed.value) {
       return
     }
     const payload = buildThemePayload(themeStore)
@@ -302,11 +318,13 @@
 
     const target = resolveSaveTarget(props.reseller, sessionStore.home)
     if (!target) {
+      savedTheme.value = themeKey()
       return
     }
     submitting.value = true
     try {
       await (target === 'reseller' ? putResellerBranding(payload) : putUserappBranding(payload))
+      savedTheme.value = themeKey()
       alerts.addAlert({ success: true, successMessage: t('notification.style.update.success') })
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })

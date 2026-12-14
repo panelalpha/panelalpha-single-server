@@ -90,3 +90,28 @@ describe('SsoLoginView error state', () => {
     wrapper.unmount()
   })
 })
+
+describe('SsoLoginView without a token (PA-495 O-3)', () => {
+  it.each([
+    ['no token', '/sso-login'],
+    ['an empty token', '/sso-login?token='],
+  ])('sends the visitor to the login page with the link message for %s, without the POST', async (_case, address) => {
+    window.history.replaceState({}, '', address)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const session = useSessionStore()
+    const spy = vi.spyOn(session, 'ssoLogin')
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/sso-login')
+    await router.isReady()
+    const replace = vi.spyOn(router, 'replace').mockResolvedValue(undefined)
+    const wrapper = await mountKit(SsoLoginView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+
+    expect(spy).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/login', query: { sso_link_invalid: '' } })
+    expect(wrapper.find('.v-application').exists()).toBe(false)
+    expect(document.querySelector('#app')?.hasAttribute('data-pre-mount')).toBe(false)
+    wrapper.unmount()
+  })
+})

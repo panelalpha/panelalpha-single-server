@@ -33,7 +33,7 @@
         <v-color-picker
           class="style-picker"
           mode="hex"
-          :model-value="currentColor"
+          :model-value="pickerColor"
           width="220px"
           @update:model-value="changeColor"
         />
@@ -45,7 +45,7 @@
 <script lang="ts" setup>
   // `@update:current-color` (legacy `update:currentColor`) keeps the
   // legacy payload `{ index, item }`; `item` is `#RRGGBB` upper-case, as V2 `color.hex` (see `normalizePickedHex`).
-  import { onBeforeUnmount } from 'vue'
+  import { onBeforeUnmount, ref, watch } from 'vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import { normalizePickedHex } from './color-groups'
 
@@ -56,6 +56,14 @@
   }>()
 
   const emit = defineEmits<{ 'update:current-color': [change: { index: string, item: string }] }>()
+
+  // The picker's own value, set as soon as it picks: Vuetify's picker keeps the new hue but the previous saturation and
+  // value until its `model-value` follows, and its HEX field would re-send that mix before the frame below passed the typed
+  // colour up (#C2185B typed over #07C07E would save #C00750).
+  const pickerColor = ref(props.currentColor)
+  watch(() => props.currentColor, color => {
+    pickerColor.value = color
+  })
 
   // Dragging the picker fires on every mouse move, and each change rebuilds the Vuetify theme and the `--v-primary-*` styles
   // (`theme-sync.ts`). The last color goes out once per frame instead; a pending one is sent on unmount.
@@ -75,6 +83,7 @@
     if (typeof value !== 'string' || value === '') {
       return
     }
+    pickerColor.value = value
     pending = normalizePickedHex(value)
     if (frame === null) {
       frame = requestAnimationFrame(flush)

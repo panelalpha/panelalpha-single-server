@@ -3,8 +3,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import * as aiConsoleApi from '@/entities/ai-console/ai-console-settings.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import * as cachedGet from '@/shared/api/cached-get'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import * as applyLanguageModule from '@/shared/ui/language/apply-language'
 import { controlAfterLabel, labelByText } from '@/test/field-shape'
@@ -18,6 +20,18 @@ import * as sitesBaseDomainApi from './sites-base-domain.api'
 vi.mock('@/views/account/settings/hub/HubConnection.vue', async () => {
   const { h } = await import('vue')
   return { default: { name: 'HubConnection', render: () => h('div', { class: 'hub-connection-stub' }) } }
+})
+
+// The Backup key section has its own tests; here only where it sits.
+vi.mock('./backup-key/BackupKeySection.vue', async () => {
+  const { h } = await import('vue')
+  return { default: { name: 'BackupKeySection', render: () => h('div', { 'class': 'backup-key-section-stub', 'data-testid': 'backup-key-section' }) } }
+})
+
+// The API keys are My Account's tab: Settings must not render them.
+vi.mock('./api/ApiSettings.vue', async () => {
+  const { h } = await import('vue')
+  return { default: { name: 'ApiSettings', render: () => h('div', { 'class': 'api-settings-stub', 'data-testid': 'api-settings' }) } }
 })
 
 vi.mock('./free-settings.api', () => ({
@@ -36,6 +50,23 @@ vi.mock('./backups/free-backups.api', () => ({
   updateFreeBackups: vi.fn(),
   updateFreeBackupStore: vi.fn(),
   removeFreeBackupStore: vi.fn(),
+}))
+
+// Its own tests cover the form; here only whether the tab is there.
+vi.mock('@/views/account/settings/ai-console/AiConsoleSettings.vue', async () => {
+  const { h } = await import('vue')
+  return { default: { name: 'AiConsoleSettings', props: ['state'], render: () => h('div', { class: 'ai-console-settings-stub' }) } }
+})
+
+vi.mock('@/views/account/settings/ai-console/AiConsoleSkills.vue', async () => {
+  const { h } = await import('vue')
+  return { default: { name: 'AiConsoleSkills', props: ['state'], emits: ['updated'], render: () => h('div', { class: 'ai-console-skills-stub' }) } }
+})
+
+vi.mock('@/entities/ai-console/ai-console-settings.api', () => ({
+  getConsoleSettings: vi.fn(),
+  updateConsoleSettings: vi.fn(),
+  listModels: vi.fn(),
 }))
 
 vi.mock('@/shared/ui/language/apply-language', () => ({ applyLanguage: vi.fn(() => Promise.resolve()) }))
@@ -80,9 +111,13 @@ const BACKUPS = {
   defaults: { auto_enable: true, frequency: 'daily', hour: 3, day_of_week: null, day_of_month: null, keep_last: 7 },
 }
 
-async function mountView (path = '/settings', attachTo?: HTMLElement) {
+/** The Community panel's `/home`: every Settings tab offered (`capabilities.settings`). */
+const COMMUNITY_APP = editionApp('single-server-community')
+
+async function mountView (path = '/settings', attachTo?: HTMLElement, app: Record<string, unknown> = COMMUNITY_APP) {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useSessionStore(pinia).home = { app } as never
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/settings', component: SettingsView }],
@@ -152,6 +187,20 @@ describe('SettingsView frame and loading', () => {
     expect(wrapper.find('.settings-load-error').exists()).toBe(false)
   })
 
+  it('says the edition and the version under General once /home sends the version (the Community owner)', async () => {
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    const { wrapper } = await mountView('/settings', undefined, { ...COMMUNITY_APP, version: '2.0.0-beta' })
+
+    expect(wrapper.find('[data-testid="settings-about"]').exists()).toBe(true)
+  })
+
+  it('leaves the edition line out without a version', async () => {
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('[data-testid="settings-about"]').exists()).toBe(false)
+  })
+
   it('shows the load error without the key prefix and Retry returns to the skeleton', async () => {
     vi.mocked(freeSettingsApi.getFreeSettings).mockRejectedValueOnce({
       response: { status: 500, data: { errors: { engine: ['Engine is down.'] } } },
@@ -193,12 +242,59 @@ describe('SettingsView frame and loading', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
+  // The API keys are My Account's API tab (`settings.routes.ts` leads `?tab=api` there).
+  it('has no API tab and renders no API settings, whatever the query names', async () => {
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    const { wrapper } = await mountView('/settings?tab=api')
+
+    expect(wrapper.findAll('.v-tab').map(tab => tab.text())).not.toContain('settings.tabs.api')
+    expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.general')
+    expect(wrapper.find('[data-testid="api-settings"]').exists()).toBe(false)
+  })
+
+  it('has no Backup key tab: the key is a section of the Backups card, between the storage and the defaults, and loads only there', async () => {
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    const general = await mountView('/settings')
+    expect(general.wrapper.find('[data-testid="backup-key-section"]').exists()).toBe(false)
+    general.wrapper.unmount()
+
+    const { wrapper } = await mountView('/settings?tab=backups')
+    expect(wrapper.findAll('.v-tab').map(tab => tab.text())).not.toContain('Backup Key')
+    const html = wrapper.get('[data-testid="settings-card"]').html()
+    const places = ['settings.sections.backupStorage', 'data-testid="backup-key-section"', 'settings.sections.backupDefaults'].map(text => html.indexOf(text))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual(places.toSorted((a, b) => a - b))
+    wrapper.unmount()
+
+    const api = await mountView('/settings?tab=api')
+    expect(api.wrapper.find('[data-testid="backup-key-section"]').exists()).toBe(false)
+  })
+
+  it('keeps the page frame on Backups: the title, the General / Backups strip and the settings card', async () => {
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    const { wrapper } = await mountView('/settings?tab=backups')
+
+    expect(wrapper.get('[data-testid="settings-title"]').text()).toBe('settings.title')
+    expect(wrapper.get('[data-testid="settings-tabs"]').findAll('.v-tab').map(tab => tab.text())).toEqual(['settings.tabs.general', 'settings.tabs.backups'])
+    expect(wrapper.get('[data-testid="settings-card"]').isVisible()).toBe(true)
+    expect(wrapper.find('[data-testid="hub-card"]').exists()).toBe(false)
+  })
+
   it('opens General for an unknown tab without replacing the URL', async () => {
     vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
     const { wrapper, replace } = await mountView('/settings?tab=nope')
 
     expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.general')
     expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('lists only the tabs /home offers (capabilities.settings), and opens the first offered one in place of another', async () => {
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    const { wrapper } = await mountView('/settings?tab=backups', undefined, editionApp('single-server-community', { settings: ['general'] }))
+
+    expect(wrapper.findAll('.v-tab').map(tab => tab.text())).toEqual(['settings.tabs.general'])
+    expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.general')
+    wrapper.unmount()
   })
 
   it('follows the query while mounted: Backups for ?tab=backups, General when it goes', async () => {
@@ -621,7 +717,7 @@ describe('SettingsView Application URL', () => {
   it('lists the OAuth callback URLs after a URL change with social login on', async () => {
     vi.mocked(freeSettingsApi.updateFreeUrl).mockResolvedValue({ url: 'https://new.example.com' })
     const { wrapper, pinia } = await mountView()
-    useSessionStore(pinia).hydrateHome({ app: { integrations: { auth: ['google', 'github'] } } } as never)
+    useSessionStore(pinia).hydrateHome({ app: { ...COMMUNITY_APP, integrations: { auth: ['google', 'github'] } } } as never)
 
     await wrapper.find('.settings-url input').setValue('https://new.example.com')
     await submit(wrapper)
@@ -981,5 +1077,93 @@ describe('SettingsView General labels (kit-form-fields)', () => {
       expect(label).not.toBeNull()
       expect(controlAfterLabel(root, label!, selector)).not.toBeNull()
     }
+  })
+})
+
+describe('SettingsView AI Console tab', () => {
+  const CONSOLE = {
+    provider: { driver: 'openai-compatible', model: 'gpt-5.5', compaction_model: null, url: 'https://llm.example.com/v1', has_key: true, configured: true },
+    drivers: ['openai-compatible'],
+    can_configure: true,
+    compaction: { enabled: true, context_window: 128_000, threshold: 0.75, compact_at: 96_000 },
+    vision: true,
+  }
+
+  async function mountWithConsole (path: string, aiConsole: boolean) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSessionStore().home = { app: { ...COMMUNITY_APP, ai_console: aiConsole } } as never
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/settings', component: SettingsView }] })
+    await router.push(path)
+    await router.isReady()
+    const wrapper = await mountKit(SettingsView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    return { wrapper, router }
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(freeSettingsApi.getFreeSettings).mockResolvedValue(SETTINGS)
+    vi.mocked(freeBackupsApi.getFreeBackups).mockResolvedValue(BACKUPS)
+    vi.mocked(sitesBaseDomainApi.getFreeSitesBaseDomain).mockResolvedValue(NAMING)
+  })
+
+  it('adds the AI Console tab where the console\'s model may be set here', async () => {
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockResolvedValue(CONSOLE)
+    const { wrapper } = await mountWithConsole('/settings', true)
+
+    expect(wrapper.findAll('.v-tab').map(tab => tab.text())).toEqual(['settings.tabs.general', 'settings.tabs.backups', 'settings.tabs.aiConsole'])
+    expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.general')
+    // The skills card belongs to the AI Console tab only.
+    expect(wrapper.findComponent({ name: 'AiConsoleSkills' }).exists()).toBe(false)
+  })
+
+  it('keeps the skills card off the tab before AI Console', async () => {
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockResolvedValue(CONSOLE)
+    const { wrapper } = await mountWithConsole('/settings?tab=backups', true)
+
+    expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.backups')
+    expect(wrapper.findComponent({ name: 'AiConsoleSkills' }).exists()).toBe(false)
+  })
+
+  it('shows the skills card under the model settings and keeps the state it answers', async () => {
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockResolvedValue(CONSOLE)
+    const { wrapper } = await mountWithConsole('/settings?tab=ai-console', true)
+
+    const skills = wrapper.findComponent({ name: 'AiConsoleSkills' })
+    expect(skills.props('state')).toEqual(CONSOLE)
+    expect(wrapper.find('[data-testid="settings-card"]').element.compareDocumentPosition(skills.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const updated = { ...CONSOLE, skills: [{ name: 'deploy-app', description: 'Deploy.', source: 'panelalpha' }] }
+    skills.vm.$emit('updated', updated)
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'AiConsoleSkills' }).props('state')).toEqual(updated)
+    expect(wrapper.findComponent({ name: 'AiConsoleSettings' }).props('state')).toEqual(updated)
+  })
+
+  it('opens the tab from ?tab=ai-console (the console\'s links)', async () => {
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockResolvedValue(CONSOLE)
+    const { wrapper } = await mountWithConsole('/settings?tab=ai-console', true)
+
+    expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.aiConsole')
+    expect(wrapper.findComponent({ name: 'AiConsoleSettings' }).props('state')).toEqual(CONSOLE)
+  })
+
+  it('leaves the tab out where the server administrator sets the model, the console is off or its settings fail', async () => {
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockResolvedValue({ ...CONSOLE, can_configure: false })
+    let { wrapper } = await mountWithConsole('/settings?tab=ai-console', true)
+    expect(wrapper.findAll('.v-tab').map(tab => tab.text())).toEqual(['settings.tabs.general', 'settings.tabs.backups'])
+    expect(wrapper.find('.v-tab--selected').text()).toBe('settings.tabs.general')
+    wrapper.unmount()
+
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockClear()
+    ;({ wrapper } = await mountWithConsole('/settings', false))
+    expect(aiConsoleApi.getConsoleSettings).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.v-tab')).toHaveLength(2)
+    wrapper.unmount()
+
+    vi.mocked(aiConsoleApi.getConsoleSettings).mockRejectedValue(new Error('down'))
+    ;({ wrapper } = await mountWithConsole('/settings', true))
+    expect(wrapper.findAll('.v-tab')).toHaveLength(2)
   })
 })

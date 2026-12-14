@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
 import {
-  createResellerApiToken,
   deleteResellerApiToken,
   deleteResellerUser,
   getBrandingSettings,
@@ -94,14 +93,6 @@ describe('reseller.api', () => {
 
     await expect(listResellerApiTokens()).resolves.toEqual(tokens)
     expect(api.get).toHaveBeenCalledWith('/reseller/api-tokens')
-  })
-
-  it('createResellerApiToken posts the name as typed and returns data.data', async () => {
-    const created = { id: 2, name: ' CI ', last_used_at: null, created_at: '2026-10-02T10:00:00Z', plain_text_token: '2|abc' }
-    vi.mocked(api.post).mockResolvedValue({ data: { data: created } })
-
-    await expect(createResellerApiToken(' CI ')).resolves.toEqual(created)
-    expect(api.post).toHaveBeenCalledWith('/reseller/api-tokens', { name: ' CI ' })
   })
 
   it('deleteResellerApiToken deletes /reseller/api-tokens/{id} and returns data.data', async () => {

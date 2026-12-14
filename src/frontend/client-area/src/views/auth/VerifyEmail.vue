@@ -66,7 +66,7 @@
 
       <template #loader>
         <Loader
-          color="white"
+          color="inherit"
           :size="24"
         />
       </template>

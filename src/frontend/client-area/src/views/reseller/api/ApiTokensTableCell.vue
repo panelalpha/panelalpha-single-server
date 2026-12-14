@@ -20,7 +20,7 @@
         </span>
       </template>
 
-      <span>{{ formatDateTime(item.last_used_at) }}</span>
+      <span>{{ formatDate(item.last_used_at, { time: true }) }}</span>
     </v-tooltip>
   </div>
 
@@ -39,7 +39,7 @@
         </span>
       </template>
 
-      <span>{{ formatDateTime(item.created_at) }}</span>
+      <span>{{ formatDate(item.created_at, { time: true }) }}</span>
     </v-tooltip>
   </div>
 
@@ -71,8 +71,8 @@
   import type { ResellerApiToken } from '@/views/reseller/reseller.api'
   import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
   import { useTranslation } from 'i18next-vue'
-  import { formatDateTime } from '@/shared/time/format-date'
   import { fromNow } from '@/shared/time/from-now'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
 
   defineProps<{
@@ -85,6 +85,7 @@
   }>()
 
   const { t } = useTranslation()
+  const formatDate = useDateFormat()
 </script>
 
 <style lang="scss" scoped>

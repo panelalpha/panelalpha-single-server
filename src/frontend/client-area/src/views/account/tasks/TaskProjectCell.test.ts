@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import { h } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import TaskProjectCell from './TaskProjectCell.vue'
@@ -10,7 +11,7 @@ import TaskProjectCell from './TaskProjectCell.vue'
 async function mountCell (props: { project: FreeTaskProject | null }) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { single_server: { active: true } }, user: {} } as never)
+  useSessionStore().hydrateHome({ app: { ...editionApp('single-server-pro'), single_server: { active: true } }, user: {} } as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => h('div') } }] })
   await router.push('/')
   return mountKit(TaskProjectCell, { props, attachTo: document.body, global: { plugins: [pinia, router] } })

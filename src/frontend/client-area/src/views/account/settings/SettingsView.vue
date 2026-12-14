@@ -17,6 +17,11 @@
 
         <!-- ui-fix-v2: the tabs have no h4 of their own; the tab strip names the page. -->
         <v-window-item :value="1" />
+
+        <v-window-item
+          v-if="aiConsole.shown"
+          :value="2"
+        />
       </v-window>
 
       <v-card
@@ -381,6 +386,15 @@
                     {{ message }}
                   </div>
                 </div>
+
+                <!-- What is installed, for the owner and for support: the panel has no other About page. -->
+                <p
+                  v-if="aboutText"
+                  class="settings-about text-caption text-medium-emphasis mb-0 pb-2"
+                  data-testid="settings-about"
+                >
+                  {{ aboutText }}
+                </p>
               </v-card-text>
 
               <v-card-actions
@@ -408,10 +422,7 @@
               @submit.prevent="saveBackups"
             >
               <v-card-text class="pa-6 pb-0">
-                <settings-section
-                  :divider="backups.loading || backups.loaded"
-                  :title="t('settings.sections.backupStorage')"
-                >
+                <settings-section :title="t('settings.sections.backupStorage')">
                   <backup-storage
                     :default-local-location="backups.defaultLocalLocation"
                     :drivers="backups.drivers"
@@ -421,11 +432,14 @@
                     :store="backups.store"
                     :store-created="backups.storeCreated"
                     :store-selected="backups.storeSelected"
-                    @removed="onStoreRemoved"
+                    @removed="applyStore"
                     @retry="loadBackups"
-                    @saved="onStoreSaved"
+                    @saved="applyStore"
                   />
                 </settings-section>
+
+                <!-- Its own GET /community/backup-key asks the Engine: it loads and fails apart from the backup settings. -->
+                <backup-key-section :divider="backups.loading || backups.loaded" />
 
                 <settings-section
                   v-if="backups.loading || backups.loaded"
@@ -502,8 +516,28 @@
               </v-card-actions>
             </v-form>
           </v-window-item>
+
+          <!-- The console's language model (package `panelalpha/ai-console`), only where it may be set here (`can_configure`). -->
+          <v-window-item
+            v-if="aiConsole.shown && aiConsole.state"
+            :value="2"
+          >
+            <ai-console-settings
+              :state="aiConsole.state"
+              @connect="activeTab = 0"
+              @saved="aiConsole.state = $event"
+            />
+          </v-window-item>
         </v-window>
       </v-card>
+
+      <!-- Its own card under the model settings: the skills and their updates from GitHub change at once, without Save. -->
+      <ai-console-skills
+        v-if="activeTab === 2 && aiConsole.shown && aiConsole.state"
+        class="mt-6"
+        :state="aiConsole.state"
+        @updated="aiConsole.state = $event"
+      />
     </v-container>
 
   </page-frame>
@@ -511,16 +545,23 @@
 
 <script lang="ts" setup>
   import type { BackupDefaultsPayload } from './backups/backup-defaults'
+  import type { Translate } from '@/shared/i18n/translate'
   import type { PageFrameTab } from '@/shared/ui/page-frame/page-frame'
+  import type { ConsoleSettingsState } from '@/entities/ai-console/ai-console-settings.api'
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
+  import AiConsoleSettings from '@/views/account/settings/ai-console/AiConsoleSettings.vue'
+  import AiConsoleSkills from '@/views/account/settings/ai-console/AiConsoleSkills.vue'
   import HubConnection from '@/views/account/settings/hub/HubConnection.vue'
+  import { getConsoleSettings } from '@/entities/ai-console/ai-console-settings.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { clearAllCachedGet } from '@/shared/api/cached-get'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { splitSaveError } from '@/shared/api/save-error'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
+  import { capability } from '@/shared/session/capabilities'
+  import { panelAbout } from '@/shared/session/edition'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ErrorCard from '@/shared/ui/error-card/ErrorCard.vue'
@@ -530,6 +571,7 @@
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import PageFrame from '@/shared/ui/page-frame/PageFrame.vue'
   import SettingsSection from '@/shared/ui/settings-section/SettingsSection.vue'
+  import BackupKeySection from './backup-key/BackupKeySection.vue'
   import { BACKUP_FIELDS } from './backups/backup-defaults'
   import { DEFAULT_DRIVERS, DEFAULT_LOCAL_LOCATION } from './backups/backup-drivers'
   import BackupSettings from './backups/BackupSettings.vue'
@@ -545,9 +587,8 @@
     type GeneralForm,
     languageItems,
     nameRules,
-    type Translate,
   } from './settings-general'
-  import { tabIndex, tabQuery } from './settings-tabs'
+  import { SETTINGS_TABS, tabIndex, tabQuery, visibleTabs } from './settings-tabs'
   import { type FreeSitesBaseDomain, getFreeSitesBaseDomain, updateFreeSitesBaseDomain } from './sites-base-domain.api'
   import { callbackUrls, sitesBaseDomainRules, urlRules } from './url-change'
 
@@ -556,11 +597,37 @@
   const route = useRoute()
   const router = useRouter()
 
+  const session = useSessionStore()
+  // The AI Console tab: the console's settings (`GET /ai-console`, only where the package is on, `home.app.ai_console`); shown once they
+  // say the model may be set here (`can_configure`, a single-user panel). A failed load leaves the tab out.
+  const aiConsole = reactive<{ state: ConsoleSettingsState | null, shown: boolean }>({ state: null, shown: false })
+  const tabs = computed(() => visibleTabs(aiConsole.shown))
+
   const activeTab = ref(tabIndex(route.query.tab))
+  // The tabs `/home` offers this user (`capabilities.settings`), each at its fixed place of `SETTINGS_TABS`.
+  const offeredTabs = computed(() => capability(session.home, 'settings'))
+  // The edition and version line under General (`/home` sends the version to the Community owner only).
+  const aboutText = computed(() => {
+    const about = panelAbout(session.home)
+    return about
+      ? t('settings.about', {
+        edition: t(about.edition.key, { defaultValue: about.edition.defaultValue }),
+        version: about.version,
+        defaultValue: 'PanelAlpha {{edition}} edition, version {{version}}',
+      })
+      : ''
+  })
   const pageTabs = computed<PageFrameTab[]>(() => [
     { value: 0, title: t('settings.tabs.general') },
     { value: 1, title: t('settings.tabs.backups') },
-  ])
+    ...(aiConsole.shown ? [{ value: 2, title: t('settings.tabs.aiConsole') }] : []),
+  ].filter(tab => offeredTabs.value.includes(SETTINGS_TABS[tab.value]!)))
+  // A tab that is not offered (a link to it, or the default General) opens the first offered one.
+  watch([activeTab, pageTabs], ([index, offered]) => {
+    if (offered.length > 0 && !offered.some(tab => tab.value === index)) {
+      activeTab.value = Number(offered[0]!.value)
+    }
+  }, { immediate: true })
   const loading = ref(true)
   // `GET /community/settings` (General and Application URL): the form exists only once it has succeeded.
   const settingsLoaded = ref(false)
@@ -616,7 +683,6 @@
   // Whether the default schedule differs from the stored one (BackupSettings `changed`); the Save button binds to it.
   const backupsChanged = ref(false)
 
-  const session = useSessionStore()
   const alerts = useAlertsStore()
   const generalForm = useTemplateRef<{ validate: () => Promise<{ valid: boolean }> }>('generalForm')
 
@@ -642,12 +708,12 @@
 
   // The navbar's `/settings` link reuses this view, so the query can change while it is mounted.
   watch(() => route.query.tab, tab => {
-    activeTab.value = tabIndex(tab)
+    activeTab.value = tabIndex(tab, tabs.value)
   })
 
   // Puts the open tab into the URL, keeping the rest of the query (the Hub connection consumes `state` / `result` itself).
   watch(activeTab, index => {
-    const query = tabQuery(index, route.query)
+    const query = tabQuery(index, route.query, tabs.value)
     if (query) {
       // vue-router rejects a navigation to where it already is.
       Promise.resolve(router.replace({ query })).catch(() => {})
@@ -704,25 +770,30 @@
     }
   }
 
+  async function loadAiConsole () {
+    if (session.home?.app?.ai_console !== true) {
+      return
+    }
+    try {
+      const state = await getConsoleSettings()
+      aiConsole.state = state
+      aiConsole.shown = state.can_configure === true && offeredTabs.value.includes('ai-console')
+      // `?tab=ai-console` (the console's links) opens the tab once it is there.
+      activeTab.value = tabIndex(route.query.tab, tabs.value)
+    } catch {
+      aiConsole.shown = false
+    }
+  }
+
   function applyBackups (data: FreeBackups) {
-    backups.store = data.store
-    backups.storeSelected = data.store_selected === true
-    backups.storeCreated = data.store_created === true
+    applyStore(data)
     backups.defaults = data.defaults
     backups.drivers = data.drivers || backups.drivers
     backups.defaultLocalLocation = data.default_local_location || backups.defaultLocalLocation
   }
 
-  // Only the store changes; unsaved edits of the backup settings stay in the form.
-  function onStoreSaved (data: Pick<FreeBackups, 'store' | 'store_selected' | 'store_created'>) {
-    applyStore(data)
-  }
-
-  // Removing the store forgets the choice too, so the Remove button goes away and the Engine's own store is shown.
-  function onStoreRemoved (data: FreeBackups) {
-    applyStore(data)
-  }
-
+  // A saved or removed store changes only the store; unsaved edits of the backup settings stay in the form. A removal forgets
+  // the choice too, so the Remove button goes away and the Engine's own store is shown.
   function applyStore (data: Pick<FreeBackups, 'store' | 'store_selected' | 'store_created'>) {
     backups.store = data.store
     backups.storeSelected = data.store_selected === true
@@ -745,7 +816,7 @@
     savingBackups.value = true
     try {
       const data = await updateFreeBackups(payload)
-      // Only the defaults: the store is the modal's (onStoreSaved), and one saved meanwhile stays.
+      // Only the defaults: the store is the modal's (applyStore), and one saved meanwhile stays.
       if (data?.defaults) {
         backups.defaults = data.defaults
       }
@@ -876,6 +947,7 @@
     loadSettings()
     loadBackups()
     loadSitesBaseDomain()
+    loadAiConsole()
   })
 </script>
 

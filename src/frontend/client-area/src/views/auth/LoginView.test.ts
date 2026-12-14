@@ -1,7 +1,8 @@
 import type * as SessionApi from '@/shared/session/session.api'
 import { flushPromises } from '@vue/test-utils'
+import i18next from 'i18next'
 import { createPinia, setActivePinia } from 'pinia'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '@/app/router'
 import { fetchHubLoginStartUrl, fetchTwoFactorRecoveryCodes, regenerateTwoFactorRecoveryCodes } from '@/shared/session/session.api'
@@ -23,7 +24,7 @@ vi.mock('@/shared/session/session.api', async importOriginal => ({
   regenerateTwoFactorRecoveryCodes: vi.fn(),
 }))
 
-async function mountLogin (app: Record<string, unknown> = {}) {
+async function mountLogin (app: Record<string, unknown> = {}, path = '/login') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSessionStore()
@@ -33,7 +34,7 @@ async function mountLogin (app: Record<string, unknown> = {}) {
   const login = vi.spyOn(session, 'login').mockRejectedValue(new Error('stop'))
 
   const router = createRouter({ history: createMemoryHistory(), routes })
-  await router.push('/login')
+  await router.push(path)
   await router.isReady()
   const wrapper = await mountKit(LoginView, { global: { plugins: [pinia, router] } })
   await flushPromises()
@@ -119,6 +120,26 @@ describe('LoginView', () => {
     const message = wrapper.get('[data-testid="auth-setup-blocked"]')
     expect(message.text()).toContain('heading.loginPage.setupBlocked.title')
     expect(message.text()).toContain('heading.loginPage.setupBlocked.text')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['account_already_exists', 'heading.loginPage.message.accountAlreadyExists'],
+    ['registration_closed', 'heading.loginPage.message.registrationClosed'],
+    ['no_email', 'heading.loginPage.message.noEmail'],
+    ['two_factor_enabled', 'heading.loginPage.message.twoFactorEnabled'],
+    ['sso_link_invalid', 'heading.loginPage.message.ssoLinkInvalid'],
+  ])('shows the banner for the %s flag from the social callback', async (flag, key) => {
+    const { wrapper } = await mountLogin({}, `/login?${flag}=true`)
+
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain(key)
+    wrapper.unmount()
+  })
+
+  it('shows no banner without an error flag', async () => {
+    const { wrapper } = await mountLogin()
+
+    expect(wrapper.find('[data-testid="auth-error"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -266,7 +287,7 @@ describe('LoginView fields (kit-form-fields)', () => {
       name: 'new-password', autocomplete: 'new-password', type: 'password', label: 'form.label.password', icon: true,
     })
     expect(fieldShape(wrapper.get('[data-testid="auth-field-password-confirm"]'))).toEqual({
-      name: 'confirm-password', autocomplete: 'new-password', type: 'password', label: 'Confirm Password', icon: true,
+      name: 'confirm-password', autocomplete: 'new-password', type: 'password', label: 'form.label.passwordConfirm', icon: true,
     })
     wrapper.unmount()
   })
@@ -358,6 +379,139 @@ describe('LoginView card (kit-auth-card)', () => {
     await wrapper.get('[data-testid="auth-recovery-confirm"] input').setValue(true)
     await flushPromises()
     expect(wrapper.get('[data-testid="auth-submit"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+})
+
+describe('LoginView throttled sign-in (base#411 note 616785)', () => {
+  // The text the base bundle ships (src/backend/resources/lang/en/clientarea/translation.json), flat under `heading`.
+  function addLockoutText () {
+    i18next.addResourceBundle('en', 'translation', {
+      heading: { 'loginPage.message.tooManyAttempts': 'Too many login attempts. Try again in {{seconds}} seconds.' },
+    }, true, true)
+  }
+
+  // Laravel's `throttle:login` answer: 429, its stock message and the wait in `Retry-After`.
+  function throttled (retryAfter?: string) {
+    return {
+      response: {
+        status: 429,
+        headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter },
+        data: { message: 'Too Many Attempts.' },
+      },
+    }
+  }
+
+  async function passwordStep () {
+    const mounted = await mountLogin()
+    mounted.login.mockResolvedValueOnce({ use_password: true } as never)
+    await mounted.wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')
+    await mounted.wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await mounted.wrapper.get('[data-testid="auth-field-password"] input').setValue('wrong12')
+    return mounted
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('counts the Retry-After wait down in the login card and drops the message at 0', async () => {
+    addLockoutText()
+    const { wrapper, login } = await passwordStep()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    login.mockRejectedValueOnce(throttled('45'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('Too many login attempts. Try again in 45 seconds.')
+
+    vi.advanceTimersByTime(1000)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('Try again in 44 seconds.')
+
+    vi.advanceTimersByTime(43_000)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('Try again in 1 seconds.')
+
+    vi.advanceTimersByTime(1000)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="auth-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('a slowed timer still shows the real wait (the deadline, not the ticks)', async () => {
+    addLockoutText()
+    const { wrapper, login } = await passwordStep()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    login.mockRejectedValueOnce(throttled('45'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    vi.setSystemTime(Date.now() + 20_000)
+    vi.advanceTimersByTime(1000)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('Try again in 24 seconds.')
+    wrapper.unmount()
+  })
+
+  it('without Retry-After keeps the server message', async () => {
+    const { wrapper, login } = await passwordStep()
+    login.mockRejectedValueOnce(throttled())
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('Too Many Attempts')
+    wrapper.unmount()
+  })
+
+  it('a later refusal replaces the countdown, and going back to the e-mail step ends it', async () => {
+    addLockoutText()
+    const { wrapper, login } = await passwordStep()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    login.mockRejectedValueOnce(throttled('45'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    login.mockRejectedValueOnce({ response: { status: 422, data: { errors: { email: ['These credentials do not match our records.'] } } } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('These credentials do not match our records')
+    expect(wrapper.get('[data-testid="auth-error"]').text()).not.toContain('Try again in')
+
+    login.mockRejectedValueOnce(throttled('30'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('Try again in 30 seconds.')
+
+    await wrapper.get('[data-testid="auth-secondary"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="auth-error"]').exists()).toBe(false)
+    vi.advanceTimersByTime(5000)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="auth-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('counts a throttled 2FA code down in the 2FA card', async () => {
+    addLockoutText()
+    const { wrapper, login } = await mountLogin()
+    login.mockResolvedValueOnce({ two_factor: true } as never)
+    await wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.spyOn(useSessionStore(), 'completeTwoFactor').mockRejectedValueOnce(throttled('30'))
+    const code = wrapper.get('[data-testid="auth-field-code"] input')
+    await code.setValue('123456')
+    await code.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="auth-two-factor-error"]').text()).toContain('Try again in 30 seconds.')
+    vi.advanceTimersByTime(30_000)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="auth-two-factor-error"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

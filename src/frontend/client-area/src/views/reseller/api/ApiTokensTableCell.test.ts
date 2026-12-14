@@ -1,4 +1,5 @@
 import type { ResellerApiToken } from '@/views/reseller/reseller.api'
+import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import { iconButtonsSnapshot } from '@/test/icon-buttons'
 import { mountKit } from '@/test/mount-kit'
@@ -8,7 +9,7 @@ const header = { text: 'actions', value: 'actions' }
 const token: ResellerApiToken = { id: 1, name: 'CI', last_used_at: null, created_at: '2026-10-01T10:00:00Z' }
 
 function mountCell (isMobile = false) {
-  return mountKit(ApiTokensTableCell, { props: { item: token, header, isMobile } })
+  return mountKit(ApiTokensTableCell, { props: { item: token, header, isMobile }, global: { plugins: [createPinia()] } })
 }
 
 // Characterization of the row actions: the markup, the tooltip text and its class stay as written by hand.

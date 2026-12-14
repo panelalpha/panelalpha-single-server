@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import * as servicesApi from './services.api'
@@ -25,10 +26,13 @@ function service (id: number, status = 'active'): Service {
   }
 }
 
+/** A panel whose /home offers My Plans (`services_page`): the Community panel with billing, as the backend answers it. */
+const BILLING_APP = { ...editionApp('single-server-community', { services_page: true }), billing_enabled: true }
+
 async function mountView (app?: Record<string, unknown>) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { integrations: {}, ...(app ?? { billing_enabled: true }) }, user: { name: 'Jane' } } as never)
+  useSessionStore().hydrateHome({ app: { integrations: {}, ...(app ?? BILLING_APP) }, user: { name: 'Jane' } } as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
   await router.push('/services')
   const push = vi.spyOn(router, 'push')
@@ -52,9 +56,9 @@ describe('ServicesView', () => {
     wrapper.unmount()
   })
 
-  it('paid build without billing shows the list (ID-56)', async () => {
+  it('shows the list where /home offers My Plans without billing (a client of a panel with an Admin Area, ID-56)', async () => {
     vi.mocked(servicesApi.listServices).mockResolvedValue([service(1)])
-    const { wrapper, push } = await mountView({ community_panel: false, billing_enabled: false })
+    const { wrapper, push } = await mountView({ ...editionApp('single-server-pro'), community_panel: false, billing_enabled: false })
 
     expect(servicesApi.listServices).toHaveBeenCalledTimes(1)
     expect(push).not.toHaveBeenCalled()
@@ -62,17 +66,29 @@ describe('ServicesView', () => {
     wrapper.unmount()
   })
 
-  it('Free without billing redirects (ID-56)', async () => {
-    const { wrapper, push } = await mountView({ community_panel: true, billing_enabled: false })
+  it('offers the Usage action of a plan with a hosting account on a paid panel, and not on the Community panel', async () => {
+    const withAccount = { ...service(1), server_accounts: [{ id: 11, domain: 'a.test' }] }
+    vi.mocked(servicesApi.listServices).mockResolvedValue([withAccount])
+    const paid = await mountView(editionApp('single-server-pro'))
+    expect(paid.wrapper.find('[data-testid="services-usage"]').exists()).toBe(true)
+    paid.wrapper.unmount()
+
+    const community = await mountView()
+    expect(community.wrapper.find('[data-testid="services-usage"]').exists()).toBe(false)
+    community.wrapper.unmount()
+  })
+
+  it('redirects where /home does not offer My Plans (ID-56)', async () => {
+    const { wrapper, push } = await mountView({ ...editionApp('single-server-community'), community_panel: true, billing_enabled: false })
 
     expect(servicesApi.listServices).not.toHaveBeenCalled()
-    expect(push).toHaveBeenCalledWith({ path: '/instances' })
+    expect(push).toHaveBeenCalledWith({ path: '/projects' })
     expect(wrapper.find('[data-testid="services-table"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('redirects to /projects in single-server mode', async () => {
-    const { wrapper, push } = await mountView({ community_panel: true, billing_enabled: false, single_server: { active: true } })
+  it('redirects to /projects whatever else /home says, without services_page', async () => {
+    const { wrapper, push } = await mountView({ ...editionApp('single-server-community'), community_panel: true, billing_enabled: false, single_server: { active: true } })
 
     expect(push).toHaveBeenCalledWith({ path: '/projects' })
     wrapper.unmount()

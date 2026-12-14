@@ -43,7 +43,7 @@ describe('style manager legacy i18n keys', () => {
     }
   })
 
-  // The tooLarge key (built through a shared helper in two components) is in the lite deploy since the 2026-10-25 fixture; the earlier fixture lacked it.
+  // The tooLarge key (built through a shared helper in two components) is in the lite fixture.
   it('has every key in the lite fixture', () => {
     const lite = JSON.parse(readFileSync(join(parity, 'lite/translation.en.json'), 'utf8')) as Tree
     const missing = [...keys, 'notification.style.update.success'].filter(key => !has(lite, key))

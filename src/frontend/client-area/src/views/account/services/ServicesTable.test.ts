@@ -77,6 +77,7 @@ describe('ServicesTable', () => {
       id: 7,
       domain: 'a.test',
       staging: false,
+      isContainer: true,
       resources: {
         usage: null,
         disk: null,
@@ -96,6 +97,18 @@ describe('ServicesTable', () => {
       expect(summary.text()).toContain('+1 more')
       expect(wrapper.get('[data-testid="services-limits"]').text()).toBe('Manage limits')
       expect(wrapper.find('[data-testid="services-cancel-open"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('keeps the Limits column read-only, without Manage limits, where the user may not change them (a paid client)', async () => {
+      const readOnly = { ...project, hasManageLimitsPrivilege: () => false } as unknown as InstanceResource
+      const wrapper = await mountTable({ services: [withProject], billingEnabled: false, limitsEnabled: true, limitsStateOf: () => ({ status: 'ready', instance: readOnly }) })
+
+      const summary = wrapper.get('[data-testid="services-limits-summary"]')
+      expect(summary.findAll('.status-label--gray').map(chip => chip.text())).toEqual(['2 GB RAM', '1 core CPU', '10 GB disk'])
+      expect(wrapper.find('[data-testid="services-limits"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('View limits')
+      expect(wrapper.find('.actions-row').exists()).toBe(false)
       wrapper.unmount()
     })
 
@@ -120,6 +133,36 @@ describe('ServicesTable', () => {
 
       expect(wrapper.find('[data-testid="services-limits-summary"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="services-limits"]').exists()).toBe(false)
+      expect(wrapper.find('.actions-row').exists()).toBe(false)
+      wrapper.unmount()
+    })
+  })
+
+  describe('usage (paid editions)', () => {
+    const withAccount = row(1, { server_accounts: [{ id: 11, domain: 'a.test' }] })
+
+    it('adds the Usage action for a plan with a hosting account, and the Actions column with it, also with billing off', async () => {
+      const wrapper = await mountTable({ services: [withAccount, row(2)], billingEnabled: false, usageEnabled: true })
+
+      const rows = wrapper.findAll('tbody tr')
+      expect(rows[0]!.find('[data-testid="services-usage"]').text()).toBe('heading.hosting.usage.title')
+      expect(rows[1]!.find('[data-testid="services-usage"]').exists()).toBe(false)
+      expect(wrapper.find('.actions-row').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('has no Usage action and no Actions column in the Community panel without billing', async () => {
+      const wrapper = await mountTable({ services: [withAccount], billingEnabled: false, usageEnabled: false })
+
+      expect(wrapper.find('[data-testid="services-usage"]').exists()).toBe(false)
+      expect(wrapper.find('.actions-row').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('has no Actions column when no plan has a hosting account and nothing else fills it', async () => {
+      const wrapper = await mountTable({ services: [row(1), row(2, { server_accounts: [] })], billingEnabled: false, usageEnabled: true })
+
+      expect(wrapper.find('[data-testid="services-usage"]').exists()).toBe(false)
       expect(wrapper.find('.actions-row').exists()).toBe(false)
       wrapper.unmount()
     })

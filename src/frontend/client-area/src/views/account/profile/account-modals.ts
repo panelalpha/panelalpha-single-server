@@ -1,8 +1,8 @@
+import type { Translate } from '@/shared/i18n/translate'
 import {
   type FormRule,
   type FormRules,
   passwordPolicyRules,
-  type Translate,
 } from '@/shared/ui/form/use-form-rules'
 
 export interface AccountModalInputField {

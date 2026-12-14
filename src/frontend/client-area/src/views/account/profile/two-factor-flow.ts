@@ -1,4 +1,5 @@
 import type { AlertPayload } from '@/shared/alerts/alerts.store'
+import type { Translate } from '@/shared/i18n/translate'
 import type { HomeUser } from '@/shared/session/session.api'
 import { ref } from 'vue'
 import { fetchTwoFactorRecoveryCodes } from '@/shared/session/session.api'
@@ -10,8 +11,6 @@ import {
   fetchTwoFactorQrCode,
   fetchTwoFactorSecretKey,
 } from './account.api'
-
-type Translate = (key: string) => string
 
 export interface TwoFactorAlerts {
   alert: (payload: AlertPayload) => void
@@ -74,11 +73,18 @@ export async function activateTwoFactor (
   }
 }
 
-/** Resolves true after the success alert, false after an error alert. */
-export async function deactivateTwoFactor ({ alert, t }: TwoFactorAlerts): Promise<boolean> {
+/**
+ * Resolves true after the success alert, false after an error alert. A 423 (the panel wants the password first) calls
+ * `onPasswordRequired` instead of alerting, when given.
+ */
+export async function deactivateTwoFactor ({ alert, t }: TwoFactorAlerts, onPasswordRequired?: () => void): Promise<boolean> {
   try {
     await disableTwoFactorAuthentication()
   } catch (error) {
+    if (onPasswordRequired && responseStatus(error) === 423) {
+      onPasswordRequired()
+      return false
+    }
     alert({ success: false, errorMessage: responseMessage(error) })
     return false
   }
@@ -92,6 +98,8 @@ export function useTwoFactorFlow (deps: TwoFactorFlowDeps) {
   const loading = ref(false)
   const isOpenTwoFactorAuthModal = ref(false)
   const isOpenTwoFactorDisableConfirmationModal = ref(false)
+  // The `password.confirm` prompt: the panel's 2FA routes answer 423 until the session has confirmed the password.
+  const isOpenPasswordConfirmModal = ref(false)
   const codeQr = ref('')
   const secretKey = ref('')
   // In legacy this flag is set by the modal's `enable-2fa` emit and never reset.
@@ -100,6 +108,8 @@ export function useTwoFactorFlow (deps: TwoFactorFlowDeps) {
   // dialog from one the shell just closed: these do, and go back to false when the dialog opens.
   let authDialogClosed = true
   let disableDialogClosed = true
+  // The password prompt was opened by the disable, so a confirmed password disables instead of running the enable chain.
+  let disableAfterPassword = false
 
   async function enableTwoFactorAuth (): Promise<void> {
     loading.value = true
@@ -110,10 +120,15 @@ export function useTwoFactorFlow (deps: TwoFactorFlowDeps) {
       authDialogClosed = false
       isOpenTwoFactorAuthModal.value = true
     } catch (error) {
-      // 423 means the 2FA routes want a password; alert first, then the set-password modal.
-      if (responseStatus(error) === 423 && deps.passwordGenerated()) {
-        deps.alert({ success: false, errorMessage: deps.t('notification.account.2fa.setPasswordFirst') })
-        deps.onPasswordRequired()
+      // 423 means the 2FA routes want a password: the set-password modal for a generated one, else the password prompt
+      // that retries this chain once the panel confirmed it (the API's own text says "sign in again", which it no longer has to).
+      if (responseStatus(error) === 423) {
+        if (deps.passwordGenerated()) {
+          deps.alert({ success: false, errorMessage: deps.t('notification.account.2fa.setPasswordFirst') })
+          deps.onPasswordRequired()
+        } else {
+          isOpenPasswordConfirmModal.value = true
+        }
       } else {
         deps.alert({ success: false, errorMessage: responseMessage(error) })
       }
@@ -121,6 +136,46 @@ export function useTwoFactorFlow (deps: TwoFactorFlowDeps) {
       // Legacy leaves `loading` true after an error (the switch stays stuck); resetting it is a deviation.
       loading.value = false
     }
+  }
+
+  /** The prompt was cancelled (or closed): the switch stays as it was before the click. */
+  function closePasswordConfirmModal (): void {
+    isOpenPasswordConfirmModal.value = false
+    disableAfterPassword = false
+  }
+
+  /**
+   * The password is confirmed for the panel's window: the disable that asked for it is sent again, else the enable
+   * chain runs again and opens the QR/secret dialog.
+   */
+  async function onPasswordConfirmed (): Promise<void> {
+    isOpenPasswordConfirmModal.value = false
+    if (disableAfterPassword) {
+      disableAfterPassword = false
+      if (await deactivateTwoFactor(deps)) {
+        enabled.value = false
+        deps.patchUser({ two_factor_auth_enabled: false })
+        await reloadAndSync()
+      }
+      return
+    }
+    await enableTwoFactorAuth()
+  }
+
+  /**
+   * The disable answered 423: the confirmation closes and the password is asked for (the set-password modal for a
+   * generated one), as for the enable.
+   */
+  function requirePasswordToDisable (): void {
+    disableDialogClosed = true
+    isOpenTwoFactorDisableConfirmationModal.value = false
+    if (deps.passwordGenerated()) {
+      deps.alert({ success: false, errorMessage: deps.t('notification.account.2fa.setPasswordFirst') })
+      deps.onPasswordRequired()
+      return
+    }
+    disableAfterPassword = true
+    isOpenPasswordConfirmModal.value = true
   }
 
   function toggleTwoFactorAuth (): void {
@@ -183,6 +238,7 @@ export function useTwoFactorFlow (deps: TwoFactorFlowDeps) {
     loading,
     isOpenTwoFactorAuthModal,
     isOpenTwoFactorDisableConfirmationModal,
+    isOpenPasswordConfirmModal,
     codeQr,
     secretKey,
     enableTwoFactorAuth,
@@ -190,6 +246,9 @@ export function useTwoFactorFlow (deps: TwoFactorFlowDeps) {
     change2fa,
     closeTwoFactorAuthModal,
     closeTwoFactorAuthConfirmDisableModal,
+    closePasswordConfirmModal,
+    onPasswordConfirmed,
     onTwoFactorDisabled,
+    requirePasswordToDisable,
   }
 }

@@ -9,7 +9,7 @@ export const resellerRoutes: RouteRecordRaw[] = [
     name: 'reseller-area',
     component: () => import('@/views/reseller/ResellerAreaView.vue'),
     redirect: '/reseller-area/users',
-    meta: { requiresAuth: true, displayNavbar: true, paidArea: 'reseller-area' },
+    meta: { requiresAuth: true, displayNavbar: true, offeredArea: 'reseller-area' },
     children: [
       {
         path: '/reseller-area/users',

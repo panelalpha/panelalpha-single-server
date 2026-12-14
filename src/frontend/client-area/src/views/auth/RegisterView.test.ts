@@ -142,6 +142,29 @@ describe('RegisterView control-panel-upgrade query', () => {
   })
 })
 
+describe('RegisterView terms line', () => {
+  it('hides the terms link when registration_tos is empty', async () => {
+    const { wrapper } = await mountRegister('/register', { registration_tos: '  ' })
+    expect(wrapper.find('[data-testid="auth-terms-link"]').exists()).toBe(false)
+  })
+
+  it('shows the terms link when registration_tos has text', async () => {
+    const { wrapper } = await mountRegister('/register', { registration_tos: '<p>Terms</p>' })
+    expect(wrapper.find('[data-testid="auth-terms-link"]').exists()).toBe(true)
+  })
+
+  it('uses the control panel text with ?control-panel-upgrade', async () => {
+    const withCp = await mountRegister('/register?control-panel-upgrade', {
+      registration_tos: '',
+      from_control_panel_registration: { tos: '<p>CP terms</p>' },
+    })
+    expect(withCp.wrapper.find('[data-testid="auth-terms-link"]').exists()).toBe(true)
+
+    const onlyOwn = await mountRegister('/register?control-panel-upgrade', { registration_tos: '<p>Terms</p>' })
+    expect(onlyOwn.wrapper.find('[data-testid="auth-terms-link"]').exists()).toBe(false)
+  })
+})
+
 describe('RegisterView after_register_redirect_url', () => {
   async function submitEmail (wrapper: Awaited<ReturnType<typeof mountRegister>>['wrapper']) {
     await wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')

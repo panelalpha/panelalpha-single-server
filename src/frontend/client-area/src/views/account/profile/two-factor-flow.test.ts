@@ -102,6 +102,17 @@ describe('deactivateTwoFactor', () => {
     expect(await deactivateTwoFactor(bad)).toBe(false)
     expect(bad.alert).toHaveBeenCalledWith({ success: false, errorMessage: 'nope' })
   })
+
+  it('a 423 asks for the password instead of alerting', async () => {
+    vi.mocked(api.disableTwoFactorAuthentication).mockRejectedValueOnce({ response: { status: 423, data: { message: 'Locked' } } })
+    const deps = alerts()
+    const onPasswordRequired = vi.fn()
+
+    expect(await deactivateTwoFactor(deps, onPasswordRequired)).toBe(false)
+
+    expect(onPasswordRequired).toHaveBeenCalledTimes(1)
+    expect(deps.alert).not.toHaveBeenCalled()
+  })
 })
 
 describe('useTwoFactorFlow', () => {
@@ -172,16 +183,47 @@ describe('useTwoFactorFlow', () => {
     expect(order).toEqual(['alert', 'modal'])
     expect(state.loading.value).toBe(false)
     expect(state.isOpenTwoFactorAuthModal.value).toBe(false)
+    expect(state.isOpenPasswordConfirmModal.value).toBe(false)
   })
 
-  it('423 without a generated password alerts the response message', async () => {
+  it('423 with a real password opens the password prompt instead of alerting', async () => {
     vi.mocked(api.enableTwoFactorAuthentication).mockRejectedValue({ response: { status: 423, data: { message: 'Locked' } } })
     const state = flow()
 
     await state.enableTwoFactorAuth()
 
-    expect(state.deps.alert).toHaveBeenCalledWith({ success: false, errorMessage: 'Locked' })
+    expect(state.isOpenPasswordConfirmModal.value).toBe(true)
+    expect(state.isOpenTwoFactorAuthModal.value).toBe(false)
+    expect(state.loading.value).toBe(false)
+    expect(state.deps.alert).not.toHaveBeenCalled()
     expect(state.deps.onPasswordRequired).not.toHaveBeenCalled()
+  })
+
+  it('a confirmed password runs the chain again and opens the QR dialog', async () => {
+    vi.mocked(api.enableTwoFactorAuthentication).mockRejectedValueOnce({ response: { status: 423, data: { message: 'Locked' } } })
+    mockSetup()
+    const state = flow()
+    await state.enableTwoFactorAuth()
+    expect(state.isOpenPasswordConfirmModal.value).toBe(true)
+
+    await state.onPasswordConfirmed()
+
+    expect(state.isOpenPasswordConfirmModal.value).toBe(false)
+    expect(state.isOpenTwoFactorAuthModal.value).toBe(true)
+    expect(state.codeQr.value).toBe('<svg/>')
+    expect(api.enableTwoFactorAuthentication).toHaveBeenCalledTimes(2)
+  })
+
+  it('closing the password prompt leaves the switch OFF and sends nothing', async () => {
+    vi.mocked(api.enableTwoFactorAuthentication).mockRejectedValue({ response: { status: 423, data: { message: 'Locked' } } })
+    const state = flow()
+    await state.enableTwoFactorAuth()
+
+    state.closePasswordConfirmModal()
+
+    expect(state.isOpenPasswordConfirmModal.value).toBe(false)
+    expect(state.enabled.value).toBe(false)
+    expect(api.enableTwoFactorAuthentication).toHaveBeenCalledTimes(1)
   })
 
   it('another error with a generated password alerts the response message', async () => {
@@ -281,6 +323,62 @@ describe('useTwoFactorFlow', () => {
     expect(state.deps.patchUser).toHaveBeenCalledWith({ two_factor_auth_enabled: false })
     expect(state.isOpenTwoFactorDisableConfirmationModal.value).toBe(false)
     expect(state.deps.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('a disable that wants the password asks for it, then sends the disable again', async () => {
+    const state = flow()
+    state.enabled.value = true
+    state.toggleTwoFactorAuth()
+
+    state.requirePasswordToDisable()
+
+    expect(state.isOpenTwoFactorDisableConfirmationModal.value).toBe(false)
+    expect(state.isOpenPasswordConfirmModal.value).toBe(true)
+    expect(state.enabled.value).toBe(true)
+    expect(state.deps.reload).not.toHaveBeenCalled()
+
+    vi.mocked(api.disableTwoFactorAuthentication).mockResolvedValueOnce()
+    await state.onPasswordConfirmed()
+
+    expect(api.disableTwoFactorAuthentication).toHaveBeenCalledTimes(1)
+    expect(api.enableTwoFactorAuthentication).not.toHaveBeenCalled()
+    expect(state.isOpenPasswordConfirmModal.value).toBe(false)
+    expect(state.enabled.value).toBe(false)
+    expect(state.deps.patchUser).toHaveBeenCalledWith({ two_factor_auth_enabled: false })
+    expect(state.deps.alert).toHaveBeenCalledWith({ success: true, successMessage: 'notification.account.disable2fa.success' })
+    expect(state.deps.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('a disable that wants a generated password alerts setPasswordFirst and opens the set-password modal', () => {
+    const state = flow()
+    state.deps.passwordGenerated.mockReturnValue(true)
+    state.enabled.value = true
+    state.toggleTwoFactorAuth()
+
+    state.requirePasswordToDisable()
+
+    expect(state.deps.alert).toHaveBeenCalledWith({ success: false, errorMessage: 'notification.account.2fa.setPasswordFirst' })
+    expect(state.deps.onPasswordRequired).toHaveBeenCalledTimes(1)
+    expect(state.isOpenPasswordConfirmModal.value).toBe(false)
+    expect(state.isOpenTwoFactorDisableConfirmationModal.value).toBe(false)
+  })
+
+  it('a cancelled password prompt of the disable keeps 2FA on and sends nothing', async () => {
+    mockSetup()
+    const state = flow()
+    state.enabled.value = true
+    state.toggleTwoFactorAuth()
+    state.requirePasswordToDisable()
+
+    state.closePasswordConfirmModal()
+
+    expect(state.enabled.value).toBe(true)
+    expect(api.disableTwoFactorAuthentication).not.toHaveBeenCalled()
+
+    // A later prompt opened by the enable runs the enable chain, not the cancelled disable.
+    await state.onPasswordConfirmed()
+    expect(api.disableTwoFactorAuthentication).not.toHaveBeenCalled()
+    expect(api.enableTwoFactorAuthentication).toHaveBeenCalledTimes(1)
   })
 
   it('a failing reload leaves the switch alone', async () => {

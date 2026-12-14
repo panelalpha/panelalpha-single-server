@@ -9,7 +9,6 @@ import ApiTokensTable from './ApiTokensTable.vue'
 
 vi.mock('@/views/reseller/reseller.api', () => ({
   listResellerApiTokens: vi.fn(),
-  createResellerApiToken: vi.fn(),
   deleteResellerApiToken: vi.fn(),
 }))
 
@@ -60,11 +59,11 @@ describe('ApiTokensTable', () => {
 
     expect(wrapper.find('.v-skeleton-loader').exists()).toBe(false)
     expect(wrapper.find('.my-hostings-search').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="reseller-api-create"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="reseller-api-create"]').attributes('aria-label')).toBe('button.apiToken.create')
+    // The panel refuses every new token, so there is no Create.
+    expect(wrapper.find('[data-testid="reseller-api-create"]').exists()).toBe(false)
   })
 
-  it('shows the empty state without the search and the header button when there are no tokens', async () => {
+  it('shows the empty state without the search and without a create button when there are no tokens', async () => {
     vi.mocked(resellerApi.listResellerApiTokens).mockResolvedValue([])
     const { wrapper } = await mountTable()
     await flushPromises()
@@ -72,8 +71,7 @@ describe('ApiTokensTable', () => {
     const empty = wrapper.get('[data-testid="reseller-api-empty"]')
     expect(empty.text()).toContain('reseller.apiTokens.noTokens')
     expect(empty.text()).toContain('reseller.apiTokens.noTokensDesc')
-    expect(empty.find('[data-testid="reseller-api-create-empty"]').exists()).toBe(true)
-    expect(empty.find('[data-testid="reseller-api-create-empty"]').attributes('aria-label')).toBe('button.apiToken.create')
+    expect(empty.find('[data-testid="reseller-api-create-empty"]').exists()).toBe(false)
     expect(wrapper.find('.my-hostings-search').exists()).toBe(false)
     expect(wrapper.find('[data-testid="reseller-api-create"]').exists()).toBe(false)
   })
@@ -292,34 +290,6 @@ describe('ApiTokensTable', () => {
 
       expect(resellerApi.deleteResellerApiToken).toHaveBeenCalledWith(1)
       expect(names(wrapper)).toEqual(['Token 02'])
-      wrapper.unmount()
-    })
-
-    it('adds a row after creating a token from the empty state', async () => {
-      vi.mocked(resellerApi.listResellerApiTokens).mockResolvedValue([])
-      vi.mocked(resellerApi.createResellerApiToken).mockResolvedValue({
-        id: 5,
-        name: 'New token',
-        last_used_at: null,
-        created_at: '2026-10-02T10:00:00.000000Z',
-        plain_text_token: '5|secret',
-      })
-      const { wrapper } = await mountTable()
-      await flushPromises()
-      expect(wrapper.find('[data-testid="reseller-api-empty"]').exists()).toBe(true)
-
-      await wrapper.get('[data-testid="reseller-api-create-empty"]').trigger('click')
-      await flushPromises()
-      const input = document.querySelector<HTMLInputElement>('[data-testid="reseller-api-token-name-input"] input')!
-      input.value = 'New token'
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      await flushPromises()
-      document.querySelector<HTMLButtonElement>('[data-testid="reseller-api-create-submit"]')!.click()
-      await flushPromises()
-
-      expect(resellerApi.createResellerApiToken).toHaveBeenCalledWith('New token')
-      expect(wrapper.find('[data-testid="reseller-api-empty"]').exists()).toBe(false)
-      expect(names(wrapper)).toEqual(['New token'])
       wrapper.unmount()
     })
 

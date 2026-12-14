@@ -1,9 +1,8 @@
 import type { Invoice } from './billing.api'
+import type { Translate } from '@/shared/i18n/translate'
 import type { LegacySortHeader } from '@/shared/ui/data-iterator/sort-model'
 
 // The columns and the overdue date. Shared by the table and the page state.
-
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Columns in legacy order. `text` is the legacy header name, `label` the translated title that `TableCustomSort` shows. */
 export function invoicesHeaders (t: Translate): LegacySortHeader[] {
@@ -22,6 +21,25 @@ export function invoicesHeaders (t: Translate): LegacySortHeader[] {
  * legacy table never had as a column. The `actions` column has no value.
  */
 export const INVOICES_SEARCH_KEYS = ['id', 'date', 'duedate', 'total', 'status']
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+
+/**
+ * The search filter: the raw value, as the default filter reads it, and for a `YYYY-MM-DD` date also the date as the cell
+ * shows it (the default date format), so "24.11.2026" finds the invoice of 2026-11-24.
+ */
+export function invoiceSearchFilter (format: (value: string) => string): (value: unknown, query: string) => boolean {
+  return (value, query) => {
+    if (value === null || value === undefined) {
+      return false
+    }
+    const needle = query.toLocaleLowerCase()
+    if (String(value).toLocaleLowerCase().includes(needle)) {
+      return true
+    }
+    return typeof value === 'string' && ISO_DATE.test(value) && format(value).toLocaleLowerCase().includes(needle)
+  }
+}
 
 /**
  * Legacy `moment(value)` reads `YYYY-MM-DD` as local midnight, while `new Date('YYYY-MM-DD')` is UTC midnight; any other format

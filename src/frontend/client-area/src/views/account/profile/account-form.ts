@@ -39,7 +39,12 @@ export const DEVICE_DETECTION_OPTIONS: SelectItem[] = [
   { value: 'browser', text: 'deviceDetection.browser' },
 ]
 
-const NAME_MAX_LENGTH = 20
+/**
+ * The panel's own limit (`PUT /api/user/edit`, `ProfileUpdateRequest`: both names optional, at most 255 characters).
+ * The 1.x form asked for both names and at most 20 characters, so a name the setup wizard or an import wrote (an
+ * e-mail address as the first name, no last name) could never be saved again from here.
+ */
+const NAME_MAX_LENGTH = 255
 
 export function languageOptions (app: HomeApp | undefined): SelectItem[] {
   return (app?.languages ?? []).map(lang => ({ text: `languages.${lang}`, value: lang }))
@@ -47,8 +52,7 @@ export function languageOptions (app: HomeApp | undefined): SelectItem[] {
 
 function nameRules (t: Translate, labelKey: string): FormRule[] {
   return [
-    v => !!v || t('form.validation.required', { field: t(labelKey) }),
-    v => (typeof v === 'string' && v.length <= NAME_MAX_LENGTH)
+    v => (v == null || (typeof v === 'string' && v.length <= NAME_MAX_LENGTH))
       || t('form.validation.maxLength', { field: t(labelKey), length: NAME_MAX_LENGTH }),
   ]
 }

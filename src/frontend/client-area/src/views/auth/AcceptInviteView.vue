@@ -70,7 +70,7 @@
 
         <template #loader>
           <Loader
-            color="white"
+            color="inherit"
             :size="24"
           />
         </template>
@@ -101,7 +101,7 @@
   const router = useRouter()
   const session = useSessionStore()
 
-  // Legacy keeps `$route.query.token` as is: a missing or array token reaches the backend unchanged.
+  // Legacy keeps `$route.query.token` as is; a missing or array token is no invitation and is not sent.
   const token = route.query.token
 
   const form = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
@@ -122,6 +122,12 @@
   const passwordRequired = ref(false)
 
   onMounted(async () => {
+    // No invitation in the address: nothing to ask, so no request (the POST would fail and the browser log it).
+    if (typeof token !== 'string' || token === '') {
+      inviteError.value = true
+      inviteLoading.value = false
+      return
+    }
     try {
       const outcome = await runAcceptInviteFlow({
         accept: () => acceptInvitation(token),

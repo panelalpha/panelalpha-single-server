@@ -1,13 +1,11 @@
 import type { HomeResponse } from '@/shared/session/session.api'
 import { describe, expect, it, vi } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { runSocialCallback, type SocialCallbackFlowDeps } from './social-callback-flow'
 
 function makeDeps (overrides: Partial<SocialCallbackFlowDeps> = {}) {
   return {
     provider: 'google',
-    stateParam: undefined,
-    href: 'https://app.example.com/auth/google/callback?code=1',
-    replaceLocation: vi.fn(),
     socialLogin: vi.fn(async () => ({ user: { email: 'a@b.c' } }) as unknown as HomeResponse),
     emitAfterLogin: vi.fn(),
     navigate: vi.fn(),
@@ -16,27 +14,29 @@ function makeDeps (overrides: Partial<SocialCallbackFlowDeps> = {}) {
 }
 
 describe('runSocialCallback', () => {
-  it('jumps to reseller host and does nothing else', async () => {
-    const deps = makeDeps({ stateParam: JSON.stringify({ reseller_domain: 'reseller.test' }) })
+  // A `reseller_domain` in `?state` must not send the browser, code and all, to that host.
+  // The flow takes no state and no way to leave the page: the code goes to this panel's API only.
+  it('hands the callback to this panel whatever the state says', async () => {
+    const deps = makeDeps()
     await runSocialCallback(deps)
-    expect(deps.replaceLocation).toHaveBeenCalledWith('https://reseller.test/auth/google/callback?code=1')
-    expect(deps.socialLogin).not.toHaveBeenCalled()
-    expect(deps.navigate).not.toHaveBeenCalled()
+    expect(Object.keys(deps).toSorted()).toEqual(['emitAfterLogin', 'navigate', 'provider', 'socialLogin'])
+    expect(deps.socialLogin).toHaveBeenCalledWith('google')
+    expect(deps.navigate).toHaveBeenCalledTimes(1)
   })
 
-  it('navigates to /instances on plain success', async () => {
+  it('navigates to /projects on plain success, whatever the edition', async () => {
     const deps = makeDeps()
     await runSocialCallback(deps)
     expect(deps.socialLogin).toHaveBeenCalledWith('google')
     expect(deps.navigate).toHaveBeenCalledTimes(1)
-    expect(deps.navigate).toHaveBeenCalledWith({ path: '/instances' })
+    expect(deps.navigate).toHaveBeenCalledWith({ path: '/projects' })
   })
 
   it('navigates to /projects for single-server', async () => {
     const deps = makeDeps({
       socialLogin: vi.fn(async () => ({
         user: { email: 'a@b.c' },
-        app: { single_server: { active: true } },
+        app: { ...editionApp('single-server-pro'), single_server: { active: true } },
       }) as unknown as HomeResponse),
     })
     await runSocialCallback(deps)
@@ -67,6 +67,20 @@ describe('runSocialCallback', () => {
     expect(deps.navigate).toHaveBeenCalledWith({
       path: '/login',
       query: { account_already_exists: 'true' },
+    })
+  })
+
+  it.each(['registration_closed', 'no_email', 'two_factor_enabled'])('navigates to login with the %s flag', async errorType => {
+    const deps = makeDeps({
+      socialLogin: vi.fn(async () => {
+        throw { response: { data: { error_type: errorType } } }
+      }),
+    })
+    await runSocialCallback(deps)
+    expect(deps.navigate).toHaveBeenCalledTimes(1)
+    expect(deps.navigate).toHaveBeenCalledWith({
+      path: '/login',
+      query: { [errorType]: 'true' },
     })
   })
 

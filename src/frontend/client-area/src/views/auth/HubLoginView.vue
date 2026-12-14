@@ -54,6 +54,6 @@
   const failed = session.hubLoginFailed || !session.user
 
   if (!failed) {
-    void router.replace({ path: session.hubLoginDestination ?? preferredSpaBase(session.home) })
+    void router.replace({ path: session.hubLoginDestination ?? preferredSpaBase() })
   }
 </script>

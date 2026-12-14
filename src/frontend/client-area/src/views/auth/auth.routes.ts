@@ -1,6 +1,7 @@
 import type { RouteRecordRaw } from 'vue-router'
 import { resolveForgotPasswordEntry } from '@/views/auth/login/forgot-password-entry'
 import { resolveLoginEntry } from '@/views/auth/login/login-entry'
+import { resolveLogoutEntry } from '@/views/auth/login/logout-entry'
 import { resolveRegisterEntry } from '@/views/auth/login/register-entry'
 import { withProviderIcons } from '@/views/auth/login/social-icons'
 import { useSessionStore } from '@/shared/session/session.store'
@@ -31,6 +32,14 @@ export const authRoutes: RouteRecordRaw[] = [
     beforeEnter: to => resolveLoginEntry(to, useSessionStore()),
   },
   {
+    // Typed or bookmarked: ends the session and lands on `/login`; the page itself never renders.
+    path: '/logout',
+    name: 'logout',
+    component: () => import('@/views/auth/LoginView.vue'),
+    meta: { requiresAuth: false, displayNavbar: false, hideShellFooter: true, title: 'login' },
+    beforeEnter: () => resolveLogoutEntry(useSessionStore()),
+  },
+  {
     path: '/register/:predefinedEmail?',
     name: 'register',
     component: () => withProviderIcons(import('@/views/auth/RegisterView.vue')),
@@ -50,7 +59,7 @@ export const authRoutes: RouteRecordRaw[] = [
     path: '/sso-login',
     name: 'sso-login',
     component: () => import('@/views/auth/SsoLoginView.vue'),
-    meta: { requiresAuth: false, displayNavbar: false, standalone: true, paidArea: 'admin-area' },
+    meta: { requiresAuth: false, displayNavbar: false, standalone: true, offeredArea: 'admin-area' },
   },
   {
     path: '/forgot-password',

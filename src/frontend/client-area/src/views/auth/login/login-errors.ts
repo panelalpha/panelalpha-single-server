@@ -3,6 +3,7 @@ import { getErrorMessages } from '@/shared/api/error-message'
 interface ResponseLike {
   response?: {
     status?: number
+    headers?: Record<string, unknown> | null
     data?: {
       message?: string
       errors?: Record<string, unknown> | unknown[]
@@ -40,6 +41,24 @@ export function loginSubmitErrors (error: unknown): string[] {
   const lists: unknown[] = Array.isArray(bag) ? bag : Object.values(bag)
   const messages = lists.flatMap(list => asList(list).map(item => stripFirstDot(item)))
   return messages.length > 0 ? messages : getErrorMessages(error)
+}
+
+/**
+ * The seconds a refused sign-in has to wait: the `Retry-After` of a 429 (Laravel's throttle sends whole seconds).
+ * Null when the answer is not a 429 or names no usable wait, so the caller keeps the server's own message.
+ */
+export function lockoutSeconds (error: unknown): number | null {
+  const response = (error as ResponseLike | null | undefined)?.response
+  if (response?.status !== 429) {
+    return null
+  }
+  const header = response.headers?.['retry-after']
+  const text = typeof header === 'number' ? String(header) : header
+  if (typeof text !== 'string' || !/^\d+$/.test(text.trim())) {
+    return null
+  }
+  const seconds = Number(text.trim())
+  return seconds > 0 ? seconds : null
 }
 
 export function twoFactorErrors (error: unknown, code: string): string[] {

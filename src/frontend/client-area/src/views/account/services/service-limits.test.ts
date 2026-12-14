@@ -1,13 +1,13 @@
 import type { ProjectState } from './service-limits'
 import type { InstanceResource, ProjectLimitValues } from '@/entities/project/instance-resource'
 import { describe, expect, it } from 'vitest'
-import { hasLimits, limitsCell, limitsInstance, limitsProject } from './service-limits'
+import { hasLimits, limitsCell, limitsInstance, limitsProject, manageableLimitsInstance } from './service-limits'
 
 const NONE: ProjectLimitValues = { memory_limit: null, cpu_limit: null, disk_space_limit: null, inodes_limit: null, device_read_bps: null, device_write_bps: null }
 
 function ready (limits: ProjectLimitValues | null, overrides: Record<string, unknown> = {}): ProjectState {
   const resources = limits ? { usage: null, disk: null, limits, ceilings: NONE } : null
-  return { status: 'ready', instance: { id: 7, staging: false, resources, ...overrides } as unknown as InstanceResource }
+  return { status: 'ready', instance: { id: 7, staging: false, isContainer: true, resources, ...overrides } as unknown as InstanceResource }
 }
 
 describe('service limits', () => {
@@ -32,6 +32,12 @@ describe('service limits', () => {
     expect(limitsInstance({ status: 'loading' })).toBeNull()
     expect(limitsInstance({ status: 'failed' })).toBeNull()
     expect(limitsInstance(undefined)).toBeNull()
+  })
+
+  it('offers no limits of a project without containers (WordPress)', () => {
+    expect(limitsInstance(ready(NONE, { type: 'wordpress', isContainer: false }))).toBeNull()
+    expect(manageableLimitsInstance(ready(NONE, { type: 'wordpress', isContainer: false, hasManageLimitsPrivilege: () => true }))).toBeNull()
+    expect(limitsCell(ready({ ...NONE, memory_limit: 2048 }, { type: 'wordpress', isContainer: false }))).toEqual({ kind: 'none' })
   })
 
   it('shows chips of the main limits and how many others are set, as Project details', () => {

@@ -15,6 +15,10 @@ export function resolveStyleManagerRole (home: HomeResponse | null | undefined):
   if (!home) {
     return null
   }
+  // No branding in the plan: `/home` never sends the theme back. A missing field keeps the old rule.
+  if (home.app?.branding_enabled === false) {
+    return null
+  }
   if (home.user && isReseller(home.user)) {
     return 'reseller'
   }

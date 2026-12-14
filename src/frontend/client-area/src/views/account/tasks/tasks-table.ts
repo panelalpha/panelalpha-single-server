@@ -1,11 +1,13 @@
 import type { FreeTask } from './tasks.api'
+import type { Translate } from '@/shared/i18n/translate'
+import type { DateFormatter } from '@/shared/time/date-format'
 import type { StatusLabelStatus } from '@/shared/ui/status-label/status-label'
 import { parseDate } from '@/shared/time/format-date'
 
 // Pure logic of the Free tasks screen.
 
-/** Engine `details.action` values the screen has a label for (legacy order, then `copy`, then the
- * Engine's own housekeeping). */
+/** Every Engine `details.action` (develop-2-5-0, each `Task::start`): legacy order, then `copy`, the Engine's own housekeeping,
+ * then the newer project actions. The bundle names each one (base `LangTest::test_every_engine_task_action_and_job_has_a_name`). */
 export const TASK_ACTIONS = [
   'deploy',
   'rebuild',
@@ -28,14 +30,24 @@ export const TASK_ACTIONS = [
   'operator_image_refresh',
   'operator_image_remove',
   'build_cache_build',
+  'pgsql_database_rename',
+  'attach_copy',
+  'restore_into',
+  'template_create',
+  'template_delete',
+  'create_from_template',
+  'create_from_backup',
+  'fill_from_template',
+  'fill_from_backup',
 ] as const
+
+/** The panel's names for the two directions of the Engine's `push` (`push_direction` of a task row). */
+export const PUSH_DIRECTION_ACTIONS = { to_staging: 'push_to_staging', to_live: 'push_to_live' } as const
 
 export interface TaskFilterItem {
   title: string
   value: string
 }
-
-type Translate = (key: string) => string
 
 export function taskActionFilterItems (t: Translate): TaskFilterItem[] {
   return [
@@ -44,7 +56,33 @@ export function taskActionFilterItems (t: Translate): TaskFilterItem[] {
   ]
 }
 
-export const TASK_JOB_TYPES = ['RunHookDelivery']
+/**
+ * The job classes a task names (`job_type`): the Engine's (`core/app/Jobs`, each `Task::start`) and the panel's own
+ * RunHookDelivery. A row whose action the list does not know is named after its job (`tasks.jobTypes.<class>`).
+ */
+export const TASK_JOB_TYPES = [
+  'RunHookDelivery',
+  'ApplyEnvVars',
+  'ApplyOperatorImage',
+  'BuildRepositoryCache',
+  'CopyProject',
+  'CreateBackup',
+  'CreateStaging',
+  'CreateTemplate',
+  'DeleteBackup',
+  'DeleteBackupContainer',
+  'DeleteTemplate',
+  'DeployProject',
+  'FillFromStored',
+  'FillProject',
+  'PushState',
+  'RebuildProject',
+  'RenameMysqlDatabase',
+  'RenamePgsqlDatabase',
+  'RestoreBackup',
+  'RestoreBackupInto',
+  'RestoreStoredInto',
+]
 
 export const TASKS_PER_PAGE = 50
 export const TASKS_POSSIBLE_PER_PAGE = [[15, 50, 100]]
@@ -94,8 +132,28 @@ export const TASK_MODIFIER_STATUS: Readonly<Record<TaskStatusStyle['modifier'], 
   gray: 'gray',
 }
 
-/** The label of a task: a known action, a known job type, the raw job segment, the action, a dash. */
-export function taskLabelKey (task: Pick<FreeTask, 'action' | 'job_type'>): { key: string } | { text: string } {
+/**
+ * Words of an identifier the panel has no name for yet (a newer Engine's task): `RestoreBackupInto` / `restore_into` read
+ * "Restore backup into", never the raw class or key.
+ */
+export function humanizeTaskType (value: string): string {
+  const words = value
+    .replaceAll(/[_-]+/g, ' ')
+    .replaceAll(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .trim()
+    .toLowerCase()
+  return words === '' ? '' : words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * The label of a task: a staging push by its direction, a known action, a known job type, then the job or the action in
+ * words, a dash.
+ */
+export function taskLabelKey (task: Pick<FreeTask, 'action' | 'job_type'> & { push_direction?: string | null }): { key: string } | { text: string } {
+  if (task.action === 'push' && task.push_direction && Object.hasOwn(PUSH_DIRECTION_ACTIONS, task.push_direction)) {
+    return { key: `tasks.actions.${PUSH_DIRECTION_ACTIONS[task.push_direction as keyof typeof PUSH_DIRECTION_ACTIONS]}` }
+  }
   if (task.action && (TASK_ACTIONS as readonly string[]).includes(task.action)) {
     return { key: `tasks.actions.${task.action}` }
   }
@@ -103,7 +161,7 @@ export function taskLabelKey (task: Pick<FreeTask, 'action' | 'job_type'>): { ke
   if (TASK_JOB_TYPES.includes(base)) {
     return { key: `tasks.jobTypes.${base}` }
   }
-  return { text: base || task.action || EMPTY }
+  return { text: humanizeTaskType(base) || humanizeTaskType(task.action || '') || EMPTY }
 }
 
 export function taskStartedAt (task: Pick<FreeTask, 'started_at' | 'queued_at'>): string | null {
@@ -187,22 +245,12 @@ function localDayNumber (date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
 }
 
-/** The short month name in the app language (`Intl`, as the weekday names of `backup-defaults.ts`); English without a language. */
-function shortMonth (date: Date, language: string | undefined): string {
-  try {
-    return new Intl.DateTimeFormat(language || 'en', { month: 'short' }).format(date)
-  } catch {
-    return new Intl.DateTimeFormat('en', { month: 'short' }).format(date)
-  }
-}
-
 /**
- * The day group of a task: today / yesterday by the local calendar, any other day `D Mon YYYY` (the order of the mock, the month name in
- * the app language). The day comes from `queued_at ?? started_at`: the server lists the tasks by id, which is the queue order, so the
+ * The day group of a task: today / yesterday by the local calendar, any other day the date in the default date format. The day comes from `queued_at ?? started_at`: the server lists the tasks by id, which is the queue order, so the
  * groups follow the rows and a task that waited in the queue over midnight does not open a second "Today". A task without a valid date
  * gets a dash label.
  */
-export function taskDayLabel (task: Pick<FreeTask, 'started_at' | 'queued_at'>, now: number, language?: string): TaskDayLabel {
+export function taskDayLabel (task: Pick<FreeTask, 'started_at' | 'queued_at'>, now: number, formatDate: DateFormatter): TaskDayLabel {
   const time = validTime(task.queued_at || task.started_at)
   if (time === null) {
     return { kind: 'date', label: EMPTY }
@@ -215,7 +263,7 @@ export function taskDayLabel (task: Pick<FreeTask, 'started_at' | 'queued_at'>, 
   if (diff === 1) {
     return { kind: 'yesterday' }
   }
-  return { kind: 'date', label: `${date.getDate()} ${shortMonth(date, language)} ${date.getFullYear()}` }
+  return { kind: 'date', label: formatDate(date) }
 }
 
 /** The first non-empty line of the error of a `failed` task (the row shows only it); `null` for other statuses or an empty error. */

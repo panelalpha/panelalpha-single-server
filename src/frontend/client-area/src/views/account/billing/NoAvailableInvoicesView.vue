@@ -14,9 +14,9 @@
         data-testid="billing-empty-back"
         kind="primary"
         size="x-large"
-        :to="preferredSpaBase(session.home)"
+        :to="preferredSpaBase()"
       >
-        <span class="text-white">
+        <span>
           {{ ' ' + t('button.dashboard.back') + ' ' }}
         </span>
       </AppButton>
@@ -25,14 +25,12 @@
 </template>
 
 <script lang="ts" setup>
-  // App links the button to `/instances`, app-lite to `preferredSpaBase`; the port takes app-lite (`preferredSpaBase` gives `/instances` off single-server); styles are the global `_noData.scss`.
+  // App links the button to `/instances`, app-lite to `preferredSpaBase`; the port takes app-lite (`preferredSpaBase` is `/projects` in every edition); styles are the global `_noData.scss`.
   import { useTranslation } from 'i18next-vue'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
-  import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import TrialPlanInvoicesIllustration from '@/shared/ui/illustrations/TrialPlanInvoicesIllustration.vue'
 
   const { t } = useTranslation()
-  const session = useSessionStore()
 </script>

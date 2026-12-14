@@ -1,7 +1,7 @@
+import type { FreeSitesBaseDomain, ProjectDomainBase } from './sites-base-domain.api'
 // Not in legacy: what the Settings page tells the owner about the names new projects get, from the Engine's own ladder
 // (`project_domain_bases`, best first). Vue-free, so the wording rules are unit-tested without mounting.
-import type { Translate } from './settings-general'
-import type { FreeSitesBaseDomain, ProjectDomainBase } from './sites-base-domain.api'
+import type { Translate } from '@/shared/i18n/translate'
 
 export interface ProjectDomainLine {
   /** The name a project called `<project>` would get there. */

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { LOGIN_ERROR_FLAG_MESSAGES } from '@/shared/session/demo-mode'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const loginView = readFileSync(join(here, '../LoginView.vue'), 'utf8')
@@ -18,9 +19,20 @@ describe('login/register Phase 2 legacy i18n keys', () => {
   })
 
   it('uses the legacy confirm-password key and no invented mismatch check', () => {
-    expect(loginView).toContain(`t('Confirm Password')`)
+    expect(loginView).toContain(`t('form.label.passwordConfirm')`)
     expect(loginView).not.toContain('heading.registerPage.confirmPassword')
     expect(loginView).not.toContain('notification.account.changePassword.error')
+  })
+
+  it('looks up the error banner by flag and keeps the legacy message key prefix', () => {
+    expect(loginView).toContain('findLoginErrorMessageKey(route.query)')
+    expect(Object.values(LOGIN_ERROR_FLAG_MESSAGES).toSorted()).toEqual([
+      'heading.loginPage.message.accountAlreadyExists',
+      'heading.loginPage.message.noEmail',
+      'heading.loginPage.message.registrationClosed',
+      'heading.loginPage.message.ssoLinkInvalid',
+      'heading.loginPage.message.twoFactorEnabled',
+    ])
   })
 
   it('takes its rules from the kit useFormRules, not a screen-local module', () => {

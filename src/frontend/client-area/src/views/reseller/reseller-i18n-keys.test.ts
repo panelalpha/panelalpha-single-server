@@ -53,6 +53,8 @@ const PAGE_KEYS = [
   'message.emptyTable.instances.filter.title',
   'reseller.logs.noLogs',
   'reseller.logs.noLogsDesc',
+  'reseller.user.noUsers',
+  'reseller.user.noUsersDesc',
   'reseller.user.sharedInstances',
   'reseller.user.created',
   'reseller.user.fullList',

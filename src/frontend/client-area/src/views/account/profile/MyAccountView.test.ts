@@ -1,3 +1,4 @@
+import type * as AccountApi from './account.api'
 import type * as SessionApi from '@/shared/session/session.api'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -7,6 +8,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { fetchHome } from '@/shared/session/session.api'
 import { controlAfterLabel } from '@/test/field-shape'
 import { mountKit } from '@/test/mount-kit'
+import { enableTwoFactorAuthentication, updateUser } from './account.api'
 import MyAccountView from './MyAccountView.vue'
 
 vi.mock('@/shared/session/session.api', async importOriginal => ({
@@ -14,14 +16,21 @@ vi.mock('@/shared/session/session.api', async importOriginal => ({
   fetchHome: vi.fn(),
 }))
 
+vi.mock('./account.api', async importOriginal => ({
+  ...await importOriginal<typeof AccountApi>(),
+  enableTwoFactorAuthentication: vi.fn(),
+  updateUser: vi.fn(),
+}))
+
 const Page = defineComponent({ render: () => h('div') })
 
-async function mountView () {
+const ADA = { first_name: 'Ada', last_name: 'Lovelace' }
+
+async function mountView (names = ADA) {
   vi.mocked(fetchHome).mockResolvedValue({
     app: {},
     user: {
-      first_name: 'Ada',
-      last_name: 'Lovelace',
+      ...names,
       company_name: 'ACME',
       email: 'ada@example.com',
       language: 'en',
@@ -68,6 +77,37 @@ describe('MyAccountView fields (kit-form-fields)', () => {
     const email = wrapper.get('[data-testid="account-field-email"] input')
     expect((email.element as HTMLInputElement).value).toBe('ada@example.com')
     expect(email.attributes('readonly')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('asks for the password when the 2FA routes answer 423, and offers the QR dialog once it is confirmed', async () => {
+    vi.mocked(enableTwoFactorAuthentication).mockRejectedValueOnce({ response: { status: 423, data: { message: 'Locked' } } })
+    const wrapper = await mountView()
+
+    await wrapper.get('[data-testid="account-two-factor-switch"]').trigger('click')
+    await flushPromises()
+
+    const prompt = document.querySelector('[data-testid="password-confirm-modal"]')
+    expect(prompt).not.toBeNull()
+    expect(prompt!.textContent).toContain('heading.accountPage.modal.confirmPassword.title')
+    expect(prompt!.textContent).toContain('heading.accountPage.modal.confirmPassword.info')
+    // Nothing was enabled: the chain has not run past the password gate.
+    expect(enableTwoFactorAuthentication).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
+
+describe('MyAccountView save (PA-495 Q-1)', () => {
+  it('saves a profile the setup wizard wrote: the e-mail address as the first name and no last name', async () => {
+    vi.mocked(updateUser).mockResolvedValue(undefined)
+    const wizardName = 'owner.with.a.long.address@example-hosting.com'
+    const wrapper = await mountView({ first_name: wizardName, last_name: '' })
+
+    await wrapper.get('[data-testid="account-save"]').trigger('click')
+    await flushPromises()
+
+    expect(updateUser).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ first_name: wizardName, last_name: '' }))
+    expect(wrapper.text()).not.toContain('form.validation')
     wrapper.unmount()
   })
 })

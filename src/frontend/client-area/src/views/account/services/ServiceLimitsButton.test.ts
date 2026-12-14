@@ -21,14 +21,14 @@ function resources (): ProjectResources {
   }
 }
 
-function project (manage = true): InstanceResource {
+function project (): InstanceResource {
   return {
     id: 7,
     domain: 'site7.test',
     type: 'wordpress',
     staging: false,
     resources: resources(),
-    hasManageLimitsPrivilege: () => manage,
+    hasManageLimitsPrivilege: () => true,
   } as unknown as InstanceResource
 }
 
@@ -82,18 +82,6 @@ describe('ServiceLimitsButton', () => {
     expect(apiMock.updateLimits).toHaveBeenCalledWith(7, expect.objectContaining({ cpu_limit: 2 }))
     expect(wrapper.emitted('limits-updated')).toEqual([[7, saved]])
     expect(wrapper.emitted('limits-saved')).toEqual([[{ id: 7, domain: 'site7.test', needsRebuild: true }]])
-    wrapper.unmount()
-  })
-
-  it('reads View limits and opens the modal read-only without the manage privilege', async () => {
-    const wrapper = await mountButton(project(false))
-
-    expect(wrapper.get('[data-testid="services-limits"]').text()).toBe('View limits')
-    await wrapper.get('[data-testid="services-limits"]').trigger('click')
-    await flushPromises()
-
-    expect(document.body.querySelector('[data-testid="project-limits-read-only"]')).not.toBeNull()
-    expect(document.body.querySelector('.project-limits-submit')).toBeNull()
     wrapper.unmount()
   })
 })

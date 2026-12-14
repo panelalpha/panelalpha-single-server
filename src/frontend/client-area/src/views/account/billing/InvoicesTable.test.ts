@@ -2,6 +2,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import * as billingApi from './billing.api'
 import { invoicesHeaders } from './invoices-table'
@@ -122,7 +123,7 @@ describe('InvoicesTable actions', () => {
     const buttons = wrapper.findAll('[data-testid="billing-download"]')
     expect(buttons).toHaveLength(2)
     for (const button of buttons) {
-      expect(button.attributes('aria-label')).toBe('Download')
+      expect(button.attributes('aria-label')).toBe('button.download')
     }
   })
 
@@ -133,6 +134,28 @@ describe('InvoicesTable actions', () => {
     expect(icon.attributes('role')).toBe('img')
     expect(icon.attributes('aria-hidden')).not.toBe('true')
     expect(icon.attributes('aria-label')).toBe('tooltip.billing.invoice.duedate.exceeded')
+  })
+
+  it('shows the invoice and due dates in the default date format', async () => {
+    const { wrapper } = await mountTable([makeInvoice(1, 'Paid')])
+    useSessionStore().home = { app: { default_date_format: 'DD.MM.YYYY' } }
+    await flushPromises()
+
+    const text = wrapper.get('tbody tr').text()
+    expect(text).toContain('01.01.2026')
+    expect(text).toContain('01.01.2999')
+  })
+
+  it('finds an invoice by its date as the cell shows it', async () => {
+    const second = { ...makeInvoice(2, 'Paid'), date: '2026-03-15' }
+    const { wrapper } = await mountTable([makeInvoice(1, 'Paid'), second])
+    useSessionStore().home = { app: { default_date_format: 'DD.MM.YYYY' } }
+    await wrapper.setProps({ searchTerm: '15.03.2026' })
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('15.03.2026')
   })
 
   it('opens the invoice download URL in a new tab', async () => {

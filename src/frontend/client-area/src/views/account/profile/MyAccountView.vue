@@ -37,6 +37,37 @@
             />
           </div>
         </v-window-item>
+
+        <v-window-item
+          v-if="apiTab"
+          :value="2"
+        >
+          <div
+            class="d-flex justify-space-between align-center mb-8 account-tab-header page-frame__section-title"
+          >
+            <h4
+              class="font-weight-light"
+              data-testid="account-section-title-api"
+            >
+              {{ t('heading.accountPage.tab.api.title') }}
+            </h4>
+
+            <!-- The REST reference, one address on every panel; with MCP alone too: its tools run the documented operations. -->
+            <AppButton
+              v-if="referenceOffered"
+              data-testid="account-api-docs"
+              kind="link"
+              :to="{ name: ACCOUNT_API_DOCS_ROUTE }"
+            >
+              <v-icon
+                class="mr-2"
+                icon="$filetext"
+                size="18"
+              />
+              {{ ' ' + t('settings.api.docs.open') }}
+            </AppButton>
+          </div>
+        </v-window-item>
       </v-window>
 
       <v-card
@@ -303,6 +334,22 @@
               </v-row>
             </v-card-text>
           </v-window-item>
+
+          <!-- The user's REST and MCP keys: the panel owner's with the switches that turn the panel's REST API and MCP on, or the
+               user API's. Lazy as the devices: the lists load on the first visit. -->
+          <v-window-item
+            v-if="apiTab"
+            :value="2"
+          >
+            <v-card-text
+              class="pa-6"
+              :class="apiTab === 'owner' ? 'pb-0' : ''"
+            >
+              <api-settings v-if="apiTab === 'owner'" />
+
+              <api-access-panel v-else />
+            </v-card-text>
+          </v-window-item>
         </v-window>
       </v-card>
 
@@ -346,6 +393,22 @@
         <two-factor-auth-disable-confirmation
           @disabled="onTwoFactorDisabled"
           @modal-close="closeTwoFactorAuthConfirmDisableModal"
+          @password-required="requirePasswordToDisable"
+        />
+      </AppDialog>
+
+      <!-- The password the 2FA routes want first: confirming it sends the disable again, or runs the enable chain again and opens the QR dialog. -->
+      <AppDialog
+        v-model="isOpenPasswordConfirmModal"
+        overlay
+        transition="custom-dialog-transition"
+        @close="closePasswordConfirmModal"
+      >
+        <password-confirm-modal
+          :message="t('heading.accountPage.modal.confirmPassword.info')"
+          :title="t('heading.accountPage.modal.confirmPassword.title')"
+          @confirmed="onPasswordConfirmed"
+          @modal-close="closePasswordConfirmModal"
         />
       </AppDialog>
     </v-container>
@@ -355,11 +418,17 @@
 <script lang="ts" setup>
   import type { PageFrameTab } from '@/shared/ui/page-frame/page-frame'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onMounted, ref, useTemplateRef } from 'vue'
-  import { useRoute } from 'vue-router'
+  import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+  import { useRoute, useRouter } from 'vue-router'
   import { useDisplay } from 'vuetify'
+  import { ACCOUNT_API_DOCS_ROUTE } from '@/views/account/api-access/api-access.routes'
+  import ApiAccessPanel from '@/views/account/api-access/ApiAccessPanel.vue'
   import { changeEmail, changePassword, updateUser } from '@/views/account/profile/account.api'
+  import ApiSettings from '@/views/account/settings/api/ApiSettings.vue'
+  // The kit's password prompt (secrets, backup key): the 2FA routes answer 423 until the session confirmed the password.
+  import PasswordConfirmModal from '@/entities/project/ui/secrets/PasswordConfirmModal.vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
+  import { accountApi, hasUserRestApiAccess } from '@/shared/session/home-access'
   import { fetchHome } from '@/shared/session/session.api'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
@@ -388,6 +457,7 @@
     changePasswordOptions,
     responseMessage,
   } from './account-modals'
+  import { accountTabIndex, accountTabQuery, accountTabs } from './account-tabs'
   import DevicesTable from './DevicesTable.vue'
   import MyAccountModal from './MyAccountModal.vue'
   import { useTwoFactorFlow } from './two-factor-flow'
@@ -399,16 +469,35 @@
 
   const { t } = useTranslation()
   const route = useRoute()
+  const router = useRouter()
   const formRules = useFormRules()
   const { mdAndDown, smAndDown } = useDisplay()
   const session = useSessionStore()
   const alerts = useAlertsStore()
 
-  const activeTab = ref(0)
+  // The API tab where `/home` offers it (`account_api`), and the REST reference linked from it (`api_reference`).
+  const apiTab = computed(() => accountApi(session.home))
+  const referenceOffered = computed(() => hasUserRestApiAccess(session.home))
+  const tabs = computed(() => accountTabs(apiTab.value !== false))
+  const activeTab = ref(accountTabIndex(route.query.tab, tabs.value))
   const pageTabs = computed<PageFrameTab[]>(() => [
     { value: 0, title: t('heading.accountPage.tab.user.title'), testid: 'account-tab-user' },
     { value: 1, title: t('heading.accountPage.tab.device.title'), testid: 'account-tab-devices' },
+    ...(apiTab.value ? [{ value: 2, title: t('heading.accountPage.tab.api.title'), testid: 'account-tab-api' }] : []),
   ])
+
+  watch([() => route.query.tab, tabs], ([tab, offered]) => {
+    activeTab.value = accountTabIndex(tab, offered)
+  })
+
+  // Puts the open tab into the URL, so a link (`?tab=api`, the old API page) opens it and a reload keeps it.
+  watch(activeTab, index => {
+    const query = accountTabQuery(index, route.query, tabs.value)
+    if (query) {
+      // vue-router rejects a navigation to where it already is.
+      Promise.resolve(router.replace({ query })).catch(() => {})
+    }
+  })
   const searchTerm = ref('')
   const form = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   const formValue = ref<AccountFormValue>(formValueFromUser(undefined))
@@ -421,6 +510,7 @@
     loading,
     isOpenTwoFactorAuthModal,
     isOpenTwoFactorDisableConfirmationModal,
+    isOpenPasswordConfirmModal,
     codeQr,
     secretKey,
     enableTwoFactorAuth,
@@ -428,7 +518,10 @@
     change2fa,
     closeTwoFactorAuthModal,
     closeTwoFactorAuthConfirmDisableModal,
+    closePasswordConfirmModal,
+    onPasswordConfirmed,
     onTwoFactorDisabled,
+    requirePasswordToDisable,
   } = useTwoFactorFlow({
     alert: alerts.addAlert,
     t,

@@ -81,19 +81,9 @@ export interface ResellerApiToken {
 }
 
 /** The create response carries the one-time token value next to the row fields. */
-export interface CreatedResellerApiToken extends ResellerApiToken {
-  plain_text_token: string
-}
-
 /** `GET /reseller/api-tokens` (tokens table mount). */
 export async function listResellerApiTokens (): Promise<ResellerApiToken[]> {
   const { data } = await api.get<{ data: ResellerApiToken[] }>('/reseller/api-tokens')
-  return data.data
-}
-
-/** `POST /reseller/api-tokens`; the name is sent as typed (legacy does not trim). */
-export async function createResellerApiToken (name: string): Promise<CreatedResellerApiToken> {
-  const { data } = await api.post<{ data: CreatedResellerApiToken }>('/reseller/api-tokens', { name })
   return data.data
 }
 

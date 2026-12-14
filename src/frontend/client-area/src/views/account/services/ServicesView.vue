@@ -19,6 +19,11 @@
       />
 
       <data-iterator-filter-controls
+        class="my-hostings-search services-search"
+        :full-width-lg="false"
+        :full-width-md="true"
+        :full-width-search="false"
+        :keys="false"
         :search-term="searchTerm"
         :show-search-term="true"
         @update:search-term="handleSearchTermChange"
@@ -67,6 +72,7 @@
       :services="filteredServices"
       :sort-by="sortBy"
       :sort-desc="sortDesc"
+      :usage-enabled="usageEnabled"
       @limits-saved="onLimitsSaved"
       @limits-updated="updateResources"
       @service-cancelled="loadServices"
@@ -90,7 +96,8 @@
   import { useDisplay } from 'vuetify'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
-  import { isFreePanel, servicesPageVisible } from '@/shared/session/home-access'
+  import { capability } from '@/shared/session/capabilities'
+  import { planUsageOnServices, servicesPageVisible } from '@/shared/session/home-access'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
@@ -134,11 +141,13 @@
     handleSearchTermChange,
   } = useDataIteratorPageState({ load: loadServices, sortBy: { value: 'plan_name' } })
 
-  // The page also exists on a paid build without billing; the billing parts of the table follow `billingEnabled`.
+  // The page also exists without billing (`services_page`); the billing parts of the table follow `billingEnabled`.
   const pageVisible = computed(() => servicesPageVisible(session.home))
   const billingEnabled = computed(() => Boolean(session.home?.app?.billing_enabled))
-  // Paid editions (Plus/Pro): each plan row manages its projects' limits, as Project details > Limits does.
-  const limitsEnabled = computed(() => !isFreePanel(session.home))
+  // Each plan row shows its project's limits where the panel offers it (`service_limits`); Manage limits follows the project's privilege.
+  const limitsEnabled = computed(() => capability(session.home, 'service_limits'))
+  // Each plan row shows its hosting account's usage where My Server shows no server usage.
+  const usageEnabled = computed(() => planUsageOnServices(session.home))
 
   // The plan's project, fetched for the Limits column and the Manage limits action.
   const { load: loadProjects, stateOf, updateResources } = useServiceProjects()
@@ -157,7 +166,7 @@
   }
 
   function projectDetailsPath (id: number): string {
-    return `${preferredSpaBase(session.home)}/${id}/advanced/details`
+    return `${preferredSpaBase()}/${id}/advanced/details`
   }
 
   async function loadServices (): Promise<void> {
@@ -180,7 +189,7 @@
 
   onMounted(() => {
     if (!pageVisible.value) {
-      void router.push({ path: preferredSpaBase(session.home) })
+      void router.push({ path: preferredSpaBase() })
       return
     }
     void loadServices()
@@ -218,15 +227,33 @@
       font-weight: map.get(v.$paragraphs, sm, font-weight);
     }
   }
-
-  .data-iterator-filter-controls :deep(.v-input) {
-    min-width: 54px;
-  }
 </style>
 
 <style lang="scss">
+@use 'sass:map';
+@use '@/app/styles/legacy/tokens/variables' as v;
+
 // V2 `VSelectList` colours the active item with the primary colour; the V4 list keeps the text colour.
 .services-status-menu .v-list-item--active {
   color: rgb(var(--v-theme-primary));
+}
+
+// On a phone the status select and the search share about 310px, so the search hint was cut. The search gets its own full-width row
+// under the select. The filter column is rendered by `PageFrame`, so this rule is not scoped.
+@media (max-width: #{map.get(v.$grid-breakpoints, sm) - 0.02}) {
+  .page-frame__filters:has(> .services-search) {
+    flex-wrap: wrap;
+    row-gap: 12px;
+
+    > .services-search {
+      flex: 1 1 100%;
+
+      .data-iterator-filter-controls__item,
+      .data-iterator-filter-controls__item > div {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+    }
+  }
 }
 </style>

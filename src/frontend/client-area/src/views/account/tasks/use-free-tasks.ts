@@ -20,8 +20,8 @@ export function useFreeTasks () {
   const lastPage = ref(1)
   const page = ref(1)
   const itemsPerPage = ref(TASKS_PER_PAGE)
-  const loading = ref(false)
-  const initialLoading = ref(true)
+  // The one skeleton flag: `true` before the first answer and for every load the user starts; a poll never sets it.
+  const loading = ref(true)
   const now = ref(Date.now())
   // `''` is the "All" item of each select, not an unset value; `listFreeTasks` sends a filter only when it is set.
   const status = ref('')
@@ -99,7 +99,6 @@ export function useFreeTasks () {
       return
     }
     loading.value = false
-    initialLoading.value = false
     schedule({ failed })
   }
 
@@ -158,5 +157,5 @@ export function useFreeTasks () {
     document.removeEventListener('visibilitychange', onVisibilityChange)
   })
 
-  return { tasks, total, lastPage, page, itemsPerPage, status, action, project, projectOptions, statusTab, expandedKey, loading, initialLoading, now, changePage, changePerPage, changeFilter }
+  return { tasks, total, lastPage, page, itemsPerPage, status, action, project, projectOptions, statusTab, expandedKey, loading, now, changePage, changePerPage, changeFilter }
 }

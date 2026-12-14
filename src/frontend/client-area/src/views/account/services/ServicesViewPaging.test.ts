@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import * as servicesApi from './services.api'
@@ -31,7 +32,7 @@ function plans (count: number): Service[] {
 async function mountView () {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { integrations: {}, billing_enabled: true }, user: { name: 'Jane' } } as never)
+  useSessionStore().hydrateHome({ app: { integrations: {}, ...editionApp('single-server-community', { services_page: true }), billing_enabled: true }, user: { name: 'Jane' } } as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
   await router.push('/services')
   const wrapper = await mountKit(ServicesView, { global: { plugins: [pinia, router] } })
@@ -42,7 +43,8 @@ async function mountView () {
 type Mounted = Awaited<ReturnType<typeof mountView>>
 
 function planNames (wrapper: Mounted): string[] {
-  return wrapper.findAll('tbody tr').map(tr => tr.findAll('td')[0]!.text())
+  // The plan name of the first cell (the service id beside it is `services-id`).
+  return wrapper.findAll('tbody tr').map(tr => tr.findAll('td')[0]!.find('p').text())
 }
 
 async function goToPage (wrapper: Mounted, pageNumber: number): Promise<void> {

@@ -1,4 +1,3 @@
-import type { HomeResponse } from '@/shared/session/session.api'
 import { sanitizeInternalPath } from '@/shared/session/login-redirect'
 import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
 
@@ -7,7 +6,6 @@ import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
  * next only accepts safe internal paths and falls back to the base SPA path otherwise.
  */
 export function resolveSsoLoginDestination (
-  home: HomeResponse,
   redirectQuery: unknown,
 ): { path: string, query?: Record<string, string> } {
   const redirect = Array.isArray(redirectQuery) ? redirectQuery[0] : redirectQuery
@@ -17,5 +15,5 @@ export function resolveSsoLoginDestination (
       return sanitized
     }
   }
-  return { path: preferredSpaBase(home) }
+  return { path: preferredSpaBase() }
 }

@@ -1,11 +1,10 @@
-// The modals and the outcome of each request.
 import type { Device } from './account.api'
+// The modals and the outcome of each request.
+import type { Translate } from '@/shared/i18n/translate'
 import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
 import type { ModalCheckboxField } from '@/shared/ui/modal/basic-modal.types'
 import { escapeHtml } from '@/shared/format/escape-html'
 import { cancelButton } from '@/shared/ui/modal/action-modal'
-
-type Translate = (key: string, options?: Record<string, unknown>) => string
 
 export type DeviceModalKind = 'forget' | 'mass-forget' | 'logout'
 
@@ -59,13 +58,18 @@ export function forgetDeviceOptions (t: Translate, device: Device): DeviceModal 
   }
 }
 
-/** The mass copy has no ip: the plural `info` ignores it. */
-export function massForgetOptions (t: Translate, devices: Device[]): DeviceModal {
+/**
+ * The list has a row per session, so one device signed in twice is selected twice: it is forgotten once (a second
+ * POST would answer 404 "Not found" after the first had worked) and counted once. One device names its ip, as the
+ * singular `info` does for a single forget; the plural ignores it.
+ */
+export function massForgetOptions (t: Translate, selected: Device[]): DeviceModal {
+  const devices = selected.filter((device, index) => selected.findIndex(other => other.device_id === device.device_id) === index)
   const count = devices.length
   return {
     kind: 'mass-forget',
     title: t('heading.accountPage.modal.device.forget.title', { count }),
-    message: t('heading.accountPage.modal.device.forget.info', { count }),
+    message: t('heading.accountPage.modal.device.forget.info', count === 1 ? { count, ip: boldIp(devices[0]!) } : { count }),
     color: 'error',
     icon: '$alertwarning',
     confirmField: confirmField(t, 'form.confirmDelete.forgetDevice', count),

@@ -47,6 +47,7 @@
   import { useSessionStore } from '@/shared/session/session.store'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
+  import { resolveRegistrationTerms } from './registration-terms'
 
   const { t } = useTranslation()
   const route = useRoute()
@@ -57,18 +58,7 @@
   const buttons = computed<ModalButton[]>(() => [{ id: 'close', label: t('button.close'), color: 'normal', type: 'cancel' }])
 
   /** HTML (`v-safe-html:rich`): admin-configured terms from `/api/home`. Legacy rendered them raw; next strips script, handlers and unsafe links. */
-  const termsHtml = computed(() => {
-    const app = session.home?.app
-    if (!app) {
-      return ''
-    }
-
-    if (Object.prototype.hasOwnProperty.call(route.query, 'control-panel-upgrade')) {
-      return app.from_control_panel_registration?.tos ?? ''
-    }
-
-    return app.registration_tos ?? ''
-  })
+  const termsHtml = computed(() => resolveRegistrationTerms(session.home, route.query))
 </script>
 
 <style lang="scss" scoped src="@/shared/ui/modal/BasicModal.scss" />

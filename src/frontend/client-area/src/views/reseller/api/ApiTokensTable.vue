@@ -16,15 +16,30 @@
           :full-width-search="false"
           show-search-term
         />
-
-        <PageAddButton
-          :aria-label="t('button.apiToken.create')"
-          data-testid="reseller-api-create"
-          :label="t('button.apiToken.create')"
-          @click="createModal?.open()"
-        />
       </template>
     </PageTitle>
+
+    <AppMessage
+      class="mt-3"
+      data-testid="reseller-api-keys-pointer"
+      variant="info"
+    >
+      {{ apiPageOffered ? t('reseller.apiTokens.keysPointer') : t('reseller.apiTokens.legacyOnly') }}
+
+      <template
+        v-if="apiPageOffered"
+        #action
+      >
+        <AppButton
+          color="info"
+          data-testid="reseller-api-open-developer"
+          kind="primary"
+          to="/my-account?tab=api"
+        >
+          {{ t('reseller.apiTokens.openApiPage') }}
+        </AppButton>
+      </template>
+    </AppMessage>
 
     <v-container class="px-0 py-3">
       <v-row>
@@ -67,14 +82,6 @@
                   <no-data-api-tokens-illustration />
                 </template>
 
-                <template #action>
-                  <PageAddButton
-                    :aria-label="t('button.apiToken.create')"
-                    data-testid="reseller-api-create-empty"
-                    :label="t('button.apiToken.create')"
-                    @click="createModal?.open()"
-                  />
-                </template>
               </EmptyState>
             </template>
 
@@ -113,11 +120,6 @@
             </template>
           </data-table>
 
-          <api-token-create-modal
-            ref="createModal"
-            @api-token-created="onTokenCreated"
-          />
-
           <api-token-delete-modal
             ref="deleteModal"
             @api-token-deleted="onTokenDeleted"
@@ -139,13 +141,16 @@
   import { listResellerApiTokens } from '@/views/reseller/reseller.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
-  import PageAddButton from '@/shared/ui/buttons/PageAddButton.vue'
+  import { hasUserApiAccess } from '@/shared/session/home-access'
+  import { useSessionStore } from '@/shared/session/session.store'
+  import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DataIteratorFilterControls from '@/shared/ui/data-iterator/DataIteratorFilterControls.vue'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
   import { sortByV2 } from '@/shared/ui/data-table/v2-sort'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import NoDataApiTokensIllustration from '@/shared/ui/illustrations/NoDataApiTokensIllustration.vue'
+  import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
   import {
     API_TOKEN_HEADERS,
@@ -156,12 +161,16 @@
     numberOfPages,
     POSSIBLE_ITEMS_PER_PAGE,
   } from './api-tokens-table'
-  import ApiTokenCreateModal from './ApiTokenCreateModal.vue'
   import ApiTokenDeleteModal from './ApiTokenDeleteModal.vue'
   import ApiTokensTableCell from './ApiTokensTableCell.vue'
 
   const { t } = useTranslation()
   const alerts = useAlertsStore()
+  const session = useSessionStore()
+
+  // The user's own REST and MCP keys (My Account's API tab) are a different store from these tokens, which an earlier
+  // build made and which no longer sign in (ResellerApiTokens). Where the tab is offered, the page points there.
+  const apiPageOffered = computed(() => hasUserApiAccess(session.home))
 
   const fetching = ref(false)
   const tokens = ref<ResellerApiToken[]>([])
@@ -181,12 +190,8 @@
     page.value = 1
   }
 
-  const createModal = ref<InstanceType<typeof ApiTokenCreateModal> | null>(null)
-
-  // Legacy adds the row with `unshift`; the sort decides where it lands.
-  function onTokenCreated (token: ResellerApiToken): void {
-    tokens.value = [token, ...tokens.value]
-  }
+  // No Create. The panel refuses every new token (admin-area-controller ResellerApiTokens::create()),
+  // so the page lists an earlier version's tokens for deletion only and says so whether or not the API page is offered.
 
   const deleteModal = ref<InstanceType<typeof ApiTokenDeleteModal> | null>(null)
 

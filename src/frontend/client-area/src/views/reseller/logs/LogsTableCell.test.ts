@@ -1,6 +1,8 @@
 import type { ResellerLogRow } from '@/views/reseller/reseller.api'
 import { flushPromises } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import LogsTableCell from './LogsTableCell.vue'
 
@@ -26,11 +28,16 @@ const HEADER = {
 async function mountCell (header: keyof typeof HEADER, props: { item?: ResellerLogRow, isMobile?: boolean } = {}) {
   return mountKit(LogsTableCell, {
     props: { item: row(), header: HEADER[header], ...props },
+    global: { plugins: [createPinia()] },
     attachTo: document.body,
   })
 }
 
 describe('reseller LogsTableCell', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
   it('links the instance in a new tab with its name', async () => {
     const wrapper = await mountCell('instance')
 
@@ -81,5 +88,20 @@ describe('reseller LogsTableCell', () => {
     await flushPromises()
     expect(document.body.textContent).toContain('2026-03-05 14:07')
     fixed.unmount()
+  })
+
+  it('shows the tooltip date in the default date format', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSessionStore().home = { app: { default_date_format: 'DD.MM.YYYY' } } as never
+    const wrapper = await mountKit(LogsTableCell, {
+      props: { item: row(), header: HEADER.date },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    })
+    wrapper.getComponent({ name: 'VTooltip' }).vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(document.body.textContent).toContain('05.03.2026 14:07')
+    wrapper.unmount()
   })
 })

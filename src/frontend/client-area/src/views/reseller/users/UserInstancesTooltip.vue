@@ -51,7 +51,7 @@
               <InstanceAvatar
                 :documentation-link="documentationLink"
                 :instance="item"
-                :single-server="isSingleServer"
+                :preview-offered="offered.preview"
                 :size="40"
               />
 
@@ -88,7 +88,7 @@
                 class="instance__created p-sm"
               >
                 <span>{{ t('reseller.user.created') }}:</span>
-                <span class="font-weight-bold">{{ new Date(item.created_at).toLocaleDateString('gb-GB') }}</span>
+                <span class="font-weight-bold">{{ formatDate(item.created_at) }}</span>
               </div>
             </router-link>
           </template>
@@ -163,7 +163,9 @@
   import { getErrorMessage } from '@/shared/api/error-message'
   import { preferredSpaBase } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
+  import { useCapabilities } from '@/shared/session/use-capabilities'
   import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import { userInstancesTooltipLocation } from './user-instances-tooltip-location'
 
@@ -177,8 +179,10 @@
 
   const { t } = useTranslation()
   const session = useSessionStore()
+  const formatDate = useDateFormat()
   const alerts = useAlertsStore()
-  const { spaPath, isSingleServer } = useSpaResourcePath()
+  const { spaPath } = useSpaResourcePath()
+  const offered = useCapabilities()
 
   const opened = ref(false)
   const locationStrategy = computed(() => userInstancesTooltipLocation(props.left))
@@ -186,7 +190,7 @@
   const instances = ref<InstanceResource[]>([])
 
   const documentationLink = computed(() => String(session.home?.app?.documentation_link ?? ''))
-  const instancesListPath = computed(() => preferredSpaBase(session.home))
+  const instancesListPath = computed(() => preferredSpaBase())
 
   // The tooltip hosts the `StatusIndicator`s, so it owes them the issue resolve.
   const resolver = useIssueResolve()

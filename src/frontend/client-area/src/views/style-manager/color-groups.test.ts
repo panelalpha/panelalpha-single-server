@@ -25,6 +25,25 @@ describe('activeGroupBase', () => {
   })
 })
 
+describe('PREDEFINED_COLOR_GROUPS', () => {
+  const channels = (hex: string) => [1, 3, 5].map(at => Number.parseInt(hex.slice(at, at + 2), 16))
+
+  it('gives every group a lighten1 lighter than its base on every channel (pitest16-44)', () => {
+    for (const group of PREDEFINED_COLOR_GROUPS) {
+      const base = channels(group.base)
+      const lighter = channels(group.lighten1).map((value, index) => value > base[index]!)
+      expect({ base: group.base, lighter }).toEqual({ base: group.base, lighter: [true, true, true] })
+    }
+  })
+
+  it('still marks the group of a theme saved with the old lighten1', () => {
+    expect(activeGroupBase({ base: '#9D5EAD', lighten1: '#9D5EAD', lighten2: '#EDD2F4', lighten4: '#F6EAF9', darken1: '#854495' })).toBe('#9D5EAD')
+    expect(activeGroupBase({ base: '#44aa92', lighten1: '#345567', lighten2: '#CFF0E8', lighten4: '#E5F8F3', darken1: '#30927A' })).toBe('#44AA92')
+    // The old value of one group is no match for another.
+    expect(activeGroupBase({ ...PREDEFINED_COLOR_GROUPS[0], lighten1: '#345567' })).toBe('')
+  })
+})
+
 describe('normalizePickedHex', () => {
   it('keeps 6 digits upper-case like V2 color.hex and drops alpha', () => {
     expect(normalizePickedHex('#1fd895')).toBe('#1FD895')

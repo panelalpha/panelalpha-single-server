@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import * as resellerApi from '@/views/reseller/reseller.api'
 import { toInstanceResource } from '@/entities/project/instance-resource'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import UserInstancesTooltip from './UserInstancesTooltip.vue'
@@ -60,7 +61,7 @@ function instance (id: number, overrides: Record<string, unknown> = {}) {
 async function mountTooltip (props: { instancesCount?: number } = {}, singleServer = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { single_server: { active: singleServer } }, user: {} } as never)
+  useSessionStore().hydrateHome({ app: { ...editionApp(singleServer ? 'single-server-pro' : 'multi-server-business'), single_server: { active: singleServer } }, user: {} } as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => h('div') } }] })
   await router.push('/')
   const wrapper = await mountKit(UserInstancesTooltip, {
@@ -121,14 +122,14 @@ describe('UserInstancesTooltip', () => {
     wrapper.unmount()
   })
 
-  it('links every instance to /instances/:id and the full list to /instances on multi-server', async () => {
+  it('links every instance to /projects/:id and the full list to /projects on multi-server too', async () => {
     vi.mocked(resellerApi.listResellerUserInstances).mockResolvedValue([instance(1), instance(2)])
     const { wrapper } = await mountTooltip()
     await openMenu(wrapper)
 
     const rows = Array.from(body().querySelectorAll<HTMLAnchorElement>('[data-testid="user-instance-row"]'))
-    expect(rows.map(row => row.getAttribute('href'))).toEqual(['/instances/1', '/instances/2'])
-    expect(body().querySelector('[data-testid="user-instances-full-list"]')?.getAttribute('href')).toBe('/instances')
+    expect(rows.map(row => row.getAttribute('href'))).toEqual(['/projects/1', '/projects/2'])
+    expect(body().querySelector('[data-testid="user-instances-full-list"]')?.getAttribute('href')).toBe('/projects')
     expect(body().textContent).toContain('Site 1')
     expect(body().textContent).toContain('reseller.user.sharedInstances')
     wrapper.unmount()

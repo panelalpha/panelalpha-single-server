@@ -47,8 +47,8 @@
               <EmptyState
                 v-else
                 data-testid="reseller-users-empty"
-                :desc="t('reseller.logs.noLogsDesc')"
-                :title="t('reseller.logs.noLogs')"
+                :desc="t('reseller.user.noUsersDesc')"
+                :title="t('reseller.user.noUsers')"
                 title-tag="h6"
                 variant="cell"
               >

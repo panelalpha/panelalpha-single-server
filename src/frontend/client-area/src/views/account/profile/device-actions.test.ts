@@ -60,7 +60,21 @@ describe('massForgetOptions', () => {
     expect(modal.message).toBe('heading.accountPage.modal.device.forget.info:{"count":2}')
     expect(modal.confirmField.label).toBe('form.confirmDelete.forgetDevice:{"count":2}')
     expect(modal.buttons[0]!.label).toBe('button.device.forget:{"count":2}')
-    expect(modal.devices).toBe(devices)
+    expect(modal.devices).toEqual(devices)
+  })
+
+  it('takes a device signed in twice once, and names the ip of a single device (PA-990 L4/L8)', () => {
+    const twice = [device('1.1.1.1', 'a'), { ...device('1.1.1.1', 'a'), session_id: 's2' }]
+    const modal = massForgetOptions(t, twice)
+
+    expect(modal.devices).toEqual([twice[0]])
+    expect(modal.title).toBe('heading.accountPage.modal.device.forget.title:{"count":1}')
+    expect(modal.message).toBe('heading.accountPage.modal.device.forget.info:{"count":1,"ip":"<b>1.1.1.1</b>"}')
+    expect(modal.buttons[0]!.label).toBe('button.device.forget:{"count":1}')
+
+    const two = massForgetOptions(t, [...twice, device('2.2.2.2', 'b')])
+    expect(two.devices.map(item => item.device_id)).toEqual(['a', 'b'])
+    expect(two.message).toBe('heading.accountPage.modal.device.forget.info:{"count":2}')
   })
 })
 

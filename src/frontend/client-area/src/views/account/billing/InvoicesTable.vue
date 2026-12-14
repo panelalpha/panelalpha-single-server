@@ -4,6 +4,7 @@
   <data-table
     :actions-sort="false"
     announce-sort
+    :custom-filter="searchFilter"
     :filter-keys="INVOICES_SEARCH_KEYS"
     footer-pages="page"
     footer-testid="billing-footer"
@@ -77,7 +78,7 @@
           <!-- Accessible name added; legacy has none. -->
           <AppButton
             v-bind="activatorProps"
-            :aria-label="t('Download')"
+            :aria-label="t('button.download')"
             class="btn-icon invoice-download px-2"
             data-testid="billing-download"
             kind="secondary"
@@ -93,7 +94,7 @@
 
         <div>
           <p class="p-3 mb-0">
-            {{ t('Download') }}
+            {{ t('button.download') }}
           </p>
         </div>
       </v-tooltip>
@@ -108,12 +109,13 @@
   import { ref } from 'vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
   import { getInvoicePaymentUrl, invoiceDownloadUrl } from './billing.api'
   import { isValidPaymentUrl } from './invoice-actions'
-  import { INVOICES_SEARCH_KEYS } from './invoices-table'
+  import { INVOICES_SEARCH_KEYS, invoiceSearchFilter } from './invoices-table'
   import InvoicesTableCell from './InvoicesTableCell.vue'
 
   const props = defineProps<{
@@ -137,9 +139,12 @@
   }>()
 
   const { t } = useTranslation()
+  const formatDate = useDateFormat()
+  // The search also finds a date as the cell shows it.
+  const searchFilter = invoiceSearchFilter(value => formatDate(value))
   const alerts = useAlertsStore()
 
-  const INVOICE_CELL_KEYS = ['id', 'duedate', 'total', 'status']
+  const INVOICE_CELL_KEYS = ['id', 'date', 'duedate', 'total', 'status']
 
   function billingRowAttrs (): Record<string, string> {
     return { 'data-testid': 'billing-row' }

@@ -46,6 +46,21 @@ describe('TwoFactorAuthDisableConfirmation', () => {
     wrapper.unmount()
   })
 
+  it('emits password-required when the panel wants the password first', async () => {
+    vi.mocked(deactivateTwoFactor).mockImplementation(async (_deps, onPasswordRequired) => {
+      onPasswordRequired?.()
+      return false
+    })
+    const wrapper = await mountModal()
+
+    await wrapper.get('[data-testid="account-2fa-disable-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('password-required')).toHaveLength(1)
+    expect(wrapper.emitted('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('emits modal-close from Back', async () => {
     const wrapper = await mountModal()
 

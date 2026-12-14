@@ -1,5 +1,6 @@
 import type { HomeResponse } from '@/shared/session/session.api'
 import { describe, expect, it, vi } from 'vitest'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { runSsoLoginFlow, type SsoLoginFlowDeps } from './sso-login-flow'
 
 const origin = 'https://app.test'
@@ -62,7 +63,7 @@ describe('runSsoLoginFlow', () => {
   })
 
   it('navigates to the base path when redirect is unsafe', async () => {
-    const { deps, navigate } = setup({ app: { single_server: { active: true } }, user: {} }, { redirect: '//evil.com' })
+    const { deps, navigate } = setup({ app: { ...editionApp('single-server-pro'), single_server: { active: true } }, user: {} }, { redirect: '//evil.com' })
     await runSsoLoginFlow(deps)
     expect(navigate).toHaveBeenCalledWith({ path: '/projects' })
   })

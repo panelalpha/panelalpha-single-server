@@ -1,8 +1,12 @@
 <template>
   <b v-if="column === 'id'">{{ invoice.number || invoice.id }}</b>
 
+  <span v-else-if="column === 'date'">
+    {{ formatDate(invoice.date) }}
+  </span>
+
   <span v-else-if="column === 'duedate' && !isInvoiceOverdue(invoice)">
-    {{ invoice.duedate }}
+    {{ formatDate(invoice.duedate) }}
   </span>
 
   <div
@@ -10,7 +14,7 @@
     class="d-flex align-center text--error-base"
     data-testid="billing-overdue"
   >
-    <span class="mr-2">{{ invoice.duedate }}</span>
+    <span class="mr-2">{{ formatDate(invoice.duedate) }}</span>
 
     <v-tooltip
       location="bottom"
@@ -56,6 +60,7 @@
   import type { Invoice } from './billing.api'
   // The cells of one invoice (desktop cell and mobile card field).
   import { useTranslation } from 'i18next-vue'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import { isInvoiceOverdue } from './invoices-table'
   import InvoiceStatusLabel from './InvoiceStatusLabel.vue'
 
@@ -65,6 +70,7 @@
   }>()
 
   const { t } = useTranslation()
+  const formatDate = useDateFormat()
 
   function field (key: string): unknown {
     return (props.invoice as unknown as Record<string, unknown>)[key]

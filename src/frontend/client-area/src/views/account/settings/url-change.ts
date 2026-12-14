@@ -1,6 +1,6 @@
 // The Application URL and the default domain, edited in place on the General form (legacy edited the hostname in a modal).
 // Validation and the OAuth callbacks after a URL change.
-import type { Translate } from './settings-general'
+import type { Translate } from '@/shared/i18n/translate'
 
 const HOSTNAME = /^[a-z0-9.-]+$/i
 

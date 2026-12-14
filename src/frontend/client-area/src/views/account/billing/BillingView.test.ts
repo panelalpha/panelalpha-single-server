@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import * as billingApi from './billing.api'
@@ -36,15 +37,16 @@ describe('BillingView', () => {
     vi.resetAllMocks()
   })
 
-  it('redirects to /instances without a request when billing is disabled (app)', async () => {
-    const { push } = await mountBilling(makeHome({ billing_enabled: false }))
+  // /projects in every edition, Multi included.
+  it('redirects to /projects without a request when billing is disabled (Multi)', async () => {
+    const { push } = await mountBilling(makeHome({ billing_enabled: false, ...editionApp('multi-server-business'), single_server: { active: false } }))
 
-    expect(push).toHaveBeenCalledWith('/instances')
+    expect(push).toHaveBeenCalledWith('/projects')
     expect(billingApi.getBilling).not.toHaveBeenCalled()
   })
 
   it('redirects to /projects without a request when billing is disabled (single server)', async () => {
-    const { push } = await mountBilling(makeHome({ billing_enabled: false, single_server: { active: true } }))
+    const { push } = await mountBilling(makeHome({ billing_enabled: false, ...editionApp('single-server-pro'), single_server: { active: true } }))
 
     expect(push).toHaveBeenCalledWith('/projects')
     expect(billingApi.getBilling).not.toHaveBeenCalled()
@@ -58,7 +60,7 @@ describe('BillingView', () => {
     expect(billingApi.getBilling).toHaveBeenCalledTimes(1)
     expect(wrapper.get('h1').text()).toBe('heading.billing.title')
     expect(wrapper.find('[data-testid="billing-empty"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="billing-empty-back"]').attributes('href')).toBe('/instances')
+    expect(wrapper.get('[data-testid="billing-empty-back"]').attributes('href')).toBe('/projects')
   })
 
   it('shows the empty view for data: null', async () => {
@@ -75,6 +77,37 @@ describe('BillingView', () => {
     expect(wrapper.find('[data-testid="billing-empty"]').exists()).toBe(true)
     expect(alerts.activeAlerts).toHaveLength(1)
     expect(alerts.activeAlerts[0]).toMatchObject({ success: false })
+  })
+
+  // The panel answers 409 when no billing system is configured (admin-area-controller,
+  // UserBilling::assertSystem()). That message is the page's state: it is shown alone,
+  // without the trial invitation and without an alert repeating it.
+  it('shows only the panel message when billing is not set up (409)', async () => {
+    vi.mocked(billingApi.getBilling).mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { message: 'Billing isn\'t set up yet. Contact the panel\'s administrator.' } },
+    })
+    const { wrapper, alerts } = await mountBilling(makeHome())
+
+    expect(wrapper.find('[data-testid="billing-not-set-up"]').text()).toContain('Billing isn\'t set up yet. Contact the panel\'s administrator.')
+    expect(wrapper.find('[data-testid="billing-empty"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('heading.billing.noData.text')
+    expect(wrapper.get('[data-testid="billing-not-set-up-back"]').attributes('href')).toBe('/projects')
+    expect(alerts.activeAlerts).toHaveLength(0)
+  })
+
+  // Billing switched off in the panel settings: the API keeps the legacy 422 "Data is not available."
+  // (admin-area-controller UserBilling::assertEnabled()). It is the same page state as the 409, not an error toast.
+  it('shows only the panel message when billing is switched off (422)', async () => {
+    vi.mocked(billingApi.getBilling).mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 422, data: { message: 'Data is not available.', errors: { 0: ['Data is not available.'] } } },
+    })
+    const { wrapper, alerts } = await mountBilling(makeHome())
+
+    expect(wrapper.find('[data-testid="billing-not-set-up"]').text()).toContain('Data is not available.')
+    expect(wrapper.find('[data-testid="billing-empty"]').exists()).toBe(false)
+    expect(alerts.activeAlerts).toHaveLength(0)
   })
 
   it('leaves the empty view for the content once invoices arrive', async () => {

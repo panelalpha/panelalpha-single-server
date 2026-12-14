@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '@/app/router'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import HubLoginView from './HubLoginView.vue'
@@ -23,12 +24,12 @@ async function mountView (setup: (session: ReturnType<typeof useSessionStore>) =
 const user = { id: 1 } as never
 
 describe('HubLoginView', () => {
-  it('replaces with /instances after a successful exchange and shows the loader', async () => {
+  it('replaces with /projects after a successful exchange and shows the loader, in Multi too', async () => {
     const { wrapper, replace } = await mountView(session => {
-      session.home = { user, app: {} } as never
+      session.home = { user, app: { ...editionApp('multi-server-business') } } as never
     })
 
-    expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/instances' })
+    expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/projects' })
     expect(wrapper.get('[data-testid="auth-title"]').text()).toBe('button.signInWithPanelAlpha')
     expect(wrapper.find('[data-testid="auth-submit"]').exists()).toBe(false)
     wrapper.unmount()
@@ -36,7 +37,7 @@ describe('HubLoginView', () => {
 
   it('replaces with /projects under single server', async () => {
     const { wrapper, replace } = await mountView(session => {
-      session.home = { user, app: { single_server: { active: true } } } as never
+      session.home = { user, app: { ...editionApp('single-server-pro'), single_server: { active: true } } } as never
     })
 
     expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/projects' })
@@ -45,7 +46,7 @@ describe('HubLoginView', () => {
 
   it('replaces with the project page a ticket for one app landed on', async () => {
     const { wrapper, replace } = await mountView(session => {
-      session.home = { user, app: { single_server: { active: true } } } as never
+      session.home = { user, app: { ...editionApp('single-server-pro'), single_server: { active: true } } } as never
       session.hubLoginDestination = '/projects/12'
     })
 

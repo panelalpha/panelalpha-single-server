@@ -65,17 +65,22 @@
       </MobileTableField>
     </template>
 
-    <!-- Without billing (and without the Limits action of a paid edition) there is no actions slot at all, so the mobile card
-         has no empty Actions field either. -->
+    <!-- Without billing (and without the Limits and Usage actions of a paid edition) there is no actions slot at all, so the mobile
+         card has no empty Actions field either. -->
     <template
       v-if="hasActions"
       #actions="{ row }"
     >
       <ServiceLimitsButton
-        v-if="limitsInstance(limitsStateOf(asRow(row)))"
-        :instance="limitsInstance(limitsStateOf(asRow(row)))!"
+        v-if="manageableLimitsInstance(limitsStateOf(asRow(row)))"
+        :instance="manageableLimitsInstance(limitsStateOf(asRow(row)))!"
         @limits-saved="emit('limits-saved', $event)"
         @limits-updated="(id, resources) => emit('limits-updated', id, resources)"
+      />
+
+      <ServiceUsageButton
+        v-if="hasUsage(asRow(row), usageEnabled)"
+        :service="asRow(row)"
       />
 
       <cancel-service-button
@@ -142,12 +147,14 @@
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import CancelServiceButton from './CancelServiceButton.vue'
-  import { limitsInstance } from './service-limits'
+  import { manageableLimitsInstance } from './service-limits'
+  import { hasUsage } from './service-usage'
   import ServiceLimitsButton from './ServiceLimitsButton.vue'
   import ServiceLimitsCell from './ServiceLimitsCell.vue'
   import { upgradeButtonColor } from './services-cells'
   import { SERVICES_SEARCH_KEYS } from './services-list'
   import ServicesTableCell from './ServicesTableCell.vue'
+  import ServiceUsageButton from './ServiceUsageButton.vue'
 
   const props = withDefaults(defineProps<{
     services: ServiceRow[]
@@ -159,8 +166,10 @@
     sortBy?: LegacySortHeader | false
     sortDesc?: boolean
     billingEnabled?: boolean
-    /** Paid editions: the Limits column and the Manage limits action of the plan's project (as Project details > Limits). */
+    /** The Limits column of the plan's project (as Project details > Limits); Manage limits where the user may change them. */
     limitsEnabled?: boolean
+    /** Paid editions: the Usage action, the plan usage of the plan's hosting accounts (`planUsageOnServices`). */
+    usageEnabled?: boolean
     /** The fetched project of a plan row (`useServiceProjects`); nothing while it is not asked for. */
     limitsStateOf?: (service: ServiceRow) => ProjectState | undefined
   }>(), {
@@ -173,6 +182,7 @@
     sortDesc: true,
     billingEnabled: true,
     limitsEnabled: false,
+    usageEnabled: false,
     limitsStateOf: () => undefined,
   })
 
@@ -209,8 +219,10 @@
   }
 
   // Legacy header texts go through `$t` and then `table.header.*` (`TableCustomSort`).
-  // The Actions column holds the billing buttons and, in a paid edition, the Limits action; with neither it goes away.
-  const hasActions = computed(() => props.billingEnabled || props.limitsEnabled)
+  // The Actions column holds the billing buttons, Manage limits and Usage; with none it goes away.
+  const hasActions = computed(() => props.billingEnabled
+    || (props.limitsEnabled && props.services.some(service => manageableLimitsInstance(props.limitsStateOf(service)) !== null))
+    || props.services.some(service => hasUsage(service, props.usageEnabled)))
 
   const headers = computed<LegacySortHeader[]>(() => [
     { text: t('plan_name'), value: 'plan_name', sortable: true },

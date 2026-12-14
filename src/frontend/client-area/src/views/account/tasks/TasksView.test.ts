@@ -7,6 +7,7 @@ import { h } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { listProjectOptions } from '@/entities/project/project-options.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import PageFrame from '@/shared/ui/page-frame/PageFrame.vue'
 import { mountKit } from '@/test/mount-kit'
@@ -15,6 +16,7 @@ import TasksView from './TasksView.vue'
 
 vi.mock('./tasks.api', () => ({
   listFreeTasks: vi.fn(),
+  getFreeTaskLog: vi.fn(async () => ({ status: 'completed', lines: [], nextAfterId: 0 })),
 }))
 
 vi.mock('@/entities/project/project-options.api', () => ({
@@ -60,7 +62,7 @@ async function mountView () {
   vi.mocked(listProjectOptions).mockResolvedValue([])
   const pinia = createPinia()
   setActivePinia(pinia)
-  useSessionStore().hydrateHome({ app: { single_server: { active: true } }, user: {} } as never)
+  useSessionStore().hydrateHome({ app: { ...editionApp('single-server-pro'), single_server: { active: true } }, user: {} } as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => h('div') } }] })
   await router.push('/')
   const wrapper = await mountKit(TasksView, { global: { plugins: [pinia, router] } })
@@ -184,7 +186,7 @@ describe('TasksView (frame and list)', () => {
     expect(wrapper.text()).toContain('tasks.actions.backup')
   })
 
-  it('shows the skeleton during the first load only', async () => {
+  it('shows the skeleton during the first load', async () => {
     const pending = deferred<typeof EMPTY>()
     vi.mocked(freeApi.listFreeTasks).mockReturnValue(pending.promise)
     const { wrapper } = await mountView()
@@ -199,6 +201,46 @@ describe('TasksView (frame and list)', () => {
     await flushPromises()
 
     expect(wrapper.find('.v-skeleton-loader').exists()).toBe(false)
+  })
+
+  it('shows the skeleton again on a status tab change and brings the rows back after the answer', async () => {
+    vi.mocked(freeApi.listFreeTasks).mockResolvedValueOnce({ items: [task()], total: 1, lastPage: 1 })
+    const { wrapper } = await mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="tasks-skeleton"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="tasks-row"]')).toHaveLength(1)
+
+    const pending = deferred<{ items: FreeTask[], total: number, lastPage: number }>()
+    vi.mocked(freeApi.listFreeTasks).mockReturnValueOnce(pending.promise)
+    pickTab(wrapper, 2)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="tasks-skeleton"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tasks-row"]').exists()).toBe(false)
+
+    pending.resolve({ items: [task({ id: 2, status: 'failed' })], total: 1, lastPage: 1 })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="tasks-skeleton"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="tasks-row"]')).toHaveLength(1)
+  })
+
+  it('does not render the Vuetify loading text on a tab change from an empty list', async () => {
+    vi.mocked(freeApi.listFreeTasks).mockResolvedValueOnce(EMPTY)
+    const { wrapper } = await mountView()
+    await flushPromises()
+
+    const pending = deferred<typeof EMPTY>()
+    vi.mocked(freeApi.listFreeTasks).mockReturnValueOnce(pending.promise)
+    pickTab(wrapper, 2)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="tasks-skeleton"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Loading items...')
+    expect(wrapper.text()).not.toContain('$vuetify.dataIterator.loadingText')
+
+    pending.resolve(EMPTY)
+    await flushPromises()
   })
 
   it('shows the empty state with the tasks.empty keys and no header row', async () => {
@@ -295,7 +337,7 @@ describe('TasksView (frame and list)', () => {
     const rows = wrapper.findAll('[data-testid="tasks-row"]')
     expect(rows[0].get('a.tasks-project__link').attributes('href')).toBe('/projects/7/general')
     expect(rows[1].find('a.tasks-project__link').exists()).toBe(false)
-    // Decision 2026-11-09: an unlinked task shows a dash, not the username (it read as a project name).
+    // An unlinked task shows a dash, not the username (which reads as a project name).
     expect(rows[1].findAll('td')[1].text()).toBe('—')
   })
 
@@ -371,7 +413,7 @@ describe('TasksView (groups and details)', () => {
   it('puts a group header before the first task of each day, in the order of the server', async () => {
     const wrapper = await mountList()
 
-    expect(wrapper.findAll('tr.data-table__group').map(group => group.text())).toEqual(['Today', 'Yesterday', '20 Oct 2026'])
+    expect(wrapper.findAll('tr.data-table__group').map(group => group.text())).toEqual(['Today', 'Yesterday', '2026-10-20'])
     // Header, row, row, header, row, header, row: no header between two tasks of one day.
     const sequence = wrapper.findAll('tbody tr').map(row => (row.classes().includes('data-table__group') ? 'group' : 'row'))
     expect(sequence).toEqual(['group', 'row', 'row', 'group', 'row', 'group', 'row'])

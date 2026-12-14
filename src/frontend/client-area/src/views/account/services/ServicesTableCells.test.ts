@@ -50,10 +50,17 @@ describe('ServicesTable cells', () => {
     expect(rows[0]!.text()).toContain('general.suspended')
     expect(rows[0]!.text()).toContain('0/5')
     expect(rows[0]!.findAll('td')[2]!.text()).toBe('-')
-    expect(rows[1]!.text()).toMatch(/Expires .*ago/)
+    expect(rows[1]!.text()).toMatch(/general.expires .*ago/)
     // The limit chip only: no status chip for an active paid plan.
     expect(rows[2]!.findAll('.custom-label')).toHaveLength(1)
     expect(rows[2]!.find('.custom-label').classes()).toContain('custom-label--purple')
+    wrapper.unmount()
+  })
+
+  it('shows the service id beside the plan name, so several services of one plan differ', async () => {
+    const wrapper = await mountTable({ services: [row(1, { plan_name: 'Default' }), row(2, { plan_name: 'Default' })] })
+
+    expect(wrapper.findAll('[data-testid="services-id"]').map(node => node.text())).toEqual(['#1', '#2'])
     wrapper.unmount()
   })
 
@@ -79,7 +86,7 @@ describe('ServicesTable cells', () => {
 
     expect(wrapper.text()).toContain('one.test')
     const more = wrapper.get('[data-testid="services-more-sites"]')
-    expect(more.text()).toBe('+ 2 more')
+    expect(more.text()).toBe('+ 2 general.more')
     await more.trigger('mouseenter')
     await new Promise(resolve => setTimeout(resolve, 300))
     await flushPromises()

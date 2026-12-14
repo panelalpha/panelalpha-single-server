@@ -60,6 +60,14 @@ async function setup (props: { reseller?: boolean } = {}, initial = '/') {
   return { router, wrapper }
 }
 
+// The drawer draws its content once it has been opened.
+async function setupOpen (props: { reseller?: boolean } = {}, initial = '/') {
+  const result = await setup(props, initial)
+  emit('style-manager-open')
+  await flushPromises()
+  return result
+}
+
 const drawer = () => document.body.querySelector('[data-testid="style-manager-drawer"]') as HTMLElement
 const activator = () => document.body.querySelector('[data-testid="style-manager-activator"]') as HTMLElement | null
 const isOpen = () => drawer().classList.contains('v-navigation-drawer--active')
@@ -78,9 +86,15 @@ afterEach(async () => {
 })
 
 describe('StyleManagerMenu frame', () => {
-  it('renders the title, the sections and the footer buttons, closed', async () => {
-    await setup({ reseller: false })
+  it('draws no content and no Save Changes until it is opened (pitest16-44)', async () => {
+    await setup({ reseller: true })
     expect(isOpen()).toBe(false)
+    expect(drawer().textContent).not.toContain('heading.styleManager.title')
+    expect(document.body.querySelector('[data-testid="style-manager-save"]')).toBeNull()
+  })
+
+  it('renders the title, the sections and the footer buttons once opened', async () => {
+    await setupOpen({ reseller: false })
     expect(drawer().textContent).toContain('heading.styleManager.title')
     for (const key of ['darkMode', 'logo', 'favicon', 'colorScheme', 'primaryColor']) {
       expect(drawer().textContent).toContain(`heading.styleManager.${key}.title`)
@@ -259,7 +273,7 @@ describe('StyleManagerMenu mode and additional sections', () => {
   const sw = (id: string) => document.body.querySelector(`[data-testid="${CSS.escape(id)}"] input`) as HTMLInputElement
 
   it('dark switch sets themeStore.isDark and writes isDarkMode before the body classes change', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     expect(store.isDark).toBe(false)
     const order: string[] = []
@@ -277,7 +291,7 @@ describe('StyleManagerMenu mode and additional sections', () => {
   })
 
   it('hides the Additional section when the stored style is empty and shows it for a non-empty style', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     const shadows = () => document.body.querySelector('[data-testid="style-manager-disable-shadows"]')
     expect(shadows()).not.toBeNull()
@@ -292,7 +306,7 @@ describe('StyleManagerMenu mode and additional sections', () => {
   })
 
   it('"Let Users Switch" writes allowToChangeMode and keeps the logos', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.changeColorsTheme({ style: { ...store.style }, logo: 'data:image/png;base64,AA', darkLogo: false, favicon: false })
     sw('style-manager-allow-mode').click()
@@ -302,7 +316,7 @@ describe('StyleManagerMenu mode and additional sections', () => {
   })
 
   it('shadow switch toggles disableShadows exactly once per click', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     const el = sw('style-manager-disable-shadows')
     expect(store.style.disableShadows).toBe(false)
@@ -319,7 +333,7 @@ describe('StyleManagerMenu palette and primary editor', () => {
   const groupSwatches = () => document.body.querySelectorAll<HTMLElement>('[data-testid="style-manager-color-groups"] .color-swatch')
 
   it('a click on a palette group sets themeStore.colors.primary to the whole group and keeps the logos', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.changeColorsTheme({ style: { ...store.style }, logo: 'data:image/png;base64,AA', darkLogo: false, favicon: false })
     expect(groupSwatches()).toHaveLength(5)
@@ -332,7 +346,7 @@ describe('StyleManagerMenu palette and primary editor', () => {
   })
 
   it('no swatch is active when the colours match no group', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.changeColorsTheme({ colors: { base: '#123456' } })
     await flushPromises()
@@ -340,7 +354,7 @@ describe('StyleManagerMenu palette and primary editor', () => {
   })
 
   it('renders one editor per shade with the upper-case HEX, and editing one shade updates only that shade', async () => {
-    const { wrapper } = await setup({ reseller: true })
+    const { wrapper } = await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.changeColorsTheme({ colors: { ...PREDEFINED_COLOR_GROUPS[0], lighten1: '#1fd895' } })
     await flushPromises()
@@ -389,7 +403,7 @@ describe('StyleManagerMenu logos and favicon', () => {
     ['style-manager-logo-input-dark', 'darkLogo'],
     ['style-manager-favicon-input', 'favicon'],
   ] as const)('%s: a file over 2 MB raises an error alert and leaves the store alone', async (testId, field) => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     await pick(testId, tooLarge())
     expect(readImageAsDataUrl).not.toHaveBeenCalled()
@@ -402,7 +416,7 @@ describe('StyleManagerMenu logos and favicon', () => {
     ['style-manager-logo-input-dark', 'darkLogo'],
     ['style-manager-favicon-input', 'favicon'],
   ] as const)('%s: a valid file sets the store field and keeps the others', async (testId, field) => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     const colors = { ...store.colors.primary }
     await pick(testId, new File(['x'], 'a.png', { type: 'image/png' }))
@@ -415,7 +429,7 @@ describe('StyleManagerMenu logos and favicon', () => {
   })
 
   it('renders the preview of a set logo as an img (also for SVG markup) and Remove clears only that logo', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.changeColorsTheme({ style: { ...store.style }, logo: '<svg width="1" height="1"></svg>', darkLogo: 'data:image/png;base64,D', favicon: 'data:image/png;base64,F' })
     await flushPromises()
@@ -431,7 +445,7 @@ describe('StyleManagerMenu logos and favicon', () => {
   })
 
   it('Remove on the favicon clears it', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.changeColorsTheme({ style: { ...store.style }, favicon: 'data:image/png;base64,F' })
     await flushPromises()
@@ -441,7 +455,7 @@ describe('StyleManagerMenu logos and favicon', () => {
   })
 
   it('a dropped file on the favicon area is converted and stored, and the hover state ends', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     const area = document.body.querySelector('[data-testid="style-manager-favicon-input"]')!.closest('.upload-img') as HTMLElement
     const dropTarget = area.parentElement!.parentElement as HTMLElement
@@ -469,6 +483,13 @@ describe('StyleManagerMenu Save and Restore Default', () => {
 
   const saveBtn = () => document.body.querySelector('[data-testid="style-manager-save"]') as HTMLElement
 
+  // Save sends only a theme changed since the drawer opened.
+  async function pickColor (base = '#123456') {
+    const store = useThemeStore()
+    store.changeColorsTheme({ colors: { ...store.colors.primary, base }, style: { ...store.style } })
+    await flushPromises()
+  }
+
   beforeEach(() => {
     vi.mocked(putResellerBranding).mockReset().mockResolvedValue()
     vi.mocked(putUserappBranding).mockReset().mockResolvedValue()
@@ -479,10 +500,11 @@ describe('StyleManagerMenu Save and Restore Default', () => {
     vi.mocked(putResellerBranding).mockReturnValue(new Promise<void>(done => {
       resolve = done
     }))
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const store = useThemeStore()
     store.setDarkMode(true)
     store.changeColorsTheme({ colors: { base: '#123456' }, style: { ...store.style }, logo: 'L' })
+    await flushPromises()
 
     saveBtn().click()
     await flushPromises()
@@ -500,8 +522,9 @@ describe('StyleManagerMenu Save and Restore Default', () => {
   })
 
   it('admin Save PUTs the userapp endpoint', async () => {
-    await setup({ reseller: false })
+    await setupOpen({ reseller: false })
     withHome({ admin: { app_url: 'x' } })
+    await pickColor()
     await click('style-manager-save')
     expect(putUserappBranding).toHaveBeenCalledTimes(1)
     expect(putResellerBranding).not.toHaveBeenCalled()
@@ -510,16 +533,18 @@ describe('StyleManagerMenu Save and Restore Default', () => {
 
   it('an API error raises an error alert and ends loading', async () => {
     vi.mocked(putUserappBranding).mockRejectedValue({ response: { status: 422, data: { message: 'Nope' } } })
-    await setup({ reseller: false })
+    await setupOpen({ reseller: false })
     withHome({ admin: { app_url: 'x' } })
+    await pickColor()
     await click('style-manager-save')
     expect(saveBtn().classList.contains('v-btn--loading')).toBe(false)
     expect(useAlertsStore().activeAlerts).toMatchObject([{ success: false, errorMessage: expect.stringContaining('Nope') }])
   })
 
   it('Save without an endpoint (D6) only writes localStorage: no request, no loading, no alert', async () => {
-    await setup({ reseller: false })
+    await setupOpen({ reseller: false })
     withHome({})
+    await pickColor()
     await click('style-manager-save')
     expect(putUserappBranding).not.toHaveBeenCalled()
     expect(putResellerBranding).not.toHaveBeenCalled()
@@ -528,8 +553,35 @@ describe('StyleManagerMenu Save and Restore Default', () => {
     expect(useAlertsStore().activeAlerts).toHaveLength(0)
   })
 
+  it('Save is disabled and sends nothing until the theme changes, and again after it was saved (pitest16-44)', async () => {
+    await setupOpen({ reseller: true })
+    expect(saveBtn().hasAttribute('disabled')).toBe(true)
+    await click('style-manager-save')
+    expect(putResellerBranding).not.toHaveBeenCalled()
+
+    await pickColor('#9d5ead')
+    expect(saveBtn().hasAttribute('disabled')).toBe(false)
+    await click('style-manager-save')
+    expect(putResellerBranding).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(putResellerBranding).mock.calls[0][0].colors).toMatchObject({ base: '#9d5ead' })
+
+    expect(saveBtn().hasAttribute('disabled')).toBe(true)
+    await click('style-manager-save')
+    expect(putResellerBranding).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed Save can be sent again', async () => {
+    vi.mocked(putResellerBranding).mockRejectedValueOnce({ response: { status: 500, data: { message: 'Down' } } })
+    await setupOpen({ reseller: true })
+    await pickColor()
+    await click('style-manager-save')
+    expect(saveBtn().hasAttribute('disabled')).toBe(false)
+    await click('style-manager-save')
+    expect(putResellerBranding).toHaveBeenCalledTimes(2)
+  })
+
   it('Restore Default with default_theme applies it, saves it and leaves home.app.default_theme untouched', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const defaults = { colors: { base: '#0000ff', lighten1: '#1', lighten2: '#2', lighten4: '#4', darken1: '#5' }, style: { darkMode: true, disableShadows: true, allowToChangeMode: true }, logo: 'DL', darkLogo: false as const, favicon: false as const }
     withHome({ app: { default_theme: structuredClone(defaults) } })
     const store = useThemeStore()
@@ -549,7 +601,7 @@ describe('StyleManagerMenu Save and Restore Default', () => {
   })
 
   it('Restore Default without default_theme writes the built-in theme with allowToChangeMode false (D5)', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     withHome({})
     const store = useThemeStore()
     store.setDarkMode(true)
@@ -575,21 +627,21 @@ describe('StyleManagerMenu switch DOM', () => {
   }
 
   it('keeps the DOM of the allow-mode switch', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const { html, scoped } = dom('style-manager-allow-mode')
     expect(html).toMatchInlineSnapshot(`"<div class="v-input v-input--horizontal v-input--center-affix v-input--density-default v-theme--light v-locale--is-ltr v-input--dirty v-switch v-switch--flat v-switch--size-default v-input--switch mt-0 pt-0 mr-3 text-primary" data-testid="style-manager-allow-mode"><div class="v-input__control"><div class="v-selection-control v-selection-control--density-default"><div class="v-selection-control__wrapper"><div class="v-switch__track"></div><div class="v-selection-control__input"><input aria-disabled="false" type="checkbox" value="true"><div class="v-switch__thumb"><transition-stub name="scale-transition" appear="false" persisted="false" css="true"></transition-stub></div></div></div></div></div></div>"`)
     expect(scoped).toBe(true)
   })
 
   it('keeps the DOM of the disable-shadows switch', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     const { html, scoped } = dom('style-manager-disable-shadows')
     expect(html).toMatchInlineSnapshot(`"<div class="v-input v-input--horizontal v-input--center-affix v-input--density-default v-theme--light v-locale--is-ltr v-input--dirty v-switch v-switch--flat v-switch--size-default my-0 py-0 mr-4" data-testid="style-manager-disable-shadows"><div class="v-input__control"><div class="v-selection-control v-selection-control--density-default"><div class="v-selection-control__wrapper"><div class="v-switch__track"></div><div class="v-selection-control__input"><input aria-disabled="false" type="checkbox" value="true"><div class="v-switch__thumb"><transition-stub name="scale-transition" appear="false" persisted="false" css="true"></transition-stub></div></div></div></div></div></div>"`)
     expect(scoped).toBe(true)
   })
 
   it('keeps the DOM of the allow-mode switch when it is on', async () => {
-    await setup({ reseller: true })
+    await setupOpen({ reseller: true })
     useThemeStore().changeColorsTheme({ style: { ...useThemeStore().style, allowToChangeMode: true } })
     await flushPromises()
     expect(dom('style-manager-allow-mode').html).toMatchInlineSnapshot(`"<div class="v-input v-input--horizontal v-input--center-affix v-input--density-default v-theme--light v-locale--is-ltr v-input--dirty v-switch v-switch--flat v-switch--size-default v-input--switch mt-0 pt-0 mr-3 text-primary" data-testid="style-manager-allow-mode"><div class="v-input__control"><div class="v-selection-control v-selection-control--dirty v-selection-control--density-default"><div class="v-selection-control__wrapper text-primary"><div class="v-switch__track bg-primary"></div><div class="v-selection-control__input"><input aria-disabled="false" type="checkbox" value="true" checked=""><div class="v-switch__thumb" style="background-color: var(--v-white-base);"><transition-stub name="scale-transition" appear="false" persisted="false" css="true"></transition-stub></div></div></div></div></div></div>"`)

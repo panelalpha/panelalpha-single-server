@@ -90,11 +90,10 @@ describe('AcceptInviteView', () => {
     wrapper.unmount()
   })
 
-  it('posts an undefined token without ?token and shows the card with no next step', async () => {
-    vi.mocked(acceptInvitation).mockRejectedValueOnce(new Error('422'))
+  it('without ?token asks nothing and shows the card with no next step (pitest13-120 F2)', async () => {
     const { wrapper, push } = await mountAt('/accept-invite')
 
-    expect(acceptInvitation).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(acceptInvitation).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="auth-title"]').text()).toBe('heading.acceptInvitePage.error.title')
     expect(wrapper.get('[data-testid="accept-invite-info"]').text()).toBe('heading.acceptInvitePage.error.info')
     const card = wrapper.get('[data-testid="auth-card"]')

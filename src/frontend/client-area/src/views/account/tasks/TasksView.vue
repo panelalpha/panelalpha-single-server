@@ -56,10 +56,9 @@
             :item-slots="TASK_CELL_KEYS"
             item-value="id"
             :items="(tasks as unknown as Record<string, unknown>[])"
-            :items-loading="initialLoading"
+            :items-loading="loading"
             :items-per-page="itemsPerPage"
             :items-total="total"
-            :loading="loading"
             mobile-variant="compact"
             :number-of-pages="lastPage"
             :page="page"
@@ -159,9 +158,9 @@
   import type { FreeTask } from './tasks.api'
   import type { DataTableRowMarker } from '@/shared/ui/data-table/data-table'
   import type { PageFrameTab } from '@/shared/ui/page-frame/page-frame'
-  import i18next from 'i18next'
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
   import NoDataTableLogs from '@/shared/ui/illustrations/NoDataTableLogs.vue'
@@ -172,7 +171,8 @@
   import { useFreeTasks } from './use-free-tasks'
 
   const { t } = useTranslation()
-  const { tasks, total, lastPage, page, itemsPerPage, action, project, projectOptions, statusTab, expandedKey, loading, initialLoading, now, changePage, changePerPage, changeFilter } = useFreeTasks()
+  const formatDate = useDateFormat()
+  const { tasks, total, lastPage, page, itemsPerPage, action, project, projectOptions, statusTab, expandedKey, loading, now, changePage, changePerPage, changeFilter } = useFreeTasks()
 
   const actionItems = computed(() => taskActionFilterItems(t))
   // The status tabs (All, Active, Failed, Completed, Cancelled); the tab value is the index into `TASK_STATUS_TABS`.
@@ -207,10 +207,10 @@
   })))
   const TASK_CELL_KEYS = TASK_TABLE_COLUMNS.map(column => column.value)
 
-  // The group header of a day: "Today" / "Yesterday" or the date with the month in the app language, from the day the task was queued
+  // The group header of a day: "Today" / "Yesterday" or the date in the default date format, from the day the task was queued
   // (`now` moves on every fetch).
   function taskGroupLabel (item: Record<string, unknown>): string {
-    const day = taskDayLabel(asTask(item), now.value, i18next.language)
+    const day = taskDayLabel(asTask(item), now.value, formatDate)
     if ('label' in day) {
       return day.label
     }

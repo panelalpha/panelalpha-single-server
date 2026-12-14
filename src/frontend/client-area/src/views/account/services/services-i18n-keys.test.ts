@@ -56,19 +56,20 @@ const dynamicKeys = [
 ]
 
 // Legacy wraps these in `$t(...)` although they have no translation, so the screen shows the key itself (same `t(...)` calls here).
-const UNTRANSLATED_IN_LEGACY = new Set(['Expires', 'more', 'instance_limit', 'sites', 'actions', 'plan_name'])
-// Missing from the lite fixture only (deploy, fixture 2026-10-25); the app fixture has them.
-// Empty since the 2026-10-25 refresh: `general.active` and `general.suspended` are in the lite fixture now.
+const UNTRANSLATED_IN_LEGACY = new Set(['instance_limit', 'sites', 'actions', 'plan_name'])
+// Keys missing from the lite fixture only; the app fixture has them.
 const MISSING_IN_LITE_FIXTURE = new Set<string>()
 // The Limits column and action of a plan row (paid editions) are new, so legacy has no text for it: each call carries a `defaultValue` until the
 // backend translations have the key.
 const NEW_WITH_DEFAULT = new Set([
   'button.manageLimits',
-  'button.viewLimits',
   'button.goToProject',
   'table.header.limits',
   // The "+N more" of the Project details Limits row, newer than the fixtures.
   'heading.instance.advanced.siteDetails.card.site.limits.more',
+  // The Expires chip and the "+N more" of a plan row were English words used as keys before.
+  'general.expires',
+  'general.more',
 ])
 
 describe('legacy i18n keys of the services screen', () => {

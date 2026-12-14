@@ -6,18 +6,19 @@ import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter, type RouteRecordRaw, RouterView } from 'vue-router'
 import { router, routes } from '@/app/router'
 import { resolveAuthGuardRedirect } from '@/app/router/auth-guard'
-import { resolvePaidAreaRedirect } from '@/app/router/paid-area-guard'
+import { resolveOfferedAreaRedirect } from '@/app/router/offered-area-guard'
+import { editionApp } from '@/shared/session/capabilities.fixtures'
 import { useSessionStore } from '@/shared/session/session.store'
 import { mountKit } from '@/test/mount-kit'
 import { resellerRoutes } from './reseller.routes'
 
 describe('reseller routes', () => {
-  it('has the frame at /reseller-area/ redirecting to users with auth, navbar and paid-area meta', () => {
+  it('has the frame at /reseller-area/ redirecting to users with auth, navbar and offered-area meta', () => {
     const frame = resellerRoutes.find(route => route.name === 'reseller-area')!
 
     expect(frame.path).toBe('/reseller-area/')
     expect(frame.redirect).toBe('/reseller-area/users')
-    expect(frame.meta).toEqual({ requiresAuth: true, displayNavbar: true, paidArea: 'reseller-area' })
+    expect(frame.meta).toEqual({ requiresAuth: true, displayNavbar: true, offeredArea: 'reseller-area' })
   })
 
   it('has all five pages as children in legacy order, with absolute paths, no title and lazy views', () => {
@@ -38,8 +39,8 @@ describe('reseller routes', () => {
   })
 })
 
-// A panel that does not offer the area (`/home` `user.reseller_settings` null) used to mount the page on a direct address and its first
-// GET answered 404 under an "Error" banner. The gate sits on the frame record, so all five addresses inherit it.
+// A panel that does not offer the area (`/home` `user.reseller_settings` null) must not mount the page on a direct address (its first
+// GET would answer 404 under an "Error" banner). The gate sits on the frame record, so all five addresses inherit it.
 const RESELLER_PATHS = [
   '/reseller-area/',
   '/reseller-area/users',
@@ -49,70 +50,69 @@ const RESELLER_PATHS = [
   '/reseller-area/api',
 ]
 
-const RESELLER_META = { paidArea: 'reseller-area' }
+const RESELLER_META = { offeredArea: 'reseller-area' }
 
-function home (resellerSettings: unknown = null): HomeResponse {
-  return { app: {}, user: { reseller_settings: resellerSettings } } as HomeResponse
+function home (resellerSettings: unknown = null, edition = 'single-server-pro'): HomeResponse {
+  return { app: editionApp(edition), user: { reseller_settings: resellerSettings } } as HomeResponse
 }
 
-/** A paid panel's `/home`: the reseller settings are there, so the area is offered. */
+/** A reseller of a panel that offers the area (`reseller_area`): the reseller settings are there. */
 const PAID_HOME = home({ brand_name: 'Rita Hosting' })
-/** The Community panel's `/home`: the key is there and null, the area is not offered. */
+/** A user of a panel that offers the area but is no reseller: the key is there and null. */
 const FREE_HOME = home(null)
-/** A signed-out visitor's `/home`: the panel names its edition, there is no `user` at all. */
-const PAID_GUEST_HOME: HomeResponse = { app: { community_panel: false }, user: null }
-const FREE_GUEST_HOME: HomeResponse = { app: { community_panel: true }, user: null }
+/** A signed-out visitor's `/home`: the panel's capabilities, there is no `user` at all. */
+const PAID_GUEST_HOME: HomeResponse = { app: { ...editionApp('single-server-pro'), community_panel: false }, user: null }
+const FREE_GUEST_HOME: HomeResponse = { app: { ...editionApp('single-server-community'), community_panel: true }, user: null }
 
 function visited (path: string, meta: Record<string, unknown> = RESELLER_META, query = {}, hash = '') {
   return { path, query, hash, matched: [{ meta: { requiresAuth: true } }, { meta }] }
 }
 
-describe('resolvePaidAreaRedirect', () => {
-  it.each(RESELLER_PATHS)('sends %s of a panel without the area to the not-found page under the same address', path => {
-    expect(resolvePaidAreaRedirect(visited(path), FREE_HOME)).toEqual({
-      name: 'error',
-      params: { pathMatch: path.split('/').filter(segment => segment !== '') },
-      query: {},
-      hash: '',
-      replace: true,
-    })
+describe('resolveOfferedAreaRedirect', () => {
+  // A signed-in user without the area goes to the projects, not the not-found page.
+  it.each(RESELLER_PATHS)('sends %s of a signed-in user without the area to the projects', path => {
+    expect(resolveOfferedAreaRedirect(visited(path), FREE_HOME)).toEqual({ path: '/', replace: true })
   })
 
-  it('keeps the query and the hash of the address', () => {
-    expect(resolvePaidAreaRedirect(visited('/reseller-area/users', RESELLER_META, { page: '2' }, '#list'), FREE_HOME))
-      .toMatchObject({ query: { page: '2' }, hash: '#list' })
+  it('keeps the query and the hash of the address on the not-found page of a guest', () => {
+    expect(resolveOfferedAreaRedirect(visited('/reseller-area/users', RESELLER_META, { page: '2' }, '#list'), FREE_GUEST_HOME))
+      .toMatchObject({ name: 'error', query: { page: '2' }, hash: '#list' })
   })
 
   it.each(RESELLER_PATHS)('keeps %s on a panel that offers the area', path => {
-    expect(resolvePaidAreaRedirect(visited(path), PAID_HOME)).toBeUndefined()
+    expect(resolveOfferedAreaRedirect(visited(path), PAID_HOME)).toBeUndefined()
   })
 
-  it.each(RESELLER_PATHS)('leaves %s to the auth guard for a guest of a paid panel', path => {
-    expect(resolvePaidAreaRedirect(visited(path), PAID_GUEST_HOME)).toBeUndefined()
+  it.each(RESELLER_PATHS)('sends %s of a panel that does not offer the area to the projects, reseller settings or not', path => {
+    expect(resolveOfferedAreaRedirect(visited(path), home({ brand_name: 'Rita Hosting' }, 'single-server-community'))).toEqual({ path: '/', replace: true })
   })
 
-  it.each(RESELLER_PATHS)('sends %s of a guest of a Free panel to the not-found page', path => {
-    expect(resolvePaidAreaRedirect(visited(path), FREE_GUEST_HOME)).toMatchObject({ name: 'error', replace: true })
+  it.each(RESELLER_PATHS)('leaves %s to the auth guard for a guest of a panel that offers the area', path => {
+    expect(resolveOfferedAreaRedirect(visited(path), PAID_GUEST_HOME)).toBeUndefined()
+  })
+
+  it.each(RESELLER_PATHS)('sends %s of a guest of a panel without the area to the not-found page', path => {
+    expect(resolveOfferedAreaRedirect(visited(path), FREE_GUEST_HOME)).toMatchObject({ name: 'error', replace: true })
   })
 
   it('keeps every other route', () => {
-    expect(resolvePaidAreaRedirect(visited('/projects', {}), FREE_HOME)).toBeUndefined()
-    expect(resolvePaidAreaRedirect(visited('/my-account', {}), FREE_HOME)).toBeUndefined()
+    expect(resolveOfferedAreaRedirect(visited('/projects', {}), FREE_HOME)).toBeUndefined()
+    expect(resolveOfferedAreaRedirect(visited('/my-account', {}), FREE_HOME)).toBeUndefined()
   })
 
   it('keeps the navigation while /home is unknown (an offline boot)', () => {
-    expect(resolvePaidAreaRedirect(visited('/reseller-area/users'), null)).toBeUndefined()
-    expect(resolvePaidAreaRedirect(visited('/reseller-area/users'), undefined)).toBeUndefined()
-    expect(resolvePaidAreaRedirect(visited('/reseller-area/users'), {} as HomeResponse)).toBeUndefined()
+    expect(resolveOfferedAreaRedirect(visited('/reseller-area/users'), null)).toBeUndefined()
+    expect(resolveOfferedAreaRedirect(visited('/reseller-area/users'), undefined)).toBeUndefined()
+    expect(resolveOfferedAreaRedirect(visited('/reseller-area/users'), {} as HomeResponse)).toBeUndefined()
   })
 
-  it('gives every one of the five addresses of the built route table the paid-area meta', () => {
+  it('gives every one of the five addresses of the built route table the offered-area meta', () => {
     const built = createRouter({ history: createMemoryHistory(), routes })
 
     for (const path of RESELLER_PATHS) {
       const resolved = built.resolve(path)
       expect(resolved.name).not.toBe('error')
-      expect(resolved.matched.some(record => record.meta.paidArea === 'reseller-area')).toBe(true)
+      expect(resolved.matched.some(record => record.meta.offeredArea === 'reseller-area')).toBe(true)
     }
   })
 })
@@ -146,7 +146,7 @@ async function mountAt (path: string, panelHome: HomeResponse | null, signedIn =
   mounted = []
   const testRouter = createRouter({ history: createMemoryHistory(), routes: stubbedRoutes() })
   // The order of `app/router/index.ts`: the area gate decides before the auth gate asks for a user.
-  testRouter.beforeEach(to => resolvePaidAreaRedirect(to, panelHome) ?? resolveAuthGuardRedirect(to, signedIn))
+  testRouter.beforeEach(to => resolveOfferedAreaRedirect(to, panelHome) ?? resolveAuthGuardRedirect(to, signedIn))
   await mountKit({ render: () => h(RouterView) }, { global: { plugins: [testRouter] } })
   await testRouter.push(path)
   await flushPromises()
@@ -154,15 +154,11 @@ async function mountAt (path: string, panelHome: HomeResponse | null, signedIn =
 }
 
 describe('a Reseller Area address of a panel without the area', () => {
-  it.each(RESELLER_PATHS)('lands on the not-found page at %s and mounts no Reseller Area page', async path => {
+  it.each(RESELLER_PATHS)('leads a signed-in user from %s to the projects and mounts no Reseller Area page', async path => {
     const testRouter = await mountAt(path, FREE_HOME)
 
-    // `/reseller-area/` redirects to its first page before the guard runs, as the frame asks.
-    const expected = path === '/reseller-area/' ? '/reseller-area/users' : path
-    expect(testRouter.currentRoute.value.name).toBe('error')
-    expect(testRouter.currentRoute.value.path).toBe(expected)
-    expect(testRouter.currentRoute.value.meta).toMatchObject({ requiresAuth: false, displayNavbar: false, title: 'page-not-found' })
-    expect(mounted).toEqual(['error'])
+    expect(testRouter.currentRoute.value.path).toBe('/')
+    expect(mounted.some(name => name.startsWith('reseller-area'))).toBe(false)
   })
 
   it('does not ask a guest to sign in for a page the panel never serves, as an unknown address does not', async () => {
@@ -194,15 +190,14 @@ describe('a Reseller Area address of a panel that offers the area', () => {
 
 // The wiring of `app/router/index.ts`: the built router (real records, real guards) decides too.
 describe('the built router', () => {
-  it('lands a Reseller Area address of a Free panel on the not-found page', async () => {
+  it('leads a Reseller Area address of a user who is no reseller away from the area', async () => {
     setActivePinia(createPinia())
     useSessionStore().hydrateHome(FREE_HOME)
 
     await router.push('/reseller-area/users')
 
-    expect(router.currentRoute.value.name).toBe('error')
-    expect(router.currentRoute.value.path).toBe('/reseller-area/users')
-    expect(router.currentRoute.value.meta.title).toBe('page-not-found')
+    expect(router.currentRoute.value.path.startsWith('/reseller-area')).toBe(false)
+    expect(router.currentRoute.value.name).not.toBe('error')
   })
 
   it('opens the page on a panel that offers the area', async () => {

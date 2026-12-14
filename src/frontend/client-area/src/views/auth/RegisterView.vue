@@ -30,12 +30,14 @@
             <p
               v-if="alreadyRegisteredError"
             >
-              {{ t('general.please') }}
-              <RouterLink
-                class="text-info"
-                to="/login"
-              >{{ t('general.logInLink') }}{{ ' ' }}</RouterLink>
-              {{ t('general.toYourAccount') }}
+              <i18next :translation="t('general.pleaseLogIn', { defaultValue: 'Please {logIn} to your account' })">
+                <template #logIn>
+                  <RouterLink
+                    class="text-info"
+                    to="/login"
+                  >{{ t('general.logInLink') }}</RouterLink>
+                </template>
+              </i18next>
 
               <template v-if="supportLink">
                 {{ t('general.or') }}
@@ -115,7 +117,7 @@
           type="email"
         />
 
-        <div class="d-flex justify-space-between align-center">
+        <div v-if="hasTerms" class="d-flex justify-space-between align-center">
           <div class="d-flex align-center flex-wrap">
             <div class="mr-1">
               {{ t('heading.registerPage.registeringAccept') }}
@@ -138,7 +140,7 @@
 
           <template #loader>
             <Loader
-              color="white"
+              color="inherit"
               :size="24"
             />
           </template>
@@ -269,6 +271,7 @@
     persistNewSiteQuery,
     resolveAutoCompleteEmail,
   } from './login/register-quick'
+  import { resolveRegistrationTerms } from './registration-terms'
 
   type RegisterStep = 'email' | 'set_password' | 'verify_email'
 
@@ -280,6 +283,7 @@
   const route = useRoute()
   const router = useRouter()
   const session = useSessionStore()
+  const hasTerms = computed(() => resolveRegistrationTerms(session.home, route.query).trim() !== '')
 
   const registerForm = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   const { emailRules, policyPasswordRules } = useFormRules()

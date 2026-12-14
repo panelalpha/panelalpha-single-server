@@ -15,9 +15,9 @@
       :title="t('heading.loginPage.twoFactorAuthentication.title')"
       title-tag="h5"
     >
-      <template v-if="twoFAErrors.length > 0">
+      <template v-if="displayTwoFAErrors.length > 0">
         <AppMessage
-          v-for="(error, index) in twoFAErrors"
+          v-for="(error, index) in displayTwoFAErrors"
           :key="index"
           class="mb-6"
           data-testid="auth-two-factor-error"
@@ -67,7 +67,7 @@
 
         <template #loader>
           <Loader
-            color="white"
+            color="inherit"
             :size="24"
           />
         </template>
@@ -114,7 +114,7 @@
 
         <template #loader>
           <Loader
-            color="white"
+            color="inherit"
             :size="24"
           />
         </template>
@@ -242,7 +242,7 @@
             v-model="passwordConfirm"
             autocomplete="new-password"
             data-testid="auth-field-password-confirm"
-            :label="t('Confirm Password')"
+            :label="t('form.label.passwordConfirm')"
             name="confirm-password"
             :rules="policyPasswordRules"
           />
@@ -260,7 +260,7 @@
 
           <template #loader>
             <Loader
-              color="white"
+              color="inherit"
               :size="24"
             />
           </template>
@@ -328,13 +328,13 @@
 <script lang="ts" setup>
   import type { VerifyEmailOutcome } from './login/verify-email-outcome'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onMounted, ref, watch } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { RouterLink, useRoute, useRouter } from 'vue-router'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import {
+    findLoginErrorMessageKey,
     getDemoCredentials,
-    hasAccountAlreadyExistsQuery,
     isDemoMode,
   } from '@/shared/session/demo-mode'
   import { resolvePostLoginDestination } from '@/shared/session/login-redirect'
@@ -363,7 +363,7 @@
   import CollapseTransitions from '@/shared/ui/transitions/CollapseTransitions.vue'
   import { startHubLogin } from './hub/hub-login-start'
   import { acceptInviteIfPresent } from './login/accept-invite'
-  import { loginSubmitErrors, twoFactorErrors } from './login/login-errors'
+  import { lockoutSeconds, loginSubmitErrors, twoFactorErrors } from './login/login-errors'
   import { type LoginStep, nextLoginStepFromResponse } from './login/login-steps'
   import { executeRecaptcha, hideRecaptchaBadge, loadRecaptchaScript } from './login/recaptcha'
   import VerifyEmail from './VerifyEmail.vue'
@@ -406,7 +406,53 @@
     }
   }
 
-  const displayErrors = computed(() => errors.value)
+  // A throttled sign-in (429) counts down the `Retry-After` wait in the card that was refused, then the message goes.
+  // The deadline, not a per-tick decrement, so a background tab with slowed timers still shows the true wait.
+  const lockout = ref<{ card: 'login' | 'two_factor', until: number, seconds: number } | null>(null)
+  let lockoutTimer: ReturnType<typeof setInterval> | null = null
+
+  function stopLockout (): void {
+    if (lockoutTimer) {
+      clearInterval(lockoutTimer)
+      lockoutTimer = null
+    }
+    lockout.value = null
+  }
+
+  function startLockout (card: 'login' | 'two_factor', seconds: number): void {
+    stopLockout()
+    const until = Date.now() + seconds * 1000
+    lockout.value = { card, until, seconds }
+    lockoutTimer = setInterval(() => {
+      const current = lockout.value
+      if (!current) {
+        stopLockout()
+        return
+      }
+      const left = Math.ceil((current.until - Date.now()) / 1000)
+      if (left <= 0) {
+        stopLockout()
+        return
+      }
+      current.seconds = left
+    }, 1000)
+  }
+
+  function lockoutMessageFor (card: 'login' | 'two_factor'): string[] | null {
+    return lockout.value?.card === card
+      ? [t('heading.loginPage.message.tooManyAttempts', { seconds: lockout.value.seconds })]
+      : null
+  }
+
+  const displayErrors = computed(() => lockoutMessageFor('login') ?? errors.value)
+  const displayTwoFAErrors = computed(() => lockoutMessageFor('two_factor') ?? twoFAErrors.value)
+
+  // Another error of the login card (Hub, social sign-in) replaces the countdown.
+  watch(errors, list => {
+    if (list.length > 0 && lockout.value?.card === 'login') {
+      stopLockout()
+    }
+  })
   const twoFactorAuthEnabled = computed(() => step.value === 'two_factor')
   const backupCodeRegenerated = computed(() => step.value === 'recovery')
 
@@ -541,6 +587,7 @@
         // Only the two-factor step clears the errors, an error otherwise stays until replaced.
         if (next === 'two_factor') {
           errors.value = []
+          stopLockout()
         }
         step.value = next
         return
@@ -555,7 +602,14 @@
       }
       await navigateAfterSuccess(data)
     } catch (error) {
-      errors.value = loginSubmitErrors(error)
+      const seconds = lockoutSeconds(error)
+      if (seconds === null) {
+        stopLockout()
+        errors.value = loginSubmitErrors(error)
+      } else {
+        errors.value = []
+        startLockout('login', seconds)
+      }
     } finally {
       loading.value = false
     }
@@ -587,7 +641,13 @@
       hideRecaptchaBadge()
       await navigateAfterSuccess(home)
     } catch (error) {
-      twoFAErrors.value = twoFactorErrors(error, twoFactorCode.value.trim())
+      const seconds = lockoutSeconds(error)
+      if (seconds === null) {
+        stopLockout()
+        twoFAErrors.value = twoFactorErrors(error, twoFactorCode.value.trim())
+      } else {
+        startLockout('two_factor', seconds)
+      }
     } finally {
       loading.value = false
     }
@@ -618,6 +678,7 @@
   }
 
   function goBackFromTwoFactor () {
+    stopLockout()
     step.value = usePassword.value ? 'password' : 'email'
   }
 
@@ -625,8 +686,11 @@
   function goBackToEmail () {
     password.value = ''
     errors.value = []
+    stopLockout()
     step.value = 'email'
   }
+
+  onBeforeUnmount(stopLockout)
 
   onMounted(async () => {
     if (isDemoMode()) {
@@ -637,8 +701,9 @@
       email.value = emailFromQuery()
     }
 
-    if (hasAccountAlreadyExistsQuery(route.query)) {
-      errors.value = [t('heading.loginPage.message.accountAlreadyExists')]
+    const errorMessageKey = findLoginErrorMessageKey(route.query)
+    if (errorMessageKey !== undefined) {
+      errors.value = [t(errorMessageKey)]
     }
 
     try {
