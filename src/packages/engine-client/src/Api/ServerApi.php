@@ -32,7 +32,7 @@ final class ServerApi
     }
 
     /**
-     * Engine: core/routes/api.php:540 → ServerMetricsController::history: the
+     * Engine: core/routes/api.php:612 → ServerMetricsController::history: the
      * server's averages over `range` (1h, 24h, 7d, 30d) in buckets (1h: one
      * minute), oldest first, ending with the last complete bucket; a bucket
      * without samples carries only its `period`.

@@ -53,13 +53,13 @@ class EngineClientTest extends TestCase
 
     public function test_a_422_naming_an_absolute_home_path_is_replaced_by_a_safe_message(): void
     {
-        // A recorded live answer: the Engine's archive check leaks
-        // the absolute home path.
-        // Engine: core/app/Lib/Deploy/Source/UploadedArchive.php:42
+        // The Engine's archive check leaks the absolute home path. ("Archive not
+        // found: <path>" has its own sentence, EngineErrorRenderingTest.)
+        // Engine: core/app/Lib/Deploy/Source/UploadedArchive.php:275
         Http::fake(['*' => Http::response([
-            'message' => 'Archive not found: /home/eefiles1zip/.panelalpha/deploy-archives/site.zip',
-            'errors' => ['zip_path' => ['Archive not found: /home/eefiles1zip/.panelalpha/deploy-archives/site.zip']],
-            'problems' => [['field' => 'zip_path', 'code' => 'deploy_archive_invalid', 'message' => 'Archive not found: /home/eefiles1zip/.panelalpha/deploy-archives/site.zip']],
+            'message' => 'Refusing staged archive path "/home/eefiles1zip/.panelalpha/deploy-archives/site.zip"',
+            'errors' => ['zip_path' => ['Refusing staged archive path "/home/eefiles1zip/.panelalpha/deploy-archives/site.zip"']],
+            'problems' => [['field' => 'zip_path', 'code' => 'deploy_archive_invalid', 'message' => 'Refusing staged archive path "/home/eefiles1zip/.panelalpha/deploy-archives/site.zip"']],
         ], 422)]);
 
         Log::spy();
@@ -121,8 +121,7 @@ class EngineClientTest extends TestCase
 
     public function test_422_with_a_scalar_errors_payload_falls_back_to_the_message(): void
     {
-        // The removed `! is_array($errors)` guard must still
-        // send a scalar `errors` to the engine-keyed message fallback.
+        // A scalar `errors` falls back to the engine-keyed message.
         // Defensive (not an Engine shape): ProblemException::of always answers `errors` as a field map; a scalar is exercised to prove the removed `is_array` guard still falls back to the message.
         Http::fake(['*' => Http::response([
             'message' => 'The domain is taken.',
@@ -311,7 +310,7 @@ class EngineClientTest extends TestCase
         Log::spy();
 
         // The handler's report() path calls the exception's own report()
-        // (expected Engine 4xx answers used to fill the log with a stack trace).
+        // (expected Engine 4xx answers log no stack trace).
         app(\Illuminate\Contracts\Debug\ExceptionHandler::class)
             ->report(new EngineRequestException(404, 'FTP account not found'));
 

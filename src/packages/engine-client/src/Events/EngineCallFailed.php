@@ -22,6 +22,8 @@ final readonly class EngineCallFailed
         public bool $timedOut,
         public bool $connectFailure,
         public string $message,
+        /** Dispatched inside {@see QuietEngineFailures::run()}: the caller tells about the failure itself. */
+        public bool $callerReports = false,
     ) {}
 
     /** The Engine never answered: a connect failure, a timeout or a TLS error. */
@@ -36,7 +38,16 @@ final readonly class EngineCallFailed
      */
     public function projectUsername(): ?string
     {
-        if (preg_match('#^(?:projects|users)/([^/?]+)#', ltrim($this->path, '/'), $matches) !== 1) {
+        return self::usernameIn($this->path);
+    }
+
+    /**
+     * The Engine project an Engine API path addresses, or null for an
+     * Engine-wide path (shared with {@see EngineCallFinished}).
+     */
+    public static function usernameIn(string $path): ?string
+    {
+        if (preg_match('#^(?:projects|users)/([^/?]+)#', ltrim($path, '/'), $matches) !== 1) {
             return null;
         }
 

@@ -57,9 +57,9 @@ final class ProjectsApiLifecycleTest extends TestCase
     public function test_suspend_and_unsuspend(): void
     {
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1424 -> suspend
+            // Engine: core/app/Http/Controllers/UserController.php:1293 -> suspend
             'engine.example.com/api/projects/site1/suspend' => Http::response(['data' => $this->engineProject(10, 'site1', ['status' => 'suspended']), 'reload_pending' => false]),
-            // Engine: core/app/Http/Controllers/UserController.php:1467 -> unsuspend
+            // Engine: core/app/Http/Controllers/UserController.php:1336 -> unsuspend
             'engine.example.com/api/projects/site1/unsuspend' => Http::response(['data' => $this->engineProject(10, 'site1', ['status' => 'active']), 'reload_pending' => false]),
         ]);
 

@@ -31,6 +31,12 @@ class EngineTextTest extends TestCase
             'refused key code with a stderr the pattern does not know' => [
                 'fatal: could not read from remote repository.', ['git_ssh_key_refused'], EngineText::SSH_KEY_REFUSED,
             ],
+            'read-only backup store' => [
+                "Backup container 'mirror-of-7' is read-only.", ['backup_container_read_only'], EngineText::READ_ONLY_STORE,
+            ],
+            'default backup store kept writable' => [
+                'The default backup container cannot be read-only.', ['container_is_default'], EngineText::DEFAULT_STORE_STAYS_WRITABLE,
+            ],
             'refused key, full Engine text' => [
                 "git@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository. The repository does not accept this project's deploy key: add its public half (POST /projects/site1/git/deploy-key).",
                 [],
@@ -142,5 +148,51 @@ class EngineTextTest extends TestCase
         ] as $sentence) {
             $this->assertNull(EngineText::friendly($sentence), $sentence);
         }
+    }
+
+    public function test_a_refused_web_server_configuration_keeps_nginx_line_without_its_paths(): void
+    {
+        $this->assertSame(
+            EngineText::WEBSERVER_REJECTED.': unknown directive "proxy_passs" in [path]:12',
+            EngineText::webserverRejected('The webserver refused the configuration this change renders (`nginx -t` failed), so it was not put in place. nginx said: unknown directive "proxy_passs" in /opt/panelalpha/shared-hosting/webserver-config/nginx-proxy/vhosts/shop.example.com.conf:12'),
+        );
+        $this->assertSame(
+            EngineText::WEBSERVER_REJECTED.', so the change was not applied.',
+            EngineText::webserverRejected('The webserver refused its new configuration (`nginx -t` failed), so it was not reloaded. What nginx said is in the engine log.'),
+        );
+    }
+
+    /**
+     * The disk guard's and the dump's sentences, as the Engine words them,
+     * read with no placeholder (such as `[path]`) where the path was.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function sentencesWithAPath(): array
+    {
+        return [
+            // Engine: core/app/System/Project/Dind/HostDiskGuard.php:63-70
+            'the deploy refused for the host disk' => [
+                'Deploy refused before it started: the engine host has 348M free on /var/lib/docker, below the 3G a deploy needs (DEPLOY_HOST_MIN_FREE). Free disk on the host and deploy again; pruning the base images no project has used recently frees the most.',
+                'Deploy refused before it started: the engine host has 348M free, below the 3G a deploy needs (DEPLOY_HOST_MIN_FREE). Free disk on the host and deploy again; pruning the base images no project has used recently frees the most.',
+            ],
+            // Engine: core/app/System/Project/Dind/StepDiskLimit.php:74
+            'a build step short of host disk' => [
+                'the engine host has less than 3G free on /var/lib/docker (DEPLOY_HOST_MIN_FREE)',
+                'the engine host has less than 3G free (DEPLOY_HOST_MIN_FREE)',
+            ],
+            // Engine: core/app/System/Services/Mysql.php:78 (the dump's stderr after `mysqldump failed`)
+            'a dump while the database service restarts' => [
+                'mysqldump failed: mariadb-dump: Got error: 2002: "Can\'t connect to local server through socket \'/run/mysqld/mysqld.sock\' (2)" when trying to connect',
+                'mysqldump failed: mariadb-dump: Got error: 2002: "Can\'t connect to local server (2)" when trying to connect',
+            ],
+        ];
+    }
+
+    #[DataProvider('sentencesWithAPath')]
+    public function test_a_path_in_these_sentences_goes_with_its_words_not_into_a_placeholder(string $message, string $expected): void
+    {
+        $this->assertSame($expected, EngineText::redact($message));
+        $this->assertStringNotContainsString(EngineText::REDACTED_PATH, EngineText::redact($message));
     }
 }

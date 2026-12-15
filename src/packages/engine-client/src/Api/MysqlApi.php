@@ -37,8 +37,8 @@ final class MysqlApi
     }
 
     /**
-     * Rename a database (Engine `mysql/databases/{dbname}/rename`, since Engine
-     * `29ae`): `core/app/Http/Controllers/User/Mysql/DatabaseController.php:247`
+     * Rename a database (Engine `mysql/databases/{dbname}/rename`):
+     * `core/app/Http/Controllers/User/Mysql/DatabaseController.php:247`
      * → 202 TaskResource (`details.action = mysql_database_rename`, `from`, `to`).
      * The path `{dbname}` is the stored (prefixed) name; the body `name` is the
      * **unprefixed** new name and the Engine re-adds the project prefix

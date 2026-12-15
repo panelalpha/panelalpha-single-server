@@ -6,6 +6,7 @@ use Illuminate\Http\Client\Response;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
+use PanelAlpha\EngineClient\Support\ContainerRow;
 use PanelAlpha\EngineClient\Support\Payload;
 
 /**
@@ -57,11 +58,17 @@ final class ContainersApi
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * The project's containers, each in the shape the Engine 2.5.0 `Container`
+     * schema documents; an older Engine's compose rows are read into it
+     * ({@see ContainerRow}).
+     *
+     * Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index.
+     *
+     * @return list<array{name: string, service: string, status: string, status_text: string, health: string|null, image: string, created_at: string|null, exit_code: int, ports?: list<array{target_port: int, published_port: int, protocol: string, host_ip: string|null}>}>
      */
     public function list(EngineProject $project): array
     {
-        return Payload::objects($this->engine->get($project->enginePath('containers'))->json('data'));
+        return array_map(ContainerRow::of(...), Payload::objects($this->engine->get($project->enginePath('containers'))->json('data')));
     }
 
     /**
@@ -69,13 +76,46 @@ final class ContainersApi
      * name, service, cpu_percent, memory_bytes, memory_limit_bytes,
      * sampled_at}`; `cpu_percent` counts one core as 100.
      *
-     * Engine: core/routes/api.php:401 → ProjectMetricsController::containers (without `range`).
+     * Engine: core/routes/api.php:445 → ProjectMetricsController::containers (without `range`).
      *
      * @return list<array<string, mixed>>
      */
     public function metrics(EngineProject $project): array
     {
         return Payload::objects($this->engine->get($project->enginePath('containers/metrics'))->json('data'));
+    }
+
+    /**
+     * Each container's history over `range` (1h, 24h, 7d, 30d): `{data:
+     * [{container_id, name, service, history: [{period, cpu_percent,
+     * memory_bytes, memory_limit_bytes}]}], meta: {range, bucket_seconds}}`.
+     *
+     * Engine: core/routes/api.php:445 → ProjectMetricsController::containers (with `range`).
+     *
+     * @return array{data: list<array<string, mixed>>, meta: array<string, mixed>}
+     */
+    public function metricsHistory(EngineProject $project, string $range): array
+    {
+        $answer = $this->engine->get($project->enginePath('containers/metrics'), ['range' => $range]);
+
+        return ['data' => Payload::objects($answer->json('data')), 'meta' => Payload::object($answer->json('meta'))];
+    }
+
+    /**
+     * The whole project's CPU and memory over `range` (1h, 24h, 7d, 30d), in
+     * buckets oldest first: `{data: [{period, cpu_percent, memory_bytes,
+     * memory_limit_bytes}], meta: {range, bucket_seconds}}`. The Engine keeps
+     * per-minute rows two days and hourly ones thirty.
+     *
+     * Engine: core/routes/api.php:236 → ProjectMetricsController::history.
+     *
+     * @return array{data: list<array<string, mixed>>, meta: array<string, mixed>}
+     */
+    public function projectHistory(EngineProject $project, string $range): array
+    {
+        $answer = $this->engine->get($project->enginePath('metrics/history'), ['range' => $range]);
+
+        return ['data' => Payload::objects($answer->json('data')), 'meta' => Payload::object($answer->json('meta'))];
     }
 
     /**

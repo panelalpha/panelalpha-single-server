@@ -161,8 +161,8 @@ class EngineRunningTasksTest extends TestCase
 
         // ...and /home reads it back on the same driver. The badge is a
         // signed-in menu's, so a guest never gets it.
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
-        // CA reads: packages/client-area/src/components/navbar/UserInfoDropdown.vue:214 (app.single_server.has_running_tasks)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
+        // CA reads: src/frontend/client-area/src/app/shell/navbar/admin-menu-rules.ts:26 (app.single_server.has_running_tasks)
         $this->actingAs(User::factory()->create())->getJson('/api/home')
             ->assertOk()
             ->assertJsonPath('app.single_server.has_running_tasks', true);

@@ -9,8 +9,11 @@ use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
+use PanelAlpha\EngineClient\Support\BackupKeyRetry;
 use PanelAlpha\EngineClient\Support\Payload;
+use PanelAlpha\EngineClient\Support\PgsqlRefusal;
 use PanelAlpha\EngineClient\Support\ProjectCreateBody;
+use PanelAlpha\EngineClient\Support\RefusalCodes;
 
 /**
  * Engine project lifecycle and deploy endpoints:
@@ -27,11 +30,18 @@ use PanelAlpha\EngineClient\Support\ProjectCreateBody;
  */
 final class ProjectsApi
 {
+    /** An archive deploy writes the archive's files over those of the same name and removes nothing. */
+    public const string ARCHIVE_MODE_OVERWRITE = 'overwrite';
+
+    /** An archive deploy makes `~/project` the archive: the files it does not carry are removed (the Engine's default). */
+    public const string ARCHIVE_MODE_REPLACE = 'replace';
+
+    public const array ARCHIVE_MODES = [self::ARCHIVE_MODE_OVERWRITE, self::ARCHIVE_MODE_REPLACE];
+
     public function __construct(readonly EngineClient $engine) {}
 
     /**
-     * Add the per-deploy `skip` list to a deploy body; an empty list adds
-     * nothing, so a deploy without skipping sends exactly what it did before.
+     * Add the per-deploy `skip` list to a deploy body; an empty list adds nothing.
      *
      * @param  array<string, mixed>  $body
      * @param  list<string>  $skip
@@ -53,7 +63,7 @@ final class ProjectsApi
      * (Engine 2.3.0), whose refusals are renamed back to the flat
      * fields, so the caller handles both the same way.
      *
-     * Engine: core/routes/api.php:457 -> UserController::storeAsync
+     * Engine: core/routes/api.php:458 -> UserController::storeAsync
      * (`ProjectCreateRequest`, `CreateShape::isTyped`).
      *
      * @param  array<string, mixed>  $flat
@@ -73,8 +83,7 @@ final class ProjectsApi
     }
 
     /**
-     * Whether this Engine copies a project as a create (`copy()`), not only
-     * with the synchronous `clone()`.
+     * Whether this Engine copies a project as a create (`copy()`).
      */
     public function copiesAsCreate(): bool
     {
@@ -87,8 +96,7 @@ final class ProjectsApi
      * copy's account rows exist at the 202, so `data.username` is final; the
      * files and databases are copied by the answered `CopyProject` task, and
      * the Engine discards the copy when that task fails. Only on an Engine
-     * that `copiesAsCreate()`. A refusal names `new_username`/`domain` as the
-     * clone does.
+     * that `copiesAsCreate()`. A refusal names `new_username`/`domain`.
      *
      * Engine: `CreateBody::refuseOnCopy` (only `name` and `domain.name` go
      * with a copy), `ProjectCopier::queue`.
@@ -97,21 +105,10 @@ final class ProjectsApi
      */
     public function copy(EngineProject $project, bool $copyDatabases = true, array $params = []): Response
     {
-        $body = ['source' => ['type' => 'project', 'from' => $project->username, 'copy_databases' => $copyDatabases]];
-        $name = $params['name'] ?? '';
-        if ($name !== '') {
-            $body['name'] = $name;
-        }
-        $domain = $params['domain'] ?? '';
-        if ($domain !== '') {
-            $body['domain'] = ['name' => $domain];
-        }
-
-        try {
-            return $this->engine->post('projects', $body);
-        } catch (EngineValidationException $e) {
-            throw $e->withFieldsRenamed(static fn (string $field): string => ProjectCreateBody::flatField($field, 'new_username'));
-        }
+        return $this->createWithSource(
+            ['source' => ['type' => 'project', 'from' => $project->username, 'copy_databases' => $copyDatabases]]
+            + self::namedFields($params, ['name', 'domain']),
+        );
     }
 
     /**
@@ -133,7 +130,7 @@ final class ProjectsApi
      * fields (`source.url` → `git_repo`…). Only on an Engine that
      * `setsSource()`.
      *
-     * Engine: core/routes/api.php:190 -> ProjectSourceController::update.
+     * Engine: core/routes/api.php:191 -> ProjectSourceController::update.
      *
      * @param  array<string, mixed>  $source  the typed `source` object
      * @param  array<string, string|null>  $envVars
@@ -156,8 +153,279 @@ final class ProjectsApi
     }
 
     /**
+     * Whether this Engine fills an empty project with a copy of another
+     * (`attachCopy()`).
+     */
+    public function fillsWithCopy(): bool
+    {
+        return EngineFeatures::supports($this->engine, EngineFeatures::PROJECT_SOURCE_ATTACH_COPY);
+    }
+
+    /**
+     * Fill a project that holds nothing yet with a copy of `$from` (`PUT
+     * /projects/{u}/source {source: {type: project, from, copy_databases}}`,
+     * Engine 2.4.1). The project keeps its name, domains, limits and settings.
+     * 202 + Task (`details.action: attach_copy`); a failed task leaves the
+     * project empty again. Only on an Engine that `fillsWithCopy()`.
+     *
+     * Refusals: 422 on `source.from` (`source_project_not_found`,
+     * `source_is_target`, `source_kind_mismatch`, `source_project_pending`,
+     * `wordpress_copy_needs_databases`), 422 `copy_pgsql_unsupported`
+     * ({@see PgsqlRefusal}); 409 `project_not_empty`, `project_not_eligible`,
+     * `database_exists` and the busy codes ({@see self::isBusy()}).
+     *
+     * Engine: core/app/Lib/Project/ProjectFiller.php:35 -> queue.
+     */
+    public function attachCopy(EngineProject $project, string $from, bool $copyDatabases = true): Response
+    {
+        return $this->setSource($project, ['type' => 'project', 'from' => $from, 'copy_databases' => $copyDatabases]);
+    }
+
+    /**
+     * Whether this Engine keeps named templates in a backup store and makes
+     * projects from them ({@see createFromTemplate()}, {@see attachTemplate()}).
+     */
+    public function restoresTemplates(): bool
+    {
+        return EngineFeatures::supports($this->engine, EngineFeatures::BACKUP_TEMPLATES);
+    }
+
+    /**
+     * A new project made from a template in a backup store (`POST /projects`
+     * `{source: {type: template, container, name, wordpress?}}`, Engine
+     * 2.5.0). The project exists at the 202, so `data.username` is final; the
+     * task restores it, and a failed restore leaves it deletable with
+     * `details.async_status.restore` `failed`. Only on an Engine that
+     * `restoresTemplates()`.
+     *
+     * Beside the source the Engine takes only `name`, `domain.name`, `email`,
+     * `limits` and `settings` (`$limits` in the flat create's spelling). A
+     * WordPress template needs `source.wordpress {admin_user, admin_email,
+     * admin_password}`; any other refuses it.
+     *
+     * Refusals: 422 `container_not_found`, `template_not_found`,
+     * `manifest_invalid`, `template_name_invalid`, `source_wordpress_required`,
+     * `field_not_allowed`, `restore_into_pgsql_unsupported` ({@see PgsqlRefusal});
+     * 409 `backup_key_mismatch`, sent once more when the host supplies the key
+     * ({@see BackupKeyRetry}); 502 `store_unreachable`; 403 for a project-scoped token.
+     *
+     * Engine: core/app/Lib/Backup/Template/TemplateRestore.php:73 -> queueProject,
+     * core/app/Lib/Project/Create/CreateBody.php:483 (refuseOnStored).
+     *
+     * @param  array{type: string, container: int|string, name: string, wordpress?: array<string, string>}  $source
+     * @param  array{name?: string, domain?: string, email?: string}  $params
+     * @param  array<string, mixed>  $limits
+     */
+    public function createFromTemplate(array $source, array $params = [], array $limits = []): Response
+    {
+        return $this->createFromStored($source, $params, $limits);
+    }
+
+    /**
+     * `POST /projects` with a source read from a backup store (a template or
+     * a project's backup): the same body beside the source.
+     *
+     * @param  array<string, mixed>  $source
+     * @param  array{name?: string, domain?: string, email?: string}  $params
+     * @param  array<string, mixed>  $limits
+     */
+    private function createFromStored(array $source, array $params, array $limits): Response
+    {
+        return $this->createWithSource(
+            ['source' => $source]
+            + self::namedFields($params, ['name', 'email', 'domain'])
+            + ProjectCreateBody::limitGroups($limits),
+        );
+    }
+
+    /**
+     * `POST /projects` with a typed body that carries a source. A refusal
+     * names the flat fields, `name` as `new_username`.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function createWithSource(array $body): Response
+    {
+        try {
+            // 409 `backup_key_mismatch`: sent once more when the host gave the Engine the key.
+            return BackupKeyRetry::run($this->engine, fn (): Response => $this->engine->post('projects', $body));
+        } catch (EngineValidationException $e) {
+            throw $e->withFieldsRenamed(static fn (string $field): string => ProjectCreateBody::flatField($field, 'new_username'));
+        }
+    }
+
+    /**
+     * The `name`, `email` and `domain` (as `domain.name`) a create with a
+     * source takes beside it; an empty one is not sent.
+     *
+     * @param  array{name?: string, domain?: string, email?: string}  $params
+     * @param  list<'name'|'email'|'domain'>  $fields
+     * @return array<string, string|array{name: string}>
+     */
+    private static function namedFields(array $params, array $fields): array
+    {
+        $body = [];
+        foreach ($fields as $field) {
+            $value = $params[$field] ?? '';
+            if ($value !== '') {
+                $body[$field] = $field === 'domain' ? ['name' => $value] : $value;
+            }
+        }
+
+        return $body;
+    }
+
+    /**
+     * Fill a project that holds nothing yet from a template in a backup store
+     * (`PUT /projects/{u}/source {source: {type: template, container, name,
+     * wordpress?}}`, Engine 2.5.0), by the rules of {@see attachCopy()}: the
+     * project keeps its name, domains, limits and settings. 202 + Task
+     * (`details.action: fill_from_template`); a failed task puts the project
+     * back to empty.
+     *
+     * Refusals: 422 `source_kind_mismatch` on `source.name` (a template of
+     * the other runtime), `template_not_found`, `manifest_invalid`,
+     * `source_wordpress_required`, `restore_into_pgsql_unsupported`
+     * ({@see PgsqlRefusal}); 409 `project_not_empty`,
+     * `project_not_eligible`, `database_exists`, and the busy codes
+     * ({@see self::isBusy()}); 502 `store_unreachable`. Only on an Engine
+     * that `restoresTemplates()`.
+     *
+     * Engine: core/app/Lib/Backup/Template/TemplateRestore.php:80 -> queueFill.
+     *
+     * @param  array{type: string, container: int|string, name: string, wordpress?: array<string, string>}  $source
+     */
+    public function attachTemplate(EngineProject $project, array $source): Response
+    {
+        return $this->attachFromStore($project, $source);
+    }
+
+    /**
+     * Whether this Engine makes a project from a backup it reads from a backup
+     * store by its manifest, whichever Engine wrote it
+     * ({@see createFromStoredBackup()}, {@see attachStoredBackup()},
+     * {@see StoredBackupsApi}).
+     */
+    public function restoresStoredBackups(): bool
+    {
+        return EngineFeatures::supports($this->engine, EngineFeatures::BACKUP_SOURCE_STORED);
+    }
+
+    /**
+     * A new project made from a project's backup in a backup store (`POST
+     * /projects` `{source: {type: backup, container, project, backup}}`,
+     * Engine 2.5.0), read by its manifest whichever Engine wrote it. The
+     * project exists at the 202, so `data.username` is final; a failed restore
+     * leaves it deletable with `details.async_status.restore` `failed` and the
+     * task's `details.error_code` ({@see \PanelAlpha\EngineClient\Support\StoredBackupRefusal}).
+     * Only on an Engine that `restoresStoredBackups()`.
+     *
+     * The site comes back as it was (a WordPress keeps its users and salts),
+     * so the source takes no `wordpress` object; the body is a template's.
+     * Extra domains, cron jobs, FTP/SFTP logins, PHP settings, site password,
+     * access rules and limits are not restored.
+     *
+     * Refusals: 422 `container_not_found`, `stored_backup_not_found`,
+     * `manifest_invalid`, `manifest_schema_unsupported`, `backup_not_whole`,
+     * `manifest_incomplete`, `backup_items_missing`, `source_backup_invalid`,
+     * `restore_into_pgsql_unsupported` ({@see PgsqlRefusal}); 409
+     * `database_exists`, `backup_key_mismatch` (sent once more when the host
+     * supplies the key, {@see BackupKeyRetry}); 502 `store_unreachable`; 403
+     * for a project-scoped token.
+     *
+     * Engine: core/app/Lib/Backup/Stored/ProjectBackupRestore.php:32 -> resolve, :46 -> queueProject,
+     * core/app/Lib/Project/Create/CreateBody.php:352 (checkBackupSource), :483 (refuseOnStored).
+     *
+     * @param  array{type: string, container: int|string, project: string, backup: int}  $source  {@see StoredBackupsApi::source()}
+     * @param  array{name?: string, domain?: string, email?: string}  $params
+     * @param  array<string, mixed>  $limits
+     */
+    public function createFromStoredBackup(array $source, array $params = [], array $limits = []): Response
+    {
+        return $this->createFromStored($source, $params, $limits);
+    }
+
+    /**
+     * Fill a project that holds nothing yet from a project's backup in a
+     * backup store (`PUT /projects/{u}/source {source: {type: backup,
+     * container, project, backup}}`, Engine 2.5.0), by the rules of
+     * {@see attachTemplate()}: the project keeps its name, domains, limits and
+     * settings. 202 + Task (`details.action: fill_from_backup`); a failed task
+     * puts the project back to empty and carries `details.error_code`.
+     *
+     * Refusals: those of {@see createFromStoredBackup()}, 422
+     * `source_kind_mismatch` (a backup of the other runtime), 409
+     * `project_not_empty`, `project_not_eligible`, `database_exists` and the
+     * busy codes ({@see self::isBusy()}).
+     *
+     * Engine: core/app/Lib/Backup/Stored/ProjectBackupRestore.php:52 -> queueFill.
+     *
+     * @param  array{type: string, container: int|string, project: string, backup: int}  $source
+     */
+    public function attachStoredBackup(EngineProject $project, array $source): Response
+    {
+        return $this->attachFromStore($project, $source);
+    }
+
+    /**
+     * `PUT /projects/{u}/source` with a source read from a backup store,
+     * sent once more when the host supplies a backup key the Engine lacks.
+     *
+     * @param  array<string, mixed>  $source
+     */
+    private function attachFromStore(EngineProject $project, array $source): Response
+    {
+        // EnsureProjectNotProtected.php:54 `PUT /projects/{username}/source`.
+        ProjectProtectedException::throwIfProtected($project);
+
+        return BackupKeyRetry::run($this->engine, fn (): Response => $this->engine->put($project->enginePath('source'), ['source' => $source]));
+    }
+
+    /**
+     * A 409 that will not pass by waiting: the project's backups sit in a
+     * backup store this Engine only reads (`backup_container_read_only`), so
+     * it deletes nothing from it, the project's backups included, until the
+     * store is made writable or the backups are moved.
+     *
+     * Engine: core/app/Exceptions/BackupContainerReadOnlyException.php:10,
+     * core/app/Exceptions/Handler.php:105-107 (409, `container`).
+     */
+    public static function refusedByReadOnlyStore(EngineRequestException $e): bool
+    {
+        return $e->engineStatus === 409 && in_array('backup_container_read_only', RefusalCodes::of($e), true);
+    }
+
+    /**
+     * A 409 that only says the project (or the project it copies from) is busy
+     * right now: `project_busy`, `project_busy_task`, `deploy_busy`,
+     * `deploy_busy_task` (Engine `ProjectBusyException`, `DeployBusyException`).
+     * Asking again later may succeed; any other refusal will not.
+     */
+    public static function isBusy(EngineRequestException $e): bool
+    {
+        return $e->engineStatus === 409
+            && array_intersect(RefusalCodes::of($e), ['project_busy', 'project_busy_task', 'deploy_busy', 'deploy_busy_task']) !== [];
+    }
+
+    /**
+     * Whether this Engine's archive deploy takes `mode`
+     * ({@see self::ARCHIVE_MODES}): `rebuild()` with `zip_path`, and
+     * `deploy-archive`. An older Engine ignores the field and always replaces,
+     * so it must not be sent there.
+     *
+     * Engine: core/app/Http/Requests/ArchiveModeInput.php:20 -> parse
+     */
+    public function choosesArchiveMode(): bool
+    {
+        return EngineFeatures::versionAtLeast($this->engine, EngineFeatures::ARCHIVE_IMPORT_MODE_SINCE);
+    }
+
+    /**
      * Rebuild a project from ~/project (optionally importing an archive first).
-     * Answers 202 + Task, or 409 when a deploy is already queued/running.
+     * With `zip_path`, `mode` says how the archive is written into ~/project
+     * (only where {@see self::choosesArchiveMode()}; the Engine refuses it
+     * without `zip_path`). Answers 202 + Task, or 409 when a deploy is already
+     * queued/running.
      *
      * @param  array<string, mixed>  $payload
      * @param  list<string>  $skip  Engine step names to skip for this deploy
@@ -174,13 +442,38 @@ final class ProjectsApi
     /**
      * Delete the project on the Engine (`DELETE /projects/{u}`).
      * 409 while a task runs, 404 when it is already gone.
+     *
+     * `$keepBackups` keeps the project's completed backups without a project
+     * (send it only where {@see self::keepsBackupsOnDelete()}): the answer's `kept_backup_ids` lists them and `GET /backups/kept` finds
+     * them under the project's name until the Engine's retention ends. Only an
+     * unscoped token may send it (403 otherwise).
+     *
+     * Engine: core/app/Http/Controllers/UserController.php:1364 (destroy),
+     * core/app/Http/Requests/ProjectDeleteRequest.php:32.
      */
-    public function delete(EngineProject $project): Response
+    public function delete(EngineProject $project, bool $keepBackups = false): Response
     {
         // EnsureProjectNotProtected.php:42 `DELETE /projects/{username}`.
         ProjectProtectedException::throwIfProtected($project);
 
-        return $this->engine->delete($project->enginePath());
+        return $keepBackups
+            ? $this->engine->delete($project->enginePath(), ['keep_backups' => true])
+            : $this->engine->delete($project->enginePath());
+    }
+
+    /**
+     * Whether a delete on this Engine keeps the project's backups: it can keep
+     * them ({@see EngineFeatures::BACKUP_KEEP_ON_DELETE}, Engine 2.4.1) and it
+     * makes a new project from a kept one
+     * ({@see EngineFeatures::KEPT_BACKUP_RESTORE_INTO}, Engine 2.5.0). An
+     * Engine that keeps them but cannot restore them would only hold backups
+     * nobody can use until its retention ends, so it deletes them with the
+     * project.
+     */
+    public function keepsBackupsOnDelete(): bool
+    {
+        return EngineFeatures::supports($this->engine, EngineFeatures::BACKUP_KEEP_ON_DELETE)
+            && EngineFeatures::supports($this->engine, EngineFeatures::KEPT_BACKUP_RESTORE_INTO);
     }
 
     /**
@@ -242,7 +535,7 @@ final class ProjectsApi
      * and the Engine refuses a protected project
      * (`EnsureProjectNotProtected.php:47`), so the flag is checked first.
      *
-     * Engine: core/app/Http/Controllers/UserController.php:1424 -> suspend.
+     * Engine: core/app/Http/Controllers/UserController.php:1293 -> suspend.
      *
      * @return array<string, mixed>
      */
@@ -258,7 +551,7 @@ final class ProjectsApi
      * project resource (`data`, status `active`). Not refused for a protected
      * project.
      *
-     * Engine: core/app/Http/Controllers/UserController.php:1467 -> unsuspend.
+     * Engine: core/app/Http/Controllers/UserController.php:1336 -> unsuspend.
      *
      * @return array<string, mixed>
      */
@@ -268,11 +561,46 @@ final class ProjectsApi
     }
 
     /**
+     * Whether this Engine turns a project's FTP and SFTP logins off and on
+     * ({@see EngineFeatures::PROJECT_FILE_LOGINS}).
+     */
+    public function switchesFileLogins(): bool
+    {
+        return EngineFeatures::supports($this->engine, EngineFeatures::PROJECT_FILE_LOGINS);
+    }
+
+    /**
+     * Turn the project's FTP and SFTP logins off while its sites keep running
+     * (Engine `PUT /projects/{u}/file-logins/disable`): the accounts stay with
+     * their passwords and keys, open sessions end. Answers the project
+     * resource; the Engine answers 503 when its FTP or SFTP service could not
+     * be told, and the same call finishes it.
+     *
+     * @return array<string, mixed>
+     */
+    public function disableFileLogins(EngineProject $project): array
+    {
+        return Payload::object($this->engine->put($project->enginePath('file-logins/disable'))->json('data'));
+    }
+
+    /**
+     * Turn the project's FTP and SFTP logins on again
+     * (Engine `PUT /projects/{u}/file-logins/enable`). A suspended project's
+     * stay off until its unsuspend.
+     *
+     * @return array<string, mixed>
+     */
+    public function enableFileLogins(EngineProject $project): array
+    {
+        return Payload::object($this->engine->put($project->enginePath('file-logins/enable'))->json('data'));
+    }
+
+    /**
      * Push a project's state to another (`POST /projects/{u}/push`, 202). The
      * Engine copies the source's files and, on classic projects, its databases
      * asynchronously. The CA's push flags map one to one
      * (`overwrite_files` → `files`, `push_db` → `databases`, the selected tables
-     * → `tables`), and `databases` is always sent so the Engine's new default
+     * → `tables`), and `databases` is always sent so the Engine's default
      * (`true`) cannot replace a target database the user did not tick.
      *
      * The 202 body is the **target** UserResource plus a top-level `task_id`
@@ -344,19 +672,6 @@ final class ProjectsApi
     }
 
     /**
-     * Clone a project (Engine `POST /projects/{u}/clone`, synchronous). The
-     * Engine generates the new username and domain when they are omitted;
-     * returns the new project's resource (`data`).
-     *
-     * @param  array{new_username?: string, domain?: string, copy_databases?: bool}  $params
-     * @return array<string, mixed>
-     */
-    public function clone(EngineProject $project, array $params = []): array
-    {
-        return Payload::object($this->engine->post($project->enginePath('clone'), $params)->json('data'));
-    }
-
-    /**
      * Rename the project's main domain (Engine `PUT /projects/{u}` with a new
      * `domain`).
      *
@@ -408,11 +723,9 @@ final class ProjectsApi
      * `status` is the deploy-log status or `unknown` for an older log without a
      * verdict; times are unix seconds.
      *
-     * A project that is not a container project keeps no deploy log: Engine
-     * 2.2.0 answered it an empty list, 2.3.0 a 403 (`ReadsDeployLogs`,
-     * engine 0d1f6cc88). Both are no deploys here, so a caller that reads the
-     * history of a classic project (the git onboarding of a domain-step
-     * project, a change of branch) keeps working.
+     * A project that is not a container project keeps no deploy log: an
+     * Engine answers it an empty list (2.2.0) or a 403 (2.3.0, `ReadsDeployLogs`);
+     * both read as no deploys, so callers reading a classic project's history work.
      *
      * Engine: core/app/Http/Controllers/User/DeployHistoryController.php:39-42 -> index,
      * core/app/Lib/Deploy/DeployLog/DeployHistory.php:84-102 -> entry.
@@ -497,8 +810,6 @@ final class ProjectsApi
     {
         return Payload::object($this->engine->get($project->enginePath('git/status'))->json('data'));
     }
-
-    // ---- Section E: git porcelain ---------------------------------------
 
     /**
      * @param  array<string, mixed>  $params

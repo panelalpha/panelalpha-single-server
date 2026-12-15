@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Support;
 
 use Illuminate\Support\Facades\Log;
+use PanelAlpha\EngineClient\Support\PgsqlRefusal;
 
 /**
  * The Engine's own refusal texts (`DeployBusyException`, `ProjectBusyException`,
@@ -48,6 +49,17 @@ final class EngineText
     /** A certificate for a name under a shared zone (the Engine's `shared_zone_issuance` refusal). */
     public const string SHARED_ZONE_REFUSED = 'This name is under a shared zone; use your own domain or ask the server administrator.';
 
+    /**
+     * The Engine's web server refused the configuration a change renders (409
+     * `webserver_config_rejected`): nothing was put in place and
+     * the sites keep what they had. Followed by nginx's line when the Engine
+     * gives it, see {@see webserverRejected()}.
+     */
+    public const string WEBSERVER_REJECTED = 'The web server refused this configuration';
+
+    /** The Engine's code for {@see WEBSERVER_REJECTED}. */
+    public const string WEBSERVER_REJECTED_CODE = 'webserver_config_rejected';
+
     /** A PHP error text from a failed Engine step. Read after "Installation of <name> failed.". */
     public const string INTERNAL_ERROR_DETAIL = 'The server ran into an internal error. Please try again later or contact support.';
 
@@ -77,6 +89,85 @@ final class EngineText
     ];
 
     /**
+     * The Engine only reads this backup store (409 `backup_container_read_only`):
+     * a backup into it, a schedule pointing at it, and a delete
+     * of a backup, a template or a project whose backups sit in it are refused.
+     */
+    public const string READ_ONLY_STORE = 'This backup storage is read-only on this server: nothing can be saved into it or deleted from it. Choose another backup storage, or ask your provider.';
+
+    /**
+     * The archive a deploy names is not in the project (`Archive not found: <home path>`): a redeploy of an archive the
+     * first deploy already used up, or one deleted since its upload. The Engine's text names the home path, which the
+     * leak check would hide behind the generic refusal.
+     */
+    public const string ARCHIVE_NOT_FOUND = 'The archive was not found on the server. Upload it again.';
+
+    /**
+     * The Engine refuses a WordPress import whose source cannot reach it (`engine_address_private`, or the source's
+     * migrator refusing a private address). Its text tells an operator to change the Engine's IPv4, NAT map or
+     * `EGRESS_ALLOW_PRIVATE`, which a client cannot do; the operator keeps it in the log and the Admin Area.
+     */
+    public const string IMPORT_UNREACHABLE = 'The site could not be imported: this server cannot receive it from the source site. Please contact your hosting provider.';
+
+    /**
+     * An uploaded archive its own tool cannot list: empty, damaged or another format under the name. The Engine's text
+     * appends that tool's raw output (`unzip said: ...`, `zipinfo: ...`), which tells the customer nothing they can act on.
+     */
+    public const string UNREADABLE_ARCHIVE = 'The archive is empty, damaged or not a .zip or .tar.gz archive. Create the archive again and upload it.';
+
+    /**
+     * WP-CLI found no WordPress in the project. WP-CLI's text names the project's home path, which the leak check
+     * would hide behind the generic refusal.
+     */
+    public const string NOT_WORDPRESS = 'This project is not a WordPress installation.';
+
+    /**
+     * WordPress cannot reach the database its wp-config.php names, so a list
+     * that reads the database must not read as one with nothing installed.
+     */
+    public const string DATABASE_UNREACHABLE = 'WordPress cannot connect to its database, so the site cannot be read. Check the database settings in wp-config.php, or try again once the database is back.';
+
+    /**
+     * A database dump written directly into the project home (422 `file_in_home_root`): on PHP hosting the top of the
+     * home belongs to root, so a bare file name always fails. The Engine's text names the home path, which the leak
+     * check would hide behind the generic refusal.
+     */
+    public const string DUMP_IN_HOME_ROOT = 'The top of the project home cannot hold files. Choose a file in a folder below it, such as the domain folder: example.com/backup.sql.';
+
+    /** A dump or import file outside the project, `..` that climbs out included (422 `file_outside_project`). */
+    public const string DUMP_OUTSIDE_PROJECT = 'The file must be inside the project. Give a path relative to the project home, such as example.com/backup.sql, or on a project that runs in its own containers one relative to the WordPress directory.';
+
+    /**
+     * WordPress gave up on WordPress.org or a download (`translations_api()`, `plugins_api()`, a package's
+     * `Download failed.`; a slow answer runs past WordPress's own few-second limit). Its text is an HTML sentence with
+     * a support-forum link and cURL's raw error.
+     */
+    public const string WORDPRESS_DOWNLOAD_FAILED = 'WordPress could not download what it needs: the connection to WordPress.org or the download server failed or took too long. Please try again in a moment.';
+
+    /** WP-CLI cannot read the file to import (`Import file missing or not readable: <path>`). */
+    public const string IMPORT_FILE_MISSING = 'The SQL file was not found in the project or cannot be read. Upload it first, then give its path relative to the project home, such as example.com/backup.sql.';
+
+    /** The Engine's default backup store cannot be made read-only (409 `container_is_default`). */
+    public const string DEFAULT_STORE_STAYS_WRITABLE = 'This is the server\'s default backup storage, so it cannot be made read-only. Make another storage the default first.';
+
+    /**
+     * A backup holding PostgreSQL databases is restored only into the project
+     * it was taken of (422 `restore_into_pgsql_unsupported`):
+     * a restore into a new project, from a live project's backup, a kept
+     * backup or a backup in a store ({@see PgsqlRefusal}).
+     */
+    public const string PGSQL_BACKUP = 'This backup has PostgreSQL databases, which can\'t be restored into another project yet.';
+
+    /** A template holding PostgreSQL databases makes no site (the same refusal, or a template that is a project copy with them). */
+    public const string PGSQL_TEMPLATE = 'This template has PostgreSQL databases, which can\'t be installed into another project yet.';
+
+    /** A project with PostgreSQL databases is not saved as a template (409 `template_pgsql_unsupported`). */
+    public const string PGSQL_TEMPLATE_SAVE = 'A project with PostgreSQL databases can\'t be saved as a template yet.';
+
+    /** A project with PostgreSQL databases is not copied into another (422 `copy_pgsql_unsupported`, or its backup refused on another server). */
+    public const string PGSQL_COPY = 'A project with PostgreSQL databases can\'t be copied yet.';
+
+    /**
      * Engine `problems[].code` values whose refusal reads as one friendly
      * sentence. A known code decides the text even when the message does not
      * match a pattern below.
@@ -85,8 +176,16 @@ final class EngineText
      */
     private const FRIENDLY_CODES = [
         'project_pending' => self::STILL_PREPARING,
+        'engine_address_private' => self::IMPORT_UNREACHABLE,
         'target_pending' => self::STILL_PREPARING,
         'git_ssh_key_refused' => self::SSH_KEY_REFUSED,
+        'backup_container_read_only' => self::READ_ONLY_STORE,
+        'container_is_default' => self::DEFAULT_STORE_STAYS_WRITABLE,
+        'file_in_home_root' => self::DUMP_IN_HOME_ROOT,
+        'file_outside_project' => self::DUMP_OUTSIDE_PROJECT,
+        PgsqlRefusal::RESTORE_INTO => self::PGSQL_BACKUP,
+        PgsqlRefusal::TEMPLATE => self::PGSQL_TEMPLATE_SAVE,
+        PgsqlRefusal::COPY => self::PGSQL_COPY,
     ];
 
     /**
@@ -112,6 +211,14 @@ final class EngineText
         '/^Project \'[^\']+\' is pending\.?$/' => self::STILL_PREPARING,
         '/Permission denied \(publickey/i' => self::SSH_KEY_REFUSED,
         '/shared_zone_issuance|a zone every engine in the fleet issues under/i' => self::SHARED_ZONE_REFUSED,
+        '/^Archive not found: /' => self::ARCHIVE_NOT_FOUND,
+        '/\bis not a public address, so the source site cannot send the transfer\b|\bPanelAlpha Migrator refused to send the transfer\b/' => self::IMPORT_UNREACHABLE,
+        '/Could not read [^\n]+?: the file is empty, damaged or not a (?:\.zip|\.tar\.gz) archive\./' => self::UNREADABLE_ARCHIVE,
+        '/This does not seem to be a WordPress installation\b/i' => self::NOT_WORDPRESS,
+        '/\bError establishing a database connection\b/i' => self::DATABASE_UNREACHABLE,
+        '/\bImport file missing or not readable\b/i' => self::IMPORT_FILE_MISSING,
+        '/\bSomething may be wrong with WordPress\.org\b/i' => self::WORDPRESS_DOWNLOAD_FAILED,
+        '/\bDownload failed\.?[\s"\']*cURL error \d+/i' => self::WORDPRESS_DOWNLOAD_FAILED,
         self::PHP_ERROR => self::INTERNAL_ERROR_DETAIL,
     ];
 
@@ -155,6 +262,11 @@ final class EngineText
             }
         }
 
+        $partial = self::partialImport($trimmed);
+        if ($partial !== null) {
+            return $partial;
+        }
+
         foreach (self::FRIENDLY_PATTERNS as $pattern => $friendly) {
             if (preg_match($pattern, $trimmed) === 1) {
                 return $friendly;
@@ -162,6 +274,55 @@ final class EngineText
         }
 
         return null;
+    }
+
+    /**
+     * The Engine's refusal of an SQL import MySQL applied only in part (`MySQL rejected N statement(s) in <file>, so
+     * it was not fully imported and the database may hold part of it:` and mysql's own error lines). The count, the
+     * warning and each error line (statement line and MySQL's reason) stay; the file's home paths go.
+     */
+    private static function partialImport(string $message): ?string
+    {
+        if (preg_match('/^MySQL rejected (\d+) statement\(s\) in .+?, so it was not fully imported and the database may hold part of it:(.*)$/s', $message, $found) !== 1) {
+            return null;
+        }
+
+        $lines = [];
+        foreach (preg_split('/\R/', $found[2]) ?: [] as $line) {
+            $line = trim((string) preg_replace("/ in file: '[^']*'/", '', $line));
+            if ($line !== '') {
+                $lines[] = self::redact($line);
+            }
+        }
+
+        return sprintf('MySQL rejected %s statement(s) in the SQL file, so it was not fully imported and the database may hold part of it.', $found[1])
+            .($lines === [] ? '' : "\n".implode("\n", $lines));
+    }
+
+    /**
+     * The sentence for a `webserver_config_rejected` refusal: nginx's line, which
+     * the Engine appends after "nginx said: " when it stopped at this change's own
+     * file, is what the customer can act on (a broken certificate, a bad
+     * directive), with its server paths redacted. Without it, the plain sentence.
+     */
+    public static function webserverRejected(string $message): string
+    {
+        $said = preg_match('/\bnginx said:\s*(.+)$/s', $message, $found) === 1 ? trim(self::redact($found[1])) : '';
+
+        return $said === ''
+            ? self::WEBSERVER_REJECTED.', so the change was not applied.'
+            : self::WEBSERVER_REJECTED.': '.$said;
+    }
+
+    /**
+     * The sentence for what an Engine refuses because of PostgreSQL databases
+     * ({@see PgsqlRefusal}), as a restore, a template save or a copy reads it;
+     * null for any other code. A caller that installs a template words a
+     * refused restore or copy as {@see self::PGSQL_TEMPLATE} itself.
+     */
+    public static function pgsql(?string $code): ?string
+    {
+        return PgsqlRefusal::is($code) ? self::FRIENDLY_CODES[(string) $code] : null;
     }
 
     /**
@@ -257,6 +418,14 @@ final class EngineText
         $redacted = (string) preg_replace('#\btask\s+\d+\b#i', 'task '.self::REDACTED_TASK, $redacted);
         // Engine API paths: "/api/…" and "api/projects/…".
         $redacted = (string) preg_replace('#(?:/api/|api/projects/)\S*#i', self::REDACTED_ENDPOINT, $redacted);
+        // Three Engine sentences name a path where a placeholder reads as a
+        // stray token ("348M free on [path], below the 3G", "through socket
+        // '[path]'", "WordPress core is already present in [path]"): the
+        // path goes with the words that introduce it, so the sentence still
+        // reads.
+        $redacted = (string) preg_replace('#\bfree on /(?:home|var|usr|opt|srv|etc|root|run|proc|sys)/[^\s"\',;:)\]]*#', 'free', $redacted);
+        $redacted = (string) preg_replace('#\s+through socket ([\'"])/(?:home|var|usr|opt|srv|etc|root|run|proc|sys)/[^\'"]*\1#', '', $redacted);
+        $redacted = (string) preg_replace('#\balready present in /(?:home|var|usr|opt|srv|etc|root|run|proc|sys)/[^\s"\',;:)\]]*#', 'already present in this project', $redacted);
         // Absolute home and system paths, up to the end of the path token. The
         // `^` branch catches a message that starts with the path; the lookbehind
         // still keeps a path inside a URL (e.g. `https://host/home/…`) intact.

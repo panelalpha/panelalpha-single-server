@@ -16,7 +16,6 @@ use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Api\SystemApi;
 use PanelAlpha\EngineClient\Api\UploadsApi;
 use PanelAlpha\EngineClient\Api\VaultApi;
-use PanelAlpha\EngineClient\Api\WordPressMigrationsApi;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
@@ -34,7 +33,7 @@ use Throwable;
 /**
  * The branches of the `Api` classes that the error sweep does not reach: the
  * protected-project guards, the typed create, the Range handling of the log
- * readers, the MCP address and the plugin link check. No database.
+ * readers and the MCP address. No database.
  */
 final class EngineApiBehaviourTest extends TestCase
 {
@@ -64,7 +63,7 @@ final class EngineApiBehaviourTest extends TestCase
         return Http::recorded()->map(static fn (array $pair): string => $pair[0]->method().' '.$pair[0]->url())->values()->all();
     }
 
-    // ---- protected-project guards -----------------------------------------
+    // protected-project guards
 
     public function test_stopping_actions_are_refused_for_a_protected_project_before_any_call(): void
     {
@@ -164,7 +163,7 @@ final class EngineApiBehaviourTest extends TestCase
         (new ProjectsApi($this->engine()))->update($this->project(false), ['domain' => 'new.test']);
     }
 
-    // ---- ProjectsApi: create, copy, source --------------------------------
+    // ProjectsApi: create, copy, source
 
     public function test_a_create_on_an_engine_without_the_feature_sends_the_flat_body(): void
     {
@@ -431,7 +430,7 @@ final class EngineApiBehaviourTest extends TestCase
         (new ProjectsApi($this->engine()))->gitShowDeployKey($this->project());
     }
 
-    // ---- FilesApi ---------------------------------------------------------
+    // FilesApi
 
     public function test_exists_answers_a_boolean_and_the_path_when_the_engine_sends_one(): void
     {
@@ -627,7 +626,22 @@ final class EngineApiBehaviourTest extends TestCase
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), '/projects/site1/php/error-log?lines=50'));
     }
 
-    // ---- BackupsApi, SystemApi, McpApi, uploads, vault, migrations ---------
+    // BackupsApi, SystemApi, McpApi, uploads, vault, migrations
+
+    public function test_a_container_delete_asks_for_its_backups_only_when_told_to(): void
+    {
+        // Engine: core/app/Http/Controllers/BackupContainerController.php:254-265 -> deleteWithBackups, 202 with the task id
+        Http::fake(['*' => Http::response(['data' => ['id' => 7], 'task_id' => 3], 202)]);
+        $api = new BackupsApi($this->engine());
+
+        $api->deleteContainer(7);
+        $api->deleteContainer(7, deleteBackups: true);
+
+        $sent = Http::recorded()->map(static fn (array $pair): Request => $pair[0])->all();
+        $this->assertSame(['DELETE', 'DELETE'], [$sent[0]->method(), $sent[1]->method()]);
+        $this->assertSame(self::URL.'/backup-containers/7', $sent[0]->url());
+        $this->assertSame(self::URL.'/backup-containers/7?delete_backups=1', $sent[1]->url());
+    }
 
     public function test_a_backup_download_forwards_a_range_only_when_given(): void
     {
@@ -665,6 +679,33 @@ final class EngineApiBehaviourTest extends TestCase
         $this->assertSame(['panelalpha.online'], SystemApi::subdomainBasesFrom([]));
         $this->assertSame(['fallback.test'], SystemApi::subdomainBasesFrom(['sites_base_domain' => ''], 'fallback.test'));
         $this->assertSame(['a.test', 'b.test'], SystemApi::subdomainBasesFrom(['sites_base_domain' => 'a.test', 'sites_base_domains' => ['a.test', '', 'b.test', 7]]));
+    }
+
+    /**
+     * An Engine without a public address has no panelalpha.online rung (the
+     * WithoutDNS proxy cannot reach it); the free subdomain follows the
+     * Engine's own first rung.
+     */
+    public function test_free_subdomain_bases_follow_the_engine_naming_ladder(): void
+    {
+        $direct = str_replace('.', '-', TestNetwork::private(21)).'.panelalpha.direct';
+        $publicDirect = str_replace('.', '-', TestNetwork::public(21)).'.panelalpha.direct';
+        $local = ['base' => 'local', 'source' => 'local', 'suffixed' => false, 'publicly_resolvable' => false];
+
+        // Engine: core/app/Lib/Domains/DomainAllocator.php:292 -> projectDomainBases() (system/info `project_domain_bases`)
+        $this->assertSame([$direct], SystemApi::freeSubdomainBasesFrom(['sites_base_domain' => null, 'project_domain_bases' => [
+            ['base' => $direct, 'source' => 'panelalpha_direct', 'suffixed' => false, 'publicly_resolvable' => false],
+            $local,
+        ]]));
+        $this->assertSame(['panelalpha.online'], SystemApi::freeSubdomainBasesFrom(['project_domain_bases' => [
+            ['base' => 'panelalpha.online', 'source' => 'panelalpha_online', 'suffixed' => true, 'publicly_resolvable' => true],
+            ['base' => $publicDirect, 'source' => 'panelalpha_direct', 'suffixed' => false, 'publicly_resolvable' => true],
+            $local,
+        ]]));
+        $this->assertSame([], SystemApi::freeSubdomainBasesFrom(['project_domain_bases' => [$local]]));
+        // A configured sites base stays the offer; an Engine without the ladder keeps the old answer.
+        $this->assertSame(['sites.example.com'], SystemApi::freeSubdomainBasesFrom(['sites_base_domain' => 'sites.example.com', 'project_domain_bases' => [$local]]));
+        $this->assertSame(['panelalpha.online'], SystemApi::freeSubdomainBasesFrom([]));
     }
 
     public function test_rename_bases_skip_the_online_zone_and_fall_back_to_the_cert_domain_then_the_direct_name(): void
@@ -751,79 +792,7 @@ final class EngineApiBehaviourTest extends TestCase
             && $request->data() === ['scope' => 'project', 'project' => 'site1', 'expires_in' => 0]);
     }
 
-    public function test_a_plugin_package_needs_a_64_char_token_and_a_link(): void
-    {
-        $token = str_repeat('ab', 32);
-        // Engine: core/app/Http/Controllers/WordpressMigrationController.php:219
-        Http::fake([
-            'engine.example.com/api/wordpress/migrations/plugin-package' => Http::sequence()
-                ->push(['token' => $token, 'download_url' => self::URL.'/wordpress/migrations/plugin-package/'.$token.'?signature=x', 'expires_at' => '2026-11-10T00:00:00Z'])
-                ->push(['token' => 'short', 'download_url' => 'https://engine.example.com/x'])
-                ->push(['token' => $token, 'download_url' => '']),
-        ]);
-        $api = new WordPressMigrationsApi($this->engine());
-
-        $package = $api->pluginPackage();
-        $this->assertSame($token, $package['token']);
-        $this->assertStringContainsString('signature=x', $package['download_url']);
-
-        foreach ([1, 2] as $_) {
-            try {
-                $api->pluginPackage();
-                $this->fail('A malformed package must throw.');
-            } catch (EngineRequestException $e) {
-                $this->assertSame(502, $e->engineStatus);
-            }
-        }
-    }
-
-    public function test_the_plugin_zip_is_opened_relative_to_the_engine_base_path(): void
-    {
-        // Engine: core/app/Http/Controllers/WordpressMigrationController.php:238
-        Http::fake(['*' => Http::response('PK zip bytes')]);
-
-        $body = (new WordPressMigrationsApi($this->engine()))->openPluginPackage(self::URL.'/wordpress/migrations/plugin-package/abc?signature=s&expires=1');
-
-        $this->assertSame('PK zip bytes', (string) $body);
-        $this->assertSame(['GET '.self::URL.'/wordpress/migrations/plugin-package/abc?signature=s&expires=1'], $this->requestLines());
-    }
-
-    public function test_the_plugin_zip_link_works_without_a_base_path_or_a_query(): void
-    {
-        // Engine: core/app/Http/Controllers/WordpressMigrationController.php:238
-        Http::fake(['*' => Http::response('PK')]);
-
-        (new WordPressMigrationsApi($this->engine('https://engine.example.com:2011')))->openPluginPackage('HTTPS://ENGINE.example.com:2011/plugin.zip');
-
-        $this->assertSame(['GET https://engine.example.com:2011/plugin.zip'], $this->requestLines());
-    }
-
-    public function test_a_plugin_link_on_another_origin_is_refused_without_a_request(): void
-    {
-        Http::fake();
-        $api = new WordPressMigrationsApi($this->engine());
-
-        foreach (['https://evil.example.com/api/x', 'http://engine.example.com/api/x', 'https://engine.example.com:8443/api/x', '/api/x', 'not a url'] as $link) {
-            try {
-                $api->openPluginPackage($link);
-                $this->fail("{$link} must be refused");
-            } catch (EngineRequestException $e) {
-                $this->assertSame(502, $e->engineStatus);
-            }
-        }
-
-        Http::assertNothingSent();
-    }
-
-    public function test_a_plugin_zip_is_refused_when_the_engine_url_has_no_origin(): void
-    {
-        Http::fake();
-
-        $this->expectException(EngineRequestException::class);
-        (new WordPressMigrationsApi($this->engine('engine.example.com/api')))->openPluginPackage('https://engine.example.com/api/x');
-    }
-
-    // ---- EngineClient, EngineFeatures, EngineHealth ------------------------
+    // EngineClient, EngineFeatures, EngineHealth
 
     public function test_list_projects_and_project_read_the_data_key(): void
     {

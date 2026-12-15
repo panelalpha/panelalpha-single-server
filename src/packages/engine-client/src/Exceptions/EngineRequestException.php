@@ -20,6 +20,8 @@ use PanelAlpha\EngineClient\Support\Payload;
  */
 class EngineRequestException extends EngineException
 {
+    use CarriesProblems;
+
     /**
      * @param  list<array<string, mixed>>  $problems
      */

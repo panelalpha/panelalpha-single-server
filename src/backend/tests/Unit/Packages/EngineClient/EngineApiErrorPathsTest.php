@@ -37,22 +37,39 @@ final class EngineApiErrorPathsTest extends TestCase
         'McpApi::proxyMcp' => 'passes the Engine answer through raw (EngineClient::proxy)',
         'ProjectsApi::copiesAsCreate' => 'feature probe: a failed system/info reads as "no features"',
         'ProjectsApi::setsSource' => 'feature probe: a failed system/info reads as "no features"',
-        'WordPressMigrationsApi::openPluginPackage' => 'refuses a foreign link without a call',
+        'ProjectsApi::fillsWithCopy' => 'feature probe: a failed system/info reads as "no features"',
+        'ProjectsApi::restoresTemplates' => 'feature probe: a failed system/info reads as "no features"',
+        'ProjectsApi::keepsBackupsOnDelete' => 'feature probe: a failed system/info reads as "no features"',
+        'ProjectsApi::switchesFileLogins' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupsApi::takesRestoreLimits' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupsApi::restoresClassic' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupsApi::marksContainersReadOnly' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupsApi::readOnlyFields' => 'feature probe: a failed system/info reads as "no features", so the container is made without `read_only`',
+        'ProjectsApi::restoresStoredBackups' => 'feature probe: a failed system/info reads as "no features"',
+        'StoredBackupsApi::available' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupKeyApi::available' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupKeyApi::keepsForReading' => 'feature probe: a failed system/info reads as "no features", so a key is given the way an older Engine takes it',
+        'BackupsApi::keepsBackupsOnDelete' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupsApi::restoresKept' => 'feature probe: a failed system/info reads as "no features"',
+        'BackupsApi::keptBackupDays' => 'feature probe first: a failed system/info reads as "no features", so it answers null without reading the backup settings',
+        'ProjectsApi::choosesArchiveMode' => 'version probe: a failed system/info reads as an older Engine',
     ];
 
     /** A 200 that is not JSON is refused by these, by design: key => the status they throw. */
     private const REFUSES_NON_JSON = [
+        'ApiTokensApi::openApi' => 502,
         'FilesApi::exists' => 400,
-        'WordPressMigrationsApi::pluginPackage' => 502,
-        'WordPressMigrationsApi::openPluginPackage' => 502,
+        'WordPressApi::enableItemAutoUpdate' => 502,
+        'WordPressApi::enableItemAutoUpdates' => 502,
+        'WordPressApi::configValue' => 502,
     ];
 
     /** Methods that take a project but call an Engine route that is not under `/projects/{u}`. */
     private const NOT_PROJECT_SCOPED = [
-        'DomainsApi::phpVersion' => 'the Engine route is keyed by domain name (core/routes/api.php:500)',
-        'DomainsApi::setPhpVersion' => 'the Engine route is keyed by domain name (core/routes/api.php:501)',
-        'DomainsApi::phpDirectives' => 'the Engine route is keyed by domain name (core/routes/api.php:502)',
-        'DomainsApi::setPhpDirectives' => 'the Engine route is keyed by domain name (core/routes/api.php:503)',
+        'DomainsApi::phpVersion' => 'the Engine route is keyed by domain name (core/routes/api.php:501)',
+        'DomainsApi::setPhpVersion' => 'the Engine route is keyed by domain name (core/routes/api.php:502)',
+        'DomainsApi::phpDirectives' => 'the Engine route is keyed by domain name (core/routes/api.php:503)',
+        'DomainsApi::setPhpDirectives' => 'the Engine route is keyed by domain name (core/routes/api.php:504)',
         'ProjectsApi::copy' => 'a copy is a create: POST /projects with the source named in the body',
     ];
 
@@ -62,7 +79,9 @@ final class EngineApiErrorPathsTest extends TestCase
     public static function apiClasses(): array
     {
         $classes = [];
-        foreach (glob(dirname(__DIR__, 5).'/packages/engine-client/src/Api/*.php') ?: [] as $file) {
+        // The `*Api` wrappers only: a value class beside them (`ContainerRow`)
+        // makes no Engine call, so it has nothing to check.
+        foreach (glob(dirname(__DIR__, 5).'/packages/engine-client/src/Api/*Api.php') ?: [] as $file) {
             $name = basename($file, '.php');
             $classes[$name] = ['PanelAlpha\\EngineClient\\Api\\'.$name];
         }
@@ -100,6 +119,12 @@ final class EngineApiErrorPathsTest extends TestCase
     {
         if ($this->key($method) === 'ProjectsApi::attachSource') {
             return [new EngineProject(1, 'site1'), ['git_repo' => 'https://git.example.com/a.git']];
+        }
+        if ($this->key($method) === 'WordPressApi::enableItemAutoUpdate') {
+            return [new EngineProject(1, 'site1'), 'plugin', 'akismet'];
+        }
+        if ($this->key($method) === 'WordPressApi::enableItemAutoUpdates') {
+            return [new EngineProject(1, 'site1'), 'plugin', ['akismet']];
         }
 
         return array_map(fn (ReflectionParameter $p): mixed => $this->argument($p), $method->getParameters());
@@ -173,9 +198,7 @@ final class EngineApiErrorPathsTest extends TestCase
             $e = $this->invoke($method->getDeclaringClass()->getName(), $method);
 
             if (array_key_exists($key, self::NO_ERROR_MAPPING)) {
-                if ($key !== 'WordPressMigrationsApi::openPluginPackage') {
-                    $this->assertNotInstanceOf(EngineValidationException::class, $e, $key);
-                }
+                $this->assertNotInstanceOf(EngineValidationException::class, $e, $key);
 
                 return;
             }

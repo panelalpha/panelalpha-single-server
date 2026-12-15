@@ -11,18 +11,11 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * Reads the (single-server) Engine's own info.
- *
- * Used by the host app for things that are not about one project – where
- * projects without a domain land (sites_base_domain) and the server's IPv4
- * addresses – so /home can describe the "virtual service" without the Engine
- * project list. Missing credentials or a down Engine degrade to [] so the
- * Client Area still boots; the failure is reported.
- *
- * The Engine call goes through the package `SystemApi`/`EngineResolver` (never
- * a hand-built Engine client); caching stays here. The resolver is resolved
- * lazily so constructing this (e.g. for a guest /home) never throws when the
- * Engine is not configured yet.
+ * Reads the (single-server) Engine's own info: the sites base domain and the
+ * server's IPv4 addresses, so /home can describe the "virtual service" without
+ * the Engine project list. Missing credentials or a down Engine degrade to []
+ * so the Client Area still boots. The resolver is resolved lazily so a guest
+ * /home never throws when the Engine is not configured yet.
  */
 final class EngineSystemInfo
 {
@@ -49,12 +42,7 @@ final class EngineSystemInfo
             return [];
         }
 
-        $cached = self::decodeObject(Cache::get($this->key($engineId)));
-        if ($cached === null) {
-            return [];
-        }
-
-        return self::decodeObject($cached['info'] ?? null) ?? [];
+        return Payload::object(Payload::object(Cache::get($this->key($engineId)))['info'] ?? null);
     }
 
     /**
@@ -71,10 +59,9 @@ final class EngineSystemInfo
         }
 
         $key = $this->key($client->connection()->id);
-        $cached = self::decodeObject(Cache::get($key));
+        $cached = Payload::object(Cache::get($key));
 
-        if ($cached !== null
-            && is_numeric($cached['fetched_at'] ?? null)
+        if (is_numeric($cached['fetched_at'] ?? null)
             && now()->getTimestamp() - (int) $cached['fetched_at'] < self::TTL_SECONDS
         ) {
             return;
@@ -106,14 +93,6 @@ final class EngineSystemInfo
     }
 
     /**
-     * @return array<string, mixed>|null
-     */
-    private static function decodeObject(mixed $value): ?array
-    {
-        return is_array($value) ? Payload::object($value) : null;
-    }
-
-    /**
      * IPv4 addresses the Engine's projects bind to (fallback for a service
      * that has no hosting accounts yet).
      *
@@ -137,6 +116,17 @@ final class EngineSystemInfo
         }
 
         return array_values(array_unique($addresses));
+    }
+
+    /**
+     * The bases the create wizard offers for a free subdomain when the plan
+     * names none ({@see SystemApi::freeSubdomainBasesFrom()}).
+     *
+     * @return list<string>
+     */
+    public function freeSubdomainBases(): array
+    {
+        return SystemApi::freeSubdomainBasesFrom($this->get());
     }
 
     /**

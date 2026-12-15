@@ -24,7 +24,7 @@ use Tests\TestCase;
  *   `verify => false`.
  *
  * The fake transport records the `verify` option, standing in for the TLS
- * handshake the item allows (a self-signed server would need a real socket).
+ * handshake (a self-signed server would need a real socket).
  */
 class EngineTlsTest extends TestCase
 {
@@ -102,6 +102,19 @@ PEM;
         $this->assertTrue($captured);
     }
 
+    /**
+     * A caller that reaches an Engine URL with its own HTTP client (an MCP
+     * client) takes the same `verify` option the Engine client sends.
+     */
+    public function test_a_caller_with_its_own_http_client_reads_the_same_verify_option(): void
+    {
+        $this->assertTrue($this->client()->verifyOption());
+        $this->assertTrue($this->client('  ')->verifyOption());
+
+        $this->assertSame($this->caPath(), $this->client($this->pem())->verifyOption());
+        $this->assertSame($this->pem(), (string) file_get_contents($this->caPath()));
+    }
+
     public function test_every_engine_call_honours_the_pinned_ca(): void
     {
         $captured = [];
@@ -173,15 +186,17 @@ PEM;
     }
 
     /**
-     * The domain reachability probe moved from client-area-legacy
-     * into the controller's `src/`. It is no Engine call: an HTTPS GET to the
+     * The domain reachability probe is no Engine call: an HTTPS GET to the
      * user's own domain pinned to the project IP that only checks the domain
      * answers, with the old panel's `verify=false` (old `DomainController::resolve`).
+     * The WordPress import URL probe is the same kind of call: a GET of the old
+     * site the user names, pinned to a HostGuard-checked address like SslProbe.
      *
      * @var array<string, string>
      */
     private const NOT_ENGINE_CALLS = [
         'Hosting/SslProbe.php' => 'the pinned reachability probe of a user domain, not an Engine call',
+        'Projects/WordPressUrlProbe.php' => 'the pinned probe of the WordPress site a user imports from, not an Engine call',
     ];
 
     public function test_the_exempt_files_make_no_engine_call(): void

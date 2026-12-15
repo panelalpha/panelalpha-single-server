@@ -3,28 +3,17 @@
 namespace PanelAlpha\EngineClient\Support;
 
 /**
- * The Engine client's own copy of the panel's typed readers (the
- * package requires no panel package, so it does not share the Client Area's
- * `Support\Payload`; the two stay identical, pinned by `PayloadTest`).
- *
  * Typed readers for untrusted Engine/HTTP payloads: the analysers
  * run at PHPStan level 9 / Psalm errorLevel 1, where every value decoded from a
  * response is `mixed`. These helpers narrow that `mixed` with real runtime
  * checks instead of a precise `@var` shape, so a payload that does not match the
- * documented contract is normalised rather than trusted (external data is
- * untrusted).
- *
- * They are deliberately behaviour-preserving for the shape the Engine documents:
- * `object()` keeps every entry of a JSON object (a non-array payload is treated
- * as empty, exactly like the legacy `is_array(...) ? ... : []` guard),
- * `objects()` keeps the array entries of a JSON list, and `strings()` keeps the
- * string entries of a JSON string list.
+ * documented contract is normalised rather than trusted.
  */
-final class Payload
+class Payload
 {
     /**
      * A JSON object as an array. A non-array value (null, a scalar) is treated
-     * as an empty object, matching the legacy `is_array` guard. The declared
+     * as an empty object. The declared
      * `array<string, mixed>` is exact for the string keys the Engine sends;
      * numeric keys (`"0"`, `"1"`) come back as PHP **integer** keys because PHP
      * coerces them, so a caller must not assume every key is a string.
@@ -64,7 +53,7 @@ final class Payload
 
     /**
      * A JSON list whose entries are objects or bare strings (the Engine's
-     * `git/branches` rows; the old v1 parser also accepted bare branch names).
+     * `git/branches` rows).
      *
      * @return list<array<string, mixed>|string>
      */
@@ -104,9 +93,7 @@ final class Payload
     }
 
     /**
-     * A scalar rendered as a string, or '' for null/array/object. Engine string
-     * `data` (a PHP version, a privilege preset) is a string or null; the legacy
-     * `(string)` defensive branch is reproduced for scalars.
+     * A scalar rendered as a string, or '' for null/array/object.
      */
     public static function string(mixed $value): string
     {
@@ -120,7 +107,7 @@ final class Payload
 
     /**
      * An integer, accepting the numeric strings the Engine sometimes sends, or
-     * null. Mirrors the legacy `is_numeric($v) ? (int) $v : null`.
+     * null.
      */
     public static function int(mixed $value): ?int
     {
@@ -133,10 +120,9 @@ final class Payload
 
     /**
      * An Engine limit as the CA reads it: null is unlimited (the CA shows `∞`
-     * only for a null `maximum`). Engine 2.2.0 answers every unlimited limit as
-     * -1 (`ResourceLimit::UNLIMITED`; before it, `null` or a scaled
-     * `-1048576`), and null means never set, so any negative value and a
-     * missing one are null.
+     * only for a null `maximum`). The Engine answers an unlimited limit as -1
+     * (`ResourceLimit::UNLIMITED`; Engines before 2.2.0 `null` or a scaled
+     * `-1048576`), so any negative value and a missing one are null.
      */
     public static function limit(mixed $value): ?int
     {
@@ -172,8 +158,7 @@ final class Payload
 
     /**
      * A JSON value that the Engine documents as either an object or a scalar
-     * string (a PHP version, a privilege preset); the legacy callers accepted
-     * both shapes.
+     * string (a PHP version, a privilege preset).
      *
      * @return array<string, mixed>|string
      */

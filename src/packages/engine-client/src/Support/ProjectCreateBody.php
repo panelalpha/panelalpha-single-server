@@ -104,6 +104,30 @@ final class ProjectCreateBody
     }
 
     /**
+     * The `limits` and `settings` groups of a flat body's limit and setting
+     * fields (`disk_space_limit` → `limits.disk`, `php_fpm_pool_settings` →
+     * `settings.php_fpm_pool_settings`), as a call that creates a project
+     * besides `POST /projects` takes them (restore-into). Every other field
+     * is left out; an empty group is not sent.
+     *
+     * Engine: core/app/Lib/Project/Create/CreateLimits.php:38 (flat), core/app/Lib/Project/Create/CreateShape.php:66-84 (GROUPS)
+     *
+     * @param  array<string, mixed>  $flat
+     * @return array{limits?: array<string, mixed>, settings?: array<string, mixed>}
+     */
+    public static function limitGroups(array $flat): array
+    {
+        $groups = [];
+        foreach (self::GROUPED as $field => [$group, $key]) {
+            if (($group === 'limits' || $group === 'settings') && array_key_exists($field, $flat)) {
+                $groups[$group] = ($groups[$group] ?? []) + [$key => $flat[$field]];
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
      * The flat spelling of a typed refusal's field (`domain.name` → `domain`,
      * `source.url` → `git_repo`, `build.env_vars.KEY` → `env_vars.KEY`…).
      * `name` goes back to the field the flat body named the project with

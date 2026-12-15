@@ -64,6 +64,30 @@ final class SystemAdminApiTest extends TestCase
         Http::assertSent(static fn (Request $request): bool => $request->method() === 'PUT' && $request->url() === self::ENGINE.'/system/webserver-config');
     }
 
+    public function test_the_relay_mail_failures_pass_since_and_limit_and_answer_data_and_meta(): void
+    {
+        Http::fake([
+            // Engine: core/app/Http/Controllers/SystemMailController.php:52-63 -> failures, {data: [...], meta: {since, limit, log}}
+            'engine.example.com/api/system/mail/failures*' => Http::response([
+                'data' => [[
+                    'time' => '2026-12-06T21:05:00+00:00', 'id' => '1xaLvH-00000000062-2bc5', 'sender' => 'app@10-10-14-20.panelalpha.direct',
+                    'recipient' => 'nobody@example.invalid', 'error' => 'Unrouteable address', 'status' => 'failed',
+                ]],
+                'meta' => ['since' => '2026-11-06T21:00:00+00:00', 'limit' => 200, 'log' => 'readable'],
+            ]),
+        ]);
+        $api = new SystemApi($this->client());
+
+        $answer = $api->mailFailures('2026-11-06T21:00:00Z', 200);
+        $api->mailFailures();
+
+        $this->assertSame('1xaLvH-00000000062-2bc5', $answer['data'][0]['id']);
+        $this->assertSame('readable', $answer['meta']['log']);
+        Http::assertSent(static fn (Request $request): bool => $request->method() === 'GET'
+            && $request->url() === self::ENGINE.'/system/mail/failures?since=2026-11-06T21%3A00%3A00Z&limit=200');
+        Http::assertSent(static fn (Request $request): bool => $request->url() === self::ENGINE.'/system/mail/failures');
+    }
+
     public function test_the_exim_config_and_test_email(): void
     {
         Http::fake([

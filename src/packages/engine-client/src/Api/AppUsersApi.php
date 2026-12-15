@@ -24,8 +24,7 @@ final class AppUsersApi
     }
 
     /**
-     * Role names the app accepts (Engine `GET app/roles` → `data: string[]`;
-     * old `Users::listRoles()` declared `array<string>`).
+     * Role names the app accepts (Engine `GET app/roles` → `data: string[]`).
      *
      * @return list<string>
      */

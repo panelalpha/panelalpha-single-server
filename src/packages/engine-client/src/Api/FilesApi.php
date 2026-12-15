@@ -49,8 +49,7 @@ final class FilesApi
      * File stats. The Engine answers `{data:{name,path,type,size,mtime,mode,uid,
      * gid,target,target_type,has_subdirectories}}`
      * (`FileController::stat` `core/app/Http/Controllers/User/FileController.php:540`,
-     * `OpenApi/Schemas/FileEntrySchema.php:10-20`); the pre-29ae bare
-     * `{file_name,size,…}` object is gone.
+     * `OpenApi/Schemas/FileEntrySchema.php:10-20`).
      *
      * @return array<string, mixed>
      */
@@ -60,28 +59,47 @@ final class FilesApi
     }
 
     /**
-     * One directory's entries (Engine `files/list`, since 29ae).
+     * One directory's entries (Engine `files/list`).
      * The Engine answers `{data:[FileEntry], meta:{path,truncated,total}}`:
      * `core/app/Http/Controllers/User/FileController.php:599`,
      * `core/app/OpenApi/Schemas/FileEntrySchema.php:10`, entry keys
      * `{name,path,type,size,mtime,mode,uid,gid,target,target_type,has_subdirectories}`
      * (`core/app/System/Project/FileManager.php:303`). `show_hidden` defaults to
-     * true on the Engine (old `ls -lA` showed dotfiles); `path` is home-relative
+     * true on the Engine; `path` is home-relative
      * with a leading slash and `/` for the home root.
      *
      * @return list<array<string, mixed>>
      */
     public function list(EngineProject $project, string $path, bool $showHidden = true): array
     {
-        return Payload::objects($this->engine->get($project->enginePath('files/list'), [
-            'path' => $path,
-            'show_hidden' => $showHidden ? 1 : 0,
-        ])->json('data'));
+        return $this->listing($project, $path, $showHidden)['entries'];
     }
 
     /**
-     * A webp thumbnail of an image (Engine `files/thumbnail`, since
-     * 29ae): `core/app/Http/Controllers/User/FileController.php:764`,
+     * list() with the Engine's `meta`: `truncated` is true when the directory
+     * holds more entries than the Engine returned (its default limit is 5000,
+     * `FileManager::LIST_DEFAULT_LIMIT`), `total` the count before the limit
+     * (null when the Engine did not say).
+     *
+     * @return array{entries: list<array<string, mixed>>, truncated: bool, total: int|null}
+     */
+    public function listing(EngineProject $project, string $path, bool $showHidden = true): array
+    {
+        $response = $this->engine->get($project->enginePath('files/list'), [
+            'path' => $path,
+            'show_hidden' => $showHidden ? 1 : 0,
+        ]);
+
+        return [
+            'entries' => Payload::objects($response->json('data')),
+            'truncated' => $response->json('meta.truncated') === true,
+            'total' => Payload::int($response->json('meta.total')),
+        ];
+    }
+
+    /**
+     * A webp thumbnail of an image (Engine `files/thumbnail`):
+     * `core/app/Http/Controllers/User/FileController.php:764`,
      * `core/app/Http/Requests/Files/ThumbnailRequest.php:9` (`width`/`height`
      * 16–1024, `fit` `cover|contain`); the body is `image/webp`. A non-image or
      * an oversized image answers 422, a missing path 404.
@@ -170,9 +188,6 @@ final class FilesApi
      * Run a WP-CLI command inside the project (classic projects have no
      * ssh/command). Returns the raw `{exit_code, stdout, stderr}`.
      *
-     * The deployed Engine (develop) serves this at
-     * `wp-cli/command`; `wp/command` exists only on `feat/wordpress`.
-     *
      * @param  list<string>  $args
      * @return array<string, mixed>
      */
@@ -196,8 +211,6 @@ final class FilesApi
             'timeout' => $timeout,
         ], static fn ($v) => $v !== null))->json());
     }
-
-    // ---- Section F: logs -------------------------------------------------
 
     /**
      * The newest lines of the project's PHP error log (Engine
@@ -234,7 +247,7 @@ final class FilesApi
      */
     public function logFileContents(EngineProject $project, string $domain, string $filename, ?int $maxBytes = null): string
     {
-        $endpoint = $project->enginePath('domains/'.rawurlencode($domain).'/log-files/'.rawurlencode($filename));
+        $endpoint = self::logFilePath($project, $domain, $filename);
         $query = ['all_webservers' => 1];
 
         try {
@@ -263,7 +276,7 @@ final class FilesApi
         $limit = max(0, $last - $first + 1);
         $contents = '';
         $this->engine->download(
-            $project->enginePath('domains/'.rawurlencode($domain).'/log-files/'.rawurlencode($filename)),
+            self::logFilePath($project, $domain, $filename),
             ['all_webservers' => 1],
             function (StreamInterface $body) use (&$contents, $limit): void {
                 while (! $body->eof() && strlen($contents) < $limit) {
@@ -277,15 +290,14 @@ final class FilesApi
     }
 
     /**
-     * Stream a log file to the given sink (Engine `files/download`).
-     */
-    /**
+     * Stream a log file to the given sink.
+     *
      * @param  callable(StreamInterface, \Illuminate\Http\Client\Response): void  $sink
      */
     public function streamLogFile(EngineProject $project, string $domain, string $filename, callable $sink): void
     {
         $this->engine->download(
-            $project->enginePath('domains/'.rawurlencode($domain).'/log-files/'.rawurlencode($filename)),
+            self::logFilePath($project, $domain, $filename),
             ['all_webservers' => 1],
             $sink,
         );
@@ -363,15 +375,14 @@ final class FilesApi
     public function openLogFileStream(EngineProject $project, string $domain, string $filename): StreamInterface
     {
         return $this->engine
-            ->stream('GET', $project->enginePath('domains/'.rawurlencode($domain).'/log-files/'.rawurlencode($filename)), ['query' => ['all_webservers' => 1]])
+            ->stream('GET', self::logFilePath($project, $domain, $filename), ['query' => ['all_webservers' => 1]])
             ->toPsrResponse()
             ->getBody();
     }
 
     /**
      * Stream a home-relative file to the sink.
-     */
-    /**
+     *
      * @param  callable(StreamInterface, \Illuminate\Http\Client\Response): void  $sink
      */
     public function streamFile(EngineProject $project, string $path, callable $sink): void
@@ -389,5 +400,10 @@ final class FilesApi
             ->stream('GET', $project->enginePath('files/download'), ['query' => ['path' => $path]])
             ->toPsrResponse()
             ->getBody();
+    }
+
+    private static function logFilePath(EngineProject $project, string $domain, string $filename): string
+    {
+        return $project->enginePath('domains/'.rawurlencode($domain).'/log-files/'.rawurlencode($filename));
     }
 }

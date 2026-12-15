@@ -6,6 +6,7 @@ use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
@@ -51,8 +52,7 @@ trait EngineFixtures
     }
 
     /**
-     * One item of `GET E:/projects/{u}/deploys` (Engine
-     * `53c9a6ff4`): a kept deploy with its id (`Ymd-His-<6 hex>`), status,
+     * One item of `GET E:/projects/{u}/deploys`: a kept deploy with its id (`Ymd-His-<6 hex>`), status,
      * unix times, kind, source, branch, commit, trigger, action and task id.
      *
      * @param  array<string, mixed>  $overrides
@@ -157,9 +157,8 @@ trait EngineFixtures
      * One Engine `TunnelResource` (`GET|POST E:/domains/{d}/tunnels`): a
      * `preview` tunnel the Engine allocated (`preview-<8>` label,
      * `TunnelManager.php:26-29`) on the main domain of `site1`, with the
-     * top-level `purpose` and engine-enforced `valid_until`.
-     * Since Engine `f72fec570` a `preview` tunnel is registered with
-     * the main domain as its target, kept in `details.target_domain`.
+     * top-level `purpose` and engine-enforced `valid_until`. Its target is the
+     * main domain, kept in `details.target_domain`.
      *
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>
@@ -228,7 +227,9 @@ trait EngineFixtures
 
             public function findForUser(Authenticatable $user, int $id): Application
             {
-                return $this->forUser($user, false)->where('id', $id)->firstOrFail();
+                // The contract's 404: a ModelNotFoundException, as the real repositories throw.
+                return $this->forUser($user, false)->firstWhere('id', $id)
+                    ?? throw (new ModelNotFoundException)->setModel(Application::class, [$id]);
             }
 
             public function domainsInUse(): array
@@ -256,7 +257,7 @@ trait EngineFixtures
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, $username, $project),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', $username)->firstOrFail();

@@ -37,7 +37,7 @@ final class DomainsApi
      */
     public function updateDomain(EngineProject $project, string $domain, array $params): Response
     {
-        return $this->engine->put($project->enginePath('domains/'.rawurlencode($domain)), $params);
+        return $this->engine->put(self::domainPath($project, $domain), $params);
     }
 
     /**
@@ -51,21 +51,7 @@ final class DomainsApi
             ProjectProtectedException::throwIfProtected($project);
         }
 
-        return $this->engine->delete($project->enginePath('domains/'.rawurlencode($domain)));
-    }
-
-    /**
-     * Every certificate installed on the project's domains, one
-     * `getSslCertificateInfo()` each (with the `CertificateStatus` verdict).
-     * Domains without a certificate are left out.
-     *
-     * Engine: core/routes/api.php:195 → DomainController::indexInstalledSslCerts.
-     *
-     * @return list<array<string, mixed>>
-     */
-    public function installedSslCerts(EngineProject $project): array
-    {
-        return Payload::objects($this->engine->get($project->enginePath('domains/installed-ssl-certs'))->json('data'));
+        return $this->engine->delete(self::domainPath($project, $domain));
     }
 
     /**
@@ -79,7 +65,7 @@ final class DomainsApi
      */
     public function installedSslCert(EngineProject $project, string $domain): array
     {
-        return Payload::object($this->engine->get($project->enginePath('domains/'.rawurlencode($domain).'/installed-ssl-cert'))->json('data'));
+        return Payload::object($this->engine->get(self::domainPath($project, $domain, '/installed-ssl-cert'))->json('data'));
     }
 
     /**
@@ -98,15 +84,20 @@ final class DomainsApi
      */
     public function sslCheck(EngineProject $project, string $domain): array
     {
-        return Payload::object($this->engine->get($project->enginePath('domains/'.rawurlencode($domain).'/ssl-check'))->json('data'));
+        return Payload::object($this->engine->get(self::domainPath($project, $domain, '/ssl-check'))->json('data'));
     }
 
     /**
+     * With `$dryRun` the Engine only answers its plan (`ineligible_reason` is
+     * null or the reason the name cannot get a certificate) and issues nothing.
+     *
      * @return array<string, mixed>
      */
-    public function requestSslCert(EngineProject $project, string $domain): array
+    public function requestSslCert(EngineProject $project, string $domain, bool $dryRun = false): array
     {
-        return Payload::object($this->engine->post($project->enginePath('domains/'.rawurlencode($domain).'/request-ssl-cert'))->json('data'));
+        $path = self::domainPath($project, $domain, '/request-ssl-cert');
+
+        return Payload::object($this->engine->post($path, $dryRun ? ['dry_run' => true] : [])->json('data'));
     }
 
     /**
@@ -114,7 +105,7 @@ final class DomainsApi
      */
     public function installSslCert(EngineProject $project, string $domain, array $params): Response
     {
-        return $this->engine->put($project->enginePath('domains/'.rawurlencode($domain).'/install-ssl-cert'), $params);
+        return $this->engine->put(self::domainPath($project, $domain, '/install-ssl-cert'), $params);
     }
 
     /**
@@ -133,7 +124,7 @@ final class DomainsApi
      */
     public function removeSslCert(EngineProject $project, string $domain): array
     {
-        return Payload::object($this->engine->delete($project->enginePath('domains/'.rawurlencode($domain).'/installed-ssl-cert'))->json('data'));
+        return Payload::object($this->engine->delete(self::domainPath($project, $domain, '/installed-ssl-cert'))->json('data'));
     }
 
     /**
@@ -211,7 +202,7 @@ final class DomainsApi
         ?int $ttlMinutes = null,
     ): array {
         return Payload::object($this->engine
-            ->post($project->enginePath('domains/'.rawurlencode($domain).'/tunnels'), array_filter([
+            ->post(self::domainPath($project, $domain, '/tunnels'), array_filter([
                 'hostname' => $hostname,
                 'provider' => $provider,
                 'purpose' => $purpose,
@@ -231,7 +222,7 @@ final class DomainsApi
     public function tunnels(EngineProject $project, string $domain): array
     {
         return Payload::objects($this->engine
-            ->get($project->enginePath('domains/'.rawurlencode($domain).'/tunnels'))
+            ->get(self::domainPath($project, $domain, '/tunnels'))
             ->json('data'));
     }
 
@@ -244,9 +235,14 @@ final class DomainsApi
      */
     public function deleteTunnel(EngineProject $project, string $domain, string $hostname): Response
     {
-        return $this->engine->delete(
-            $project->enginePath('domains/'.rawurlencode($domain).'/tunnels/'.rawurlencode($hostname)),
-        );
+        return $this->engine->delete(self::domainPath($project, $domain, '/tunnels/'.rawurlencode($hostname)));
     }
 
+    /**
+     * The Engine path of one of the project's domains, e.g. `/ssl-check` below it.
+     */
+    private static function domainPath(EngineProject $project, string $domain, string $suffix = ''): string
+    {
+        return $project->enginePath('domains/'.rawurlencode($domain).$suffix);
+    }
 }

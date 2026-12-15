@@ -8,8 +8,7 @@ use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Support\Payload;
 
 /**
- * Engine FTP / SFTP account and cron-job endpoints for one project (migration
- * section L). Thin and stateless; all Engine paths for this area live here.
+ * Engine FTP / SFTP account and cron-job endpoints for one project.
  */
 final class AccountsApi
 {
@@ -74,10 +73,9 @@ final class AccountsApi
     }
 
     /**
-     * End every open SFTP session of the project (Engine `sftp-accounts/kill-sessions`,
-     * in the Engine since `29ae`): `core/app/Http/Controllers/User/SftpAccountController.php:269`
-     * → `{data:{killed:int}}` (`System/Services/Sftp.php`). A project with no account
-     * or no open session answers 0.
+     * End every open SFTP session of the project (Engine `sftp-accounts/kill-sessions`):
+     * `core/app/Http/Controllers/User/SftpAccountController.php:269` → `{data:{killed:int}}`.
+     * A project with no account or no open session answers 0.
      *
      * @return array<string, mixed>
      */

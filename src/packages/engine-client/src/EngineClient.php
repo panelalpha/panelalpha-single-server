@@ -4,17 +4,25 @@ namespace PanelAlpha\EngineClient;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use PanelAlpha\EngineClient\Contracts\EngineTransport;
 use PanelAlpha\EngineClient\Events\EngineCallFailed;
+use PanelAlpha\EngineClient\Events\QuietEngineFailures;
+use PanelAlpha\EngineClient\Events\EngineCallFinished;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
+use PanelAlpha\EngineClient\Exceptions\EngineWriteRefusedException;
 use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
+use PanelAlpha\EngineClient\Support\CallRedactor;
 use PanelAlpha\EngineClient\Support\Payload;
+use PanelAlpha\EngineClient\Support\TransportFailure;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
+use Throwable;
 
 /**
  * HTTP client for one Engine. Obtain it from EngineResolver, never construct it
@@ -56,6 +64,16 @@ class EngineClient
      * bounded.
      */
     public const int MCP_CONNECT_TIMEOUT_SECONDS = 5;
+
+    /**
+     * Idle read timeout for the REST API pass-through: the nginx `/api`
+     * `proxy_read_timeout` (its 60 s default), so php never waits on an
+     * answer nginx has given up on.
+     */
+    public const int API_PROXY_READ_TIMEOUT_SECONDS = 60;
+
+    /** A failed call log listener is reported once per process, not on every call. */
+    private static bool $recordFailureReported = false;
 
     /**
      * @param  array<string, mixed>  $query  sent with every call made through send()
@@ -248,26 +266,7 @@ class EngineClient
     {
         $options['stream'] = true;
 
-        try {
-            $response = $this->request()->send($method, ltrim($path, '/'), $options);
-        } catch (ConnectionException $e) {
-            if ($this->isConnectFailure($e)) {
-                app(EngineHealth::class)->open($this->connection->id);
-            }
-
-            $this->reportUnreachable($method, $path, $e);
-
-            throw EngineUnavailableException::from($this->connection, $e);
-        }
-
-        // A 2xx/4xx answer proves the Engine is reachable again; a 5xx does not.
-        if ($response->status() < 500) {
-            app(EngineHealth::class)->close($this->connection->id);
-        }
-
-        $this->reportFailedAnswer($method, $path, $response);
-
-        return $this->assertSuccessful($response);
+        return $this->perform($method, $path, $options, true);
     }
 
     /**
@@ -289,7 +288,11 @@ class EngineClient
      */
     public function proxy(string $method, string $url, string $token, array $options = []): Response
     {
+        app(EngineWriteGuard::class)->checkMcp($method, $url, $options['body'] ?? null);
         $options['stream'] = true;
+        if ($this->connection->transport !== null) {
+            return $this->connection->transport->handle($method, 'mcp', $options);
+        }
 
         $request = Http::withToken($token)
             ->acceptJson()
@@ -307,6 +310,41 @@ class EngineClient
 
         try {
             return $request->send($method, $url, $options);
+        } catch (ConnectionException $e) {
+            throw EngineUnavailableException::from($this->connection, $e);
+        }
+    }
+
+    /**
+     * Pass-through for the Engine REST API with the caller's own Engine API
+     * token, never the connection's. Like {@see proxy()}: the raw streamed
+     * Response without the non-2xx mapping, and no circuit breaker (a caller's
+     * request says nothing about the panel's own calls). `$path` is relative to
+     * the API base.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function proxyApi(string $method, string $path, string $token, array $options = []): Response
+    {
+        EnginePath::checked($path);
+        $this->guardWrite($method, $path, $options);
+        $options['stream'] = true;
+        if ($this->connection->transport !== null) {
+            return $this->connection->transport->handle($method, ltrim($path, '/'), $options);
+        }
+
+        $request = Http::withToken($token)
+            ->timeout(0)
+            ->withOptions([
+                'read_timeout' => self::API_PROXY_READ_TIMEOUT_SECONDS,
+                'connect_timeout' => self::MCP_CONNECT_TIMEOUT_SECONDS,
+                'verify' => $this->verifyOption(),
+                'allow_redirects' => false,
+                'http_errors' => false,
+            ]);
+
+        try {
+            return $request->send($method, rtrim($this->connection->url, '/').'/'.ltrim($path, '/'), $options);
         } catch (ConnectionException $e) {
             throw EngineUnavailableException::from($this->connection, $e);
         }
@@ -411,14 +449,37 @@ class EngineClient
             $options['query'] = array_replace($this->query, (array) ($options['query'] ?? []));
         }
 
+        return $this->perform($method, $path, $options, false);
+    }
+
+    /**
+     * One call with the connection's token, for send() and stream(): the path
+     * check and the write guard before it, the circuit breaker, the failure
+     * event and the call log after it, and a non-2xx answer as an exception.
+     *
+     * @param  array<string, mixed>  $options  Guzzle options
+     * @param  bool  $streamed  the body stays a stream, so the call log never reads it
+     */
+    private function perform(string $method, string $path, array $options, bool $streamed): Response
+    {
+        EnginePath::checked($path);
+        $this->guardWrite($method, $path, $options);
+        $this->refuseHeldToken();
+        $sent = null;
+        $started = hrtime(true);
+
         try {
-            $response = $this->request()->send($method, ltrim($path, '/'), $options);
+            $response = $this->dispatch($method, $path, $options, $sent);
+            $durationMs = self::millisecondsSince($started);
         } catch (ConnectionException $e) {
+            $durationMs = self::millisecondsSince($started);
             if ($this->isConnectFailure($e)) {
                 app(EngineHealth::class)->open($this->connection->id);
             }
+            app(EngineHealth::class)->noAnswer($this->connection->id);
 
             $this->reportUnreachable($method, $path, $e);
+            $this->recordCall($method, $path, $options, $sent, $durationMs, null, $e, $streamed);
 
             throw EngineUnavailableException::from($this->connection, $e);
         }
@@ -426,11 +487,58 @@ class EngineClient
         // A 2xx/4xx answer proves the Engine is reachable again; a 5xx does not.
         if ($response->status() < 500) {
             app(EngineHealth::class)->close($this->connection->id);
+            if ($this->connection->transport === null) {
+                // Only a refusal's body is read: a streamed download must stay unread.
+                app(EngineHealth::class)->tokenAnswered($this->connection, $response->status(), $response->status() === 401 ? Payload::nullableString($response->json('message')) : null);
+            }
         }
 
         $this->reportFailedAnswer($method, $path, $response);
+        $this->recordCall($method, $path, $options, $sent, $durationMs, $response, null, $streamed);
 
         return $this->assertSuccessful($response);
+    }
+
+    /**
+     * Refuse a request that would change the Engine while the Engines may only
+     * be read ({@see EngineWriteGuard}), before anything is sent.
+     *
+     * @param  array<string, mixed>  $options  Guzzle options: the JSON body is `json`, or a raw `body`
+     *
+     * @throws EngineWriteRefusedException
+     */
+    private function guardWrite(string $method, string $path, array $options): void
+    {
+        $raw = Payload::nullableString($options['body'] ?? null);
+        $body = array_key_exists('json', $options)
+            ? Payload::object($options['json'])
+            : ($raw !== null ? Payload::object(json_decode($raw, true)) : []);
+
+        app(EngineWriteGuard::class)->check($method, $path, $body);
+    }
+
+    /**
+     * A token the Engine refused is not sent again until it is retried
+     * ({@see EngineHealth::heldRefusal()}): each refused call counts towards
+     * the Engine banning the panel's address. The caller gets the same 401 the
+     * Engine gave.
+     *
+     * @throws EngineRequestException
+     */
+    private function refuseHeldToken(): void
+    {
+        if ($this->connection->transport !== null) {
+            return;
+        }
+
+        $refusal = app(EngineHealth::class)->heldRefusal($this->connection);
+        if ($refusal !== null) {
+            throw new EngineRequestException(
+                401,
+                $refusal !== '' ? $refusal : 'Engine API request failed with HTTP 401.',
+                engineMessage: $refusal !== '' ? $refusal : null,
+            );
+        }
     }
 
     /**
@@ -438,19 +546,15 @@ class EngineClient
      */
     private function reportUnreachable(string $method, string $path, ConnectionException $e): void
     {
-        $previous = $e->getPrevious();
-        $errno = $previous instanceof \GuzzleHttp\Exception\ConnectException
-            ? (int) ($previous->getHandlerContext()['errno'] ?? 0)
-            : 0;
-
         Event::dispatch(new EngineCallFailed(
             $this->connection->id,
             strtoupper($method),
             ltrim($path, '/'),
             null,
-            $errno === 28,
+            TransportFailure::timedOut($e->getPrevious()),
             $this->isConnectFailure($e),
             $e->getMessage(),
+            QuietEngineFailures::active(),
         ));
     }
 
@@ -473,58 +577,150 @@ class EngineClient
             false,
             false,
             $message === null || $message === '' ? 'Engine API request failed with HTTP '.$response->status().'.' : $message,
+            QuietEngineFailures::active(),
         ));
     }
 
     /**
-     * Whether a transport failure means the Engine could not be reached. The
-     * decision comes from the Guzzle handler context, never the message text:
-     * cURL 6/7 (DNS/TCP never connected) and errno 28 whose `connect_time` is 0
-     * (nothing was ever connected) are connect failures. A read timeout on a
-     * long call means the Engine accepted the connection but answered too
-     * slowly, so it is not proof the Engine is down.
+     * Tell the call log about a call that may have changed something or that
+     * failed ({@see EngineCallFinished}); a successful GET is not told. Runs
+     * after the answer, only when something listens, and never breaks the
+     * call: an error here is reported once and the call goes on.
+     *
+     * @param  array<string, mixed>  $options  the Guzzle options the call was sent with
+     */
+    private function recordCall(string $method, string $path, array $options, ?Request $sent, int $durationMs, ?Response $response, ?ConnectionException $failure, bool $streamed): void
+    {
+        $method = strtoupper($method);
+        if ($method === 'GET' && $response !== null && $response->successful()) {
+            return;
+        }
+
+        try {
+            if (! Event::hasListeners(EngineCallFinished::class)) {
+                return;
+            }
+
+            Event::dispatch(new EngineCallFinished(
+                $this->connection->id,
+                CallRedactor::text(rtrim($this->connection->url, '/')),
+                $method,
+                $this->loggedPath($path, $options),
+                $response?->status(),
+                $durationMs,
+                $failure === null ? null : CallRedactor::text($failure->getMessage()),
+                CallRedactor::headers($sent?->headers() ?? []),
+                $this->loggedRequestBody($options, $sent),
+                CallRedactor::headers($response?->headers() ?? []),
+                match (true) {
+                    $response === null => '',
+                    $streamed => EngineCallFinished::STREAMED_BODY,
+                    default => CallRedactor::body($response->body()),
+                },
+            ));
+        } catch (Throwable $e) {
+            if (! self::$recordFailureReported) {
+                self::$recordFailureReported = true;
+                report($e);
+            }
+        }
+    }
+
+    /** Whole milliseconds since an `hrtime(true)` reading. */
+    private static function millisecondsSince(int $started): int
+    {
+        return (int) round((hrtime(true) - $started) / 1_000_000);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    private function loggedPath(string $path, array $options): string
+    {
+        $path = ltrim($path, '/');
+        if (isset($options['query']) && is_array($options['query']) && $options['query'] !== []) {
+            $path .= (str_contains($path, '?') ? '&' : '?').CallRedactor::query($options['query']);
+        }
+
+        return CallRedactor::text($path);
+    }
+
+    /**
+     * The request body as it may be kept: the JSON masked, a raw body masked
+     * as text, an upload only by its size (its stream is never read).
+     *
+     * @param  array<string, mixed>  $options
+     */
+    private function loggedRequestBody(array $options, ?Request $sent): string
+    {
+        if (array_key_exists('multipart', $options)) {
+            $size = $sent?->toPsrRequest()->getBody()->getSize();
+
+            return $size === null ? '[multipart body]' : "[multipart body, {$size} bytes]";
+        }
+        if (array_key_exists('json', $options)) {
+            return CallRedactor::json($options['json']);
+        }
+        if (array_key_exists('form_params', $options) && is_array($options['form_params'])) {
+            return CallRedactor::query($options['form_params']);
+        }
+        if (! isset($options['body'])) {
+            return '';
+        }
+
+        return is_string($options['body']) ? CallRedactor::body($options['body']) : EngineCallFinished::STREAMED_BODY;
+    }
+
+    /**
+     * Whether a transport failure means the Engine could not be reached. A
+     * read timeout on a long call means the Engine accepted the connection
+     * but answered too slowly, so it is not proof the Engine is down.
      */
     private function isConnectFailure(ConnectionException $e): bool
     {
-        $previous = $e->getPrevious();
-        if (! $previous instanceof \GuzzleHttp\Exception\ConnectException) {
-            return false;
-        }
-
-        $context = $previous->getHandlerContext();
-        $errno = (int) ($context['errno'] ?? 0);
-
-        if ($errno === 6 || $errno === 7) {
-            return true;
-        }
-
-        if ($errno !== 28) {
-            return false;
-        }
-
-        // errno 28 is a timeout: connected (a connect_time or primary_ip) means
-        // a read timeout, not an unreachable Engine.
-        $connected = (float) ($context['connect_time'] ?? 0) > 0.0
-            || (is_string($context['primary_ip'] ?? null) && $context['primary_ip'] !== '');
-
-        return ! $connected;
+        return TransportFailure::neverConnected($e->getPrevious());
     }
 
-    private function request(): PendingRequest
+    /**
+     * One call over HTTP, or to the connection's transport when the server is
+     * not an Engine ({@see EngineTransport}); `$sent` stays null then.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    private function dispatch(string $method, string $path, array $options, ?Request &$sent): Response
+    {
+        if ($this->connection->transport !== null) {
+            return $this->connection->transport->handle($method, ltrim($path, '/'), $options);
+        }
+
+        return $this->request($sent)->send($method, ltrim($path, '/'), $options);
+    }
+
+    /**
+     * @param  Request|null  $sent  set to the request as it was sent (headers
+     *         for the call log; its body is never read here)
+     */
+    private function request(?Request &$sent = null): PendingRequest
     {
         return Http::baseUrl(rtrim($this->connection->url, '/'))
             ->withToken($this->connection->token)
             ->acceptJson()
             ->timeout($this->timeout ?? $this->connection->timeout ?? self::DEFAULT_TIMEOUT_SECONDS)
-            ->withOptions(['verify' => $this->verifyOption()]);
+            ->withOptions(['verify' => $this->verifyOption()])
+            ->beforeSending(static function (Request $request) use (&$sent): void {
+                $sent = $request;
+            });
     }
 
     /**
      * Guzzle's `verify` option for this connection: the path of a private copy of
      * the pinned CA certificate, or `true` for the system CA store. There is no
      * `false` – TLS verification is never switched off.
+     *
+     * Public for a caller that reaches an Engine URL with its own HTTP client
+     * (an MCP client), so the pinned CA applies there too.
      */
-    private function verifyOption(): string|bool
+    public function verifyOption(): string|bool
     {
         $pem = $this->connection->caCertificate;
         if ($pem === null || trim($pem) === '') {

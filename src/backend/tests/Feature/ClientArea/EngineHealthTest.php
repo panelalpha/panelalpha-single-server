@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientArea;
 
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as GuzzleRequest;
@@ -322,5 +323,84 @@ class EngineHealthTest extends TestCase
 
         // The usual request leaves nothing open: no forget write.
         Cache::shouldNotHaveReceived('forget');
+    }
+
+    /**
+     * A read timeout does not open the breaker, but the Engine gave no answer, so the
+     * panel says it is not answering until its next answer.
+     */
+    public function test_a_read_timeout_marks_the_engine_not_answering_until_it_answers(): void
+    {
+        $this->configureEngine();
+        $health = app(EngineHealth::class);
+        $this->assertTrue($health->isAnswering(1));
+        $calls = 0;
+        Http::fake([
+            'engine.example.com/api/system/info' => function () use (&$calls) {
+                if ($calls++ === 0) {
+                    throw $this->connectException(28, 1.5);
+                }
+
+                // Engine: core/app/Http/Controllers/SystemController.php:41
+                return Http::response(['data' => []]);
+            },
+        ]);
+
+        try {
+            app(EngineResolver::class)->forEngine(1)->get('system/info');
+            $this->fail('Expected EngineUnavailableException.');
+        } catch (EngineUnavailableException) {
+            // expected
+        }
+
+        $this->assertFalse($health->isDown(1));
+        $this->assertFalse($health->isAnswering(1));
+        $this->assertTrue($health->isAnswering(2), 'scoped per Engine');
+
+        app(EngineResolver::class)->forEngine(1)->get('system/info');
+
+        $this->assertTrue($health->isAnswering(1));
+    }
+
+    public function test_an_open_breaker_is_not_answering_and_the_mark_expires(): void
+    {
+        $health = app(EngineHealth::class);
+        $health->open(1);
+        $this->assertFalse($health->isAnswering(1));
+        $health->close(1);
+
+        Carbon::setTestNow('2026-10-10 10:00:00');
+        $health->noAnswer(1);
+        $this->assertFalse($health->isAnswering(1));
+        Carbon::setTestNow('2026-10-10 10:05:01');
+        $this->assertTrue($health->isAnswering(1));
+        Carbon::setTestNow();
+    }
+
+    /**
+     * The project list keeps the last synced copy while the Engine does not answer; the payload
+     * says so, and the CA shows the server as not answering instead of a healthy project.
+     */
+    public function test_the_project_list_says_when_the_project_engine_is_not_answering(): void
+    {
+        $user = User::factory()->create();
+        $this->syncedApplication($user);
+        Http::fake(['engine.example.com/*' => fn () => throw $this->connectException(28, 1.5)]);
+        app(EngineHealth::class)->noAnswer(1);
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:511 (the list item; the 2.X CA maps engine_answering in src/entities/project/instance-resource.ts)
+        $this->actingAs($user)->getJson('/api/projects')
+            ->assertOk()
+            ->assertJsonPath('data.0.domain', 'site1.example.com')
+            ->assertJsonPath('data.0.engine_answering', false);
+
+        app(EngineHealth::class)->close(1);
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:511 (the list item)
+        $this->actingAs($user)->getJson('/api/projects')
+            ->assertOk()
+            ->assertJsonPath('data.0.engine_answering', true);
     }
 }

@@ -5,11 +5,12 @@ namespace PanelAlpha\EngineClient\Api;
 use Illuminate\Http\Client\Response;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
+use PanelAlpha\EngineClient\Support\OptionalRoute;
 use PanelAlpha\EngineClient\Support\Payload;
 
 /**
  * Engine MCP token and activity-log endpoints. The Engine's tokens belong to its root admin; the caller
- * resolves the default Engine client and scopes every token it mints to a
+ * resolves the Engine client and scopes the tokens it mints for users to a
  * list of project usernames.
  *
  * Thin and stateless; the Engine `data` is returned as arrays.
@@ -41,19 +42,65 @@ final class McpApi
     }
 
     /**
-     * Mint an MCP token scoped to the given project usernames. The
-     * `projects` key is always sent, an empty list included: without it the
-     * Engine mints an unscoped token that reaches every project, and the
-     * caller never asks for one.
+     * Mint an MCP token. `projects` scopes it to those project usernames (an
+     * empty list: no project); null mints an unscoped token that reaches every
+     * project, which only the panel's own admin MCP token may ask for.
      *
-     * @param  list<string>  $projects
+     * `commands` limits the token to those MCP tools (Engine 2.3.1) and
+     * `expires_in` sets its lifetime as a number and a unit (90d, Engine
+     * 2.4.0); null leaves either out. Older Engines ignore them, so the caller
+     * checks the returned `commands` and `expires_at`.
+     *
+     * @param  list<string>|null  $projects
+     * @param  list<string>|null  $commands
      * @return array<string, mixed>
      */
-    public function createToken(string $name, array $projects): array
+    public function createToken(string $name, ?array $projects, ?array $commands = null, ?string $expiresIn = null): array
     {
-        // Engine: core/routes/api.php:81 → McpTokenController::store,
-        // 201 {data:{id,name,projects,last_used_at,revoked_at,created_at,plain_text_token}}
-        return Payload::object($this->engine->post('mcp-tokens', ['name' => $name, 'projects' => $projects])->json('data'));
+        $body = ['name' => $name];
+        if ($projects !== null) {
+            $body['projects'] = $projects;
+        }
+        if ($commands !== null) {
+            $body['commands'] = $commands;
+        }
+        if ($expiresIn !== null) {
+            $body['expires_in'] = $expiresIn;
+        }
+
+        // Engine: core/routes/api.php:131 → McpTokenController::store (`projects` absent = unscoped,
+        // OperatorTokens::mint(projects: null)), 201 {data:{id,name,projects,commands,expires_at,
+        // last_used_at,revoked_at,created_at,plain_text_token}}; `projects` answers null for an unscoped token
+        return Payload::object($this->engine->post('mcp-tokens', $body)->json('data'));
+    }
+
+    /**
+     * The MCP tools a token can be limited to (Engine 2.3.1): `name`,
+     * `toolset`, `access` (read | write | secret), `deletes` and
+     * `project_scoped` per tool, and from a newer Engine `method` (the HTTP
+     * verb) and `summary` (the operation's OpenAPI summary, null for none).
+     * Null on an Engine before 2.3.1, which has no such route and cannot limit
+     * a token's tools.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    public function commandCatalogue(): ?array
+    {
+        // Engine: core/routes/api.php:118 → McpTokenController::commands, {data:[{name,toolset,method?,summary?,access,deletes,project_scoped}]}.
+        // Before 2.3.1 nothing serves the path, or the token delete `DELETE mcp-tokens/{id}` matches it for another verb.
+        return OptionalRoute::call(fn (): array => Payload::objects($this->engine->get('mcp-tokens/commands')->json('data')));
+    }
+
+    /**
+     * Replace a token's MCP tool limit (Engine 2.3.1); null lifts it.
+     *
+     * @param  list<string>|null  $commands
+     * @return array<string, mixed>
+     */
+    public function setTokenCommands(int $id, ?array $commands): array
+    {
+        // Engine: core/routes/api.php:121 → McpTokenController::updateCommands, {data:{id,name,projects,commands,…}}
+        return Payload::object($this->engine->put('mcp-tokens/'.$id.'/commands', ['commands' => $commands])->json('data'));
     }
 
     /**
@@ -84,21 +131,6 @@ final class McpApi
     {
         // Engine: core/routes/api.php:84 → McpTokenController::destroy, {data:{id}}
         return Payload::object($this->engine->delete('mcp-tokens/'.$id)->json('data'));
-    }
-
-    /**
-     * The Engine returns a **bare paginator** (current_page/data/per_page/total),
-     * not `{data:…}` – the CA reads `response.data.data` and `response.data.total`.
-     *
-     * Engine: core/routes/api.php:86 → McpActivityLogController::index
-     * (core/app/Http/Controllers/McpActivityLogController.php:12-26).
-     *
-     * @param  array<string, mixed>  $query
-     * @return array<string, mixed>
-     */
-    public function activityLogs(array $query = []): array
-    {
-        return Payload::object($this->engine->get('mcp-activity-logs', $query)->json());
     }
 
     /**

@@ -13,7 +13,7 @@ use PanelAlpha\EngineClient\Support\Payload;
  */
 final class TasksApi
 {
-    /** The rows of one task log page the panel asks for: what Engine 2.2.0 always answered. */
+    /** The rows of one task log page the panel asks for (Engine 2.2.0's fixed page size). */
     public const LOG_PAGE = 2000;
 
     public function __construct(readonly EngineClient $engine) {}
@@ -109,7 +109,7 @@ final class TasksApi
     public function logs(int $taskId, int $afterId = 0): array
     {
         // Engine 2.3.0 pages 500 rows unless asked (`TaskLogPage::DEFAULT_LIMIT`,
-        // up to `MAX_LIMIT` 2000); 2.2.0 always answered 2000 and ignores `limit`.
+        // up to `MAX_LIMIT` 2000); 2.2.0 always returns 2000 and ignores `limit`.
         $query = ['limit' => self::LOG_PAGE];
         if ($afterId > 0) {
             $query['after_id'] = $afterId;

@@ -6,8 +6,8 @@ use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
 
 /**
- * Question 2 of the panel's edition contracts: "which Engine hosts this
- * project, and how do I reach it?" – the only way a caller reaches an Engine.
+ * Which Engine hosts this project, and how to reach it: the only way a
+ * caller reaches an Engine.
  *
  * Community/Pro: one Engine (SingleEngineResolver). Multi: an `engines` table keyed
  * by the Engine id. The resolver knows Engines only, never a panel model: a

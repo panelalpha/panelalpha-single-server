@@ -27,7 +27,7 @@ final class Engine230AnswersTest extends TestCase
     }
 
     /**
-     * Engine 0d1f6cc88: the deploy history of a project that is not a
+     * On Engine 2.3.0 the deploy history of a project that is not a
      * container project is a 403, where 2.2.0 answered an empty list.
      */
     public function test_the_deploy_history_of_a_classic_project_is_empty(): void
@@ -49,7 +49,7 @@ final class Engine230AnswersTest extends TestCase
     }
 
     /**
-     * Engine dc92b2620: a task log page holds 500 rows unless `limit` asks for
+     * On Engine 2.3.0 a task log page holds 500 rows unless `limit` asks for
      * more (at most 2000); the panel asks for the 2000 rows 2.2.0 always sent,
      * so the failure tail of a long deploy still reaches its end.
      */

@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\EngineClient;
 
+use PanelAlpha\EngineClient\Contracts\EngineTransport;
+
 /**
  * Credentials and identity of one PanelAlpha Engine.
  *
@@ -17,6 +19,9 @@ namespace PanelAlpha\EngineClient;
  * call to this Engine; null means EngineClient::DEFAULT_TIMEOUT_SECONDS. The
  * panel passes its own setting, so the client reads no panel config.
  *
+ * $transport answers the calls instead of HTTP when the server is not an
+ * Engine (a control-panel server of edition-multi); null for every Engine.
+ *
  * Single-engine editions bind one instance in the container with
  * id = DEFAULT_ID; Multi-server builds them from its `engines` table.
  */
@@ -31,5 +36,6 @@ final readonly class EngineConnection
         public ?string $caCertificate = null,
         public ?string $name = null,
         public ?int $timeout = null,
+        public ?EngineTransport $transport = null,
     ) {}
 }

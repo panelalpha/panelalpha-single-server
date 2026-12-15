@@ -20,8 +20,8 @@ use RuntimeException;
  * Facts only: the Engine status and `code` (null for the
  * pre-check, which never reached the Engine), the message and the project's
  * username. It is not an EngineException, so a `catch (EngineException)` does
- * not take it for a failed call; the Client Area answers it with its old-style
- * 422 (`Support\EngineErrors`).
+ * not take it for a failed call; the Client Area answers it with a 422
+ * (`Support\EngineErrors`).
  */
 final class ProjectProtectedException extends RuntimeException
 {

@@ -14,6 +14,7 @@ use PanelAlpha\EngineClient\SingleEngineResolver;
 use PanelAlpha\EngineClient\Support\Payload;
 use PanelAlpha\EngineClient\Support\ProjectCreateBody;
 use PHPUnit\Framework\Attributes\DataProvider;
+use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -123,6 +124,18 @@ final class EngineClientSupportTest extends TestCase
         $this->assertTrue($e->transport);
         $this->assertSame('Engine #1 is unreachable: cURL error 28', $e->getMessage());
         $this->assertFalse((new EngineUnavailableException('Engine #2 is down.'))->transport);
+    }
+
+    /**
+     * `projects/` is the Engine's list of every project: an empty username
+     * must never become a project path.
+     */
+    public function test_a_project_without_a_username_is_refused(): void
+    {
+        $this->assertSame('projects/site1/backups', (new EngineProject(1, 'site1'))->enginePath('backups'));
+
+        $this->expectException(InvalidArgumentException::class);
+        new EngineProject(1, '');
     }
 
     public function test_a_protected_project_is_refused_before_a_call_and_an_open_one_is_not(): void

@@ -4,13 +4,15 @@ namespace PanelAlpha\EngineClient\Api;
 
 use Illuminate\Http\Client\Response;
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\EngineProject;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
+use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\EngineClient\Support\Payload;
 
 /**
- * Engine WordPress endpoints for one project, branch
- * `origin/feat/wordpress` (`[wp]`). Thin and stateless; all Engine paths for
- * this area live here.
+ * Engine WordPress endpoints for one project. Thin and stateless; all Engine
+ * paths for this area live here.
  *
  * Most `wp/*` calls are synchronous (one WP-CLI run), but the CA treats plugin/
  * theme/core install & update as async → the service queues them.
@@ -21,8 +23,7 @@ final class WordPressApi
      * The wordpress.org plugin fields the CA reads on a search row
      * (`NewPluginCard.vue:16,34,52,58,84` and the install action
      * `PluginsActionsMixin.js:38`): slug, name, rating, active_installs, tested,
-     * version, short_description/description. The old panel asked for the same
-     * list (`AbstractPlugins::search`, `--fields=name,version,slug,…`); the
+     * version, short_description/description, as the 1.x panel asked for; the
      * Engine's default (`name,slug,rating`) would drop the rest.
      */
     private const PLUGIN_SEARCH_FIELDS = 'name,version,slug,rating,last_updated,requires,tested,active_installs,short_description,description,icons';
@@ -30,20 +31,24 @@ final class WordPressApi
     /**
      * The wordpress.org theme fields the CA reads on a search row
      * (`NewThemeCard.vue:67,75,79,94,109,126-128`): slug, name, description,
-     * rating, preview_url/screenshot_url, version. The old panel asked for the
-     * same list (`AbstractThemes::search`).
+     * rating, preview_url/screenshot_url, version, as the 1.x panel asked for.
      */
     private const THEME_SEARCH_FIELDS = 'name,version,slug,rating,screenshot_url,preview_url,description';
 
     /**
      * The installed plugin/theme fields the CA reads on a list row: the
      * Engine's default (`name,status,update,version,update_version,auto_update`,
-     * `WpPluginController::index`) has no `title` or `description`, so the CA
-     * showed the slug and no description; the old panel listed both
-     * (`AbstractPlugins::getList`). Engine `fields` (`WpPluginListRequest`,
+     * `WpPluginController::index`) has no `title` or `description`, which the
+     * 1.x panel listed. Engine `fields` (`WpPluginListRequest`,
      * `WpThemeListRequest`) passes them to `wp plugin|theme list --fields`.
      */
     public const LIST_FIELDS = 'name,title,status,update,version,update_version,auto_update,description';
+
+    /**
+     * The most slugs one `plugin_items` / `theme_items` map may name (Engine
+     * `WpAutoUpdateSetRequest::MAX_ITEMS`).
+     */
+    private const AUTO_UPDATE_ITEMS_PER_CALL = 100;
 
     /**
      * `$path` is the install's directory in the project home, when the panel
@@ -111,8 +116,8 @@ final class WordPressApi
     }
 
     /**
-     * `wp core download` into the install directory (Engine 2.2.0
-     * `2a6313e9e`): `{locale?, version?, path?}` → `{data:{version, locale,
+     * `wp core download` into the install directory (Engine 2.2.0):
+     * `{locale?, version?, path?}` → `{data:{version, locale,
      * path}}`; 409 when core files are already there, 422 on a container
      * project or a bad locale/version (`WpCoreController::download`).
      *
@@ -183,6 +188,34 @@ final class WordPressApi
     }
 
     /**
+     * One wp-config constant as wp-config.php defines it, read with WP-CLI
+     * `config get`: the `wp/config` routes answer the database password and
+     * every key and salt as `value: null, masked: true`
+     * (Engine: core/app/System/Project/PhpHosting/WordPress/Config.php:52-87).
+     * `config get` reads wp-config.php without loading WordPress. Null when the
+     * constant is not defined (WP-CLI exits non-zero).
+     */
+    public function configValue(EngineProject $project, string $constant): ?string
+    {
+        $answer = Payload::object($this->engine->post($project->enginePath('wp/command'), [
+            'args' => ['config', 'get', $constant, '--type=constant'],
+        ])->json());
+
+        $exitCode = Payload::int($answer['exit_code'] ?? null);
+        if ($exitCode === null) {
+            throw new EngineRequestException(502, 'The Engine did not answer the WP-CLI run.');
+        }
+        if ($exitCode !== 0) {
+            return null;
+        }
+
+        // WP-CLI ends the value with one newline of its own.
+        $stdout = Payload::string($answer['stdout'] ?? null);
+
+        return str_ends_with($stdout, "\n") ? substr($stdout, 0, -1) : $stdout;
+    }
+
+    /**
      * @param  array<string, mixed>  $params
      */
     public function setConfig(EngineProject $project, string $constant, array $params): Response
@@ -212,6 +245,105 @@ final class WordPressApi
     public function setAutoUpdate(EngineProject $project, array $params): Response
     {
         return $this->engine->put($project->enginePath('wp/auto-update'), $params);
+    }
+
+    /**
+     * Auto-updates on for one installed plugin or theme, every other item
+     * keeping its own setting: {@see enableItemAutoUpdates()} with one slug.
+     *
+     * @param  'plugin'|'theme'  $type
+     *
+     * @throws \InvalidArgumentException a type or a name that is not a plugin or theme slug
+     * @throws EngineRequestException an answer that is not the write's
+     * @throws EngineValidationException the Engine refused the write (the item is not installed…)
+     * @throws \RuntimeException WP-CLI failed
+     */
+    public function enableItemAutoUpdate(EngineProject $project, string $type, string $name): void
+    {
+        $this->enableItemAutoUpdates($project, $type, [$name]);
+    }
+
+    /**
+     * Auto-updates on for installed plugins (or themes) by slug, every other
+     * item keeping its own setting.
+     *
+     * An Engine that lists `wp_auto_update_items` (Engine 2.4.1) takes them in
+     * `PUT wp/auto-update {plugin_items|theme_items: {<slug>: "on"}}`
+     * (core/routes/api.php:426 -> `WpAutoUpdateController::update`), at most
+     * {@see self::AUTO_UPDATE_ITEMS_PER_CALL} slugs a call; a slug that is not
+     * installed refuses the whole call (422 `plugin_not_installed` /
+     * `theme_not_installed`), so this runs after the install.
+     *
+     * An older Engine switches only a whole type there, so each slug runs
+     * `wp plugin|theme auto-updates enable <slug>` on `POST wp/command`; WP-CLI
+     * exits non-zero for an item already on, which is the state asked for.
+     *
+     * Every name must be a plugin or theme slug (the Engine's
+     * `WpCliArgument::SLUG`), so WP-CLI never reads it as an option; nothing
+     * is sent when one is not.
+     *
+     * @param  'plugin'|'theme'  $type
+     * @param  list<string>  $names
+     *
+     * @throws \InvalidArgumentException a type or a name that is not a plugin or theme slug
+     * @throws EngineRequestException an answer that is not the write's
+     * @throws EngineValidationException the Engine refused the write (an item is not installed…)
+     * @throws \RuntimeException WP-CLI failed
+     */
+    public function enableItemAutoUpdates(EngineProject $project, string $type, array $names): void
+    {
+        foreach ($names as $name) {
+            if (! in_array($type, ['plugin', 'theme'], true) || preg_match('/\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/', $name) !== 1) {
+                throw new \InvalidArgumentException('Auto-updates are enabled for plugin or theme slugs.');
+            }
+        }
+        $names = array_values(array_unique($names));
+        if ($names === []) {
+            return;
+        }
+
+        if (! EngineFeatures::supports($this->engine, EngineFeatures::WP_AUTO_UPDATE_ITEMS)) {
+            foreach ($names as $name) {
+                $this->enableItemAutoUpdateByCommand($project, $type, $name);
+            }
+
+            return;
+        }
+
+        foreach (array_chunk($names, self::AUTO_UPDATE_ITEMS_PER_CALL) as $chunk) {
+            $answer = $this->engine->put($project->enginePath('wp/auto-update'), [
+                $type.'_items' => array_fill_keys($chunk, 'on'),
+            ])->json('data');
+            // The 200 echoes the fields written; anything else is no answer to the write.
+            if (! is_array($answer)) {
+                throw new EngineRequestException(502, 'The Engine did not answer the auto-update write.');
+            }
+        }
+    }
+
+    /**
+     * @param  'plugin'|'theme'  $type
+     */
+    private function enableItemAutoUpdateByCommand(EngineProject $project, string $type, string $name): void
+    {
+        $answer = Payload::object($this->engine->post($project->enginePath('wp/command'), [
+            'args' => [$type, 'auto-updates', 'enable', $name],
+        ])->json());
+
+        $exitCode = Payload::int($answer['exit_code'] ?? null);
+        if ($exitCode === null) {
+            throw new EngineRequestException(502, 'The Engine did not answer the WP-CLI run.');
+        }
+        if ($exitCode === 0) {
+            return;
+        }
+
+        $output = Payload::string($answer['stderr'] ?? null).' '.Payload::string($answer['stdout'] ?? null);
+        if (str_contains($output, 'already enabled')) {
+            return;
+        }
+
+        throw new \RuntimeException(trim($output) !== '' ? trim($output) : "Enabling auto-updates for the {$type} {$name} failed.");
     }
 
     /**
@@ -291,6 +423,17 @@ final class WordPressApi
     }
 
     /**
+     * `POST wp/plugins/install` with exactly one of `slug` (wordpress.org),
+     * `url` (an HTTPS ZIP the Engine downloads) or `file` (a ZIP in the
+     * project home, e.g. one put there with `FilesApi::upload()`, which the
+     * Engine removes once it has read it), and optionally `force` (replace an
+     * installed copy in place, so an active plugin stays active). From a ZIP
+     * the answer's `data` also says `action` (installed|updated),
+     * `version_before`/`version_after` and `status_before`/`status_after`; a
+     * ZIP that holds no plugin is a 422 `url_not_a_package` /
+     * `file_not_a_package`; an Engine before 2.4.1 takes no `url` or `file`
+     * and answers a 422 `unknown_field`.
+     *
      * @param  array<string, mixed>  $params
      */
     public function installPlugin(EngineProject $project, array $params): Response
@@ -346,6 +489,9 @@ final class WordPressApi
     }
 
     /**
+     * `POST wp/themes/install`: the body and answer of {@see installPlugin()}
+     * for a theme (an active theme stays active).
+     *
      * @param  array<string, mixed>  $params
      */
     public function installTheme(EngineProject $project, array $params): Response
@@ -403,5 +549,21 @@ final class WordPressApi
     public function userSso(EngineProject $project, string $user): array
     {
         return Payload::object($this->engine->post($project->enginePath('wp/users/'.rawurlencode($user).'/sso'))->json('data'));
+    }
+
+    /**
+     * Run one WP-CLI argument list on the install (`POST wp/command {args}`,
+     * `WpCliController::run`), for a step no named endpoint covers – an
+     * administrator's own `wp eval` script, a plugin's own command. The
+     * install's `path` goes with it like on every other call. The answer is
+     * bare `{exit_code, stdout, stderr}` (no `data` wrapper); a non-zero exit
+     * is not an HTTP error, the caller reads `exit_code`.
+     *
+     * @param  list<string>  $args
+     * @return array<string, mixed>
+     */
+    public function command(EngineProject $project, array $args): array
+    {
+        return Payload::object($this->engine->post($project->enginePath('wp/command'), ['args' => $args])->json());
     }
 }

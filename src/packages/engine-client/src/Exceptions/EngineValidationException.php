@@ -14,11 +14,13 @@ use RuntimeException;
  * message under `engine`) and its structured `problems[]`
  * ({field, code, message, stage?, deploy_log_offset?}), all as the Engine sent
  * them. It is not a Laravel ValidationException and renders nothing: the
- * Client Area turns it into its old-style 422 `{message, errors}`
+ * Client Area turns it into its 422 `{message, errors}`
  * (`Support\EngineErrors`).
  */
 class EngineValidationException extends RuntimeException
 {
+    use CarriesProblems;
+
     /**
      * @param  array<string, list<mixed>>  $errors
      * @param  list<array<string, mixed>>  $problems

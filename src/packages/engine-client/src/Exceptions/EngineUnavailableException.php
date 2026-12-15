@@ -3,6 +3,7 @@
 namespace PanelAlpha\EngineClient\Exceptions;
 
 use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\Support\TransportFailure;
 use Throwable;
 
 /**
@@ -26,6 +27,16 @@ class EngineUnavailableException extends EngineException
     public static function from(EngineConnection $connection, Throwable $previous): self
     {
         return new self("Engine #{$connection->id} is unreachable: {$previous->getMessage()}", previous: $previous, transport: true);
+    }
+
+    /**
+     * The Engine took the call and did not answer it in time (cURL 28 after
+     * connecting): the work the call started may still be going on there, so
+     * the caller cannot tell it failed.
+     */
+    public function answeredTooSlowly(): bool
+    {
+        return TransportFailure::timedOutAfterConnecting($this->getPrevious()?->getPrevious());
     }
 
     /**

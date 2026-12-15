@@ -3,17 +3,14 @@
 namespace Tests\Feature\EngineClient;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Queue;
-use PanelAlpha\ClientArea\Jobs\Application\CopyProjectJob;
-use PanelAlpha\ClientArea\Models\Application;
-use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
+use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
+use PanelAlpha\EngineClient\EngineHealth;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -22,9 +19,8 @@ use Tests\TestCase;
  * makes (`GET system/info` `features`, Engine 2.3.0). Its answer is cached for
  * 600 s; a failed read must not fall back to "an older Engine" while that
  * Engine has answered before, because the fallback changes the request shape:
- * `CopyProjectJob` clones synchronously (`POST /projects/{u}/clone`, an rsync
- * held open for up to `EngineClient::LONG_TIMEOUT_SECONDS`) instead of creating
- * the copy with a `project` source (engine-699-migration.md B11).
+ * the creates and git attaches take the flat bodies, and a copy (a create with
+ * a `project` source) is refused.
  *
  * Only the last features that Engine itself listed are used, so a downgrade
  * still wins at its next answer and an Engine never read successfully keeps
@@ -43,17 +39,6 @@ final class EngineFeaturesTest extends TestCase
         return new EngineClient(new EngineConnection(EngineConnection::DEFAULT_ID, self::ENGINE, '1|test-token'));
     }
 
-    private function sourceApplication(): Application
-    {
-        // A direct row: the copy job reads only the source's Engine connection.
-        return Application::query()->forceCreate([
-            'engine_id' => EngineConnection::DEFAULT_ID,
-            'engine_username' => 'site1',
-            'domain' => 'site1.example.com',
-            'status' => 'active',
-        ]);
-    }
-
     /**
      * A `system/info` hiccup after the 600 s cache lapsed: the Engine's own last
      * answer still decides the copy, so it stays a create with a `project`
@@ -64,7 +49,6 @@ final class EngineFeaturesTest extends TestCase
         $this->configureEngine();
         // The fixture recorded an Engine 2.2.0 (`remember([])`); read this one's answer.
         Cache::flush();
-        $source = $this->sourceApplication();
 
         // Engine: core/app/Http/Controllers/SystemController.php:46 -> info, :55 `features`
         Http::fake(['engine.example.com/api/system/info' => Http::sequence()
@@ -82,52 +66,28 @@ final class EngineFeaturesTest extends TestCase
 
         $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
 
-        Queue::fake();
-        // Engine: core/app/Lib/Project/ProjectCopier.php:45 -> queue (202 + CopyProject task)
-        Http::fake(['engine.example.com/api/projects' => Http::response(['data' => [
-            'id' => 77,
-            'username' => 'site1copy',
-            'status' => 'queued',
-            'job_type' => 'App\\Jobs\\CopyProject',
-            'details' => ['domain' => 'site1copy.example.com', 'action' => 'copy', 'source_type' => 'project', 'from' => 'site1', 'copy_databases' => true],
-        ]], 202)]);
-
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
-
-        Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
-            && str_ends_with($request->url(), '/api/projects')
-            && $request->data() === ['source' => ['type' => 'project', 'from' => 'site1', 'copy_databases' => true]]);
-        Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), '/clone'));
+        // So the copy stays a create with a `project` source.
+        $this->assertTrue((new ProjectsApi($this->engine()))->copiesAsCreate());
     }
 
     /**
      * An Engine this panel never read successfully has no last known good
      * answer: a failed read is still "no features", the pre-2.3.0 copy and the
-     * flat create bodies, as before.
+     * flat create bodies.
      */
     public function test_an_engine_never_read_successfully_has_no_features(): void
     {
         $this->configureEngine();
         // Nothing was ever read from this Engine; the fixture's `remember([])` is not an answer.
         Cache::flush();
-        $source = $this->sourceApplication();
 
         // Engine: core/app/Http/Controllers/SystemController.php:46 -> info, failing
         Http::fake(['engine.example.com/api/system/info' => Http::response(['message' => 'Service Unavailable'], 503)]);
 
         $this->assertFalse(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
 
-        Queue::fake();
-        Notification::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:948 -> clone (synchronous rsync)
-        Http::fake(['engine.example.com/api/projects/site1/clone' => Http::response(['data' => $this->engineProject(11, 'site1copy')])]);
-
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
-
-        Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
-            && str_ends_with($request->url(), '/api/projects/site1/clone'));
-        Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'POST'
-            && str_ends_with($request->url(), '/api/projects'));
+        // So the panel makes no copy there: the provisioner refuses it.
+        $this->assertFalse((new ProjectsApi($this->engine()))->copiesAsCreate());
     }
 
     /**
@@ -157,5 +117,147 @@ final class EngineFeaturesTest extends TestCase
 
         $this->travel(11)->minutes();
         $this->assertFalse(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+    }
+
+    /**
+     * @return array<string, array{string|null, bool}>
+     */
+    public static function versions(): array
+    {
+        return [
+            'the release' => ['2.4.1', true],
+            'a later patch' => ['2.4.2', true],
+            'a later minor' => ['2.10.0', true],
+            'a pre-release of it' => ['2.4.1-beta.1', true],
+            'tagged with v' => ['v2.4.1', true],
+            'the release before' => ['2.4.0', false],
+            'an unreadable version' => ['develop', false],
+            'no version' => [null, false],
+        ];
+    }
+
+    /**
+     * A change the Engine lists no feature for (the archive deploy's `mode`,
+     * Engine 2.4.1) is decided by the version of the same `system/info`, read
+     * once and cached with the features.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('versions')]
+    public function test_the_version_decides_a_change_without_a_feature(?string $version, bool $atLeast): void
+    {
+        $this->configureEngine();
+        Cache::flush();
+
+        // Engine: core/app/Http/Controllers/SystemController.php:60 -> info `version`
+        Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => ['version' => $version, 'features' => [EngineFeatures::PROJECT_SOURCE]]])]);
+
+        $this->assertSame($atLeast, EngineFeatures::versionAtLeast($this->engine(), EngineFeatures::ARCHIVE_IMPORT_MODE_SINCE));
+        $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        Http::assertSentCount(1);
+    }
+
+    /**
+     * An answer cached before the version was kept has only `features`: the
+     * next check reads the Engine again instead of taking it for an older one.
+     */
+    public function test_an_answer_cached_without_the_version_is_read_again(): void
+    {
+        $this->configureEngine();
+        Cache::flush();
+        Cache::put('engine-client:features:'.EngineConnection::DEFAULT_ID.':'.md5(self::ENGINE), ['features' => [EngineFeatures::PROJECT_SOURCE]], 600);
+
+        // Engine: core/app/Http/Controllers/SystemController.php:60 -> info `version`
+        Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => ['version' => '2.4.1', 'features' => [EngineFeatures::PROJECT_SOURCE]]])]);
+
+        $this->assertSame('2.4.1', EngineFeatures::version($this->engine()));
+        $this->assertSame('2.4.1', EngineFeatures::version($this->engine()));
+        Http::assertSentCount(1);
+    }
+
+    /**
+     * An Engine that cannot be reached (connect error or timeout) is asked once a
+     * minute, not on every check, so a page that checks it per row does not wait
+     * out the client timeout each time. The last known good answer stands.
+     */
+    public function test_an_unreachable_engine_is_asked_once_a_minute(): void
+    {
+        $this->configureEngine();
+        Cache::flush();
+
+        // Every read is counted here: Laravel records only answered requests,
+        // so `Http::assertSentCount()` never sees a failed connection.
+        $asked = 0;
+        // Engine: core/app/Http/Controllers/SystemController.php:46 -> info, :55 `features`
+        Http::fake(['engine.example.com/api/system/info' => static function (ClientRequest $request) use (&$asked) {
+            return ++$asked === 1
+                // Engine: core/app/Http/Controllers/SystemController.php:55 -> a 2.3.0 lists the feature
+                ? Http::response(['data' => ['version' => '2.3.0', 'features' => [EngineFeatures::PROJECT_SOURCE]]])
+                // Defensive (not an Engine shape): the Engine host stops answering at all
+                : Http::failedConnection()($request);
+        }]);
+
+        $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        $this->travel(11)->minutes();
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        }
+        // The answer and one failed read: the other five checks did not wait on the dead Engine.
+        $this->assertSame(2, $asked);
+
+        // A minute later it is asked again.
+        $this->travel(61)->seconds();
+        $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        $this->assertSame(3, $asked);
+    }
+
+    /**
+     * An Engine the circuit breaker holds as down (its last call could not
+     * connect) is not asked for its features at all: the last known good answer
+     * stands, and an Engine never read has none.
+     */
+    public function test_an_engine_the_breaker_holds_down_is_not_asked(): void
+    {
+        $this->configureEngine();
+        Cache::flush();
+
+        $asked = 0;
+        // Engine: core/app/Http/Controllers/SystemController.php:55 -> a 2.3.0 lists the feature
+        Http::fake(['engine.example.com/api/system/info' => static function () use (&$asked) {
+            $asked++;
+
+            // Engine: core/app/Http/Controllers/SystemController.php:55 -> a 2.3.0 lists the feature
+            return Http::response(['data' => ['version' => '2.3.0', 'features' => [EngineFeatures::PROJECT_SOURCE]]]);
+        }]);
+
+        app(EngineHealth::class)->open(EngineConnection::DEFAULT_ID);
+        $this->assertFalse(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        $this->assertSame(0, $asked);
+
+        app(EngineHealth::class)->close(EngineConnection::DEFAULT_ID);
+        $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        $this->assertSame(1, $asked);
+
+        // The cached answer lapsed while the Engine went down: its last answer stands, unasked.
+        $this->travel(11)->minutes();
+        app(EngineHealth::class)->open(EngineConnection::DEFAULT_ID);
+        $this->assertTrue(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        $this->assertSame(1, $asked);
+    }
+
+    /**
+     * An Engine that answers, even with an error, is not an unreachable one:
+     * the next check asks it again.
+     */
+    public function test_an_engine_answering_an_error_is_asked_again(): void
+    {
+        $this->configureEngine();
+        Cache::flush();
+
+        // Defensive (not an Engine shape): the Engine answers 503
+        Http::fake(['engine.example.com/api/system/info' => Http::response(['message' => 'Service Unavailable'], 503)]);
+
+        $this->assertFalse(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        $this->assertFalse(EngineFeatures::supports($this->engine(), EngineFeatures::PROJECT_SOURCE));
+        Http::assertSentCount(2);
     }
 }
