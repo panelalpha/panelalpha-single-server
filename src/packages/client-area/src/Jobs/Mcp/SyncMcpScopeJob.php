@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Jobs\Mcp;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -25,7 +26,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
  * Internal job: no user waits on it, so it sends no notification and has no
  * `failed()`.
  */
-final class SyncMcpScopeJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
+final class SyncMcpScopeJob implements ShouldQueue, ShouldBeUniqueUntilProcessing, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 

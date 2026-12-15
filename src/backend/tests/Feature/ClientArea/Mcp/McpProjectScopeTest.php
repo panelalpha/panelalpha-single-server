@@ -43,6 +43,31 @@ final class McpProjectScopeTest extends TestCase
         app(ApplicationSynchronizer::class)->sync(EngineConnection::DEFAULT_ID);
     }
 
+    public function test_a_chosen_scope_keeps_only_the_users_projects(): void
+    {
+        $this->mirror([
+            $this->engineProject(1, 'site1'),
+            $this->engineProject(2, 'site2'),
+        ]);
+
+        $scope = app(McpProjectScope::class)->for(User::factory()->create(), EngineConnection::DEFAULT_ID, ['site2', 'gone', 'panel']);
+
+        $this->assertSame(['site2'], $scope);
+    }
+
+    public function test_the_choices_name_each_project_of_the_scope(): void
+    {
+        $this->mirror([
+            $this->engineProject(2, 'site2', ['domain' => 'two.example.com']),
+            $this->engineProject(1, 'site1'),
+        ]);
+
+        $choices = app(McpProjectScope::class)->choices(User::factory()->create(), EngineConnection::DEFAULT_ID);
+
+        $this->assertSame(['site1', 'site2'], array_column($choices, 'username'));
+        $this->assertSame('two.example.com', $choices[1]['domain']);
+    }
+
     public function test_the_scope_is_every_live_and_staging_project_of_the_user(): void
     {
         $this->mirror([

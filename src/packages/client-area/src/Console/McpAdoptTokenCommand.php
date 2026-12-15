@@ -16,15 +16,12 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
 /**
- * Adopt an Engine MCP token minted before the panel recorded owners as a user's Connect AI
- * token: rescope it to that user's projects and record the ownership
- * (`McpTokenService::adopt()`). Until then such a token is refused by the
- * panel's `/mcp` gatekeeper. There is no automatic adoption: an unowned token
- * may be the Engine operator's own server-wide token.
+ * Adopt an unowned Engine MCP token as a user's Connect AI token: rescope it to
+ * that user's projects and record the ownership (`McpTokenService::adopt()`).
+ * Never automatic: an unowned token may be the Engine operator's own.
  *
- * `--user` (id or email) defaults to the only user in single-user mode and is
- * required otherwise. `--engine` names the Engine that holds the token (Multi);
- * it defaults to the default Engine.
+ * `--user` (id or email) defaults to the only user in single-user mode;
+ * `--engine` (Multi) defaults to the default Engine.
  */
 final class McpAdoptTokenCommand extends Command
 {

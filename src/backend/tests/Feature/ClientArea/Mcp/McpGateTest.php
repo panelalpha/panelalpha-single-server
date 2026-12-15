@@ -23,8 +23,8 @@ use Tests\TestCase;
  * request only when the bearer is a Sanctum plain-text token `<id>|<secret>`, `<id>` is an `mcp_tokens.engine_token_id` on
  * the default Engine and its user still exists; anything else answers 401
  * `{"message":"Unauthenticated."}` with `WWW-Authenticate: Bearer` and makes no
- * Engine call. The Engine still checks the secret, revocation and scope. The
- * streaming itself is unchanged (`McpProxyTest`).
+ * Engine call. The Engine still checks the secret, revocation and scope
+ * (streaming: `McpProxyTest`).
  *
  * CA: the Connect AI page points the assistant at `<panel>/mcp`
  * (`ConnectAi.vue:150-153`); the assistant sends the token minted through
@@ -68,7 +68,6 @@ final class McpGateTest extends TestCase
     {
         $bearer = $this->ownedMcpBearer(6);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $this->json($method, $uri, ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])->assertOk();
 
         Http::assertSent(static fn ($request): bool => str_starts_with($request->url(), 'https://engine.example.com/mcp')
@@ -104,7 +103,6 @@ final class McpGateTest extends TestCase
         // Token 6 exists, so the refusals are about the bearer, not an empty table.
         $this->ownedMcpBearer(6);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $response = $this->json($method, $uri, ['jsonrpc' => '2.0'], $bearer === null ? [] : ['Authorization' => 'Bearer '.$bearer]);
 
         $this->assertUnauthenticated($response);
@@ -117,7 +115,6 @@ final class McpGateTest extends TestCase
         $bearer = $this->ownedMcpBearer(6, $user);
         $user->delete();
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $this->assertUnauthenticated($this->json($method, $uri, ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer]));
     }
 
@@ -140,7 +137,6 @@ final class McpGateTest extends TestCase
         };
         config(['auth.providers.users.model' => $gone::class]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $this->assertUnauthenticated($this->json($method, $uri, ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer]));
         $this->assertSame(1, McpToken::query()->count());
     }
@@ -150,7 +146,6 @@ final class McpGateTest extends TestCase
     {
         McpToken::query()->create(['user_id' => User::factory()->create()->id, 'engine_id' => EngineConnection::DEFAULT_ID + 1, 'engine_token_id' => 6, 'name' => 'Claude']);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $this->assertUnauthenticated($this->json($method, $uri, ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer 6|pAnelMintedS3cretOf40CharactersXXXXXXXXXX']));
     }
 
@@ -165,9 +160,9 @@ final class McpGateTest extends TestCase
         });
         $bearer = $this->ownedMcpBearer(6);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])->assertOk();
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer 99|refused-secret-value'])->assertUnauthorized();
 
         $this->assertStringNotContainsString('pAnelMintedS3cret', implode("\n", $logged));
@@ -186,7 +181,10 @@ final class McpGateTest extends TestCase
     {
         $response->assertUnauthorized();
         $this->assertSame(['message' => 'Unauthenticated.'], $response->json());
-        $this->assertSame('Bearer', $response->headers->get('WWW-Authenticate'));
+        // `Bearer`; every edition adds where its OAuth discovery starts
+        // (RFC 9728 §5.1, client-area `McpOAuthBearer`; a bearer that is not a
+        // Connect AI token is an invalid OAuth token).
+        $this->assertMatchesRegularExpression('~^Bearer(?: realm="mcp", resource_metadata="[^"]+/\.well-known/oauth-protected-resource/mcp"(?:, error="invalid_token")?)?$~', (string) $response->headers->get('WWW-Authenticate'));
         Http::assertNothingSent();
     }
 }

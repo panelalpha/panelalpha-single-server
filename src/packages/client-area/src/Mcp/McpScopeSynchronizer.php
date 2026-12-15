@@ -17,7 +17,8 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
 /**
  * Keeps each Connect AI token's Engine scope equal to its owner's projects
- *The Engine fixes a token's scope when it is
+ * or to those of them the token was limited to (`McpToken::$projects`).
+ * The Engine fixes a token's scope when it is
  * minted (`McpTokenController::store`), so a project created, cloned, staged,
  * linked, deleted or unlinked later must be pushed with
  * `PUT /mcp-tokens/{id}/projects`.
@@ -51,22 +52,20 @@ final class McpScopeSynchronizer
     }
 
     /**
-     * Queue a scope sync for every user who owns a token, on one Engine or (null)
-     * on any Engine.
+     * Queue a scope sync for every user who owns a Connect AI token, on one
+     * Engine or (null) on any Engine.
      */
     public function syncOwners(?int $engineId = null): void
     {
-        $owners = McpToken::query()
+        $owners = Payload::ints(McpToken::query()
             ->when($engineId !== null, static fn ($query) => $query->where('engine_id', $engineId))
             ->distinct()
             ->orderBy('user_id')
-            ->pluck('user_id');
+            ->pluck('user_id')
+            ->all());
 
         foreach ($owners as $userId) {
-            $userId = Payload::int($userId);
-            if ($userId !== null) {
-                self::queue($userId);
-            }
+            self::queue($userId);
         }
     }
 
@@ -89,19 +88,15 @@ final class McpScopeSynchronizer
             return;
         }
 
-        $engineIds = McpToken::query()
+        $engineIds = Payload::ints(McpToken::query()
             ->where('user_id', $userId)
             ->distinct()
             ->orderBy('engine_id')
-            ->pluck('engine_id');
+            ->pluck('engine_id')
+            ->all());
 
         $failure = null;
         foreach ($engineIds as $engineId) {
-            $engineId = Payload::int($engineId);
-            if ($engineId === null) {
-                continue;
-            }
-
             try {
                 $this->applyOn($user, $userId, $engineId);
             } catch (EngineException $e) {
@@ -124,19 +119,18 @@ final class McpScopeSynchronizer
             throw new EngineUnavailableException("Engine #{$engineId} is down; the MCP scope sync waits.");
         }
 
-        $owned = McpToken::query()
-            ->where('user_id', $userId)
-            ->where('engine_id', $engineId)
-            ->pluck('engine_token_id')
-            ->map(static fn (mixed $id): ?int => Payload::int($id))
-            ->all();
+        // Each owned token's chosen projects (null: every project of the user).
+        $owned = [];
+        foreach (McpToken::query()->where('user_id', $userId)->where('engine_id', $engineId)->get(['engine_token_id', 'projects']) as $row) {
+            $owned[$row->engine_token_id] = $row->projects === null ? null : Payload::strings($row->projects);
+        }
 
         $api = new McpApi($this->engines->forEngine($engineId));
-        $scope = null;
+        $all = null;
 
         foreach ($api->tokens() as $token) {
             $tokenId = Payload::int($token['id'] ?? null);
-            if ($tokenId === null || ! in_array($tokenId, $owned, true)) {
+            if ($tokenId === null || ! array_key_exists($tokenId, $owned)) {
                 continue;
             }
             // A revoked token reaches nothing; its scope is left alone.
@@ -144,7 +138,9 @@ final class McpScopeSynchronizer
                 continue;
             }
 
-            $scope ??= $this->scope->for($user, $engineId);
+            $all ??= $this->scope->for($user, $engineId);
+            $chosen = $owned[$tokenId];
+            $scope = $chosen === null ? $all : array_values(array_intersect($all, $chosen));
             if ($this->scopeOf($token) === $scope) {
                 continue;
             }

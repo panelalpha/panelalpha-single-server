@@ -26,7 +26,9 @@ final class McpTokenSchemaTest extends TestCase
             // `token_digest`: the SHA-256 of the plain-text token, never the token
             // itself – the `/mcp` gatekeeper's tie-break between two Engines'
             // equal token ids.
-            ['created_at', 'deleted_at', 'engine_id', 'engine_token_id', 'id', 'name', 'token_digest', 'updated_at', 'user_id'],
+            // `projects`: the owner's projects the token was limited to, null for all.
+            // `allowed_ips`: the client addresses the paid Admin Area limited it to, null for any.
+            ['allowed_ips', 'created_at', 'deleted_at', 'engine_id', 'engine_token_id', 'id', 'name', 'projects', 'token_digest', 'updated_at', 'user_id'],
             collect(Schema::getColumnListing('mcp_tokens'))->sort()->values()->all(),
         );
     }

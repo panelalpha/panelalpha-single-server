@@ -4,6 +4,8 @@ namespace PanelAlpha\ClientArea\Mcp;
 
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Contracts\PanelUser;
+use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\StagingService;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\SelfProject;
 
@@ -29,29 +31,109 @@ final class McpProjectScope
     public function __construct(private readonly ApplicationRepository $applications) {}
 
     /**
-     * The sorted, unique Engine usernames the user's tokens on this Engine may reach.
+     * The sorted, unique Engine usernames the user's tokens on this Engine may
+     * reach. `$chosen` limits that to the projects a token was given (null:
+     * every one); a chosen project the user no longer has drops out.
      *
+     * @param  list<string>|null  $chosen
      * @return list<string>
      */
-    public function for(PanelUser $user, int $engineId): array
+    public function for(PanelUser $user, int $engineId, ?array $chosen = null): array
     {
-        $usernames = [];
-        foreach ($this->applications->forUser($user, refresh: false) as $application) {
-            if (Payload::int($application->engine_id) !== $engineId) {
-                continue;
-            }
-
-            $username = Payload::nullableString($application->engine_username);
-            if ($username === null || $username === '' || SelfProject::matches($username) || $application->isPanelInstallation()) {
-                continue;
-            }
-
-            $usernames[] = $username;
+        // A numeric username is an int key; the Engine's names are strings.
+        $usernames = array_map(static fn (int|string $username): string => (string) $username, array_keys($this->projects($user, $engineId)));
+        if ($chosen !== null) {
+            $usernames = array_values(array_intersect($usernames, $chosen));
         }
 
-        $usernames = array_values(array_unique($usernames));
-        sort($usernames, SORT_STRING);
-
         return $usernames;
+    }
+
+    /**
+     * The projects a token on this Engine may be given, for a choice: the
+     * Engine username with the project's name and domain, sorted by username.
+     *
+     * @return list<array{username: string, name: string, domain: string|null}>
+     */
+    public function choices(PanelUser $user, int $engineId): array
+    {
+        $choices = [];
+        foreach ($this->projects($user, $engineId) as $username => $application) {
+            $choices[] = [
+                'username' => (string) $username,
+                // The name the project list shows (ProjectPresenter): without a
+                // stored name the picker labelled the row with its domain twice.
+                'name' => StagingService::displayName($application),
+                'domain' => Payload::nullableString($application->domain),
+            ];
+        }
+
+        return $choices;
+    }
+
+    /**
+     * The projects a user MCP key may be limited to, on every server, as
+     * {@see choices()} answers them: one row per Engine username (a key's
+     * limit names usernames), sorted by it.
+     *
+     * @return list<array{username: string, name: string, domain: string|null}>
+     */
+    public function everyChoice(PanelUser $user): array
+    {
+        $choices = [];
+        foreach ($this->reachable($user) as $application) {
+            $username = (string) $application->engine_username;
+            $choices[$username] ??= [
+                'username' => $username,
+                // The name the project list shows (ProjectPresenter): without a
+                // stored name the picker labelled the row with its domain twice.
+                'name' => StagingService::displayName($application),
+                'domain' => Payload::nullableString($application->domain),
+            ];
+        }
+        ksort($choices, SORT_STRING);
+
+        return array_values($choices);
+    }
+
+    /**
+     * Every project the user's tokens may reach, on every Engine, in the
+     * repository's order: the same reach as {@see for()}, for a caller that
+     * looks a project up by its Engine username.
+     *
+     * @return list<Application>
+     */
+    public function reachable(PanelUser $user): array
+    {
+        return array_values(array_filter(
+            $this->applications->forUser($user, refresh: false)->all(),
+            static fn (Application $application): bool => self::inReach($application),
+        ));
+    }
+
+    /**
+     * @return array<array-key, Application> keyed by Engine username, sorted
+     */
+    private function projects(PanelUser $user, int $engineId): array
+    {
+        $projects = [];
+        foreach ($this->applications->forUser($user, refresh: false) as $application) {
+            if (Payload::int($application->engine_id) !== $engineId || ! self::inReach($application)) {
+                continue;
+            }
+
+            $projects[(string) $application->engine_username] ??= $application;
+        }
+
+        ksort($projects, SORT_STRING);
+
+        return $projects;
+    }
+
+    private static function inReach(Application $application): bool
+    {
+        $username = Payload::nullableString($application->engine_username);
+
+        return $username !== null && $username !== '' && ! SelfProject::matchesOn((int) $application->engine_id, $username) && ! $application->isPanelInstallation();
     }
 }

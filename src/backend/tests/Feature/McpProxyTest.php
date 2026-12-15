@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Http;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as GuzzleRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PanelAlpha\ClientArea\Http\Middleware\McpOAuthBearer;
+use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
+use PanelAlpha\Community\ApiAccess\ApiAccessSwitches;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineHealth;
@@ -65,7 +68,7 @@ class McpProxyTest extends TestCase
         $this->fakeMcp();
         $this->ownedMcpBearer(6, secret: 'client-engine-token');
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], [
             'Authorization' => 'Bearer 6|client-engine-token',
             'Accept' => 'application/json, text/event-stream',
@@ -170,7 +173,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/mcp*' => Http::response($body, 200, ['Content-Type' => 'text/event-stream']),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call'], [
             'Authorization' => 'Bearer '.$bearer,
         ]);
@@ -190,6 +193,44 @@ class McpProxyTest extends TestCase
         $this->assertStringContainsString('data: first-event', $flushed);
         $this->assertStringContainsString('data: second-event', $flushed);
         $this->assertTrue($firstVisibleAtSecondRead, 'The first chunk was not streamed before the Engine produced the second.');
+    }
+
+    public function test_an_empty_read_is_skipped_until_the_engine_sends_more(): void
+    {
+        $this->configureEngine();
+        $bearer = $this->ownedMcpBearer();
+        $body = $this->streamBody(['', "data: late-event\n\n"]);
+
+        // Engine: core/app/Mcp/Servers/EngineServer.php:61 -> class EngineServer extends Server
+        Http::fake([
+            'engine.example.com/api/system/info' => Http::response(['data' => ['mcp_url' => 'https://engine.example.com/mcp']]),
+            'engine.example.com/mcp*' => Http::response($body, 200, ['Content-Type' => 'text/event-stream']),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
+        $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], [
+            'Authorization' => 'Bearer '.$bearer,
+        ]);
+
+        $response->assertOk();
+        $this->assertSame("data: late-event\n\n", (string) $response->streamedContent());
+    }
+
+    public function test_the_pass_through_refuses_while_mcp_is_off_even_without_the_bearer_middleware(): void
+    {
+        $this->configureEngine();
+        $bearer = $this->ownedMcpBearer();
+        app(ApiAccessSwitches::class)->saveMcpEnabled(false);
+        $this->withoutMiddleware(McpOAuthBearer::class);
+
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
+        $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], [
+            'Authorization' => 'Bearer '.$bearer,
+        ]);
+
+        $response->assertForbidden();
+        $this->assertSame(McpTurnedOff::MESSAGE, $response->json('error.message'));
+        Http::assertNothingSent();
     }
 
     /**
@@ -222,7 +263,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/mcp*' => Http::response($body, 200, ['Content-Type' => 'text/event-stream']),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call'], [
             'Authorization' => 'Bearer '.$bearer,
         ]);
@@ -262,11 +303,11 @@ class McpProxyTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])->assertOk();
 
-        // A total transfer timeout cuts an idle SSE stream (the pre-fix
-        // `engine_timeout` 30 s); an open MCP stream must carry none, while the
+        // A total transfer timeout cuts an idle SSE stream; an open MCP stream
+        // must carry none, while the
         // idle read timeout matches nginx's 1800 s (`proxy_read_timeout` /
         // `fastcgi_read_timeout` in src/config/nginx.conf).
         $this->assertIsArray($options);
@@ -286,7 +327,7 @@ class McpProxyTest extends TestCase
         // The MCP URL is derived from `engine-api-url`;
         // without that setting there is no endpoint at all, so the CA gets the
         // documented 503, never a 500.
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])
             ->assertStatus(503);
     }
@@ -297,7 +338,6 @@ class McpProxyTest extends TestCase
         $this->fakeMcp();
         $bearer = $this->ownedMcpBearer();
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
         $response = $this->getJson('/mcp/check', ['Authorization' => 'Bearer '.$bearer]);
 
         $response->assertOk();
@@ -317,7 +357,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/mcp*' => fn () => throw new ConnectionException('down'),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])
             ->assertStatus(503);
     }
@@ -329,14 +369,25 @@ class McpProxyTest extends TestCase
         $this->fakeMcp();
 
         for ($i = 0; $i < 60; $i++) {
-            // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+            // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
             $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])
                 ->assertOk();
         }
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
-        $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])
-            ->assertStatus(429);
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
+        $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 7, 'method' => 'tools/list'], ['Authorization' => 'Bearer '.$bearer])
+            ->assertStatus(429)
+            ->assertHeader('Retry-After');
+        // A JSON-RPC error with the request's id, not the framework's `{"message": …}`.
+        // The limit and the wait are in the body, which is what a client hands the model.
+        $retryAfter = (int) $response->headers->get('Retry-After');
+        $this->assertGreaterThan(0, $retryAfter);
+        // CA reads: src/frontend/client-area/src/views/account/settings/api/ApiActivityCell.vue:41 (new: the JSON-RPC error an MCP client shows)
+        $response->assertExactJson(['jsonrpc' => '2.0', 'id' => 7, 'error' => [
+            'code' => McpTurnedOff::TOO_MANY_REQUESTS_CODE,
+            'message' => sprintf(McpTurnedOff::TOO_MANY_REQUESTS, 60, $retryAfter),
+            'data' => ['retry_after' => $retryAfter, 'limit_per_minute' => 60],
+        ]]);
     }
 
     public function test_mcp_is_rate_limited_per_ip_when_the_bearer_rotates(): void
@@ -349,14 +400,14 @@ class McpProxyTest extends TestCase
         // Rotating the bearer must not reset the bucket: the limiter also keys
         // on the real client IP.
         for ($i = 0; $i < 60; $i++) {
-            // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+            // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
             $this->postJson('/mcp', ['jsonrpc' => '2.0'], [
                 'Authorization' => 'Bearer '.$bearers[$i],
                 'X-Forwarded-For' => TestNetwork::public(9),
             ])->assertOk();
         }
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], [
             'Authorization' => 'Bearer '.$bearers[60],
             'X-Forwarded-For' => TestNetwork::public(9),
@@ -371,7 +422,7 @@ class McpProxyTest extends TestCase
         $clientB = $this->ownedMcpBearer(2);
 
         for ($i = 0; $i < 60; $i++) {
-            // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+            // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
             $this->postJson('/mcp', ['jsonrpc' => '2.0'], [
                 'Authorization' => 'Bearer '.$clientA,
                 'X-Forwarded-For' => TestNetwork::public(9),
@@ -379,10 +430,9 @@ class McpProxyTest extends TestCase
         }
 
         // A different client behind the same container nginx keeps its own
-        // bucket: the trusted proxy makes `$request->ip()` the forwarded address
-        //Without it both would share LOOPBACK and this
-        // request would be 429.
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // bucket: the trusted proxy makes `$request->ip()` the forwarded address;
+        // without it both would share LOOPBACK and this request would be 429.
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], [
             'Authorization' => 'Bearer '.$clientB,
             'X-Forwarded-For' => TestNetwork::public(10),
@@ -399,14 +449,14 @@ class McpProxyTest extends TestCase
         // token spread over many client IPs still hits its own 60/min bucket,
         // while every IP sees only one request.
         for ($i = 1; $i <= 60; $i++) {
-            // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+            // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
             $this->postJson('/mcp', ['jsonrpc' => '2.0'], [
                 'Authorization' => 'Bearer '.$bearer,
                 'X-Forwarded-For' => '198.51.100.'.$i,
             ])->assertOk();
         }
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], [
             'Authorization' => 'Bearer '.$bearer,
             'X-Forwarded-For' => TestNetwork::public2(61),
@@ -422,7 +472,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/mcp' => Http::response(['jsonrpc' => '2.0', 'id' => 1, 'result' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])->assertOk();
 
         // The Engine advertises a public mcp_url a tenant cannot reach; the panel
@@ -444,7 +494,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/custom-mcp' => Http::response(['jsonrpc' => '2.0', 'id' => 1, 'result' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])->assertOk();
 
         Http::assertSent(static fn ($request): bool => $request->url() === 'https://engine.example.com/custom-mcp');
@@ -469,7 +519,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/setting-mcp' => Http::response(['jsonrpc' => '2.0', 'id' => 1, 'result' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])->assertOk();
 
         Http::assertSent(static fn ($request): bool => $request->url() === 'https://engine.example.com/setting-mcp');
@@ -494,7 +544,7 @@ class McpProxyTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])
             ->assertStatus(503);
 
@@ -517,7 +567,7 @@ class McpProxyTest extends TestCase
             ),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize'], [
             'Authorization' => 'Bearer '.$bearer,
             'Accept' => 'application/json, text/event-stream',
@@ -543,7 +593,7 @@ class McpProxyTest extends TestCase
             'engine.example.com/mcp*' => Http::response(['message' => 'Unauthenticated.'], 401),
         ]);
 
-        // CA: packages/client-area/src/views/connect-ai/ConnectAi.vue:150
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31
         $this->postJson('/mcp', ['jsonrpc' => '2.0'], ['Authorization' => 'Bearer '.$bearer])
             ->assertStatus(401);
     }

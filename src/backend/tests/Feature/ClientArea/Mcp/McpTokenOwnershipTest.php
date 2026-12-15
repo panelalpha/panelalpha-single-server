@@ -8,25 +8,25 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Models\McpToken;
+use PanelAlpha\ClientArea\Models\UserApiToken;
+use PanelAlpha\ClientArea\UserApi\UserApiKind;
 use PanelAlpha\EngineClient\EngineConnection;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * The Connect AI token routes work per user. Same
- * URIs, names, middleware and activity names as before; the bodies are still
- * the Engine's token objects, `projects` included.
+ * The Connect AI token routes work per user; the bodies keep the Engine's
+ * token objects' shape, `projects` included.
  *
- * - `POST /api/mcp-tokens` mints the token scoped to the user's projects and
- *   records the row; when the row cannot be recorded the Engine token is
- *   deleted again (no orphan).
- * - `GET /api/mcp-tokens` reads the Engine list once and keeps the user's
- *   tokens; a row whose Engine token is gone is deleted.
+ * - `POST /api/mcp-tokens` makes an MCP key of the user, with no Engine call.
+ * - `GET /api/mcp-tokens` lists the user's keys and reads the Engine list once
+ *   for the Engine tokens made before, keeping the user's; a row whose Engine
+ *   token is gone is deleted.
  * - `PUT /api/mcp-tokens/{id}/revoke` and `DELETE /api/mcp-tokens/{id}` answer
  *   404 for a token the user does not own, with no Engine call; `DELETE` also
  *   drops the row.
  *
- * CA: `apis/Api.js:121-125` (`Api.mcp.*`); the list reads `response.data.data`
+ * CA: `apis/Api.js:120-124` (`Api.mcp.*`); the list reads `response.data.data`
  * (`McpTokensSection.vue:231`), create reads `response.data.data.plain_text_token`
  * (`McpTokenCreateModal.vue:144`), revoke reads `revoked_at`
  * (`McpTokensSection.vue:98`).
@@ -39,8 +39,6 @@ use Tests\TestCase;
 final class McpTokenOwnershipTest extends TestCase
 {
     use EngineFixtures, RefreshDatabase;
-
-    private const SECRET = '6|ZpF0m3cretPlainTextTokenValue0000000000';
 
     /**
      * @param  list<string>  $projects
@@ -64,56 +62,26 @@ final class McpTokenOwnershipTest extends TestCase
         ]);
     }
 
-    public function test_a_minted_token_is_recorded_for_its_user(): void
-    {
-        $user = User::factory()->create();
-        $this->syncedApplication($user, 'site1');
-        // Engine: core/app/Http/Controllers/McpTokenController.php:86 -> store(), 201
-        Http::fake(['engine.example.com/api/mcp-tokens' => Http::response(['data' => [
-            ...$this->engineToken(6, 'Codex', ['site1']), 'plain_text_token' => self::SECRET,
-        ]], 201)]);
-
-        // CA: packages/client-area/src/views/connect-ai/McpTokenCreateModal.vue:141
-        $response = $this->actingAs($user)->postJson('/api/mcp-tokens', ['name' => 'Codex']);
-
-        // CA reads: packages/client-area/src/views/connect-ai/McpTokenCreateModal.vue:144
-        $response->assertStatus(201)
-            ->assertJsonPath('data.plain_text_token', self::SECRET)
-            ->assertJsonPath('data.projects', ['site1']);
-        $this->assertSame(
-            [['user_id' => $user->id, 'engine_id' => 1, 'engine_token_id' => 6, 'name' => 'Codex']],
-            McpToken::query()->get(['user_id', 'engine_id', 'engine_token_id', 'name'])->toArray(),
-        );
-    }
-
-    public function test_a_token_that_cannot_be_recorded_is_deleted_on_the_engine(): void
+    public function test_a_new_token_is_a_key_of_its_user_made_without_the_engine(): void
     {
         $this->configureEngine();
         $user = User::factory()->create();
-        // The Engine hands back an id the panel already recorded: the row
-        // cannot be written, so the token must not stay on the Engine unowned.
-        $this->own(User::factory()->create(), 6);
-        // Engine: core/app/Http/Controllers/McpTokenController.php:86 -> store(), 201
-        // Engine: core/app/Http/Controllers/McpTokenController.php:148 -> destroy(), {data:{id}}
-        Http::fake([
-            'engine.example.com/api/mcp-tokens' => Http::response(['data' => [
-                ...$this->engineToken(6, 'Codex'), 'plain_text_token' => self::SECRET,
-            ]], 201),
-            'engine.example.com/api/mcp-tokens/6' => Http::response(['data' => ['id' => 6]]),
-        ]);
         $logged = $this->captureLogs();
 
-        // CA: packages/client-area/src/views/connect-ai/McpTokenCreateModal.vue:141
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77
         $response = $this->actingAs($user)->postJson('/api/mcp-tokens', ['name' => 'Codex']);
 
-        $response->assertStatus(500);
-        Http::assertSent(static fn ($request): bool => $request->method() === 'DELETE'
-            && str_ends_with($request->url(), '/api/mcp-tokens/6'));
-        $this->assertFalse(McpToken::query()->where('user_id', $user->id)->exists());
-        // The plain-text token never reaches the answer of a failed mint or a log.
-        $this->assertStringNotContainsString(self::SECRET, (string) $response->getContent());
-        $this->assertNotSame([], $logged->messages, 'the recording failure is reported');
-        $this->assertStringNotContainsString('ZpF0m3cret', implode("\n", $logged->messages));
+        // CA reads: src/frontend/client-area/src/entities/api-access/token-api.ts:31
+        $response->assertStatus(201)->assertJsonPath('data.projects', null);
+        $plain = (string) $response->json('data.plain_text_token');
+        $this->assertSame(
+            [['user_id' => $user->id, 'kind' => UserApiKind::MCP, 'name' => 'Codex']],
+            UserApiToken::query()->get()->map(static fn (UserApiToken $key): array => ['user_id' => $key->user_id, 'kind' => $key->kind, 'name' => $key->name])->all(),
+        );
+        $this->assertSame(0, McpToken::query()->count());
+        Http::assertNothingSent();
+        // The plain-text token is handed over once and never logged.
+        $this->assertStringNotContainsString($plain, implode("\n", $logged->messages));
     }
 
     public function test_the_list_shows_only_the_users_tokens_from_one_engine_read(): void
@@ -132,11 +100,12 @@ final class McpTokenOwnershipTest extends TestCase
             $this->engineToken(5),
         ]])]);
 
-        // CA: packages/client-area/src/views/connect-ai/McpTokensSection.vue:229
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:57
         $response = $this->actingAs($alice)->getJson('/api/mcp-tokens');
 
-        // CA reads: packages/client-area/src/views/connect-ai/McpTokensSection.vue:231
-        $response->assertOk()->assertExactJson(['data' => [$this->engineToken(5)]]);
+        // CA reads: src/frontend/client-area/src/entities/api-access/token-api.ts:28
+        // The Engine's token object, with the Engine it is on.
+        $response->assertOk()->assertExactJson(['data' => [[...$this->engineToken(5), 'engine_id' => 1]]]);
         $this->assertCount(1, Http::recorded());
         // The stale row goes; another user's row and an unowned Engine token are untouched.
         $this->assertSame([5, 6], McpToken::query()->orderBy('engine_token_id')->pluck('engine_token_id')->all());
@@ -151,9 +120,9 @@ final class McpTokenOwnershipTest extends TestCase
 
         // 6 is another user's token, 7 is the Engine operator's own (no row).
         foreach ([6, 7] as $id) {
-            // CA: packages/client-area/src/apis/Api.js:123
+            // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:100
             $this->actingAs($alice)->putJson("/api/mcp-tokens/{$id}/revoke")->assertNotFound();
-            // CA: packages/client-area/src/apis/Api.js:124
+            // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:106
             $this->actingAs($alice)->deleteJson("/api/mcp-tokens/{$id}")->assertNotFound();
         }
 
@@ -171,7 +140,7 @@ final class McpTokenOwnershipTest extends TestCase
         // Engine: core/app/Http/Controllers/McpTokenController.php:148 -> destroy(), {data:{id}}
         Http::fake(['engine.example.com/api/mcp-tokens/5' => Http::response(['data' => ['id' => 5]])]);
 
-        // CA: packages/client-area/src/apis/Api.js:124
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:106
         $this->actingAs($alice)->deleteJson('/api/mcp-tokens/5')->assertOk();
 
         $this->assertSame(0, McpToken::query()->count());
@@ -182,50 +151,55 @@ final class McpTokenOwnershipTest extends TestCase
         $this->configureEngine();
         $alice = User::factory()->create();
         $bob = User::factory()->create();
-        // Engine: core/app/Http/Controllers/McpTokenController.php:86 -> store(), 201
-        // Engine: core/app/Http/Controllers/McpTokenController.php:35 -> index()
-        // Engine: core/app/Http/Controllers/McpTokenController.php:140 -> revoke()
-        // Engine: core/app/Http/Controllers/McpTokenController.php:148 -> destroy()
-        Http::fake([
-            'engine.example.com/api/mcp-tokens' => Http::sequence()
-                ->push(['data' => [...$this->engineToken(5, 'Alice AI'), 'plain_text_token' => '5|alice-secret']], 201)
-                ->push(['data' => [...$this->engineToken(6, 'Bob AI'), 'plain_text_token' => '6|bob-secret']], 201)
-                ->push(['data' => [$this->engineToken(6, 'Bob AI'), $this->engineToken(5, 'Alice AI')]])
-                ->push(['data' => [$this->engineToken(6, 'Bob AI'), $this->engineToken(5, 'Alice AI')]]),
-            'engine.example.com/api/mcp-tokens/6/revoke' => Http::response(['data' => [
-                ...$this->engineToken(6, 'Bob AI'), 'revoked_at' => '2026-10-13T01:00:00+00:00',
-            ]]),
-            'engine.example.com/api/mcp-tokens/6' => Http::response(['data' => ['id' => 6]]),
-        ]);
 
-        // CA: packages/client-area/src/views/connect-ai/McpTokenCreateModal.vue:141
-        $this->actingAs($alice)->postJson('/api/mcp-tokens', ['name' => 'Alice AI'])->assertStatus(201);
-        // CA: packages/client-area/src/views/connect-ai/McpTokenCreateModal.vue:141
-        $this->actingAs($bob)->postJson('/api/mcp-tokens', ['name' => 'Bob AI'])->assertStatus(201);
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77
+        $aliceKey = $this->actingAs($alice)->postJson('/api/mcp-tokens', ['name' => 'Alice AI'])->assertStatus(201)->json('data.id');
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77
+        $bobKey = $this->actingAs($bob)->postJson('/api/mcp-tokens', ['name' => 'Bob AI'])->assertStatus(201)->json('data.id');
 
-        // CA: packages/client-area/src/views/connect-ai/McpTokensSection.vue:229
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:57
         $aliceList = $this->actingAs($alice)->getJson('/api/mcp-tokens');
-        // CA reads: packages/client-area/src/views/connect-ai/McpTokensSection.vue:231
-        $aliceList->assertOk()->assertJsonPath('data.*.id', [5]);
-        // CA: packages/client-area/src/views/connect-ai/McpTokensSection.vue:229
+        // CA reads: src/frontend/client-area/src/entities/api-access/token-api.ts:27
+        $aliceList->assertOk()->assertJsonPath('data.*.id', [$aliceKey]);
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:57
         $bobList = $this->actingAs($bob)->getJson('/api/mcp-tokens');
-        // CA reads: packages/client-area/src/views/connect-ai/McpTokensSection.vue:231
-        $bobList->assertOk()->assertJsonPath('data.*.id', [6]);
+        // CA reads: src/frontend/client-area/src/entities/api-access/token-api.ts:27
+        $bobList->assertOk()->assertJsonPath('data.*.id', [$bobKey]);
 
-        $sent = count(Http::recorded());
-        // CA: packages/client-area/src/apis/Api.js:123
-        $this->actingAs($alice)->putJson('/api/mcp-tokens/6/revoke')->assertNotFound();
-        // CA: packages/client-area/src/apis/Api.js:124
-        $this->actingAs($alice)->deleteJson('/api/mcp-tokens/6')->assertNotFound();
-        $this->assertCount($sent, Http::recorded(), 'a refused revoke/delete makes no Engine call');
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:100
+        $this->actingAs($alice)->putJson("/api/mcp-tokens/{$bobKey}/revoke")->assertNotFound();
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:106
+        $this->actingAs($alice)->deleteJson("/api/mcp-tokens/{$bobKey}")->assertNotFound();
+        Http::assertNothingSent();
 
-        // CA: packages/client-area/src/apis/Api.js:123
-        $revoked = $this->actingAs($bob)->putJson('/api/mcp-tokens/6/revoke');
-        // CA reads: packages/client-area/src/views/connect-ai/McpTokensSection.vue:98
-        $revoked->assertOk()->assertJsonPath('data.revoked_at', '2026-10-13T01:00:00+00:00');
-        // CA: packages/client-area/src/apis/Api.js:124
-        $this->actingAs($bob)->deleteJson('/api/mcp-tokens/6')->assertOk();
-        $this->assertSame([5], McpToken::query()->pluck('engine_token_id')->all());
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:100
+        $revoked = $this->actingAs($bob)->putJson("/api/mcp-tokens/{$bobKey}/revoke");
+        // CA reads: src/frontend/client-area/src/entities/mcp/mcp.api.ts:100
+        $revoked->assertOk();
+        $this->assertNotNull($revoked->json('data.revoked_at'));
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:106
+        $this->actingAs($bob)->deleteJson("/api/mcp-tokens/{$bobKey}")->assertOk();
+        $this->assertSame([$aliceKey], UserApiToken::query()->pluck('id')->all());
+    }
+
+    public function test_an_engine_token_and_a_key_with_the_same_id_are_told_apart_by_the_engine(): void
+    {
+        $this->configureEngine();
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77
+        $key = $this->actingAs($user)->postJson('/api/mcp-tokens', ['name' => 'Codex'])->assertStatus(201)->json('data.id');
+        $this->own($user, $key);
+        // Engine: core/app/Http/Controllers/McpTokenController.php:148 -> destroy(), {data:{id}}
+        Http::fake(["engine.example.com/api/mcp-tokens/{$key}" => Http::response(['data' => ['id' => $key]])]);
+
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:106 (the list names an Engine token's Engine, and the CA passes it on)
+        $this->actingAs($user)->deleteJson("/api/mcp-tokens/{$key}?engine_id=1")->assertOk();
+        $this->assertSame(0, McpToken::query()->count());
+        $this->assertSame([$key], UserApiToken::query()->pluck('id')->all());
+
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:106
+        $this->actingAs($user)->deleteJson("/api/mcp-tokens/{$key}")->assertOk();
+        $this->assertSame(0, UserApiToken::query()->count());
     }
 
     /**
@@ -248,5 +222,24 @@ final class McpTokenOwnershipTest extends TestCase
         });
 
         return $logged;
+    }
+
+    /**
+     * The form request path ({@see \PanelAlpha\ClientArea\Http\Requests\RefusesUnknownFields}):
+     * `commands` over its `max:2000` is one refusal on the list, before
+     * `commands.*` (`distinct`) compares every item with every other one.
+     */
+    public function test_a_command_list_over_its_cap_is_one_refusal_and_makes_no_key(): void
+    {
+        $this->configureEngine();
+        $user = User::factory()->create();
+
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77
+        $response = $this->actingAs($user)->postJson('/api/mcp-tokens', ['name' => 'Codex', 'commands' => array_fill(0, 2001, 'project_list')]);
+
+        // CA reads: src/frontend/client-area/src/entities/mcp/connect-ai.store.ts:38
+        $response->assertStatus(422)->assertJsonPath('errors.commands.0', 'The commands field must not have more than 2000 items.');
+        $this->assertSame(['commands'], array_keys((array) $response->json('errors')));
+        $this->assertSame(0, UserApiToken::query()->count());
     }
 }

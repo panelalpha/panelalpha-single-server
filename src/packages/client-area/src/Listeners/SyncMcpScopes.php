@@ -8,8 +8,8 @@ use PanelAlpha\ClientArea\Events\ProjectsUnmirrored;
 use PanelAlpha\ClientArea\Mcp\McpScopeSynchronizer;
 
 /**
- * Queues the Connect AI scope sync when a user's projects may have changed
- *After a real sync of an Engine, after a new project row (created,
+ * Queues the Connect AI scope sync when a user's projects may have changed:
+ * after a real sync of an Engine, after a new project row (created,
  * cloned or staged) and after rows left the mirror. Only users who own a token
  * are queued; the job itself calls the Engine.
  *

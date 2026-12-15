@@ -7,7 +7,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Mcp\McpTokenService;
-use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\McpToken;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineClient;
@@ -15,15 +14,13 @@ use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineHealth;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
-use RuntimeException;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
-use UnexpectedValueException;
 
 /**
- * McpTokenService paths the token tests do not reach: the Engine a user with
- * several Engines gets, a mint that cannot be recorded, a list where Engines
- * fail and a revoke or delete the Engine refuses.
+ * McpTokenService paths the token tests do not reach for the Engine MCP
+ * tokens made before: a list where Engines fail and a revoke or delete the
+ * Engine refuses.
  */
 class McpTokenServiceGapsTest extends TestCase
 {
@@ -59,16 +56,6 @@ class McpTokenServiceGapsTest extends TestCase
         $this->rememberNoSelfProject(app(EngineResolver::class)->forEngine(1));
     }
 
-    private function projectOn(int $engineId, string $username): Application
-    {
-        return Application::query()->create([
-            'engine_id' => $engineId,
-            'engine_username' => $username,
-            'domain' => $username.'.example.com',
-            'status' => 'active',
-        ]);
-    }
-
     private function token(User $user, int $engineId, int $engineTokenId): McpToken
     {
         return McpToken::query()->create([
@@ -78,72 +65,6 @@ class McpTokenServiceGapsTest extends TestCase
             'name' => 'token '.$engineTokenId,
             'token_digest' => hash('sha256', 'secret'.$engineTokenId),
         ]);
-    }
-
-    public function test_the_engine_the_users_projects_are_on_takes_the_new_token(): void
-    {
-        $this->twoEngines();
-        $user = User::factory()->create();
-        $this->projectOn(1, 'shop');
-        $this->projectOn(1, 'blog');
-
-        $this->assertSame(1, $this->service()->engineFor($user));
-    }
-
-    public function test_a_user_without_projects_or_tokens_gets_the_default_engine(): void
-    {
-        $this->twoEngines();
-
-        $this->assertSame(1, $this->service()->engineFor(User::factory()->create()));
-    }
-
-    public function test_the_engine_of_the_users_newest_token_takes_the_new_token(): void
-    {
-        $this->twoEngines();
-        $user = User::factory()->create();
-        $this->token($user, 1, 11);
-        $this->token($user, 2, 21);
-
-        $this->assertSame(2, $this->service()->engineFor($user));
-    }
-
-    public function test_a_token_the_engine_answers_without_an_id_is_not_recorded(): void
-    {
-        $this->configureEngine();
-
-        // Engine: core/app/Http/Controllers/McpTokenController.php:86 -> store() (a body without an id)
-        Http::fake(['engine.example.com/api/mcp-tokens' => Http::response(['data' => ['plain_text_token' => 'secret']], 201)]);
-
-        try {
-            $this->service()->mint(User::factory()->create(), 'assistant');
-            $this->fail('A token without an id cannot be owned.');
-        } catch (UnexpectedValueException) {
-            $this->assertSame(0, McpToken::query()->count());
-        }
-    }
-
-    public function test_a_token_that_cannot_be_recorded_is_deleted_again_even_when_that_fails(): void
-    {
-        $this->configureEngine();
-        McpToken::creating(static function (): never {
-            throw new RuntimeException('The row cannot be written.');
-        });
-
-        // Engine: core/app/Http/Controllers/McpTokenController.php:86 -> store(), 201
-        // Engine: core/app/Http/Controllers/McpTokenController.php:148 -> destroy() (Engine 5xx)
-        Http::fake([
-            'engine.example.com/api/mcp-tokens' => Http::response(['data' => ['id' => 8, 'plain_text_token' => 'secret']], 201),
-            'engine.example.com/api/mcp-tokens/8' => Http::response(['message' => 'boom'], 500),
-        ]);
-
-        try {
-            $this->service()->mint(User::factory()->create(), 'assistant');
-            $this->fail('The recording failure must reach the caller.');
-        } catch (RuntimeException $e) {
-            $this->assertSame('The row cannot be written.', $e->getMessage());
-        }
-
-        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE' && str_ends_with($request->url(), '/mcp-tokens/8'));
     }
 
     public function test_the_list_keeps_the_engines_that_answer_when_another_fails(): void

@@ -23,6 +23,10 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string|null $token_digest SHA-256 of the plain-text token, to tell
  *                                     two Engines' equal token ids apart); null
  *                                     for an adopted token
+ * @property list<string>|null $projects the Engine usernames the token is limited
+ *                                       to; null for every project of the owner
+ * @property list<string>|null $allowed_ips the client addresses and CIDR ranges the token works
+ *                                          from, set in the Admin Area only; null for any
  * @property \Illuminate\Support\Carbon|null $deleted_at
  */
 class McpToken extends Model
@@ -35,10 +39,12 @@ class McpToken extends Model
         'engine_token_id',
         'name',
         'token_digest',
+        'projects',
+        'allowed_ips',
     ];
 
     /** @var list<string> */
-    protected $hidden = ['token_digest'];
+    protected $hidden = ['token_digest', 'allowed_ips'];
 
     protected function casts(): array
     {
@@ -46,6 +52,8 @@ class McpToken extends Model
             'user_id' => 'integer',
             'engine_id' => 'integer',
             'engine_token_id' => 'integer',
+            'projects' => 'array',
+            'allowed_ips' => 'array',
         ];
     }
 }

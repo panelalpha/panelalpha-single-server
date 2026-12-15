@@ -5,77 +5,85 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Mcp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use PanelAlpha\ClientArea\Contracts\PanelUser;
+use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\ApiActivity\McpActivity;
+use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Mcp\McpTokenService;
-use PanelAlpha\ClientArea\Http\Requests\Mcp\McpActivityLogRequest;
+use PanelAlpha\ClientArea\Http\Requests\Mcp\McpActivityRequest;
+use PanelAlpha\ClientArea\Http\Requests\Mcp\McpTokenCommandsRequest;
+use PanelAlpha\ClientArea\Http\Requests\Mcp\McpTokenProjectsRequest;
 use PanelAlpha\ClientArea\Http\Requests\Mcp\McpTokenRequest;
+use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * Connect AI (MCP tokens and activity logs) backed by the Engine.
- * Each user sees, revokes and deletes only
- * the tokens the panel minted for them, and every token is minted scoped to
- * that user's projects (`McpTokenService`). The old panel's routes
- * carried no privilege beyond `auth`, so v1 adds none.
+ * Connect AI: the user's MCP tokens, and the panel's log of their calls.
+ * A new token is an MCP key of the user (`<panel>/mcp`, the panel's tools);
+ * the Engine MCP tokens made before stay listed and keep working until the
+ * user deletes them. Each user sees, revokes and deletes only their own
+ * (`McpTokenService`). As in the old panel, the routes need only `auth`;
+ * the reach lives in `McpProjectScope`.
  *
- * The routes are registered in every edition: the per-user rules
- * live in `McpTokenService`, the reach in `McpProjectScope`.
- *
- * Response shapes mirror the Engine exactly, because the CA reads the panel
- * response like the Engine's: tokens `{data:[…]}` / `{data:{…}}`, and the
- * activity list as a **bare paginator** (`data`, `total`, …) – in single-user
- * mode the Engine's whole log, otherwise an empty page until the Engine filters
- * by several tokens.
+ * Token responses keep the Engine's shape the CA reads: `{data:[…]}` /
+ * `{data:{…}}`; an Engine token is listed with its Engine (`engine_id`),
+ * which revoke, delete and the tool limit take with the token's id
+ * (`?engine_id=`); a key is listed without one and named by its id alone.
+ * `/mcp-tokens/activity` is the panel's own log of tool calls
+ * ({@see McpActivity}), `{data, meta}`.
  */
 final class McpController extends Controller
 {
-    public function __construct(private readonly McpTokenService $tokens) {}
+    use ResolvesAuthenticatedUser;
+
+    public function __construct(
+        private readonly McpTokenService $tokens,
+        private readonly McpActivity $activity,
+    ) {}
 
     public function tokens(Request $request): JsonResponse
     {
-        return response()->json(['data' => $this->tokens->tokensOf($this->user($request))]);
+        return response()->json(['data' => $this->tokens->tokensOf($this->panelUser($request))]);
     }
 
     public function store(McpTokenRequest $request): JsonResponse
     {
-        $params = $request->validated();
-        $name = is_string($params['name'] ?? null) ? $params['name'] : '';
+        return response()->json(['data' => $this->tokens->mint($this->panelUser($request), $request->tokenName(), $request->projects(), $request->commands(), $request->expiresIn())], 201);
+    }
 
-        return response()->json(['data' => $this->tokens->mint($this->user($request), $name)], 201);
+    public function updateCommands(McpTokenCommandsRequest $request, int $id): JsonResponse
+    {
+        return response()->json(['data' => $this->tokens->updateCommands($this->panelUser($request), $id, $request->commands(), self::engineId($request))]);
+    }
+
+    public function updateProjects(McpTokenProjectsRequest $request, int $id): JsonResponse
+    {
+        return response()->json(['data' => $this->tokens->updateProjects($this->panelUser($request), $id, $request->projects(), self::engineId($request))]);
     }
 
     public function revoke(Request $request, int $id): JsonResponse
     {
-        return response()->json(['data' => $this->tokens->revoke($this->user($request), $id)]);
+        return response()->json(['data' => $this->tokens->revoke($this->panelUser($request), $id, self::engineId($request))]);
     }
 
     public function destroy(Request $request, int $id): JsonResponse
     {
-        return response()->json(['data' => $this->tokens->delete($this->user($request), $id)]);
+        return response()->json(['data' => $this->tokens->delete($this->panelUser($request), $id, self::engineId($request))]);
     }
 
-    public function activityLogs(McpActivityLogRequest $request): JsonResponse
+    public function activity(McpActivityRequest $request): JsonResponse
     {
-        $params = $request->validated();
-        $query = [];
-
-        $tokenName = $params['token_name'] ?? null;
-        if (is_string($tokenName) && $tokenName !== '') {
-            $query['token_name'] = $tokenName;
-        }
-
-        $page = $params['page'] ?? null;
-        if (is_numeric($page)) {
-            $query['page'] = (int) $page;
-        }
-
-        return response()->json($this->tokens->activityLog($this->user($request), $query, $request->url()));
+        return response()->json($this->activity->page($this->panelUser($request), $request->tokenIds(), $request->tokenType(), $request->page(), $request->engineId()));
     }
 
-    private function user(Request $request): PanelUser
+    /**
+     * The token's Engine (`engine_id`, as the list names it), when the
+     * request names it: `{id}` is the token's id on that Engine.
+     *
+     * @throws ValidationException
+     */
+    private static function engineId(Request $request): ?int
     {
-        $user = $request->user();
-        abort_unless($user instanceof PanelUser, 401);
+        $params = $request->validate(['engine_id' => ['sometimes', 'nullable', 'integer', 'min:1']]);
 
-        return $user;
+        return Payload::int($params['engine_id'] ?? null);
     }
 }

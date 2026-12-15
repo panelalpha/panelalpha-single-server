@@ -31,17 +31,29 @@ Route::get('/mcp/check', [McpProxyController::class, 'check'])
 Route::prefix('api')
     ->middleware(config('client-area.route_middleware'))
     ->group(function (): void {
-        Route::get('/mcp-tokens', [McpController::class, 'tokens'])->name('mcp.tokens.index');
-        Route::post('/mcp-tokens', [McpController::class, 'store'])
-            ->defaults('activity', 'user.mcp.tokens.store')
-            ->name('mcp.tokens.store');
-        Route::put('/mcp-tokens/{id}/revoke', [McpController::class, 'revoke'])
-            ->whereNumber('id')
-            ->defaults('activity', 'user.mcp.tokens.revoke')
-            ->name('mcp.tokens.revoke');
-        Route::delete('/mcp-tokens/{id}', [McpController::class, 'destroy'])
-            ->whereNumber('id')
-            ->defaults('activity', 'user.mcp.tokens.destroy')
-            ->name('mcp.tokens.destroy');
-        Route::get('/mcp-activity-logs', [McpController::class, 'activityLogs'])->name('mcp.activity_logs.index');
+        // After the configured stack: a user who must change their password or
+        // set up the forced 2FA does that first.
+        Route::middleware('user-action')->group(function (): void {
+            Route::get('/mcp-tokens', [McpController::class, 'tokens'])->name('mcp.tokens.index');
+            Route::post('/mcp-tokens', [McpController::class, 'store'])
+                ->defaults('activity', 'user.mcp.tokens.store')
+                ->name('mcp.tokens.store');
+            Route::get('/mcp-tokens/activity', [McpController::class, 'activity'])->name('mcp.tokens.activity');
+            Route::put('/mcp-tokens/{id}/commands', [McpController::class, 'updateCommands'])
+                ->whereNumber('id')
+                ->defaults('activity', 'user.mcp.tokens.commands')
+                ->name('mcp.tokens.commands');
+            Route::put('/mcp-tokens/{id}/projects', [McpController::class, 'updateProjects'])
+                ->whereNumber('id')
+                ->defaults('activity', 'user.mcp.tokens.projects')
+                ->name('mcp.tokens.projects');
+            Route::put('/mcp-tokens/{id}/revoke', [McpController::class, 'revoke'])
+                ->whereNumber('id')
+                ->defaults('activity', 'user.mcp.tokens.revoke')
+                ->name('mcp.tokens.revoke');
+            Route::delete('/mcp-tokens/{id}', [McpController::class, 'destroy'])
+                ->whereNumber('id')
+                ->defaults('activity', 'user.mcp.tokens.destroy')
+                ->name('mcp.tokens.destroy');
+        });
     });

@@ -5,13 +5,9 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Connect AI token ownership: the Engine mints every
- * MCP token for its root admin, so the panel records which user each token it
- * minted belongs to. A token without a row is not a Connect AI token – the
- * `/mcp` gatekeeper refuses it and the token routes never show it.
- *
- * Only ids and the display name are kept: the plain-text token is shown to the
- * user once and never stored.
+ * Which user each Connect AI token the panel minted belongs to (the Engine
+ * mints every MCP token for its root admin). A token without a row is refused
+ * by the `/mcp` gatekeeper. The plain-text token is never stored.
  */
 return new class extends Migration
 {

@@ -62,12 +62,21 @@ final class McpGate
 
     /**
      * The Engine a bearer's request goes to, or null when the panel must refuse
+     * it ({@see tokenFor()}).
+     */
+    public function engineFor(?string $bearer): ?int
+    {
+        return $this->tokenFor($bearer)?->engine_id;
+    }
+
+    /**
+     * The Connect AI token a bearer is, or null when the panel must refuse
      * it. The token id names the row; each Engine numbers its
      * tokens itself, so when two Engines gave the same id (Multi) the row whose
      * stored digest is the bearer's wins, else the one row without a digest (an
      * adopted token). Community and Pro have one Engine: one row at most.
      */
-    public function engineFor(?string $bearer): ?int
+    public function tokenFor(?string $bearer): ?McpToken
     {
         $tokenId = self::tokenId($bearer);
         if ($tokenId === null) {
@@ -95,17 +104,17 @@ final class McpGate
         $rows = $rows->filter(static fn (McpToken $row): bool => in_array($row->user_id, $existing, true))->values();
 
         if ($rows->count() === 1) {
-            return $rows->first()?->engine_id;
+            return $rows->first();
         }
 
         $digest = hash('sha256', (string) $bearer);
         $match = $rows->first(static fn (McpToken $row): bool => $row->token_digest !== null && hash_equals($row->token_digest, $digest));
         if ($match instanceof McpToken) {
-            return $match->engine_id;
+            return $match;
         }
 
         $undigested = $rows->filter(static fn (McpToken $row): bool => $row->token_digest === null);
 
-        return $undigested->count() === 1 ? $undigested->first()?->engine_id : null;
+        return $undigested->count() === 1 ? $undigested->first() : null;
     }
 }

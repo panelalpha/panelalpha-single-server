@@ -23,6 +23,7 @@ use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineHealth;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
+use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -45,7 +46,7 @@ use Tests\TestCase;
  * `GET /mcp-tokens` (core/app/Http/Controllers/McpTokenController.php:35, each
  * token with `projects` and `revoked_at`, `formatToken` :178-188) and
  * `PUT /mcp-tokens/{id}/projects` (core/app/Http/Controllers/McpTokenController.php:130;
- * `projects` is `present|array` since Engine 2.2.0 (develop `3ff542d4b`), so
+ * `projects` is `present|array` since Engine 2.2.0, so
  * an empty list scopes a token to no project, and each name is
  * `exists:users,username`: core/app/Http/Requests/McpTokenProjectsRequest.php:20-21).
  *
@@ -93,7 +94,7 @@ final class McpScopeSyncTest extends TestCase
                 // Engine: core/app/Http/Controllers/McpTokenController.php:130 → updateProjects(), {data:{…}}
                 return Http::response(['data' => [...self::token($id), 'projects' => $request->data()['projects'] ?? null]]);
             },
-            // Engine: core/app/Http/Controllers/UserController.php:1513 → UserController::destroy, {data:{username}}
+            // Engine: core/app/Http/Controllers/UserController.php:1389 → UserController::destroy, {data:{username}}
             'engine.example.com/api/projects/*' => Http::response(['data' => ['username' => 'site2']]),
         ]);
     }
@@ -135,13 +136,17 @@ final class McpScopeSyncTest extends TestCase
         return DB::table('jobs')->where('payload', 'like', '%SyncMcpScopeJob%')->count();
     }
 
-    private function own(User $user, int $engineTokenId): void
+    /**
+     * @param  list<string>|null  $projects  the projects the token was limited to
+     */
+    private function own(User $user, int $engineTokenId, ?array $projects = null): void
     {
         McpToken::query()->create([
             'user_id' => $user->id,
             'engine_id' => EngineConnection::DEFAULT_ID,
             'engine_token_id' => $engineTokenId,
             'name' => 'Claude',
+            'projects' => $projects,
         ]);
     }
 
@@ -191,6 +196,33 @@ final class McpScopeSyncTest extends TestCase
         $this->assertSame(0, $this->scopeJobs());
     }
 
+    public function test_a_token_limited_to_some_projects_keeps_its_limit(): void
+    {
+        $alice = User::factory()->create();
+        $this->mirror(['site1', 'site2', 'site3']);
+        $this->own($alice, 5, ['site1', 'site3']);
+        $this->own($alice, 6);
+        // The Engine was widened behind the panel's back.
+        $this->engine->tokens = [self::token(5, ['site1', 'site2', 'site3']), self::token(6, ['site1', 'site2', 'site3'])];
+
+        app(McpScopeSynchronizer::class)->apply($alice->id);
+
+        // Only the limited token is narrowed back; a new project never joins it.
+        $this->assertSame([[5, ['site1', 'site3']]], $this->puts());
+    }
+
+    public function test_a_chosen_project_the_user_lost_leaves_the_limited_scope(): void
+    {
+        $alice = User::factory()->create();
+        $this->mirror(['site1']);
+        $this->own($alice, 5, ['site1', 'site2']);
+        $this->engine->tokens = [self::token(5, ['site1', 'site2'])];
+
+        app(McpScopeSynchronizer::class)->apply($alice->id);
+
+        $this->assertSame([[5, ['site1']]], $this->puts());
+    }
+
     public function test_a_project_the_panel_creates_reaches_the_users_tokens(): void
     {
         $alice = User::factory()->create();
@@ -213,12 +245,14 @@ final class McpScopeSyncTest extends TestCase
         $this->own($alice, 5);
         $this->engine->tokens = [self::token(5, ['site1', 'site2'])];
         $site2 = Application::query()->where('engine_username', 'site2')->firstOrFail();
+        // An Engine that keeps no backups on delete: the delete sends no body.
+        \PanelAlpha\EngineClient\EngineFeatures::remember($site2->engine(), []);
         // The scope job is queued, not run: the delete answers whatever the
         // Engine's MCP side would say.
         // Defensive (not an Engine shape): any Engine 5xx body
         $this->engine->tokenList = static fn () => Http::response(['message' => 'boom'], 500);
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($alice)->deleteJson("/api/projects/{$site2->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])->assertOk();
 
         $this->assertSame(1, $this->scopeJobs());
@@ -469,6 +503,34 @@ final class McpScopeSyncTest extends TestCase
         app(McpScopeSynchronizer::class)->syncUser($alice);
 
         $this->assertSame(1, $this->scopeJobs());
+    }
+
+    public function test_a_down_engine_is_not_called_and_the_job_retries(): void
+    {
+        $alice = User::factory()->create();
+        $this->own($alice, 5);
+        app(EngineHealth::class)->open(EngineConnection::DEFAULT_ID);
+
+        try {
+            app(McpScopeSynchronizer::class)->apply($alice->id);
+            $this->fail('A down Engine must fail the run, so the job retries.');
+        } catch (EngineUnavailableException $e) {
+            $this->assertSame('Engine #1 is down; the MCP scope sync waits.', $e->getMessage());
+        }
+
+        Http::assertNothingSent();
+    }
+
+    public function test_a_user_gone_before_the_job_runs_has_nothing_to_scope(): void
+    {
+        $alice = User::factory()->create();
+        $this->own($alice, 5);
+        $userId = $alice->id;
+        $alice->delete();
+
+        app(McpScopeSynchronizer::class)->apply($userId);
+
+        Http::assertNothingSent();
     }
 
     public function test_the_job_pins_its_retry_settings(): void

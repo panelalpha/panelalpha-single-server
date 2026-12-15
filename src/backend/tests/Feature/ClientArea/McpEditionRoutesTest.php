@@ -13,8 +13,8 @@ use Tests\TestCase;
  * legacy and any other route file (an edition's included) must not register
  * them: a second registration would bypass the per-user rules.
  *
- * The scan walks every route file in the repository instead of a curated list,
- * so a future edition that registers `/mcp-tokens` fails here. That the routes
+ * The scan walks every route file in the repository, so any edition that
+ * registers `/mcp-tokens` fails here. That the routes
  * exist in a multi-user edition is `SingleUserDefaultsTest`'s case.
  */
 class McpEditionRoutesTest extends TestCase
@@ -24,7 +24,6 @@ class McpEditionRoutesTest extends TestCase
         'mcp.tokens.store',
         'mcp.tokens.revoke',
         'mcp.tokens.destroy',
-        'mcp.activity_logs.index',
         'mcp.handle',
         'mcp.check',
     ];
@@ -58,9 +57,9 @@ class McpEditionRoutesTest extends TestCase
 
         $this->assertSame([], $offenders, "Only the controller's routes/mcp.php may register the MCP routes:\n".implode("\n", $offenders));
 
-        // And the controller's route file itself defines all seven paths.
+        // And the controller's route file itself defines all the paths.
         $free = (string) file_get_contents($communityRouteFile);
-        foreach (['/mcp-tokens', '/mcp-activity-logs', "'/mcp'", "'/mcp/check'"] as $path) {
+        foreach (['/mcp-tokens', "'/mcp'", "'/mcp/check'"] as $path) {
             $this->assertStringContainsString($path, $free);
         }
     }
@@ -93,7 +92,7 @@ class McpEditionRoutesTest extends TestCase
             if ($file === $communityRouteFile) {
                 continue;
             }
-            if (preg_match('~(mcp-tokens|mcp-activity-logs|["\']/mcp(?:/check)?["\'])~', $source) === 1) {
+            if (preg_match('~(mcp-tokens|["\']/mcp(?:/check)?["\'])~', $source) === 1) {
                 $offenders[] = $file;
             }
         }
