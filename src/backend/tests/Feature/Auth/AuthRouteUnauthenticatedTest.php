@@ -31,15 +31,15 @@ class AuthRouteUnauthenticatedTest extends TestCase
         // carries one representative citation per HTTP method so this guard file
         // itself is covered by the CA citation guard.
         $response = match ($method) {
-            // CA: packages/client-area/src/store/NotificationsModule.js:48 (a GET call site)
+            // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:21 (a GET call site)
             'GET' => $this->getJson($uri),
-            // CA: packages/client-area/src/apis/Auth.js:125 (a POST call site)
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:225 (a POST call site)
             'POST' => $this->postJson($uri, $payload),
-            // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (a PUT call site)
+            // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13 (a PUT call site)
             'PUT' => $this->putJson($uri, $payload),
-            // CA: packages/client-area/src/store/NotificationsModule.js:42 (a DELETE call site)
+            // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:40 (a DELETE call site)
             'DELETE' => $this->deleteJson($uri, $payload),
-            // CA: packages/client-area/src/apis/Auth.js:255 (the fallback call site)
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:233 (the fallback call site)
             default => $this->json($method, $uri, $payload),
         };
 
@@ -84,7 +84,7 @@ class AuthRouteUnauthenticatedTest extends TestCase
     {
         // The guest group is reachable without a session; pinning it here proves
         // the matrix above does not just assert 401 for every path.
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $this->postJson('/api/forgot-password', ['email' => 'nobody@example.com'])
             ->assertOk();
     }

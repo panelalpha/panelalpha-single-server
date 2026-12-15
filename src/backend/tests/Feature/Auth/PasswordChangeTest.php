@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Actions\Fortify\UpdateUserPassword;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -20,8 +21,8 @@ class PasswordChangeTest extends TestCase
     {
         $user = User::factory()->create(['password' => 'old-password']);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangePasswordMixin.js:102-104 (the CA shows `errors.password[0]`,
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows `errors.password[0]`,
         // which the old panel never sets, else the top-level `message` it falls back to)
         $this->actingAs($user)
             ->putJson('/api/user/password', [
@@ -36,12 +37,32 @@ class PasswordChangeTest extends TestCase
         $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
     }
 
+    public function test_a_current_password_that_is_not_a_string_is_refused_not_a_server_error(): void
+    {
+        $user = User::factory()->create(['password' => 'old-password']);
+
+        foreach ([['old-password'], ['a' => 'b'], 12345] as $current) {
+            // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+            // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (`errors`, else `message`)
+            $this->actingAs($user)
+                ->putJson('/api/user/password', [
+                    'current_password' => $current,
+                    'password' => 'New-Password1!',
+                    'password_confirmation' => 'New-Password1!',
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('current_password');
+        }
+
+        $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
+    }
+
     public function test_changing_the_password_succeeds(): void
     {
         $user = User::factory()->create(['password' => 'old-password']);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (the CA's success alert)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (the CA's success alert)
         $this->actingAs($user)
             ->putJson('/api/user/password', [
                 'current_password' => 'old-password',
@@ -54,6 +75,25 @@ class PasswordChangeTest extends TestCase
         $this->assertTrue(Hash::check('New-Password1!', $user->fresh()->password));
     }
 
+    public function test_a_new_password_over_72_bytes_is_refused(): void
+    {
+        $user = User::factory()->create(['password' => 'old-password']);
+        $long = 'Aa1!'.str_repeat('b', 69);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (`errors.password[0]`)
+        $this->actingAs($user)
+            ->putJson('/api/user/password', [
+                'current_password' => 'old-password',
+                'password' => $long,
+                'password_confirmation' => $long,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('password');
+
+        $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
+    }
+
     public function test_password_change_clears_password_change_required(): void
     {
         $user = User::factory()->create([
@@ -61,7 +101,7 @@ class PasswordChangeTest extends TestCase
             'password_change_required' => true,
         ]);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
         $this->actingAs($user)
             ->putJson('/api/user/password', [
                 'current_password' => 'old-password',
@@ -77,8 +117,8 @@ class PasswordChangeTest extends TestCase
     {
         $user = User::factory()->create(['password_generated' => true]);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (the CA's success alert)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (the CA's success alert)
         $this->actingAs($user)
             ->putJson('/api/user/password', [
                 'password' => 'New-Password1!',
@@ -96,8 +136,8 @@ class PasswordChangeTest extends TestCase
     {
         $user = User::factory()->create(['password_generated' => true]);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangePasswordMixin.js:102-104 (the CA shows `errors.password[0]`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows `errors.password[0]`)
         $this->actingAs($user)
             ->putJson('/api/user/password', [
                 'password' => 'weak',
@@ -113,8 +153,8 @@ class PasswordChangeTest extends TestCase
     {
         $user = User::factory()->create(['password' => 'old-password']);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangePasswordMixin.js:102-104 (the CA shows `errors.password[0]`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows `errors.password[0]`)
         $this->actingAs($user)
             ->putJson('/api/user/password', [
                 'password' => 'New-Password1!',
@@ -128,11 +168,87 @@ class PasswordChangeTest extends TestCase
 
     public function test_password_change_requires_authentication(): void
     {
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
         $this->putJson('/api/user/password', [
             'current_password' => 'x',
             'password' => 'New-Password1!',
             'password_confirmation' => 'New-Password1!',
         ])->assertUnauthorized();
+    }
+
+    public function test_the_current_password_is_refused_as_the_new_one(): void
+    {
+        $user = User::factory()->create(['password' => 'Old-Password1!']);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows `errors.password[0]`)
+        $this->actingAs($user)
+            ->putJson('/api/user/password', [
+                'current_password' => 'Old-Password1!',
+                'password' => 'Old-Password1!',
+                'password_confirmation' => 'Old-Password1!',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('password')
+            ->assertJsonPath('errors.password.0', UpdateUserPassword::SAME_AS_CURRENT);
+
+        $this->assertSame($user->password, $user->fresh()->password);
+    }
+
+    public function test_a_wrong_current_password_does_not_say_whether_the_new_one_matches(): void
+    {
+        $user = User::factory()->create(['password' => 'Old-Password1!']);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows `errors.password[0]`, else `message`)
+        $this->actingAs($user)
+            ->putJson('/api/user/password', [
+                'current_password' => 'wrong-password',
+                'password' => 'Old-Password1!',
+                'password_confirmation' => 'Old-Password1!',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('current_password')
+            ->assertJsonMissingValidationErrors('password');
+    }
+
+    public function test_the_current_password_check_is_throttled(): void
+    {
+        $user = User::factory()->create(['password' => 'Old-Password1!']);
+
+        // Six wrong guesses a minute, like POST /user/confirm-password; the
+        // seventh is refused before the password is checked, even the right one.
+        for ($i = 0; $i < 6; $i++) {
+            // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+            $this->actingAs($user)
+                ->putJson('/api/user/password', [
+                    'current_password' => 'wrong-password-'.$i,
+                    'password' => 'New-Password1!',
+                    'password_confirmation' => 'New-Password1!',
+                ])
+                ->assertStatus(422);
+        }
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        $this->actingAs($user)
+            ->putJson('/api/user/password', [
+                'current_password' => 'Old-Password1!',
+                'password' => 'New-Password1!',
+                'password_confirmation' => 'New-Password1!',
+            ])
+            ->assertStatus(429);
+
+        $this->assertTrue(Hash::check('Old-Password1!', $user->fresh()->password));
+
+        // The bucket is the user's own: another account still gets its answer.
+        $other = User::factory()->create(['password' => 'Other-Password1!']);
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        $this->actingAs($other)
+            ->putJson('/api/user/password', [
+                'current_password' => 'wrong-password',
+                'password' => 'New-Password1!',
+                'password_confirmation' => 'New-Password1!',
+            ])
+            ->assertStatus(422);
     }
 }

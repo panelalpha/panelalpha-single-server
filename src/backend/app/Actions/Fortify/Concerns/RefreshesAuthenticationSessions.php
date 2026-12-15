@@ -3,9 +3,9 @@
 namespace App\Actions\Fortify\Concerns;
 
 use App\Models\User;
+use App\Support\ClientAreaSessions;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -33,11 +33,13 @@ trait RefreshesAuthenticationSessions
             $keep = $request->session()->getId();
         }
 
-        $sessions = DB::table('sessions')->where('user_id', $user->getAuthIdentifier());
-        if ($keep !== null) {
-            $sessions->where('id', '!=', $keep);
-        }
-        $sessions->delete();
+        // Only the user's Client Area sign-ins: an Admin Area session of the
+        // admin with the same id is not the user's.
+        ClientAreaSessions::end(ClientAreaSessions::ofUser(
+            Payload::string($user->getAuthIdentifier()),
+            $keep === null ? null : static fn ($rows) => $rows->where('id', '!=', $keep),
+            everyRow: true,
+        ));
 
         $token = Str::random(60);
         $user->forceFill(['remember_token' => $token])->save();

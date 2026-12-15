@@ -2,18 +2,19 @@
 
 namespace App\Actions\Fortify;
 
+use App\Actions\Fortify\Concerns\RefreshesAuthenticationSessions;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication as FortifyConfirmTwoFactorAuthentication;
 
 /**
- * POST /api/user/confirmed-two-factor-authentication: Fortify's check, with the
- * message the guide quotes for a wrong code ("The entered code is invalid.",
- * see {@see \App\Http\Responses\TwoFactorCodeRefusedResponse}). The parent keeps
- * the whole verification and success path; only its validation error is
- * replaced, so the same code answers the same words on every 2FA screen.
+ * Fortify's 2FA confirmation with the same wrong-code message as every other
+ * 2FA screen ({@see \App\Http\Responses\TwoFactorCodeRefusedResponse}).
+ * Confirming ends the user's other sessions and rotates the remember token.
  */
 final class ConfirmTwoFactorAuthentication extends FortifyConfirmTwoFactorAuthentication
 {
+    use RefreshesAuthenticationSessions;
+
     public const MESSAGE = 'The entered code is invalid.';
 
     /**
@@ -24,6 +25,13 @@ final class ConfirmTwoFactorAuthentication extends FortifyConfirmTwoFactorAuthen
      */
     public function __invoke($user, $code)
     {
+        // Fortify hashes the code, which an array or object would turn into a 500.
+        if (is_array($code) || is_object($code)) {
+            throw ValidationException::withMessages([
+                'code' => [__('validation.string', ['attribute' => 'code'])],
+            ])->errorBag('confirmTwoFactorAuthentication');
+        }
+
         try {
             parent::__invoke($user, $code);
         } catch (ValidationException) {
@@ -31,5 +39,9 @@ final class ConfirmTwoFactorAuthentication extends FortifyConfirmTwoFactorAuthen
                 'code' => [self::MESSAGE],
             ])->errorBag('confirmTwoFactorAuthentication');
         }
+
+        // Sessions and remember-me cookies that never passed the challenge
+        // end, as after a password change; this device's session is regenerated.
+        $this->refreshAuthenticationSessions($user);
     }
 }

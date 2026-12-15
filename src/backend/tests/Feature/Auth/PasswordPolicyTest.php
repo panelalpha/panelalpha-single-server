@@ -6,6 +6,7 @@ use App\Actions\Fortify\PasswordValidationRules;
 use Illuminate\Contracts\Validation\Validator as ValidatorContract;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rules\Password;
 use Tests\TestCase;
 
 /**
@@ -50,6 +51,31 @@ class PasswordPolicyTest extends TestCase
 
         // `uncompromised()` would call the external HIBP API; it must stay off.
         Http::assertNothingSent();
+    }
+
+    /**
+     * bcrypt throws on a NUL byte, so the bare policy refuses it itself: the sign-up, the invitation, the set-password
+     * step of the login and the Admin Area forms answer a 422 on the password.
+     */
+    public function test_the_bare_policy_refuses_a_nul_byte(): void
+    {
+        $validator = Validator::make(['password' => "Str0ng!Pass\0w0rd"], ['password' => [Password::defaults()]]);
+
+        $this->assertTrue($validator->fails());
+        $this->assertArrayHasKey('password', $validator->errors()->toArray());
+        $this->assertFalse(Validator::make(['password' => 'Str0ng!Passw0rd'], ['password' => [Password::defaults()]])->fails());
+    }
+
+    /**
+     * bcrypt reads only the first 72 bytes, so a longer password would sign in with its first 72 bytes alone. The
+     * limit counts bytes: a letter with an accent takes two.
+     */
+    public function test_a_password_over_72_bytes_is_refused(): void
+    {
+        $this->assertFalse($this->validator(str_repeat('Aa1!', 18), str_repeat('Aa1!', 18))->fails());
+        $this->assertPasswordRejected(str_repeat('Aa1!', 18).'b', 'must not be longer than 72 bytes');
+        $this->assertPasswordRejected('Aa1!'.str_repeat('ż', 35), 'must not be longer than 72 bytes');
+        $this->assertTrue(Validator::make(['password' => str_repeat('Aa1!', 25)], ['password' => [Password::defaults()]])->fails());
     }
 
     private function validator(string $password, string $confirmation): ValidatorContract

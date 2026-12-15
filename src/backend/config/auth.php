@@ -137,9 +137,8 @@ return [
     | (`password.confirm`, 900 s window, 423 while unconfirmed). On by default:
     | a session alone (a stolen cookie, a Hub-ticket login) must not read the
     | TOTP secret and recovery codes or turn 2FA off. A password login and a
-    | 2FA challenge confirm the session; the Client Area does not call
-    | `POST /user/confirm-password` yet, so after the window the owner signs in
-    | again with the password.
+    | 2FA challenge confirm the session; the Client Area asks for the password
+    | (`POST /user/confirm-password`) when one of these routes answers 423.
     |
     */
 

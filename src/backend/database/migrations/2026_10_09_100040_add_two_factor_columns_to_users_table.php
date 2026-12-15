@@ -6,8 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Fortify's two-factor columns plus the single-server `password_change_required`
- * flag the Client Area reads on /home (sections A/B). Mirrors the old panel's
- * users table so the same Fortify actions work unchanged.
+ * flag the Client Area reads on /home, as on the 1.x users table.
  */
 return new class extends Migration
 {

@@ -46,8 +46,7 @@ class AuthController extends Controller
     }
 
     /**
-     * CA logout: forget the session and the CSRF token so the SPA's cookies are
-     * useless afterwards.
+     * CA logout ({@see \PanelAlpha\ClientArea\Contracts\ClientAreaSignOut}).
      */
     public function logout(Request $request): JsonResponse
     {

@@ -3,19 +3,20 @@
 namespace Tests\Feature\Auth;
 
 use App\Models\User;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * Architecture §4.4 "Session actions per endpoint": the session id
+ * Session actions per endpoint: the session id
  * is compared **inside one carried session** (the test client does not keep
  * cookies between requests, so each change request carries the warmup session's
  * cookie). Removing the `regenerate()` makes these tests fail.
  * @see packages/api/routes/api.php:126,135 (old /login, /logout)
- * @see Architecture §4.4 "Session actions per endpoint"
  */
 class CredentialSessionTest extends TestCase
 {
@@ -54,7 +55,7 @@ class CredentialSessionTest extends TestCase
      */
     private function warmup(User $user): array
     {
-        // CA: packages/client-area/src/views/Account.vue:496 (`Api.get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->actingAs($user)->getJson('/api/home');
         // The wire cookie value (encrypted); `getCookie()` returns it decrypted.
         $cookie = collect($response->headers->getCookies())
@@ -75,7 +76,7 @@ class CredentialSessionTest extends TestCase
      */
     private function warmupGuest(): array
     {
-        // CA: packages/client-area/src/apis/Auth.js:315 (`Api.get('/csrf-cookie')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
         $response = $this->getJson('/api/csrf-cookie')->assertNoContent();
 
         return [
@@ -95,7 +96,7 @@ class CredentialSessionTest extends TestCase
         $this->otherSession($user, str_repeat('b', 40));
         $session = $this->warmup($user);
 
-        // CA: packages/client-area/src/mixins/ChangePasswordMixin.js:91 (`Api.put('/user/password', formData)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
         $response = $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
             ->actingAs($user)->putJson('/api/user/password', [
                 'current_password' => 'Old-Password1!',
@@ -114,6 +115,48 @@ class CredentialSessionTest extends TestCase
         $this->assertNotSame('old-remember-token', $user->fresh()->remember_token);
     }
 
+    /**
+     * A password change ends the user's other
+     * sign-ins, never an Admin Area session of the admin with the same id
+     * (`user_id` holds the admin's id there). A session signed in as the admin
+     * and as the user keeps the admin and loses the user, also when the admin
+     * guard wrote another id into `user_id`.
+     */
+    public function test_password_change_keeps_the_admin_session_with_the_same_id(): void
+    {
+        $user = User::factory()->create(['password' => 'Old-Password1!']);
+        $admin = 'login_admin_'.sha1(SessionGuard::class);
+        $web = Auth::guard('web')->getName();
+        $row = static fn (string $id, int $column, array $payload): array => [
+            'id' => $id,
+            'user_id' => $column,
+            'ip_address' => TestNetwork::public(11),
+            'user_agent' => 'OtherBrowser/1.0',
+            'payload' => base64_encode((string) json_encode(['_token' => 'x'] + $payload)),
+            // Older than the warmup session, which warmup() finds by last_activity.
+            'last_activity' => now()->subMinutes(10)->timestamp,
+        ];
+        DB::table('sessions')->insert([
+            $row(str_repeat('a', 40), $user->id, [$admin => $user->id]),
+            $row(str_repeat('c', 40), $user->id + 100, [$admin => $user->id + 100, $web => $user->id, 'password_hash_web' => 'h']),
+            $row(str_repeat('d', 40), $user->id, [$web => $user->id]),
+        ]);
+        $session = $this->warmup($user);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:13
+        $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
+            ->actingAs($user)->putJson('/api/user/password', [
+                'current_password' => 'Old-Password1!',
+                'password' => 'New-Password1!',
+                'password_confirmation' => 'New-Password1!',
+            ])->assertOk();
+
+        $this->assertDatabaseHas('sessions', ['id' => str_repeat('a', 40)]);
+        $this->assertDatabaseMissing('sessions', ['id' => str_repeat('d', 40)]);
+        $shared = json_decode((string) base64_decode((string) DB::table('sessions')->where('id', str_repeat('c', 40))->value('payload'), true), true);
+        $this->assertSame(['_token' => 'x', $admin => $user->id + 100], $shared);
+    }
+
     public function test_login_regenerates_the_session(): void
     {
         User::factory()->create([
@@ -124,12 +167,12 @@ class CredentialSessionTest extends TestCase
         $warmup = $this->warmupGuest();
 
         // The carried cookie resumes the warmup session (no regeneration on a read).
-        // CA: packages/client-area/src/apis/Auth.js:315
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
         $this->withUnencryptedCookie(config('session.cookie'), $warmup['cookie'])
             ->getJson('/api/csrf-cookie')->assertNoContent();
         $this->assertSame($warmup['id'], session()->getId());
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         $this->withUnencryptedCookie(config('session.cookie'), $warmup['cookie'])
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', [
@@ -169,6 +212,8 @@ class CredentialSessionTest extends TestCase
             $guard,
             app(\App\Services\Account\DeviceService::class),
             app(\PanelAlpha\ClientArea\Contracts\LoginPasswordSetup::class),
+            app(\PanelAlpha\ClientArea\Contracts\ClientAreaSignOut::class),
+            app(\PanelAlpha\ClientArea\Access\FreeEditionAccounts::class),
         ))->attempt($request, 'user@example.com', 'password123', false);
 
         $this->assertNotSame($before, $session->getId());
@@ -213,7 +258,7 @@ class CredentialSessionTest extends TestCase
 
         $token = \Illuminate\Support\Facades\Password::broker()->createToken($user);
 
-        // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', …)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
         $this->postJson('/api/reset-password', [
             'token' => $token,
             'email' => 'user@example.com',
@@ -227,7 +272,7 @@ class CredentialSessionTest extends TestCase
 
     private function warmupCarry(array $session, User $user): void
     {
-        // CA: packages/client-area/src/views/Account.vue:496 (`Api.get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
             ->actingAs($user)->getJson('/api/home')->assertOk();
         $this->assertSame($session['id'], session()->getId());
@@ -250,7 +295,7 @@ class CredentialSessionTest extends TestCase
         $this->warmupCarry($session, $user);
         $this->confirmPassword();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $response = $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
             ->actingAs($user)->postJson('/api/user/two-factor-authentication');
         $response->assertOk();
@@ -269,7 +314,7 @@ class CredentialSessionTest extends TestCase
         $this->warmupCarry($session, $user);
         $this->confirmPassword();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:166
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:33
         $response = $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
             ->actingAs($user)->postJson('/api/user/confirmed-two-factor-authentication', [
                 'code' => app(Google2FA::class)->getCurrentOtp($secret),
@@ -292,7 +337,7 @@ class CredentialSessionTest extends TestCase
         $this->warmupCarry($session, $user);
         $this->confirmPassword();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:46
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:61
         $response = $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
             ->actingAs($user)->deleteJson('/api/user/two-factor-authentication');
         $response->assertOk();

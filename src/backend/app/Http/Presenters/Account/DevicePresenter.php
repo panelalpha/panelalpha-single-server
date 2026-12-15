@@ -3,10 +3,12 @@
 namespace App\Http\Presenters\Account;
 
 use App\Services\Account\DeviceView;
+use PanelAlpha\ClientArea\Support\DemoMode;
 
 /**
  * Shapes the device list the Client Area reads. Shaping lives here, not in the
- * controller.
+ * controller. A demo panel shows a random address for each device, so one
+ * visitor never sees another's ({@see DemoMode}).
  */
 final class DevicePresenter
 {
@@ -17,7 +19,7 @@ final class DevicePresenter
     {
         return [
             'device_id' => $device->deviceId,
-            'ip_address' => $device->ipAddress,
+            'ip_address' => DemoMode::on() ? long2ip(random_int(0, 4294967295)) : $device->ipAddress,
             'browser' => $device->browser,
             'device' => $device->device,
             'last_login' => $device->lastLogin,

@@ -4,9 +4,11 @@ namespace App\Services\Account;
 
 use App\Models\Device;
 use App\Models\User;
+use App\Notifications\NewDeviceLogin;
+use App\Support\ClientAreaSessions;
+use App\Support\DeviceDetection;
 use App\Support\UserAgent;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -28,9 +30,13 @@ final class DeviceService
      */
     public function forUser(User $user, string $currentSessionId): array
     {
-        $sessions = DB::table('sessions')
-            ->where('user_id', $user->id)
-            ->get(['id as session_id', 'ip_address', 'user_agent']);
+        // The user's Client Area sign-ins only: an Admin Area session of the
+        // admin with the same id is not the user's.
+        $sessions = array_map(static fn (object $row): object => (object) [
+            'session_id' => $row->id ?? null,
+            'ip_address' => $row->ip_address ?? null,
+            'user_agent' => $row->user_agent ?? null,
+        ], ClientAreaSessions::ofUser($user->id));
 
         $devices = Device::query()
             ->where('authenticatable_type', $user::class)
@@ -73,8 +79,7 @@ final class DeviceService
             );
         }
 
-        // Remembered devices without a live session are listed too – the old
-        // panel's index did.
+        // Remembered devices without a live session are listed too, as in 1.x.
         foreach ($devices as $device) {
             if (isset($matched[$device->id])) {
                 continue;
@@ -96,11 +101,14 @@ final class DeviceService
 
     /**
      * Record the login on the request's device fingerprint, creating the row if
-     * this is the first time the device is seen.
+     * this is the first time the device is seen, and tell the user when the
+     * signals they chose do not know the device.
      */
     public function touch(User $user, Request $request): void
     {
         $parsed = UserAgent::parse($request->userAgent());
+        $ipAddress = $request->ip();
+        $unknown = $this->isUnknownDevice($user, $ipAddress, $parsed);
 
         $device = Device::query()->firstOrCreate(
             [
@@ -118,6 +126,39 @@ final class DeviceService
         );
 
         $device->update(['last_login' => now()]);
+
+        if ($unknown) {
+            $user->notify(new NewDeviceLogin((string) $ipAddress, $parsed['browser'], $parsed['device']));
+        }
+    }
+
+    /**
+     * No remembered device matches the signals of the user's
+     * `new_device_detection` (unset: all three), as in 1.x. The first login
+     * ever announces nothing: a user without a remembered device never logged in.
+     *
+     * @param  array{browser: ?string, device: ?string}  $parsed
+     */
+    private function isUnknownDevice(User $user, ?string $ipAddress, array $parsed): bool
+    {
+        $devices = Device::query()
+            ->where('authenticatable_type', $user::class)
+            ->where('authenticatable_id', $user->id);
+        if (! (clone $devices)->exists()) {
+            return false;
+        }
+
+        $columns = [
+            'ip' => ['ip_address', $ipAddress],
+            'device' => ['device', $parsed['device']],
+            'browser' => ['browser', $parsed['browser']],
+        ];
+        foreach (DeviceDetection::signals(Payload::nullableString($user->new_device_detection)) as $signal) {
+            [$column, $value] = $columns[$signal];
+            $devices->where($column, $value);
+        }
+
+        return ! $devices->exists();
     }
 
     /**
@@ -135,15 +176,24 @@ final class DeviceService
             ->firstOrFail();
 
         // A browser keeps several sessions with the same fingerprint; forgetting
-        // the device must end every one of them, not only the first (a live
-        // run once left 4 of 5 sessions logged in).
-        $sessions = DB::table('sessions')
-            ->where('user_id', $user->id)
-            ->where('user_agent', $device->user_agent)
-            ->where('ip_address', $device->ip_address);
+        // the device ends all of them: those of its IP with the device row's
+        // user agent, and those the list shows under the device ({@see forUser()},
+        // matched on the parsed browser, since the version string changes).
+        $sessions = array_values(array_filter(
+            ClientAreaSessions::ofUser($user->id, static fn ($rows) => $rows->where('ip_address', $device->ip_address)),
+            static function (object $row) use ($device): bool {
+                $userAgent = Payload::nullableString($row->user_agent ?? null);
+                if ($userAgent === $device->user_agent) {
+                    return true;
+                }
+                $parsed = UserAgent::parse($userAgent);
 
-        $endedCurrent = (clone $sessions)->where('id', $currentSessionId)->exists();
-        $sessions->delete();
+                return $parsed['browser'] === $device->browser && $parsed['device'] === $device->device;
+            },
+        ));
+
+        $endedCurrent = in_array($currentSessionId, array_map(static fn (object $row): string => Payload::string($row->id ?? null), $sessions), true);
+        ClientAreaSessions::end($sessions);
 
         $device->delete();
 
@@ -163,18 +213,15 @@ final class DeviceService
      */
     public function logout(User $user, string $sessionId, string $currentSessionId): bool
     {
-        $session = DB::table('sessions')
-            ->where('id', $sessionId)
-            ->where('user_id', $user->id)
-            ->first();
+        $sessions = ClientAreaSessions::ofUser($user->id, static fn ($rows) => $rows->where('id', $sessionId));
 
-        if ($session === null) {
+        if ($sessions === []) {
             throw ValidationException::withMessages(['session_id' => ['Invalid value']]);
         }
 
-        DB::table('sessions')->where('id', $sessionId)->delete();
+        ClientAreaSessions::end($sessions);
 
-        // Invalidate the remember cookie too (old DeviceController::logout).
+        // Invalidate the remember cookie too, as 1.x did.
         $user->forceFill(['remember_token' => null])->save();
 
         return $sessionId === $currentSessionId;

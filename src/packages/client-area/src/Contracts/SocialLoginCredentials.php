@@ -3,11 +3,8 @@
 namespace PanelAlpha\ClientArea\Contracts;
 
 /**
- * Social-login credentials kept by the panel instead of the environment: a
- * DB-backed credential source the host prefers over env. The old panel read them from its `integrations` table;
- * the paid Admin Area binds its own, so a provider enabled there is offered
- * by the Client Area's login. Community has no such source: the controller's
- * default answers null and the host reads `config/services.php`.
+ * Social-login credentials kept by the panel, preferred by the host over the
+ * environment. Without such a source the host reads `config/services.php`.
  */
 interface SocialLoginCredentials
 {

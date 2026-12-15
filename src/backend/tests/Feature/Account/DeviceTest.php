@@ -4,6 +4,7 @@ namespace Tests\Feature\Account;
 
 use App\Http\Controllers\DeviceController;
 use App\Models\User;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -37,7 +38,7 @@ class DeviceTest extends TestCase
             'last_activity' => now()->timestamp,
         ]);
 
-        // CA: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:408 (`Api.get('/user/devices')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:79
         $response = $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->getJson('/api/user/devices')
@@ -47,7 +48,7 @@ class DeviceTest extends TestCase
         $this->assertSame('Chrome', $device['browser']);
         $this->assertSame('Windows', $device['device']);
         $this->assertSame('session-1', $device['session_id']);
-        // CA reads: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:91 (`item.ip_address`)
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:48 (`item.ip_address`)
         $this->assertSame(TestNetwork::public(5), $device['ip_address']);
         $this->assertIsInt($device['device_id']);
         $this->assertArrayHasKey('current_device', $device);
@@ -69,8 +70,8 @@ class DeviceTest extends TestCase
         ]);
 
         // The old index listed remembered devices even with an expired session.
-        // CA: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:408 (`Api.get('/user/devices')`)
-        // CA reads: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:409 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:79
+        // CA reads: src/frontend/client-area/src/views/account/profile/account.api.ts:79 (`response.data.data`)
         $response = $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->getJson('/api/user/devices')
@@ -78,9 +79,9 @@ class DeviceTest extends TestCase
             ->assertJsonCount(1, 'data');
 
         $this->assertSame('Firefox', $response->json('data.0.browser'));
-        // CA reads: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:91 (`item.ip_address`)
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:48 (`item.ip_address`)
         $this->assertSame(TestNetwork::public(9), $response->json('data.0.ip_address'));
-        // CA reads: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:121 (`item.last_login`)
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:85 (`item.last_login`)
         $this->assertSame('3 days ago', $response->json('data.0.last_login'));
         $this->assertNull($response->json('data.0.session_id'));
         $this->assertFalse($response->json('data.0.current_device'));
@@ -101,15 +102,15 @@ class DeviceTest extends TestCase
             'last_activity' => now()->timestamp,
         ]);
 
-        // CA: src/components/dataIterator/tables/DevicesTable.vue:408 (`Api.get('/user/devices')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:79
         $response = $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->getJson('/api/user/devices')
             ->assertOk();
 
-        // CA reads: src/components/dataIterator/tables/DevicesTable.vue:100 (`item.browser`)
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:54 (`item.browser`)
         $this->assertNull($response->json('data.0.browser'));
-        // CA reads: src/components/dataIterator/tables/DevicesTable.vue:109 (`item.device`)
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:66 (`item.device`)
         $this->assertNull($response->json('data.0.device'));
         $this->assertDatabaseHas('devices', [
             'authenticatable_id' => $user->id,
@@ -139,8 +140,8 @@ class DeviceTest extends TestCase
         $this->assertNull($device->device);
 
         // The row still lists the device; it is only the labels that are gone.
-        // CA: src/components/dataIterator/tables/DevicesTable.vue:408 (`Api.get('/user/devices')`)
-        // CA reads: src/components/dataIterator/tables/DevicesTable.vue:409 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:79
+        // CA reads: src/frontend/client-area/src/views/account/profile/account.api.ts:79 (`response.data.data`)
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->getJson('/api/user/devices')
@@ -162,7 +163,7 @@ class DeviceTest extends TestCase
             'last_activity' => now()->timestamp,
         ]);
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:169 (`Api.post('/user/device/logout', {session_id})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:92
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/logout', ['session_id' => 'session-2'])
@@ -173,8 +174,7 @@ class DeviceTest extends TestCase
 
     public function test_forgetting_a_device_without_a_live_session_still_resets_the_remember_token(): void
     {
-        // A remembered device whose session already expired must be logged out
-        // too.
+        // A remembered device whose session already expired is logged out too.
         $user = User::factory()->create(['remember_token' => 'remember-me-token']);
 
         $deviceId = DB::table('devices')->insertGetId([
@@ -187,7 +187,7 @@ class DeviceTest extends TestCase
             'last_login' => now(),
         ]);
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:75 (`Api.post('/user/device/forget', {deviceId})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:86
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/forget', ['deviceId' => $deviceId])
@@ -209,8 +209,8 @@ class DeviceTest extends TestCase
             'last_activity' => now()->timestamp,
         ]);
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:169 (`Api.post('/user/device/logout', {session_id})`)
-        // CA reads: packages/client-area/src/mixins/DevicesActionsMixin.js:184 (`Api.getErrorMessage(error)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:92
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336
         $this->actingAs($other)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/logout', ['session_id' => 'owners-session'])
@@ -220,12 +220,49 @@ class DeviceTest extends TestCase
         $this->assertDatabaseHas('sessions', ['id' => 'owners-session']);
     }
 
+    /**
+     * On the paid editions an Admin Area session
+     * shares the `sessions` table and carries the ADMIN's id in `user_id`.
+     * Admin 1 is not user 1: the user neither sees that session as a device
+     * nor can end it.
+     */
+    public function test_an_admin_session_with_the_users_id_is_not_the_users_device(): void
+    {
+        $user = User::factory()->create();
+        DB::table('sessions')->insert([
+            'id' => 'admin-session',
+            'user_id' => $user->id,
+            'ip_address' => TestNetwork::public(7),
+            'user_agent' => 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0',
+            'payload' => base64_encode((string) json_encode(['_token' => 'x', 'login_admin_'.sha1(SessionGuard::class) => $user->id])),
+            'last_activity' => now()->timestamp,
+        ]);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:79
+        $this->actingAs($user)
+            ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->getJson('/api/user/devices')
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:86 (`response.data.data`)
+            ->assertJsonMissing(['session_id' => 'admin-session']);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:92
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336
+        $this->actingAs($user)
+            ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/user/device/logout', ['session_id' => 'admin-session'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('session_id');
+
+        $this->assertDatabaseHas('sessions', ['id' => 'admin-session']);
+    }
+
     public function test_logging_out_unknown_session_is_a_validation_error(): void
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:169 (`Api.post('/user/device/logout', {session_id})`)
-        // CA reads: packages/client-area/src/mixins/DevicesActionsMixin.js:184 (`Api.getErrorMessage(error)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:92
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/logout', ['session_id' => 'nope'])
@@ -255,7 +292,7 @@ class DeviceTest extends TestCase
             'last_login' => now(),
         ]);
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:112 (`Api.post('/user/device/forget', {deviceId})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:86
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/forget', ['deviceId' => $deviceId])
@@ -300,7 +337,7 @@ class DeviceTest extends TestCase
             'last_login' => now(),
         ]);
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:112 (`Api.post('/user/device/forget', {deviceId})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:86
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/forget', ['deviceId' => $deviceId])
@@ -371,7 +408,7 @@ class DeviceTest extends TestCase
             'last_activity' => now()->timestamp,
         ]);
 
-        // CA: packages/client-area/src/mixins/DevicesActionsMixin.js:169 (`Api.post('/user/device/logout', {session_id})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:92
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/user/device/logout', ['session_id' => 'session-4'])
@@ -385,10 +422,8 @@ class DeviceTest extends TestCase
         $user = User::factory()->create(['remember_token' => 'remember-me-token']);
         $this->actingAs($user);
 
-        // Drive the controller directly with a request whose session id is the
-        // one being logged out, so the own-session branch (204 + logout +
-        // invalidate) is tested deterministically.
-        // Laravel's Store::isValidId requires a 40-char id.
+        // The request's session id is the one being logged out, so the own-session
+        // branch (204 + logout + invalidate) runs. Store::isValidId needs a 40-char id.
         $sessionId = str_repeat('a', 40);
         DB::table('sessions')->insert([
             'id' => $sessionId,
@@ -418,7 +453,7 @@ class DeviceTest extends TestCase
 
     public function test_devices_require_authentication(): void
     {
-        // CA: packages/client-area/src/components/dataIterator/tables/DevicesTable.vue:408 (`Api.get('/user/devices')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:79
         $this->getJson('/api/user/devices')->assertUnauthorized();
     }
 }

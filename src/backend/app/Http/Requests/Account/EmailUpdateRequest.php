@@ -7,9 +7,8 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * PUT /api/user/edit/email – the old rules, plus a case-insensitive uniqueness
- * check because login is case-insensitive. The address the account
- * already has is not a duplicate of itself.
+ * PUT /api/user/edit/email – the 1.x rules, plus a case-insensitive uniqueness
+ * check because login is case-insensitive.
  */
 final class EmailUpdateRequest extends FormRequest
 {
@@ -27,7 +26,10 @@ final class EmailUpdateRequest extends FormRequest
             'email' => [
                 'required',
                 'string',
-                'email',
+                // `filter` (FILTER_VALIDATE_EMAIL) takes ASCII only: a non-ASCII
+                // look-alike of a stored address would pass the ASCII-folding
+                // duplicate check. An IDN domain goes in as punycode.
+                'email:rfc,filter',
                 'max:255',
                 function (string $attribute, mixed $value, \Closure $fail) use ($currentKey): void {
                     if (! is_string($value)) {

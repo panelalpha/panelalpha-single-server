@@ -61,7 +61,7 @@ class LoginPage extends Page
             ->type('@email-address', $user->email)
             ->type('@password', $user->password)
             ->press('@log-in')
-            ->waitForText('Create Your First Instance', 10);
+            ->waitForText('Create Your First Project', 10);
     }
 
     /**

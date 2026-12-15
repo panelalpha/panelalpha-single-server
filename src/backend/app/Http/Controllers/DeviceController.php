@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 /**
- * Logged-in devices / session management (section B). Session↔device matching
+ * Logged-in devices / session management. Session↔device matching
  * and the forget/logout rules live in DeviceService; the row shape in
  * DevicePresenter.
  */

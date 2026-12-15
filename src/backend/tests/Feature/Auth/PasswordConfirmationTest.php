@@ -30,21 +30,21 @@ class PasswordConfirmationTest extends TestCase
 
     public function test_password_confirmation_endpoints_require_authentication(): void
     {
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63 (`Api.post('/user/confirm-password', {password})`)
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->postJson('/api/user/confirm-password', ['password' => 'x'])->assertUnauthorized();
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:197 (the CA's call is commented out; the route is kept)
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21 (the CA's call is commented out; the route is kept)
         $this->getJson('/api/user/confirmed-password-status')->assertUnauthorized();
     }
 
     public function test_two_factor_endpoints_require_authentication(): void
     {
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213 (`Api.post('/user/two-factor-authentication')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->postJson('/api/user/two-factor-authentication')->assertUnauthorized();
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:215 (`Api.get('/user/two-factor-qr-code')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:22
         $this->getJson('/api/user/two-factor-qr-code')->assertUnauthorized();
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:218 (`Api.get('/user/two-factor-secret-key')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:27
         $this->getJson('/api/user/two-factor-secret-key')->assertUnauthorized();
-        // CA: packages/client-area/src/views/Login.vue:682 (`Api.get('/user/two-factor-recovery-codes')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:237
         $this->getJson('/api/user/two-factor-recovery-codes')->assertUnauthorized();
     }
 
@@ -77,13 +77,13 @@ class PasswordConfirmationTest extends TestCase
 
         // 6 requests per minute.
         for ($i = 0; $i < 6; $i++) {
-            // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63
+            // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
             $this->actingAs($user)
                 ->postJson('/api/user/confirm-password', ['password' => 'password123'])
                 ->assertStatus(200);
         }
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'password123'])
             ->assertStatus(429);
@@ -93,20 +93,18 @@ class PasswordConfirmationTest extends TestCase
     {
         $user = User::factory()->create(['password' => 'Valid-Password1!']);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:197 (no direct CA call site)
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:197 (the commented-out window)
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21 (no direct CA call site)
         $this->actingAs($user)
             ->getJson('/api/user/confirmed-password-status')
             ->assertOk()
             ->assertJson(['confirmed' => false]);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'Valid-Password1!'])
             ->assertOk();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:197
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:197
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->getJson('/api/user/confirmed-password-status')
             ->assertOk()
@@ -123,11 +121,11 @@ class PasswordConfirmationTest extends TestCase
         app(\Laravel\Fortify\Actions\GenerateNewRecoveryCodes::class)($user);
 
         // A stolen cookie or a Hub-ticket login has a session but no password confirmation.
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:218 (`Api.get('/user/two-factor-secret-key')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:27
         $this->actingAs($user)->getJson('/api/user/two-factor-secret-key')->assertStatus(423);
-        // CA: packages/client-area/src/views/Login.vue:682 (`Api.get('/user/two-factor-recovery-codes')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:237
         $this->actingAs($user)->getJson('/api/user/two-factor-recovery-codes')->assertStatus(423);
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:46 (`Api.delete('/user/two-factor-authentication')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:61
         $this->actingAs($user)->deleteJson('/api/user/two-factor-authentication')->assertStatus(423);
 
         $this->assertNotNull($user->fresh()->two_factor_confirmed_at);
@@ -138,7 +136,7 @@ class PasswordConfirmationTest extends TestCase
         config(['auth.require_password_for_2fa' => false]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)
             ->postJson('/api/user/two-factor-authentication')
             ->assertOk();
@@ -149,19 +147,19 @@ class PasswordConfirmationTest extends TestCase
         config(['auth.require_password_for_2fa' => true]);
         $user = User::factory()->create(['password' => 'Valid-Password1!']);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213 (the CA shows the abort message)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows the abort message)
         $this->actingAs($user)
             ->postJson('/api/user/two-factor-authentication')
             ->assertStatus(423)
             ->assertJson(['message' => ConfirmPasswordWhenRequired::SIGN_IN_AGAIN]);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'Valid-Password1!'])
             ->assertOk();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)
             ->postJson('/api/user/two-factor-authentication')
             ->assertOk();
@@ -172,8 +170,8 @@ class PasswordConfirmationTest extends TestCase
         config(['auth.require_password_for_2fa' => true]);
         $user = User::factory()->create(['password' => 'Valid-Password1!']);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63 (the CA shows the error alert)
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:97 (the CA shows the error alert)
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'Wrong-Password1!'])
             ->assertStatus(422)
@@ -185,12 +183,12 @@ class PasswordConfirmationTest extends TestCase
         config(['auth.require_password_for_2fa' => true]);
         $user = User::factory()->create(['password' => 'Valid-Password1!']);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'Valid-Password1!'])
             ->assertOk();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)
             ->postJson('/api/user/two-factor-authentication')
             ->assertOk();
@@ -198,7 +196,7 @@ class PasswordConfirmationTest extends TestCase
         // 901 s later the window is stale again.
         Carbon::setTestNow(Carbon::now()->addSeconds(901));
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)
             ->postJson('/api/user/two-factor-authentication')
             ->assertStatus(423);
@@ -213,11 +211,11 @@ class PasswordConfirmationTest extends TestCase
 
         // A successful password login counts as a confirmation, so the CA's
         // follow-up call in the same session is not blocked.
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         $this->postJson('/api/login', ['email' => $user->email, 'password' => 'Valid-Password1!'])
             ->assertOk();
 
-        // CA: packages/client-area/src/views/Login.vue:681 (`Api.post('/user/two-factor-recovery-codes')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:243
         $this->postJson('/api/user/two-factor-recovery-codes')->assertOk();
     }
 
@@ -232,20 +230,20 @@ class PasswordConfirmationTest extends TestCase
         ]);
         app(\Laravel\Fortify\Actions\GenerateNewRecoveryCodes::class)($user);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:130 (`response.data.two_factor === true`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:27 (`response.data.two_factor === true`)
         $this->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'Valid-Password1!'])
             ->assertJson(['two_factor' => true]);
 
         $secret = decrypt($user->fresh()->two_factor_secret);
-        // CA: packages/client-area/src/apis/Auth.js:255 (`Api.post('/two-factor-challenge', data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $this->postJson('/api/two-factor-challenge', [
             'code' => app(Google2FA::class)->getCurrentOtp($secret),
         ])->assertNoContent();
 
         // The challenge completed right after the password step → confirmed,
         // so the CA's immediate recovery-code regeneration is not blocked.
-        // CA: packages/client-area/src/views/Login.vue:681 (`Api.post('/user/two-factor-recovery-codes')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:243
         $this->postJson('/api/user/two-factor-recovery-codes')->assertOk();
     }
 }

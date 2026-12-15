@@ -18,7 +18,22 @@ final class AccountService
      */
     public function update(User $user, array $attributes): void
     {
-        $user->update($attributes);
+        $user->fill($attributes);
+
+        // `name` is the stored full name the screens show: first and last name,
+        // else the company (as 1.x derived it), else the e-mail's local part
+        // (as CreateUser sets it).
+        if ($user->isDirty(['first_name', 'last_name', 'company_name'])) {
+            $full = trim(trim((string) $user->first_name).' '.trim((string) $user->last_name));
+            $derived = $full !== '' ? $full : trim((string) $user->company_name);
+            if ($derived === '') {
+                $local = strstr((string) $user->email, '@', true);
+                $derived = $local === false || $local === '' ? (string) $user->email : $local;
+            }
+            $user->name = $derived;
+        }
+
+        $user->save();
     }
 
     /**

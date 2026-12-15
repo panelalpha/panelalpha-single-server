@@ -5,6 +5,7 @@ namespace App\Services\Auth;
 use App\Models\User;
 use App\Support\SocialProviders;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Laravel\Socialite\AbstractUser;
 use Laravel\Socialite\Contracts\Factory as SocialiteFactory;
@@ -15,30 +16,32 @@ use Laravel\Socialite\Two\AbstractProvider;
 use Laravel\Socialite\Two\FacebookProvider;
 use Laravel\Socialite\Two\GithubProvider;
 use Laravel\Socialite\Two\GoogleProvider;
+use Laravel\Socialite\Two\InvalidStateException;
 use Laravel\Socialite\Two\LinkedInOpenIdProvider;
+use PanelAlpha\ClientArea\Contracts\PanelUser;
+use PanelAlpha\ClientArea\Contracts\SocialIdentity;
+use PanelAlpha\ClientArea\Contracts\SocialUserResolution;
+use PanelAlpha\ClientArea\Contracts\SocialUserResolver;
 use PanelAlpha\ClientArea\Support\Payload;
 use RuntimeException;
 
 /**
- * Social login. Community is strictly single-user, so the callback never
- * registers a user and never starts a trial.
+ * Social login: the OAuth round trip and the host-only steps. Which panel user
+ * the provider identity belongs to is decided by the bound
+ * {@see SocialUserResolver}: Community's default allows one user and never
+ * registers, a paid edition binds a resolver for many users and sign-up.
  *
- * The old panel looked a user up by `<slug>_id` and created a new one when the
- * id was unknown, which in Community would have logged in whoever the provider
- * named. To rule out that account takeover, a provider login signs in
- * **only** the one user whose stored `social_auth.<provider>_id` equals the
- * provider id. An unseen id is linked only when the provider returns an email
- * that equals the panel user's email (case-insensitive) and vouches for it
- * (Google, LinkedIn OpenID, GitHub verified emails; Facebook has no
- * verified-email signal, so it never links). Every other identity answers the
- * old 422
- * (`account_already_exists`).
+ * The host asks the resolver `find()` (no writes). A 2FA user is refused before
+ * anything is written (the CA cannot finish a 2FA challenge after a provider
+ * login); otherwise the host signs in, calls `signedIn()` and writes the
+ * `social_auth` link. On `REGISTER` the resolver creates the user first.
  *
- * A user with 2FA enabled is refused: the unchanged CA cannot finish a 2FA
- * challenge after a provider login, so the callback answers the old-style key-0
- * 422 without a session and without changing `social_auth`.
+ * Google, LinkedIn OpenID and GitHub vouch for the address; Facebook has no
+ * verified-email signal, so it never vouches.
  *
- * Old: packages/api/app/Http/Controllers/AuthController.php:1168-1242.
+ * The callback accepts only the OAuth `state` kept in this browser's session
+ * (pulled once), so a callback the browser did not start (login CSRF) is
+ * refused before the provider is asked.
  */
 final class SocialLoginService
 {
@@ -50,67 +53,93 @@ final class SocialLoginService
         'linkedin-openid' => LinkedInOpenIdProvider::class,
     ];
 
-    public function __construct(private readonly StatefulGuard $guard) {}
+    public function __construct(
+        private readonly StatefulGuard $guard,
+        private readonly SocialUserResolver $resolver,
+    ) {}
 
-    public function redirectUrl(string $provider): string
+    public function redirectUrl(string $provider, Request $request): string
     {
-        return $this->provider($provider)
+        return $this->provider($provider, $request)
             ->redirectUrl(SocialProviders::callbackUrl($provider))
-            ->stateless()
             ->redirect()
             ->getTargetUrl();
     }
 
     /**
-     * @throws \Symfony\Component\HttpKernel\Exception\NotFoundHttpException no user exists
+     * @throws \Symfony\Component\HttpKernel\Exception\NotFoundHttpException the resolver finds no user and may not register one
+     * @throws InvalidStateException the `state` is not the one this browser's session was given
      */
     public function callback(string $provider, Request $request): LoginResult
     {
-        $remote = $this->provider($provider)
+        $remote = $this->provider($provider, $request)
             ->redirectUrl(SocialProviders::callbackUrl($provider))
-            ->stateless()
             ->user();
 
-        // Community is single-user: there is exactly one panel user to link and log
-        // in. Creating a second one (the old panel's registration branch) is
-        // explicitly out of scope, so an empty table answers 404.
-        $user = User::query()->orderBy('id')->first();
-
-        if (! $user instanceof User) {
-            abort(404, 'Not found');
-        }
-
         $providerId = Payload::string($remote->getId());
-        $social = Payload::object($user->getAttribute('social_auth'));
-        $linkedId = Payload::string($social[$provider.'_id'] ?? null);
 
         if ($providerId === '') {
             return LoginResult::accountExists();
         }
 
-        if ($linkedId !== '') {
-            // Only the stored provider identity signs in; a different one would
-            // take over the account.
-            if ($linkedId !== $providerId) {
-                return LoginResult::accountExists();
+        $email = $remote->getEmail();
+        $email = is_string($email) && trim($email) !== '' ? trim($email) : null;
+
+        $identity = new SocialIdentity(
+            $provider,
+            $providerId,
+            $email,
+            $email !== null && $this->emailVerified($provider, $remote),
+            Payload::nullableString($remote->getName()),
+        );
+
+        $resolution = $this->resolver->find($identity);
+        $user = null;
+
+        if ($resolution->status === SocialUserResolution::REGISTER) {
+            try {
+                $user = $this->panelUser($this->resolver->register($request, $identity));
+            } catch (UniqueConstraintViolationException $e) {
+                // A parallel callback for the same new e-mail won; look again,
+                // never register twice.
+                $resolution = $this->resolver->find($identity);
+
+                if ($resolution->status === SocialUserResolution::REGISTER) {
+                    throw $e;
+                }
             }
-        } elseif (! $this->vouchesForEmail($provider, $remote, $user)) {
-            return LoginResult::accountExists();
         }
 
-        // Refuse before persisting anything, so a refused
-        // 2FA login changes no `social_auth` key and starts no session.
-        if ($user->hasEnabledTwoFactorAuthentication()) {
-            return LoginResult::twoFactorRefused();
+        if ($user === null) {
+            switch ($resolution->status) {
+                case SocialUserResolution::ACCOUNT_EXISTS:
+                    return LoginResult::accountExists();
+                case SocialUserResolution::REGISTRATION_CLOSED:
+                    return LoginResult::registrationClosed();
+                case SocialUserResolution::NO_EMAIL:
+                    return LoginResult::noEmail();
+            }
+
+            $user = $this->panelUser($resolution->user);
+
+            // Refuse before persisting anything, so a refused 2FA login changes
+            // no `social_auth` key and starts no session.
+            if ($user->hasEnabledTwoFactorAuthentication()) {
+                return LoginResult::twoFactorRefused();
+            }
         }
 
         $this->guard->login($user);
         $request->session()->regenerate();
 
+        $this->resolver->signedIn($user, $identity);
+
         // Persist the link only after the session is established: a failed
         // login/session must not half-link the account, so the first-link id
         // is written here, not before the session check.
-        if ($linkedId === '') {
+        $social = Payload::object($user->getAttribute('social_auth'));
+
+        if (Payload::string($social[$provider.'_id'] ?? null) === '') {
             $social[$provider.'_id'] = $providerId;
         }
 
@@ -129,31 +158,24 @@ final class SocialLoginService
         return LoginResult::authenticated($user);
     }
 
-    /**
-     * Whether the provider's email may first-link this panel user: it must
-     * equal the user's email (case-insensitive) and the provider must vouch
-     * that the address is verified.
-     */
-    private function vouchesForEmail(string $provider, SocialiteUser $remote, User $user): bool
+    private function panelUser(?PanelUser $user): User
     {
-        $email = $remote->getEmail();
-
-        if (! is_string($email) || trim($email) === '') {
-            return false;
+        if (! $user instanceof User) {
+            throw new RuntimeException('The social user resolver must return the panel user model.');
         }
 
-        if (strcasecmp(trim($email), (string) $user->email) !== 0) {
-            return false;
-        }
+        return $user;
+    }
 
-        // Socialite's `linkedin` driver is the legacy LinkedInProvider, which
-        // returns the member's own primary address with no verified flag
-        // (Two/LinkedInProvider.php:79-96,135); the CA's `linkedin` slug uses
-        // the `linkedin-openid` driver instead, whose `email_verified` is the
-        // vouch a first link requires. Google carries
-        // `verified_email`, GitHub reads only the primary, verified address
-        // (Two/GithubProvider.php:60-77), and Facebook's `verified` flags the
-        // account, not the address, so it never links.
+    /**
+     * Whether the provider vouches that the address it sent is confirmed.
+     */
+    private function emailVerified(string $provider, SocialiteUser $remote): bool
+    {
+        // The CA's `linkedin` slug uses the `linkedin-openid` driver, whose
+        // `email_verified` is the vouch (the legacy driver has no such flag).
+        // GitHub reads only the primary, verified address; Facebook's
+        // `verified` flags the account, not the address, so it never links.
         $raw = $remote instanceof AbstractUser ? $remote->getRaw() : [];
 
         return match (SocialProviders::driver($provider)) {
@@ -165,13 +187,13 @@ final class SocialLoginService
     }
 
     /**
-     * The Socialite facade types its driver as the read-only `Provider`
-     * contract; `redirectUrl()`/`stateless()` live on the OAuth2 base class all
-     * built-in drivers extend. The CA's slug is mapped to the driver Socialite
-     * must build. Narrow once, honestly, instead of
-     * widening the contract.
+     * The Socialite facade types its driver as the `Provider` contract;
+     * `redirectUrl()`/`stateless()` live on the OAuth2 base class all built-in
+     * drivers extend, so it is narrowed here. The driver gets this request:
+     * Socialite caches a driver with the request it was built for, and the
+     * `state` lives in this request's session.
      */
-    private function provider(string $provider): AbstractProvider
+    private function provider(string $provider, Request $request): AbstractProvider
     {
         $name = SocialProviders::driver($provider);
 
@@ -188,6 +210,6 @@ final class SocialLoginService
             throw new RuntimeException("Provider [{$provider}] is not a Socialite OAuth2 provider.");
         }
 
-        return $driver;
+        return $driver->setRequest($request);
     }
 }

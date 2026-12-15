@@ -15,23 +15,28 @@ class UsersUpdateCommand extends Command
     protected $signature = 'users:update
                             {email : Current account email}
                             {--email= : New email address}
-                            {--password= : New plain password}';
+                            {--password= : New plain password}
+                            {--disable-two-factor : Turn two-factor authentication off (its secret cannot be read after an application key change)}';
 
-    protected $description = 'Update a user account email and/or password';
+    protected $description = 'Update a user account email and/or password, or turn its two-factor authentication off';
 
     public function handle(): int
     {
         $currentEmail = strtolower(trim(Payload::string($this->argument('email'))));
         $newEmail = $this->option('email');
         $password = $this->option('password');
+        // The way back in for a user whose two-factor secret the application
+        // key cannot decrypt, on a panel with no Admin Area.
+        $disableTwoFactor = (bool) $this->option('disable-two-factor');
 
-        if (($newEmail === null || $newEmail === '') && ($password === null || $password === '')) {
+        if (($newEmail === null || $newEmail === '') && ($password === null || $password === '') && ! $disableTwoFactor) {
             $this->line($this->getSynopsis());
             $this->newLine();
             $this->comment('Examples:');
             $this->line('  php artisan users:update user@example.com --email=new@example.com');
             $this->line('  php artisan users:update user@example.com --password=secret123');
             $this->line('  php artisan users:update user@example.com --email=new@example.com --password=secret123');
+            $this->line('  php artisan users:update user@example.com --disable-two-factor');
 
             return self::SUCCESS;
         }
@@ -79,6 +84,14 @@ class UsersUpdateCommand extends Command
             $user->password = $data['password'];
             $user->password_generated = false;
         }
+        if ($disableTwoFactor) {
+            $user->forceFill([
+                'two_factor_secret' => null,
+                'two_factor_recovery_codes' => null,
+                'two_factor_confirmed_at' => null,
+                'two_factor_required_at' => null,
+            ]);
+        }
         $user->save();
 
         $changes = [];
@@ -87,6 +100,9 @@ class UsersUpdateCommand extends Command
         }
         if (array_key_exists('password', $data)) {
             $changes[] = 'password=***';
+        }
+        if ($disableTwoFactor) {
+            $changes[] = 'two-factor=off';
         }
 
         $this->info('User updated: '.$currentEmail.' ('.implode(', ', $changes).')');

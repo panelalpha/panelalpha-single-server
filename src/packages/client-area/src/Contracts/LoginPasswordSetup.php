@@ -6,13 +6,10 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The login's set-password step (old
- * `AuthController::login()`, packages/api/app/Http/Controllers/AuthController.php:641-646):
- * a user who signed up without a password (old `force_set_password`) is asked
- * for one (`set_password`) instead of the password step, then gets a code by
- * mail (`verify_email`) that `/verify-code` takes to set it. The host's login
- * asks this once the user is found. Community has no sign-up: the controller's
- * default asks nothing; the paid Admin Area binds the sign-up's code flow.
+ * The login's set-password step: a user who signed up without a password is
+ * asked for one (`set_password`) instead of the password step, then gets a
+ * code by mail (`verify_email`) that `/verify-code` takes to set it, as in the
+ * old panel. Community has no sign-up.
  */
 interface LoginPasswordSetup
 {

@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 /**
- * A remembered device for a user (section B). Live logins live in `sessions`;
+ * A remembered device for a user. Live logins live in `sessions`;
  * this records the parsed fingerprint so the CA can match a session to a
  * device and "forget" it.
  *

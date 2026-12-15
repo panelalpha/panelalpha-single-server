@@ -3,15 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\Auth\LoginService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use PanelAlpha\ClientArea\Models\ActivityLog;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
  * @see packages/api/routes/api.php:126 (old /login)
- * @see packages/client-area/src/apis/Auth.js:271-273 and views/Login.vue (the login steps)
+ * @see src/frontend/client-area/src/shared/session/session.api.ts:223-233 and src/views/auth/LoginView.vue (the login steps)
  */
 class LoginTest extends TestCase
 {
@@ -24,8 +26,8 @@ class LoginTest extends TestCase
             'password' => 'password123',
         ]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:128 (`response.data.use_password === true`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:21 (`response.data.use_password === true`)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com'])
             ->assertOk()
@@ -42,15 +44,15 @@ class LoginTest extends TestCase
         $user = User::factory()->create(['email' => 'user@example.com', 'password' => 'password123']);
         $user->forceFill(['password_generated' => true])->save();
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:128 (`response.data.use_password === true`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:21 (`response.data.use_password === true`)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com'])
             ->assertOk()
             ->assertExactJson(['use_password' => true]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/views/Login.vue:655-665 (the error list)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the error list)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'Another!Passw0rd'])
             ->assertStatus(422)
@@ -65,13 +67,13 @@ class LoginTest extends TestCase
             'password' => 'password123',
         ]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         // A malformed `email[]` must be a 422 (the old request rule was `required|string|email`),
         // never a cast the service could narrow.
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => ['user@example.com']])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/apis/Auth.js:125 (the SPA surfaces the error alert)
+            // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the SPA surfaces the error alert)
             ->assertJsonValidationErrors('email');
     }
 
@@ -83,8 +85,8 @@ class LoginTest extends TestCase
             'name' => 'Demo User',
         ]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:138-139 (`store.commit('setHome', response.data)`, `response.data.user.services`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/shared/session/session.store.ts:116-117 (`store.commit('setHome', response.data)`, `response.data.user.services`)
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', [
                 'email' => 'user@example.com',
@@ -92,7 +94,7 @@ class LoginTest extends TestCase
                 'remember' => true,
             ]);
 
-        // CA reads: packages/client-area/src/apis/Auth.js:138-139 (`store.commit('setHome', response.data)`, `response.data.user.services`)
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540 (`store.commit('setHome', response.data)`, `response.data.user.services`)
         $response
             ->assertOk()
             ->assertJsonPath('user.email', 'user@example.com')
@@ -115,8 +117,8 @@ class LoginTest extends TestCase
 
         // Without an Origin/Referer Sanctum never starts a session; the login
         // must answer the CA's 422 shape, never a 500 from session().
-        // CA: packages/client-area/src/apis/Auth.js:125
-        // CA reads: packages/client-area/src/apis/Auth.js:125 (the SPA surfaces the error alert)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the SPA surfaces the error alert)
         $this->postJson('/api/login', [
             'email' => 'user@example.com',
             'password' => 'password123',
@@ -132,14 +134,40 @@ class LoginTest extends TestCase
             'password' => 'password123',
         ]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:125 (the CA surfaces the error alert)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:225 (the CA surfaces the error alert)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', [
                 'email' => 'user@example.com',
                 'password' => 'wrong-password',
             ])
             ->assertStatus(422);
+    }
+
+    /**
+     * A wrong password is an activity entry for the account with the address it
+     * came from, never what was typed; an address with no account has no one to
+     * file it under.
+     */
+    public function test_a_wrong_password_for_an_account_is_an_activity_entry_without_the_password(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'user@example.com',
+            'password' => 'password123',
+        ]);
+
+        foreach (['user@example.com', 'nobody@example.com'] as $email) {
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+            $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+                ->postJson('/api/login', ['email' => $email, 'password' => 'wrong-Passw0rd'])
+                ->assertStatus(422);
+        }
+
+        $entry = ActivityLog::query()->sole();
+        $this->assertSame([LoginService::FAILED_ACTION, $user->id, '/api/login', 'POST'], [$entry->action, (int) $entry->user_id, $entry->request_uri, $entry->request_method]);
+        $this->assertNotEmpty($entry->ip_address);
+        $this->assertNull($entry->admin_as_user);
+        $this->assertStringNotContainsString('wrong-Passw0rd', (string) json_encode($entry->getAttributes()));
     }
 
     public function test_login_is_case_insensitive_on_email(): void
@@ -149,8 +177,8 @@ class LoginTest extends TestCase
             'password' => 'password123',
         ]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:138 (`store.commit('setHome', response.data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', [
                 'email' => 'User@Example.com',
@@ -170,12 +198,12 @@ class LoginTest extends TestCase
         // The CA's two steps: the e-mail step, then the password. The limiter is per
         // lower(email)|ip and counts the password submissions only – five are answered, the sixth is 429.
         for ($attempt = 1; $attempt <= 5; $attempt++) {
-            // CA reads: packages/client-area/src/apis/Auth.js:128 (`response.data.use_password === true`)
+            // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:21 (`response.data.use_password === true`)
             $this->postLogin(['email' => 'user@example.com'])
                 ->assertOk()
                 ->assertJson(['use_password' => true]);
 
-            // CA reads: packages/client-area/src/apis/Auth.js:125 (the CA surfaces the error alert)
+            // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the CA surfaces the error alert)
             $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd'.$attempt])
                 ->assertStatus(422)
                 ->assertJsonValidationErrors('email');
@@ -183,8 +211,16 @@ class LoginTest extends TestCase
 
         // The e-mail step is still answered; the password attempt is refused.
         $this->postLogin(['email' => 'user@example.com'])->assertOk();
-        $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd6'])
+        $refused = $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd6'])
             ->assertStatus(429);
+
+        // The wait in whole seconds, within the one-minute window: the login card counts it down instead of a bare "Too Many Attempts".
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-errors.ts:55 (`response.headers['retry-after']`)
+        $retryAfter = $refused->headers->get('Retry-After');
+        $this->assertIsString($retryAfter);
+        $this->assertMatchesRegularExpression('/^\d+$/', $retryAfter);
+        $this->assertGreaterThan(0, (int) $retryAfter);
+        $this->assertLessThanOrEqual(60, (int) $retryAfter);
     }
 
     public function test_the_email_step_has_its_own_looser_limit_per_ip(): void
@@ -221,19 +257,49 @@ class LoginTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_attempts_made_while_the_clock_ran_days_ahead_do_not_lock_the_login_once_it_is_corrected(): void
+    {
+        User::factory()->create([
+            'email' => 'user@example.com',
+            'password' => 'password123',
+        ]);
+
+        // A host without NTP, three days ahead: the limit holds there as usual.
+        $this->travel(3)->days();
+        for ($attempt = 1; $attempt <= 5; $attempt++) {
+            $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd'.$attempt])
+                ->assertStatus(422);
+        }
+        $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd6'])
+            ->assertStatus(429);
+
+        // The clock is put right: the window counted on the other clock is gone, not days long.
+        $this->travelBack();
+        for ($attempt = 1; $attempt <= 5; $attempt++) {
+            $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd'.$attempt])
+                ->assertStatus(422);
+        }
+        $refused = $this->postLogin(['email' => 'user@example.com', 'password' => 'Wrong!Passw0rd6'])
+            ->assertStatus(429);
+        $this->assertLessThanOrEqual(60, (int) $refused->headers->get('Retry-After'));
+
+        $this->travel(61)->seconds();
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:225
+        $this->postLogin(['email' => 'user@example.com', 'password' => 'password123'])->assertOk();
+    }
+
     public function test_login_never_calls_the_engine(): void
     {
-        // /login returns the /home payload; it must read the mirror/cache only
-        //The Engine is configured so a
-        // regression that reads the Engine really fails instead of being
-        // swallowed as EngineNotConfigured.
+        // /login returns the /home payload; it must read the mirror/cache only.
+        // The Engine is configured so a read of the Engine really fails instead
+        // of being swallowed as EngineNotConfigured.
         $this->configureEngine();
         User::factory()->create([
             'email' => 'user@example.com',
             'password' => 'password123',
         ]);
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', [
                 'email' => 'user@example.com',
@@ -249,8 +315,8 @@ class LoginTest extends TestCase
             'password' => 'password123',
         ]);
 
-        // CA: packages/client-area/src/views/Account.vue:496 (`Api.get('/home')`)
-        // CA reads: packages/client-area/src/apis/Auth.js:138 (`store.commit('setHome', response.data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
         $this->actingAs($user)
             ->getJson('/api/home')
             ->assertOk()
@@ -262,7 +328,7 @@ class LoginTest extends TestCase
      */
     private function postLogin(array $payload): TestResponse
     {
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         return $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', $payload);
     }

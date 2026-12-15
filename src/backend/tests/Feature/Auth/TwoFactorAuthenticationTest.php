@@ -4,6 +4,7 @@ namespace Tests\Feature\Auth;
 
 use App\Models\User;
 use App\Services\Auth\LoginService;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\Support\TestNetwork;
@@ -33,20 +34,20 @@ class TwoFactorAuthenticationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213 (`Api.post('/user/two-factor-authentication')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)->postJson('/api/user/two-factor-authentication')->assertOk();
 
         $this->assertNotNull($user->fresh()->two_factor_secret);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:215 (`Api.get('/user/two-factor-qr-code')`)
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:217 (`response.data.svg`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:22
+        // CA reads: src/frontend/client-area/src/views/account/profile/account.api.ts:22 (`response.data.svg`)
         $this->actingAs($user)
             ->getJson('/api/user/two-factor-qr-code')
             ->assertOk()
             ->assertJsonStructure(['svg', 'url']);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:218 (`Api.get('/user/two-factor-secret-key')`)
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:220 (`response.data.secretKey`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:27
+        // CA reads: src/frontend/client-area/src/views/account/profile/account.api.ts:27 (`response.data.secretKey`)
         $this->actingAs($user)
             ->getJson('/api/user/two-factor-secret-key')
             ->assertOk()
@@ -56,26 +57,26 @@ class TwoFactorAuthenticationTest extends TestCase
     public function test_confirm_then_recovery_codes_then_disable(): void
     {
         $user = User::factory()->create();
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)->postJson('/api/user/two-factor-authentication')->assertOk();
 
         $secret = decrypt($user->fresh()->two_factor_secret);
         $code = app(Google2FA::class)->getCurrentOtp($secret);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:166 (`Api.post('/user/confirmed-two-factor-authentication', {code})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:33
         $this->actingAs($user)
             ->postJson('/api/user/confirmed-two-factor-authentication', ['code' => $code])
             ->assertOk();
         $this->assertNotNull($user->fresh()->two_factor_confirmed_at);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:168 (`Api.get('/user/two-factor-recovery-codes')`)
-        // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:173 (`this.recoveryCode = response.data`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:237
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:237
         $this->actingAs($user)
             ->getJson('/api/user/two-factor-recovery-codes')
             ->assertOk()
             ->assertJsonCount(8);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:46 (`Api.delete('/user/two-factor-authentication')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:61
         $this->actingAs($user)->deleteJson('/api/user/two-factor-authentication')->assertOk();
         $this->assertNull($user->fresh()->two_factor_secret);
     }
@@ -86,8 +87,8 @@ class TwoFactorAuthenticationTest extends TestCase
         $secret = decrypt($user->two_factor_secret);
 
         // Password step now asks for a code instead of logging in.
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:130 (`response.data.two_factor === true`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:27 (`response.data.two_factor === true`)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'password123'])
             ->assertOk()
@@ -97,7 +98,7 @@ class TwoFactorAuthenticationTest extends TestCase
 
         // Complete the challenge with a valid TOTP code.
         $code = app(Google2FA::class)->getCurrentOtp($secret);
-        // CA: packages/client-area/src/apis/Auth.js:255 (`Api.post('/two-factor-challenge', data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/two-factor-challenge', ['code' => $code])
             ->assertNoContent();
@@ -118,15 +119,15 @@ class TwoFactorAuthenticationTest extends TestCase
     {
         $this->userWithConfirmedTwoFactor();
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:130 (`response.data.two_factor === true`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:27 (`response.data.two_factor === true`)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'password123'])
             ->assertOk()
             ->assertJson(['two_factor' => true]);
 
-        // CA: packages/client-area/src/apis/Auth.js:255 (`Api.post('/two-factor-challenge', data)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:255 (the CA surfaces the error through its interceptor)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the CA surfaces the error through its interceptor)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/two-factor-challenge', ['code' => '000000'])
             ->assertStatus(422)
@@ -134,20 +135,64 @@ class TwoFactorAuthenticationTest extends TestCase
             ->assertJsonPath('errors.code.0', 'The entered code is invalid.');
     }
 
+    /**
+     * The secret is sealed with the application key. Once that key changed
+     * (lost or made again, a database put back without it) the challenge says
+     * that the secret cannot be read and how to get back in.
+     */
+    public function test_a_secret_sealed_with_another_application_key_is_a_422_that_says_so_not_a_500(): void
+    {
+        $user = $this->userWithConfirmedTwoFactor();
+        $secret = decrypt($user->two_factor_secret);
+        $otherKey = new Encrypter(random_bytes(32), 'AES-256-CBC');
+        $user->forceFill(['two_factor_secret' => $otherKey->encrypt($secret)])->save();
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'password123'])
+            ->assertOk();
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
+        $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/two-factor-challenge', ['code' => app(Google2FA::class)->getCurrentOtp($secret)]);
+
+        $this->assertSame([422, 'two_factor_secret_unreadable'], [$response->status(), $response->json('code')]);
+        $this->assertStringContainsString('application key changed', (string) $response->json('errors.code.0'));
+        $this->assertStringContainsString('turn two-factor authentication off', (string) $response->json('message'));
+        $this->assertGuest();
+    }
+
     public function test_a_wrong_code_to_confirm_two_factor_answers_the_documented_message(): void
     {
         $user = User::factory()->create();
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:213 (`Api.post('/user/two-factor-authentication')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
         $this->actingAs($user)->postJson('/api/user/two-factor-authentication')->assertOk();
 
         // The dialog already shows the same words (`notification.account.2fa.error`).
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:166 (`Api.post('/user/confirmed-two-factor-authentication', {code})`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:33
         $this->actingAs($user)
             ->postJson('/api/user/confirmed-two-factor-authentication', ['code' => '000000'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:166 (the dialog's failure copy)
+            // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the dialog's failure copy)
             ->assertJsonValidationErrors('code')
             ->assertJsonPath('errors.code.0', 'The entered code is invalid.');
+    }
+
+    public function test_a_code_that_is_not_a_string_to_confirm_two_factor_is_refused_as_the_challenge_does(): void
+    {
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:18
+        $this->actingAs($user)->postJson('/api/user/two-factor-authentication')->assertOk();
+
+        foreach ([[1, 2], ['code' => '123456']] as $code) {
+            // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:33
+            $this->actingAs($user)
+                ->postJson('/api/user/confirmed-two-factor-authentication', ['code' => $code])
+                ->assertStatus(422)
+                // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the dialog's failure copy)
+                ->assertJsonPath('errors.code.0', 'The code field must be a string.');
+        }
+        $this->assertNull($user->fresh()->two_factor_confirmed_at);
     }
 
     public function test_a_challenge_without_a_session_is_refused_instead_of_failing(): void
@@ -155,22 +200,21 @@ class TwoFactorAuthenticationTest extends TestCase
         $this->userWithConfirmedTwoFactor();
 
         // No Origin/Referer (a script, not the SPA): Sanctum starts no session,
-        // so the throttle limiter and Fortify's request both called session()
-        // with none and the route answered 500 "Session store not set on request".
+        // which the throttle limiter and Fortify's request both need.
         $this->flushHeaders();
 
-        // CA: packages/client-area/src/apis/Auth.js:255 (`Api.post('/two-factor-challenge', data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $response = $this->postJson('/api/two-factor-challenge', ['code' => '000000']);
         $response->assertStatus(422);
         // The Client Area reads errors.code for a code of up to 6 characters.
         $this->assertSame([LoginService::SESSION_EXPIRED_MESSAGE], $response->json('errors.code'));
 
-        // CA: packages/client-area/src/apis/Auth.js:255 (`Api.post('/two-factor-challenge', data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $response = $this->postJson('/api/two-factor-challenge', ['recovery_code' => 'not-a-real-recovery-code']);
         $response->assertStatus(422);
         $this->assertSame([LoginService::SESSION_EXPIRED_MESSAGE], $response->json('errors.recovery_code'));
 
-        // CA: packages/client-area/src/apis/Auth.js:255 (`Api.post('/two-factor-challenge', data)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $response = $this->postJson('/api/two-factor-challenge');
         $response->assertStatus(422);
         $this->assertSame([LoginService::SESSION_EXPIRED_MESSAGE], $response->json('errors.code'));
@@ -180,19 +224,19 @@ class TwoFactorAuthenticationTest extends TestCase
     {
         $this->userWithConfirmedTwoFactor();
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'password123'])
             ->assertOk();
 
-        // throttle:two-factor keys on session('login.id'); five allowed, the sixth 429.
+        // throttle:two-factor: five per account and address, the sixth 429.
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            // CA: packages/client-area/src/apis/Auth.js:255
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
             $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
                 ->postJson('/api/two-factor-challenge', ['code' => '000000']);
         }
 
-        // CA: packages/client-area/src/apis/Auth.js:255
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/two-factor-challenge', ['code' => '000000'])
             ->assertStatus(429);
@@ -203,8 +247,8 @@ class TwoFactorAuthenticationTest extends TestCase
         $user = $this->userWithConfirmedTwoFactor();
         $recoveryCode = $user->recoveryCodes()[0];
 
-        // CA: packages/client-area/src/apis/Auth.js:125 (`Api.post('/login', post)`)
-        // CA reads: packages/client-area/src/apis/Auth.js:130 (`response.data.two_factor === true`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:225
+        // CA reads: src/frontend/client-area/src/views/auth/login/login-steps.ts:27 (`response.data.two_factor === true`)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/login', ['email' => 'user@example.com', 'password' => 'password123'])
             ->assertOk()
@@ -212,8 +256,8 @@ class TwoFactorAuthenticationTest extends TestCase
 
         // A wrong recovery code answers on `recovery_code`, the key the CA reads
         // once the entered code is longer than six characters.
-        // CA: packages/client-area/src/views/Login.vue:786 (`twoFactorAuthData = { recovery_code: … }`)
-        // CA reads: packages/client-area/src/views/Login.vue:715 (`error.response.data.errors.recovery_code`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233 (`twoFactorAuthData = { recovery_code: … }`)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`error.response.data.errors.recovery_code`)
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/two-factor-challenge', ['recovery_code' => 'not-a-real-recovery-code'])
             ->assertStatus(422)
@@ -221,7 +265,7 @@ class TwoFactorAuthenticationTest extends TestCase
             ->assertJsonPath('errors.recovery_code.0', 'The entered backup code is invalid.');
 
         // A real recovery code completes the challenge (and is consumed).
-        // CA: packages/client-area/src/views/Login.vue:786
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:233
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/two-factor-challenge', ['recovery_code' => $recoveryCode])
             ->assertNoContent();

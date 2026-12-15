@@ -2,18 +2,26 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Actions\Fortify\UpdateUserPassword;
+use Illuminate\Validation\ValidationException;
+use Laravel\Fortify\Contracts\ResetsUserPasswords;
+use App\Http\Controllers\Auth\ForgotPasswordController;
+use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Responses\PasswordResetRefusedResponse;
 use App\Models\Setting;
 use App\Models\User;
 use App\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\MailManager;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\SendQueuedNotifications;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 
 /**
@@ -29,8 +37,8 @@ class PasswordResetTest extends TestCase
         Notification::fake();
         $user = User::factory()->create(['email' => 'user@example.com']);
 
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
-        // CA reads: packages/client-area/src/views/ForgotPassword.vue:137 (`response.data.message`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
+        // CA reads: src/frontend/client-area/src/shared/ui/language/LanguageSwitcher.vue:188 (`response.data.message`)
         $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])
             ->assertOk()
             ->assertJsonStructure(['message']);
@@ -70,21 +78,61 @@ class PasswordResetTest extends TestCase
         );
     }
 
+    /**
+     * The whole reset, as the panel runs it – the request queues
+     * the mail, the worker sends it through the mailer, the link carries a
+     * token the broker stored, and that token sets the new password.
+     */
+    public function test_a_requested_reset_mail_is_delivered_and_its_link_resets_the_password(): void
+    {
+        config(['queue.default' => 'database', 'mail.default' => 'array']);
+        $user = User::factory()->create(['email' => 'user@example.com', 'password' => 'Old-Password1!']);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
+        $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])->assertOk();
+
+        $this->assertDatabaseHas('password_reset_tokens', ['email' => 'user@example.com']);
+        $this->assertDatabaseCount('jobs', 1);
+        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'default', '--once' => true, '--tries' => 1])->assertSuccessful();
+        $this->assertDatabaseCount('failed_jobs', 0);
+
+        $messages = app(MailManager::class)->mailer('array')->getSymfonyTransport()->messages();
+        $this->assertCount(1, $messages);
+        $email = $messages[0]->getOriginalMessage();
+        $this->assertInstanceOf(Email::class, $email);
+        $this->assertSame('user@example.com', $email->getTo()[0]->getAddress());
+        $this->assertSame(1, preg_match('~/password-reset/change\?token=([A-Za-z0-9]+)&amp;email=user%40example\.com~', (string) $email->getHtmlBody(), $link));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+        $this->postJson('/api/reset-password', [
+            'token' => $link[1],
+            'email' => 'user@example.com',
+            'password' => 'New-Password1!',
+            'password_confirmation' => 'New-Password1!',
+        ])->assertOk();
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => 'user@example.com']);
+
+        // The new password is the account's; the old one no longer is.
+        $this->assertTrue(Hash::check('New-Password1!', $user->fresh()->password));
+        $this->assertFalse(Hash::check('Old-Password1!', $user->fresh()->password));
+    }
+
     public function test_forgot_password_while_logged_in_answers_json_without_a_redirect(): void
     {
         Notification::fake();
         $user = User::factory()->create(['email' => 'user@example.com']);
 
-        // An open session must not get the old `guest` 302 redirect.
+        // An open session must not get the old `guest` 302 redirect, nor a
+        // success that promises a link nobody sends.
         $this->actingAs($user)
-// CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+// CA: src/frontend/client-area/src/shared/session/session.api.ts:276
             ->postJson('/api/forgot-password', ['email' => 'user@example.com'])
-            ->assertOk()
-// CA reads: packages/client-area/src/views/ForgotPassword.vue:137 (`response.data.message`)
-            ->assertJsonStructure(['message']);
+            ->assertStatus(422)
+// CA reads: src/frontend/client-area/src/views/auth/login/forgot-password-outcome.ts:48 (`errors.email[0]` becomes the error alert)
+            ->assertJsonPath('errors.email.0', 'You are signed in. Sign out, then ask for the reset link again.');
 
-        // No reset link is mailed for an already authenticated session.
         Notification::assertNothingSent();
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => 'user@example.com']);
     }
 
     public function test_forgot_password_is_rate_limited(): void
@@ -93,12 +141,12 @@ class PasswordResetTest extends TestCase
         User::factory()->create(['email' => 'user@example.com']);
 
         for ($attempt = 0; $attempt < 6; $attempt++) {
-            // CA: packages/client-area/src/views/ForgotPassword.vue:133
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
             $this->postJson('/api/forgot-password', ['email' => 'user@example.com']);
         }
 
         // throttle:6,1 per IP.
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])
             ->assertStatus(429);
     }
@@ -108,14 +156,14 @@ class PasswordResetTest extends TestCase
         Notification::fake();
         $user = User::factory()->create(['email' => 'user@example.com']);
 
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $known = $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])->assertOk();
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $unknown = $this->postJson('/api/forgot-password', ['email' => 'nobody@example.com'])->assertOk();
 
         // The form must not answer whether an account exists: same status and the same body.
         $this->assertSame($known->json(), $unknown->json());
-        // CA reads: packages/client-area/src/views/ForgotPassword.vue:137 (`response.data.message`)
+        // CA reads: src/frontend/client-area/src/shared/ui/language/LanguageSwitcher.vue:188 (`response.data.message`)
         $known->assertJsonPath('message', 'If an account exists for that e-mail address, we have sent it a link to reset the password.');
 
         // Only the address that has an account is mailed.
@@ -127,10 +175,10 @@ class PasswordResetTest extends TestCase
         Notification::fake();
         $user = User::factory()->create(['email' => 'user@example.com']);
 
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $first = $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])->assertOk();
         // The broker's 60 s throttle keeps the second link back; the answer must not show it.
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $second = $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])->assertOk();
 
         $this->assertSame($first->json(), $second->json());
@@ -141,8 +189,8 @@ class PasswordResetTest extends TestCase
     {
         Notification::fake();
 
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
-        // CA reads: packages/client-area/src/views/ForgotPassword.vue:144 (`error.response.data.errors.email[0]`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`error.response.data.errors.email[0]`)
         $this->postJson('/api/forgot-password', ['email' => 'not-an-email'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('email');
@@ -156,10 +204,10 @@ class PasswordResetTest extends TestCase
         Mail::fake();
         User::factory()->create(['email' => 'user@example.com']);
 
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/ForgotPassword.vue:137 (`response.data.message`)
+            // CA reads: src/frontend/client-area/src/shared/ui/language/LanguageSwitcher.vue:188 (`response.data.message`)
             ->assertJsonPath('message', 'If an account exists for that e-mail address, we have sent it a link to reset the password.');
 
         // The request queues the mail; the panel's worker sends it.
@@ -182,9 +230,9 @@ class PasswordResetTest extends TestCase
         ]);
         User::factory()->create(['email' => 'user@example.com']);
 
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $known = $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])->assertOk();
-        // CA: packages/client-area/src/views/ForgotPassword.vue:133 (`Api.post('/forgot-password', {email})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $unknown = $this->postJson('/api/forgot-password', ['email' => 'nobody@example.com'])->assertOk();
 
         $this->assertSame($known->json(), $unknown->json());
@@ -192,8 +240,8 @@ class PasswordResetTest extends TestCase
         $this->assertDatabaseCount('jobs', 1);
         $this->assertDatabaseCount('failed_jobs', 0);
 
-        // The worker takes the job; its mailer refuses the message and the job
-        // is recorded as failed there, after the visitor had the answer.
+        // The worker takes the job after the visitor had the answer; its mailer
+        // refuses the message, and the mail job's own retries outlast the worker's single try.
         $this->artisan('queue:work', [
             'connection' => 'database',
             '--queue' => 'default',
@@ -201,8 +249,52 @@ class PasswordResetTest extends TestCase
             '--tries' => 1,
         ])->assertSuccessful();
 
-        $this->assertDatabaseCount('jobs', 0);
-        $this->assertDatabaseCount('failed_jobs', 1);
+        $this->assertDatabaseCount('failed_jobs', 0);
+        $job = DB::table('jobs')->sole();
+        $this->assertSame(1, (int) $job->attempts);
+        $this->assertNull($job->reserved_at);
+        $this->assertGreaterThan(now()->getTimestamp(), (int) $job->available_at);
+    }
+
+    /**
+     * A panel with no way to send mail (no email provider, no
+     * Engine relay: the `log` mailer) must not answer that a link was sent.
+     * It says why, the same for every address, and stores no token.
+     */
+    public function test_forgot_password_says_so_when_the_panel_cannot_send_mail(): void
+    {
+        Notification::fake();
+        config(['mail.default' => 'log', 'mail.mailers.relay.host' => '']);
+        $user = User::factory()->create(['email' => 'user@example.com']);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
+        $known = $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`error.response.data.errors.email[0]`)
+            ->assertJsonPath('errors.email.0', ForgotPasswordController::NO_MAIL_MESSAGE);
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
+        $unknown = $this->postJson('/api/forgot-password', ['email' => 'nobody@example.com'])->assertStatus(422);
+
+        // Still nothing about which addresses have an account.
+        $this->assertSame($known->json(), $unknown->json());
+        Notification::assertNotSentTo($user, ResetPassword::class);
+        $this->assertDatabaseCount('password_reset_tokens', 0);
+    }
+
+    public function test_forgot_password_sends_through_the_engine_relay(): void
+    {
+        Notification::fake();
+        // The host's mailer is `log`, but the Engine handed its relay: mail can leave.
+        config(['mail.default' => 'relay', 'mail.mailers.relay.host' => 'relay.example.com']);
+        $user = User::factory()->create(['email' => 'user@example.com']);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
+        $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/shared/ui/language/LanguageSwitcher.vue:188 (`response.data.message`)
+            ->assertJsonPath('message', 'If an account exists for that e-mail address, we have sent it a link to reset the password.');
+
+        Notification::assertSentTo($user, ResetPassword::class);
     }
 
     public function test_reset_password_changes_the_password(): void
@@ -215,8 +307,8 @@ class PasswordResetTest extends TestCase
         // The broker stores a hash; createToken returns the plaintext for the link.
         $token = Password::broker()->createToken($user);
 
-        // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', {token, email, password, password_confirmation})`)
-        // CA reads: packages/client-area/src/views/ResetPassword.vue:118 (`response.data.message`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+        // CA reads: src/frontend/client-area/src/shared/ui/language/LanguageSwitcher.vue:188 (`response.data.message`)
         $this->postJson('/api/reset-password', [
             'token' => $token,
             'email' => 'user@example.com',
@@ -229,6 +321,28 @@ class PasswordResetTest extends TestCase
         $this->assertTrue(Hash::check('New-Password1!', $user->fresh()->password));
     }
 
+    public function test_reset_password_while_logged_in_answers_json_without_a_redirect(): void
+    {
+        $user = User::factory()->create(['email' => 'user@example.com', 'password' => 'old-password']);
+        $token = Password::broker()->createToken($user);
+
+        // A `guest` 302 would reach the Client Area as the SPA page (a 200), which it reads as a reset.
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+            ->postJson('/api/reset-password', [
+                'token' => $token,
+                'email' => 'user@example.com',
+                'password' => 'New-Password1!',
+                'password_confirmation' => 'New-Password1!',
+            ])
+            ->assertStatus(422)
+// CA reads: src/frontend/client-area/src/shared/session/session.api.ts:295 (the alert shows `errors.email[0]` and stays on the form)
+            ->assertJsonPath('errors.email.0', NewPasswordController::SIGNED_IN_MESSAGE);
+
+        $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
+        $this->assertTrue(Password::broker()->tokenExists($user->fresh(), $token));
+    }
+
     public function test_reset_password_clears_the_generated_password_flag(): void
     {
         $user = User::factory()->create([
@@ -237,7 +351,7 @@ class PasswordResetTest extends TestCase
         ]);
         $token = Password::broker()->createToken($user);
 
-        // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', {token, email, password, password_confirmation})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
         $this->postJson('/api/reset-password', [
             'token' => $token,
             'email' => 'user@example.com',
@@ -260,15 +374,15 @@ class PasswordResetTest extends TestCase
             'password_confirmation' => 'New-Password1!',
         ];
 
-        // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', {token, email, password, password_confirmation})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
         $known = $this->postJson('/api/reset-password', ['email' => 'user@example.com'] + $attempt);
-        // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', {token, email, password, password_confirmation})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
         $unknown = $this->postJson('/api/reset-password', ['email' => 'nobody@example.com'] + $attempt);
 
         $known->assertStatus(422);
         $unknown->assertStatus(422);
         $this->assertSame($known->json(), $unknown->json());
-        // CA reads: packages/client-area/src/views/ResetPassword.vue:118 (`response.data.errors.email[0]`)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`response.data.errors.email[0]`)
         $known->assertJsonPath('errors.email.0', PasswordResetRefusedResponse::MESSAGE);
         $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
     }
@@ -279,7 +393,7 @@ class PasswordResetTest extends TestCase
 
         // An API client's XHR without Accept.
         $response = $this->withHeader('X-Requested-With', 'XMLHttpRequest')
-            // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', {token, email, password, password_confirmation})`)
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
             ->post('/api/reset-password', [
                 'token' => 'not-a-real-token',
                 'email' => 'user@example.com',
@@ -289,9 +403,9 @@ class PasswordResetTest extends TestCase
 
         $response->assertStatus(422);
         $response->assertHeader('Content-Type', 'application/json');
-        // CA reads: packages/client-area/src/views/ResetPassword.vue:118 (`response.data.message`)
+        // CA reads: src/frontend/client-area/src/shared/ui/language/LanguageSwitcher.vue:188 (`response.data.message`)
         $response->assertJsonPath('message', PasswordResetRefusedResponse::MESSAGE);
-        // CA reads: packages/client-area/src/views/ResetPassword.vue:118 (`response.data.errors.email[0]`)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`response.data.errors.email[0]`)
         $response->assertJsonPath('errors.email.0', PasswordResetRefusedResponse::MESSAGE);
     }
 
@@ -307,7 +421,7 @@ class PasswordResetTest extends TestCase
 
         $bodies = [];
         foreach (['*/*', 'text/html', 'application/json'] as $accept) {
-            // CA: packages/client-area/src/views/ResetPassword.vue:109 (`Api.post('/reset-password', {token, email, password, password_confirmation})`)
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
             $response = $this->withHeaders([
                 'X-Requested-With' => 'XMLHttpRequest',
                 'Accept' => $accept,
@@ -316,11 +430,112 @@ class PasswordResetTest extends TestCase
             $response->assertStatus(422);
             $response->assertHeader('Content-Type', 'application/json');
             $bodies[$accept] = $response->json();
-            // CA reads: packages/client-area/src/views/ResetPassword.vue:118 (`response.data.errors.email[0]`)
+            // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`response.data.errors.email[0]`)
             $response->assertJsonPath('errors.email.0', PasswordResetRefusedResponse::MESSAGE);
         }
 
         $this->assertSame($bodies['application/json'], $bodies['*/*']);
         $this->assertSame($bodies['application/json'], $bodies['text/html']);
+    }
+
+    public function test_reset_password_refuses_the_current_password_and_keeps_the_link(): void
+    {
+        $user = User::factory()->create(['email' => 'user@example.com', 'password' => 'Old-Password1!']);
+        $token = Password::broker()->createToken($user);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the error alert; the 2.X CA falls back to `errors.password[0]`)
+        $this->postJson('/api/reset-password', [
+            'token' => $token,
+            'email' => 'user@example.com',
+            'password' => 'Old-Password1!',
+            'password_confirmation' => 'Old-Password1!',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.password.0', UpdateUserPassword::SAME_AS_CURRENT);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+        $this->postJson('/api/reset-password', [
+            'token' => $token,
+            'email' => 'user@example.com',
+            'password' => 'New-Password1!',
+            'password_confirmation' => 'New-Password1!',
+        ])->assertOk();
+
+        $this->assertTrue(Hash::check('New-Password1!', $user->fresh()->password));
+    }
+
+    public function test_a_link_spent_by_a_parallel_request_writes_nothing(): void
+    {
+        $user = User::factory()->create(['email' => 'user@example.com', 'password' => 'Old-Password1!']);
+        $token = Password::broker()->createToken($user);
+
+        // Two parallel POST /reset-password with one link both pass the broker's
+        // token check before either deletes the row. The first one's action
+        // spends the link; the second runs the action with the same input.
+        $action = app(ResetsUserPasswords::class);
+        $action->reset($user, ['token' => $token, 'password' => 'First-Password1!', 'password_confirmation' => 'First-Password1!']);
+
+        try {
+            $action->reset($user->fresh(), ['token' => $token, 'password' => 'Second-Password1!', 'password_confirmation' => 'Second-Password1!']);
+            $this->fail('The second request with a spent link was accepted.');
+        } catch (ValidationException $e) {
+            $this->assertSame([PasswordResetRefusedResponse::MESSAGE], $e->errors()['email'] ?? null);
+        }
+
+        $this->assertTrue(Hash::check('First-Password1!', $user->fresh()->password));
+
+        // The link stays dead over HTTP too.
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`response.data.errors.email[0]`)
+        $this->postJson('/api/reset-password', [
+            'token' => $token,
+            'email' => 'user@example.com',
+            'password' => 'Third-Password1!',
+            'password_confirmation' => 'Third-Password1!',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.email.0', PasswordResetRefusedResponse::MESSAGE);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string}>
+     */
+    public static function wrongTypedResetFields(): array
+    {
+        return [
+            'token as an array' => [['token' => ['x']], 'token'],
+            'token as an object' => [['token' => ['a' => 'b']], 'token'],
+            'email as an array' => [['email' => ['user@example.com']], 'email'],
+            'password as an array' => [['password' => ['New-Password1!'], 'password_confirmation' => ['New-Password1!']], 'password'],
+        ];
+    }
+
+    /**
+     * A wrong-typed field on the unauthenticated reset is a 422 on that field,
+     * also while the e-mail has a pending reset; the pending reset is kept.
+     *
+     * @param  array<string, mixed>  $override
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('wrongTypedResetFields')]
+    public function test_a_wrong_typed_reset_field_is_a_422_on_the_field(array $override, string $field): void
+    {
+        $user = User::factory()->create(['email' => 'user@example.com', 'password' => Hash::make('Old-Password1!')]);
+        // A pending reset (any anonymous forgot-password makes one).
+        $token = Password::broker()->createToken($user);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:295
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (`response.data.message`)
+        $this->postJson('/api/reset-password', array_merge([
+            'token' => $token,
+            'email' => 'user@example.com',
+            'password' => 'New-Password1!',
+            'password_confirmation' => 'New-Password1!',
+        ], $override))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors([$field]);
+
+        $this->assertTrue(Hash::check('Old-Password1!', $user->fresh()->password));
+        $this->assertDatabaseHas('password_reset_tokens', ['email' => 'user@example.com']);
     }
 }

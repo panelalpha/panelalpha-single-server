@@ -9,7 +9,6 @@ use Tests\Browser\ClientArea\Tests\Traits\UserTrait;
 use Tests\DuskTestCase;
 
 /**
- * Ported from packages/api/tests/Browser/ClientArea/Tests/Auth/LoginTest.php.
  * The suite signs in as the live test user from DUSK_USER_FILE instead of
  * creating one.
  */

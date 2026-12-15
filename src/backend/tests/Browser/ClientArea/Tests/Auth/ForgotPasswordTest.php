@@ -9,9 +9,7 @@ use Tests\Browser\ClientArea\Tests\Traits\UserTrait;
 use Tests\DuskTestCase;
 
 /**
- * Ported from packages/api/tests/Browser/ClientArea/Tests/Auth/ForgotPasswordTest.php
- * (the old file's namespace was missing the `Tests` prefix). The positive case
- * uses the live test user's email from DUSK_USER_FILE.
+ * The positive case uses the live test user's email from DUSK_USER_FILE.
  */
 class ForgotPasswordTest extends DuskTestCase
 {
@@ -82,7 +80,7 @@ class ForgotPasswordTest extends DuskTestCase
 
         $this->browse(function (Browser $browser) {
             $browser->visit(new ForgotPasswordPage)
-                ->waitForText('False alert?')
+                ->waitForText('Remembered your password?')
                 ->click('a[href="/login"]')
                 ->waitForLocation('/login');
         });

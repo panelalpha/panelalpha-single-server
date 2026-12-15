@@ -15,8 +15,9 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Delegates to Laravel's `password.confirm` (`RequirePassword`): JSON `423`
  * while unconfirmed. A password login and a 2FA challenge confirm the session.
- * The Client Area has no password prompt for the 423 yet and shows its message
- * as is, so the message names what to do: sign in again with the password.
+ * The Client Area answers the 423 with its password prompt
+ * (`POST /user/confirm-password`) and runs the call again, so the message below
+ * is what an API client without such a prompt shows.
  */
 class ConfirmPasswordWhenRequired
 {

@@ -5,28 +5,21 @@ namespace App\Support;
 use PanelAlpha\ClientArea\Contracts\PanelUrl;
 use PanelAlpha\ClientArea\Contracts\SocialLoginCredentials;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\SocialLoginProviders;
 
 /**
- * Social-login providers the panel offers.
+ * Social-login providers the panel offers: those with Socialite credentials,
+ * from a paid edition's auth integrations ({@see SocialLoginCredentials}) when
+ * it keeps them, else `config/services.php`. Only drivers shipped with
+ * `laravel/socialite` are supported.
  *
- * The old panel read its enabled providers from the `integrations` table; Community
- * has no admin and no integration model, so a provider is offered when
- * its Laravel Socialite credentials are configured. A paid edition keeps them
- * in the panel ({@see SocialLoginCredentials}, the Admin Area's auth
- * integrations); those are preferred over `config/services.php`, and the
- * driver is then built from them without changing the config. Only drivers shipped with
- * `laravel/socialite` are supported – Microsoft would need an extra package,
- * which is not part of the approved Socialite dependency.
- *
- * The CA's `linkedin` slug maps to Socialite's `linkedin-openid` driver, the
- * only LinkedIn driver that carries a verified-email signal (`email_verified`)
- * a first account link requires. The CA keeps its own
- * slug, so `/home` still advertises `linkedin`.
+ * The CA's `linkedin` slug maps to `linkedin-openid`, the only LinkedIn driver
+ * with the verified-email signal a first account link requires.
  */
 final class SocialProviders
 {
     /** @var list<string> */
-    public const SUPPORTED = ['google', 'facebook', 'github', 'linkedin'];
+    public const SUPPORTED = SocialLoginProviders::SUPPORTED;
 
     /** CA slug => Socialite driver (a CA slug not listed here is its own driver). */
     private const DRIVERS = [

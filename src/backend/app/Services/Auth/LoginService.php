@@ -2,36 +2,45 @@
 
 namespace App\Services\Auth;
 
-use App\Models\User;
 use App\Services\Account\DeviceService;
+use App\Support\AccountEmail;
 use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Access\FreeEditionAccounts;
+use PanelAlpha\ClientArea\Contracts\ClientAreaSignOut;
 use PanelAlpha\ClientArea\Contracts\LoginPasswordSetup;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 
 /**
  * The Client Area login flow (/login).
  *
- * Two steps, exactly as the old panel: `{email}` alone answers "use_password",
- * then `{email, password}` either authenticates, starts the two-factor
- * challenge (stashing the challenged user where Fortify's challenge route
- * reads it), or fails validation. Kept out of the controller so the rules
- * (lookup, hashing, 2FA, session keys) live in one testable place.
+ * Two steps, as in 1.x: `{email}` alone answers "use_password", then
+ * `{email, password}` either authenticates, starts the two-factor challenge
+ * (stashing the user where Fortify's challenge route reads it), or fails validation.
  *
  * A user found is first offered the edition's set-password step
- * (`LoginPasswordSetup`: the paid sign-up's passwordless user, old
- * `force_set_password`; none in Community), whose answer replaces the password step.
+ * (`LoginPasswordSetup`, for the paid sign-up's passwordless user; none in
+ * Community), whose answer replaces the password step.
  */
 final class LoginService
 {
     /** The answer of a request that arrived without the session it needs. */
     public const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Refresh the page and try again.';
 
+    /**
+     * The activity entry of a wrong password for an existing account, with the
+     * address it came from and never what was typed, so password guessing is visible.
+     */
+    public const FAILED_ACTION = 'user.login_failed';
+
     public function __construct(
         private readonly StatefulGuard $guard,
         private readonly DeviceService $devices,
         private readonly LoginPasswordSetup $passwordSetup,
+        private readonly ClientAreaSignOut $signOut,
+        private readonly FreeEditionAccounts $accounts,
     ) {}
 
     /**
@@ -40,18 +49,15 @@ final class LoginService
     public function attempt(Request $request, string $email, ?string $password, bool $remember): LoginResult
     {
         // Sanctum only starts a session for a request from a stateful origin
-        // (Origin/Referer). A stateless login has nowhere to store the session
-        // (`session()` throws "Session store not set on request" and the request
-        // answered 500); answer the CA's 422 shape instead.
+        // (Origin/Referer); a stateless login has no session store, so it gets
+        // the CA's 422 shape.
         if (! $request->hasSession()) {
             throw ValidationException::withMessages([
                 'email' => [self::SESSION_EXPIRED_MESSAGE],
             ]);
         }
 
-        $user = User::query()
-            ->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])
-            ->first();
+        $user = AccountEmail::matching($email)->first();
 
         if ($user === null) {
             if ($password === null || $password === '') {
@@ -71,7 +77,16 @@ final class LoginService
         }
 
         if (! Hash::check($password, $user->password)) {
+            app(RequestActivity::class)->record($request, self::FAILED_ACTION, $user->getKey(), null, null);
+
             throw ValidationException::withMessages(['email' => ['These credentials do not match our records.']]);
+        }
+
+        // After the password, so only the account's holder learns it is
+        // inactive; before the 2FA step, which would sign it in.
+        $inactive = $this->accounts->refusal($user->getKey());
+        if ($inactive !== null) {
+            throw ValidationException::withMessages(['email' => [$inactive]]);
         }
 
         if ($user->hasEnabledTwoFactorAuthentication()) {
@@ -100,8 +115,6 @@ final class LoginService
 
     public function logout(Request $request): void
     {
-        $this->guard->logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
+        $this->signOut->signOut($request, $this->guard);
     }
 }

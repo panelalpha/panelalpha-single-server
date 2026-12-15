@@ -20,8 +20,8 @@ class AccountTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:512 (the old body's `success` key the CA expects)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (the old body's `success` key the CA expects)
         $this->actingAs($user)
             ->putJson('/api/user/edit', [
                 'first_name' => 'Ada',
@@ -41,27 +41,30 @@ class AccountTest extends TestCase
     }
 
     /**
-     * Both names are required and at most 20 characters, which is what the form's
-     * `NAME_MAX_LENGTH` enforces; the endpoint used to accept any length up to 255.
+     * The old endpoint's limit (`MyAccountController::update()`,
+     * app/Http/Controllers/User/MyAccountController.php:27-31: `String|max:255`).
+     * The form asks for at most 20 characters (`NAME_MAX_LENGTH`), as the old
+     * one did; the endpoint is not stricter than the old panel, so a name it
+     * wrote (a 26-character e-mail address for a wizard first user)
+     * can still be saved.
      *
      * @return array<string, array{int}>
      */
-    public static function namesLongerThanTheDocumentedMaximum(): array
+    public static function namesLongerThanTheOldMaximum(): array
     {
         return [
-            '31 characters' => [31],
-            '25 characters' => [25],
-            '21 characters' => [21],
+            '256 characters' => [256],
+            '300 characters' => [300],
         ];
     }
 
-    #[DataProvider('namesLongerThanTheDocumentedMaximum')]
-    public function test_refuses_a_name_longer_than_the_documented_maximum(int $length): void
+    #[DataProvider('namesLongerThanTheOldMaximum')]
+    public function test_refuses_a_name_longer_than_the_old_maximum(int $length): void
     {
         $user = User::factory()->create(['first_name' => 'Ada', 'last_name' => 'Lovelace']);
 
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:522 (the CA's name rules and error text)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA's name rules and error text)
         $this->actingAs($user)
             ->putJson('/api/user/edit', [
                 'first_name' => str_repeat('a', $length),
@@ -70,8 +73,8 @@ class AccountTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['first_name']);
 
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:522 (the CA's name rules and error text)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA's name rules and error text)
         $this->actingAs($user)
             ->putJson('/api/user/edit', [
                 'first_name' => 'Ada',
@@ -85,44 +88,98 @@ class AccountTest extends TestCase
         $this->assertSame('Lovelace', $user->last_name);
     }
 
-    public function test_refuses_empty_or_missing_names(): void
+    /**
+     * 1.x parity: the old endpoint took each name as optional (`String|max:255`,
+     * no `required`), so a profile without a name – an imported or API-made user
+     * – saves. The Client Area form still asks for both, as the old one did.
+     */
+    public function test_accepts_a_profile_without_names(): void
     {
         $user = User::factory()->create(['first_name' => 'Ada', 'last_name' => 'Lovelace']);
 
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:522 (the CA's name rules)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/account/profile/account.api.ts:46 (the CA's name rules)
         $this->actingAs($user)
-            ->putJson('/api/user/edit', ['first_name' => '', 'last_name' => ''])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['first_name', 'last_name']);
-
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:522 (the CA's name rules)
-        $this->actingAs($user)
-            ->putJson('/api/user/edit', ['company_name' => 'Example'])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['first_name', 'last_name']);
+            ->putJson('/api/user/edit', ['first_name' => '', 'last_name' => '', 'company_name' => 'Example'])
+            ->assertOk();
 
         $user->refresh();
-        $this->assertSame('Ada', $user->first_name);
-        $this->assertSame('Lovelace', $user->last_name);
+        $this->assertNull($user->first_name);
+        $this->assertNull($user->last_name);
+        $this->assertSame('Example', $user->company_name);
     }
 
-    public function test_accepts_the_documented_maximum_name_length(): void
+    /**
+     * The full name (`/home` user.name, which the Client Area shows) follows the first and last name, as the old
+     * panel's derived name did.
+     */
+    public function test_the_full_name_follows_a_change_of_the_first_or_last_name(): void
     {
-        $user = User::factory()->create(['first_name' => 'Ada', 'last_name' => 'Lovelace']);
+        $user = User::factory()->create(['name' => 'Fresh Seven QA', 'first_name' => 'Fresh', 'last_name' => 'Seven QA']);
 
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        $this->actingAs($user)->putJson('/api/user/edit', ['first_name' => 'Ada', 'last_name' => 'Seven QA'])->assertOk();
+        $this->assertSame('Ada Seven QA', $user->refresh()->name);
+
+        // A first name of spaces is cleared (TrimStrings): the full name is the last name alone.
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        $this->actingAs($user)->putJson('/api/user/edit', ['first_name' => '   ', 'last_name' => 'Seven QA'])->assertOk();
+        $user->refresh();
+        $this->assertNull($user->first_name);
+        $this->assertSame('Seven QA', $user->name);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
+        $this->actingAs($user)->getJson('/api/home')
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/app/router/boot-prefetch.ts:21 (the CA boots the store from the /home payload)
+            ->assertJsonPath('user.name', 'Seven QA');
+
+        // No first or last name: the company, as the old derived name.
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        $this->actingAs($user)->putJson('/api/user/edit', ['first_name' => '', 'last_name' => '', 'company_name' => 'Example'])->assertOk();
+        $this->assertSame('Example', $user->refresh()->name);
+    }
+
+    /**
+     * With every name cleared the full name falls back to the e-mail's local part, as for a user created without a name.
+     */
+    public function test_clearing_every_name_falls_back_to_the_email_local_part(): void
+    {
+        $user = User::factory()->create(['name' => 'Zed Old', 'first_name' => 'Zed', 'last_name' => 'Old', 'company_name' => null, 'email' => 'zed.user@example.com']);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        $this->actingAs($user)->putJson('/api/user/edit', ['first_name' => '', 'last_name' => '', 'company_name' => ''])->assertOk();
+        $this->assertSame('zed.user', $user->refresh()->name);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:260
+        $this->actingAs($user)->getJson('/api/home')
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/shared/session/session.store.ts:45 (the CA boots the store from the /home payload)
+            ->assertJsonPath('user.name', 'zed.user');
+    }
+
+    /**
+     * A stored name longer than the form's 20 characters (the wizard
+     * wrote a 26-character e-mail address into `first_name`) must not block the
+     * rest of the profile.
+     */
+    public function test_saves_a_long_stored_name_and_other_fields(): void
+    {
+        $user = User::factory()->create(['first_name' => 'admin@test-120.example.com', 'last_name' => '']);
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
         $this->actingAs($user)
             ->putJson('/api/user/edit', [
-                'first_name' => str_repeat('a', 20),
-                'last_name' => str_repeat('b', 20),
+                'first_name' => 'admin@test-120.example.com',
+                'last_name' => '',
+                'company_name' => 'Example',
+                'language' => 'en',
             ])
             ->assertOk();
 
         $user->refresh();
-        $this->assertSame(str_repeat('a', 20), $user->first_name);
-        $this->assertSame(str_repeat('b', 20), $user->last_name);
+        $this->assertSame('admin@test-120.example.com', $user->first_name);
+        $this->assertSame('Example', $user->company_name);
     }
 
     public function test_rejects_an_unknown_device_detection_or_language(): void
@@ -130,15 +187,15 @@ class AccountTest extends TestCase
         $user = User::factory()->create();
 
         // Old enum values only.
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:522 (the CA surfaces `error.response.data.message`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA surfaces `error.response.data.message`)
         $this->actingAs($user)
             ->putJson('/api/user/edit', ['new_device_detection' => 'always'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['new_device_detection']);
 
-        // CA: packages/client-area/src/views/Account.vue:512 (`Api.put('/user/edit', this.formValue)`)
-        // CA reads: packages/client-area/src/views/Account.vue:522 (the CA surfaces `error.response.data.message`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA surfaces `error.response.data.message`)
         $this->actingAs($user)
             ->putJson('/api/user/edit', ['language' => 'klingon'])
             ->assertStatus(422)
@@ -149,7 +206,7 @@ class AccountTest extends TestCase
     {
         $user = User::factory()->create(['email' => 'old@example.com', 'password' => 'password123']);
 
-        // CA: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (`Api.put('/user/edit/email', formData)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
         $this->actingAs($user)
             ->putJson('/api/user/edit/email', ['email' => 'New@Example.com', 'password' => 'password123'])
             ->assertOk();
@@ -162,8 +219,8 @@ class AccountTest extends TestCase
         User::factory()->create(['email' => 'taken@example.com']);
         $user = User::factory()->create(['email' => 'mine@example.com', 'password' => 'password123']);
 
-        // CA: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (`Api.put('/user/edit/email', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:50 (the CA shows `errors.email[0]`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA shows `errors.email[0]`)
         $this->actingAs($user)
             ->putJson('/api/user/edit/email', ['email' => 'TAKEN@example.com', 'password' => 'password123'])
             ->assertStatus(422)
@@ -174,17 +231,38 @@ class AccountTest extends TestCase
     {
         $user = User::factory()->create(['email' => 'mine@example.com', 'password' => 'password123']);
 
-        // CA: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (`Api.put('/user/edit/email', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (the old body's `success` key)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (the old body's `success` key)
         $this->actingAs($user)
             ->putJson('/api/user/edit/email', ['email' => 'mine@example.com', 'password' => 'password123'])
             ->assertOk()
             ->assertJson(['success' => true]);
 
-        // CA: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (`Api.put('/user/edit/email', formData)`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
         $this->actingAs($user)
             ->putJson('/api/user/edit/email', ['email' => 'MINE@example.com', 'password' => 'password123'])
             ->assertOk();
+
+        $this->assertSame('mine@example.com', $user->fresh()->email);
+    }
+
+    public function test_the_email_change_password_check_is_throttled(): void
+    {
+        $user = User::factory()->create(['email' => 'mine@example.com', 'password' => 'password123']);
+
+        // Six wrong guesses a minute (as POST /user/confirm-password); the
+        // seventh is refused before the password is checked.
+        for ($i = 0; $i < 6; $i++) {
+            // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
+            $this->actingAs($user)
+                ->putJson('/api/user/edit/email', ['email' => 'new'.$i.'@example.com', 'password' => 'wrong-'.$i])
+                ->assertStatus(422);
+        }
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
+        $this->actingAs($user)
+            ->putJson('/api/user/edit/email', ['email' => 'new@example.com', 'password' => 'password123'])
+            ->assertStatus(429);
 
         $this->assertSame('mine@example.com', $user->fresh()->email);
     }
@@ -193,8 +271,8 @@ class AccountTest extends TestCase
     {
         $user = User::factory()->create(['email' => 'old@example.com', 'password' => 'password123']);
 
-        // CA: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (`Api.put('/user/edit/email', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (the old body's `success` key)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (the old body's `success` key)
         $this->actingAs($user)
             ->putJson('/api/user/edit/email', ['email' => 'new@example.com', 'password' => 'password123'])
             ->assertOk()
@@ -207,8 +285,8 @@ class AccountTest extends TestCase
     {
         $user = User::factory()->create(['email' => 'old@example.com', 'password' => 'password123']);
 
-        // CA: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:38 (`Api.put('/user/edit/email', formData)`)
-        // CA reads: packages/client-area/src/mixins/ChangeEmailAddressMixin.js:52 (the CA surfaces `error.response.data.message`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:56
+        // CA reads: src/frontend/client-area/src/views/account/profile/DevicesTable.vue:336 (the CA surfaces `error.response.data.message`)
         $this->actingAs($user)
             ->putJson('/api/user/edit/email', ['email' => 'new@example.com', 'password' => 'wrong-password'])
             ->assertStatus(422)
@@ -221,13 +299,13 @@ class AccountTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/components/LanguageSwitcher.vue:161 (`Api.put('/user/language', {language})`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:425
         $this->actingAs($user)
             ->putJson('/api/user/language', ['language' => 'en'])
             ->assertOk();
         $this->assertSame('en', $user->fresh()->language);
 
-        // CA: packages/client-area/src/components/navbar/UserInfoDropdown.vue:265 (`Api.put('/user/dark-mode', {dark_mode})`)
+        // CA: src/frontend/client-area/src/app/shell/shell.api.ts:5
         $this->actingAs($user)
             ->putJson('/api/user/dark-mode', ['dark_mode' => true])
             ->assertOk();
@@ -236,9 +314,9 @@ class AccountTest extends TestCase
 
     public function test_account_endpoints_require_authentication(): void
     {
-        // CA: packages/client-area/src/views/Account.vue:512
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:46
         $this->putJson('/api/user/edit', ['first_name' => 'Ada'])->assertUnauthorized();
-        // CA: packages/client-area/src/components/navbar/UserInfoDropdown.vue:265
+        // CA: src/frontend/client-area/src/app/shell/shell.api.ts:5
         $this->putJson('/api/user/dark-mode', ['dark_mode' => true])->assertUnauthorized();
     }
 }

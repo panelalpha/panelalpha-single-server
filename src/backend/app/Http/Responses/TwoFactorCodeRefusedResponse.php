@@ -8,11 +8,8 @@ use Laravel\Fortify\Contracts\FailedTwoFactorLoginResponse;
 /**
  * The answer of POST /two-factor-challenge when the code is wrong.
  *
- * Fortify's stock response answers `The provided two factor authentication code
- * was invalid.` (and `… recovery code …` for a backup code). The guide quotes
- * the message the My Account dialog already shows for a wrong code,
- * `The entered code is invalid.`, so the sign-in step gets the same words (and
- * a wrong backup code its own).
+ * The same words the My Account dialog shows for a wrong code (and its own
+ * message for a wrong backup code) instead of Fortify's stock text.
  */
 final class TwoFactorCodeRefusedResponse implements FailedTwoFactorLoginResponse
 {

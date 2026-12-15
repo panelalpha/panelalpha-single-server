@@ -15,7 +15,14 @@ use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\AbstractProvider;
 use Laravel\Socialite\Two\User as SocialiteTwoUser;
 use Mockery;
+use Illuminate\Database\UniqueConstraintViolationException;
+use PanelAlpha\ClientArea\Contracts\PanelUser;
+use PanelAlpha\ClientArea\Contracts\SocialIdentity;
 use PanelAlpha\ClientArea\Contracts\SocialLoginCredentials;
+use PanelAlpha\ClientArea\Contracts\SocialUserResolution;
+use PanelAlpha\ClientArea\Contracts\SocialUserResolver;
+use App\Services\Auth\SingleUserSocialResolver;
+use Illuminate\Support\Facades\RateLimiter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PragmaRX\Google2FA\Google2FA;
 use RuntimeException;
@@ -54,8 +61,9 @@ class SocialLoginTest extends TestCase
     }
 
     /**
-     * Mock the Socialite stateless provider chain: the service always passes the
-     * SPA callback URL to `redirectUrl()`, so a wrong callback fails the test.
+     * Mock the Socialite provider chain: the service always passes the SPA
+     * callback URL to `redirectUrl()`, so a wrong callback fails the test, and
+     * never makes the driver stateless.
      */
     private function fakeSocialite(string $provider, SocialiteUser $remote, string $target = 'https://provider.example/authorize', ?string $origin = null): void
     {
@@ -63,7 +71,8 @@ class SocialLoginTest extends TestCase
         $providerMock->shouldReceive('redirectUrl')
             ->with(($origin ?? config('app.url')).'/auth/'.$provider.'/callback')
             ->andReturnSelf();
-        $providerMock->shouldReceive('stateless')->andReturnSelf();
+        $providerMock->shouldNotReceive('stateless');
+        $providerMock->shouldReceive('setRequest')->andReturnSelf();
         $providerMock->shouldReceive('user')->andReturn($remote);
         $redirect = Mockery::mock(RedirectResponse::class);
         $redirect->shouldReceive('getTargetUrl')->andReturn($target);
@@ -96,10 +105,114 @@ class SocialLoginTest extends TestCase
     private function assertAccountExists(\Illuminate\Testing\TestResponse $response): void
     {
         $response->assertStatus(422)
-            // CA reads: packages/client-area/src/views/SocialLogin.vue:58 (`error_type === "account_already_exists"`)
+            // CA reads: src/frontend/client-area/src/views/auth/login/social-callback-redirect.ts:60 (`error_type === "account_already_exists"`)
             ->assertJsonPath('error_type', 'account_already_exists')
-            // CA reads: packages/client-area/src/apis/Api.js:77 (numeric keys show the message alone)
             ->assertJsonPath('errors.0.0', 'Account Already Exists');
+    }
+
+    /** The Client Area's own XHR: its Origin makes the request stateful (Sanctum), so it has the browser's session. */
+    private function fromClientArea(): static
+    {
+        return $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080');
+    }
+
+    /**
+     * Google as Socialite builds it from config, with its token and user calls answered here; `$calls` counts them.
+     *
+     * @param  array<string, mixed>  $user
+     */
+    private function fakeGoogleRoundTrip(array $user, int &$calls): void
+    {
+        $handler = function () use ($user, &$calls) {
+            $calls++;
+
+            return \GuzzleHttp\Promise\Create::promiseFor($calls % 2 === 1
+                ? new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'application/json'], (string) json_encode(['access_token' => 'token', 'expires_in' => 3600]))
+                : new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'application/json'], (string) json_encode($user)));
+        };
+        $driver = Socialite::driver('google');
+        $this->assertInstanceOf(AbstractProvider::class, $driver);
+        $driver->setHttpClient(new \GuzzleHttp\Client(['handler' => \GuzzleHttp\HandlerStack::create($handler)]));
+    }
+
+    public function test_redirect_url_keeps_a_state_for_the_callback_in_the_browsers_session(): void
+    {
+        $this->enableProvider('google');
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $url = (string) $this->fromClientArea()->getJson('/api/auth/google/redirect-url')->assertOk()->json('data.url');
+
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertIsString($query['state'] ?? null);
+        $this->assertSame(40, strlen($query['state']));
+        $this->assertSame($query['state'], session('state'));
+    }
+
+    public function test_a_sign_in_this_browser_started_signs_in_once(): void
+    {
+        $user = User::factory()->create(['email' => 'panel@example.com']);
+        $this->enableProvider('google');
+        $calls = 0;
+        $this->fakeGoogleRoundTrip(['sub' => '1', 'email' => 'panel@example.com', 'email_verified' => true, 'name' => 'Panel'], $calls);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $url = (string) $this->fromClientArea()->getJson('/api/auth/google/redirect-url')->assertOk()->json('data.url');
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $state = (string) $query['state'];
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373 (the query string the provider sent back)
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
+        $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state='.urlencode($state))
+            ->assertOk()->assertJsonPath('user.email', 'panel@example.com');
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame(2, $calls);
+        $this->assertNull(session('state'));
+
+        // The state is used up: the same callback again is someone replaying it. (A fresh driver, as every PHP-FPM
+        // request builds: Socialite keeps the user it read on a driver.)
+        auth()->guard('web')->logout();
+        Socialite::forgetDrivers();
+        $this->fakeGoogleRoundTrip(['sub' => '1', 'email' => 'panel@example.com', 'email_verified' => true], $calls);
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (any other `error_type` goes back to the login page)
+        $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state='.urlencode($state))
+            ->assertStatus(422)->assertJsonPath('error_type', 'invalid_state');
+        $this->assertSame(2, $calls);
+    }
+
+    /**
+     * Login CSRF and a stolen code: a callback with a `state` this browser was not given, or with none, never reaches
+     * the provider and signs no one in.
+     */
+    public function test_a_callback_this_browser_did_not_start_is_refused_before_the_provider_is_asked(): void
+    {
+        User::factory()->create(['email' => 'panel@example.com']);
+        $this->enableProvider('google');
+        $calls = 0;
+        $this->fakeGoogleRoundTrip(['sub' => '1', 'email' => 'panel@example.com', 'email_verified' => true], $calls);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318 (this browser started a sign-in of its own)
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url')->assertOk();
+
+        foreach (['?code=c0de&state=someone-elses', '?code=c0de', '?code=c0de&state='.urlencode('{"reseller_domain":"elsewhere.example.net"}')] as $query) {
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+            // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (any other `error_type` goes back to the login page)
+            // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (numeric keys show the message alone)
+            $this->fromClientArea()->postJson('/api/auth/google/callback'.$query)
+                ->assertStatus(422)
+                ->assertJsonPath('error_type', 'invalid_state')
+                ->assertJsonPath('errors.0.0', 'This sign-in was not started in this browser. Start it again from the login page.');
+        }
+
+        // A browser that started nothing at all.
+        $this->flushSession();
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (any other `error_type` goes back to the login page)
+        $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state=x')
+            ->assertStatus(422)->assertJsonPath('error_type', 'invalid_state');
+
+        $this->assertSame(0, $calls);
+        $this->assertGuest();
     }
 
     public function test_redirect_url_returns_the_socialite_url(): void
@@ -107,10 +220,10 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('google');
         $this->fakeSocialite('google', $this->remoteUser('1', 'a@example.com'), 'https://accounts.google.com/o/oauth2/auth?x=1');
 
-        // CA: packages/client-area/src/views/Login.vue:757
-        $response = $this->getJson('/api/auth/google/redirect-url');
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $response = $this->fromClientArea()->getJson('/api/auth/google/redirect-url');
 
-        // CA reads: packages/client-area/src/views/Login.vue:759
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response->assertOk()->assertJsonPath('data.url', 'https://accounts.google.com/o/oauth2/auth?x=1');
     }
 
@@ -120,10 +233,10 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('google');
         $this->fakeSocialite('google', $this->remoteUser('1', 'a@example.com'), 'https://accounts.google.com/o/oauth2/auth?x=1', 'https://new.example.com:8443');
 
-        // CA: packages/client-area/src/views/Login.vue:757
-        $response = $this->getJson('/api/auth/google/redirect-url');
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $response = $this->fromClientArea()->getJson('/api/auth/google/redirect-url');
 
-        // CA reads: packages/client-area/src/views/Login.vue:759
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response->assertOk()->assertJsonPath('data.url', 'https://accounts.google.com/o/oauth2/auth?x=1');
     }
 
@@ -134,10 +247,10 @@ class SocialLoginTest extends TestCase
         // No Socialite mock here: the driver is built from config/services.php,
         // which must carry the `redirect` key Socialite requires
         // (vendor/laravel/socialite/src/SocialiteManager.php:242).
-        // CA: packages/client-area/src/views/Login.vue:757
-        $response = $this->getJson('/api/auth/google/redirect-url');
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $response = $this->fromClientArea()->getJson('/api/auth/google/redirect-url');
 
-        // CA reads: packages/client-area/src/views/Login.vue:759
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response->assertOk();
         $url = $response->json('data.url');
         $this->assertIsString($url);
@@ -147,8 +260,8 @@ class SocialLoginTest extends TestCase
 
     public function test_redirect_url_is_404_for_an_unconfigured_provider(): void
     {
-        // CA: packages/client-area/src/views/Login.vue:757
-        $this->getJson('/api/auth/google/redirect-url')->assertNotFound();
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url')->assertNotFound();
     }
 
     public function test_callback_signs_in_the_stored_provider_id_only(): void
@@ -162,11 +275,11 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('987', 'social@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback');
 
-        // CA reads: packages/client-area/src/apis/Auth.js:154
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
         $response->assertOk()->assertJsonPath('user.email', 'panel@example.com');
         $this->assertAuthenticatedAs($user);
     }
@@ -180,7 +293,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('other-2', 'panel@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback');
 
@@ -196,7 +309,7 @@ class SocialLoginTest extends TestCase
         // store.
         $this->fakeSocialite('google', $this->remoteUser('', 'panel@example.com', ['verified_email' => true]));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/google/callback');
 
@@ -210,7 +323,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('google');
         $this->fakeSocialite('google', $this->remoteUser('1', 'other@example.com', ['verified_email' => true]));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/google/callback');
 
@@ -225,7 +338,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('google');
         $this->fakeSocialite('google', $this->remoteUser('1', 'panel@example.com', ['verified_email' => false]));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/google/callback');
 
@@ -241,7 +354,7 @@ class SocialLoginTest extends TestCase
         // first link must be refused even with an equal email.
         $this->fakeSocialite('facebook', $this->remoteUser('1', 'panel@example.com', ['verified' => true]));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/facebook/callback');
 
@@ -259,11 +372,11 @@ class SocialLoginTest extends TestCase
         // (vendor/laravel/socialite/src/Two/LinkedInOpenIdProvider.php:80).
         $this->fakeSocialite('linkedin', $this->remoteUser('77', 'PANEL@example.com', ['email_verified' => true]));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/linkedin/callback');
 
-        // CA reads: packages/client-area/src/apis/Auth.js:154
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
         $response->assertOk()->assertJsonPath('user.email', 'panel@example.com');
         $this->assertAuthenticatedAs($user);
 
@@ -278,10 +391,10 @@ class SocialLoginTest extends TestCase
         // No Socialite mock here: the driver is built from services.linkedin-openid
         // and must be the OpenID driver (linkedin.com/oauth/v2/authorization),
         // not the legacy one.
-        // CA: packages/client-area/src/views/Login.vue:757
-        $response = $this->getJson('/api/auth/linkedin/redirect-url');
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $response = $this->fromClientArea()->getJson('/api/auth/linkedin/redirect-url');
 
-        // CA reads: packages/client-area/src/views/Login.vue:759
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response->assertOk();
         $url = $response->json('data.url');
         $this->assertIsString($url);
@@ -322,7 +435,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('linkedin');
         $this->fakeSocialite('linkedin', $this->remoteUser('77', 'panel@example.com', $raw));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/linkedin/callback');
 
@@ -341,7 +454,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('987', 'panel@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback')
             ->assertOk();
@@ -362,15 +475,16 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('987', 'panel@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback');
 
         // The unchanged CA cannot finish a 2FA challenge
         // after a provider login, so a 2FA user is refused with the old-style
-        // key-0 422; the old `{two_factor:true}` answer must be gone.
-        // CA reads: packages/client-area/src/apis/Api.js:77 (numeric keys show the message alone)
+        // 422 with an `error_type`; the old `{two_factor:true}` answer must be gone.
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (numeric keys show the message alone)
         $response->assertStatus(422)
+            ->assertJsonPath('error_type', 'two_factor_enabled')
             ->assertJsonPath('errors.0.0', 'Two-factor authentication is enabled – sign in with your password.')
             ->assertJsonMissingPath('two_factor');
     }
@@ -386,7 +500,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('987', 'panel@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback')
             ->assertStatus(422);
@@ -406,7 +520,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('google');
         $this->fakeSocialite('google', $this->remoteUser('1', 'panel@example.com', ['verified_email' => true]));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/google/callback')
             ->assertStatus(422);
@@ -491,7 +605,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('987', 'panel@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback')
             ->assertOk();
@@ -505,7 +619,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('facebook');
         $this->fakeSocialite('facebook', $this->remoteUser('5', 'other@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/facebook/callback');
 
@@ -518,7 +632,7 @@ class SocialLoginTest extends TestCase
         $this->enableProvider('github');
         $this->fakeSocialite('github', $this->remoteUser('1', 'a@example.com'));
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/github/callback')
             ->assertNotFound();
@@ -528,10 +642,10 @@ class SocialLoginTest extends TestCase
     {
         $this->enableProvider('linkedin');
 
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home');
 
-        // CA reads: packages/client-area/src/views/Login.vue:544
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:416
         $response->assertOk()->assertJsonPath('app.integrations.auth', ['linkedin']);
     }
 
@@ -552,15 +666,15 @@ class SocialLoginTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->getJson('/api/home');
-        // CA reads: packages/client-area/src/views/Login.vue:544
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:416
         $response->assertOk()->assertJsonPath('app.integrations.auth', ['google', 'github']);
 
         // No Socialite mock: the real driver is built from the panel's client.
-        // CA: packages/client-area/src/views/Login.vue:757
-        $response = $this->getJson('/api/auth/google/redirect-url');
-        // CA reads: packages/client-area/src/views/Login.vue:759
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $response = $this->fromClientArea()->getJson('/api/auth/google/redirect-url');
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response->assertOk();
         $this->assertStringContainsString('client_id=panel-id', (string) $response->json('data.url'));
         $this->assertNull(config('services.google.client_id'));
@@ -575,7 +689,7 @@ class SocialLoginTest extends TestCase
 
     public function test_callback_is_404_for_an_unconfigured_provider(): void
     {
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $this->postJson('/api/auth/google/callback')->assertNotFound();
     }
 
@@ -585,16 +699,209 @@ class SocialLoginTest extends TestCase
 
         $providerMock = Mockery::mock(AbstractProvider::class);
         $providerMock->shouldReceive('redirectUrl')->andReturnSelf();
-        $providerMock->shouldReceive('stateless')->andReturnSelf();
+        $providerMock->shouldReceive('setRequest')->andReturnSelf();
         $providerMock->shouldReceive('user')->andThrow(new RuntimeException('denied'));
         Socialite::shouldReceive('driver')->with('google')->andReturn($providerMock);
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/auth/google/callback');
 
-        // CA reads: packages/client-area/src/apis/Api.js:77 (numeric error keys show the message alone)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (numeric error keys show the message alone)
         $response->assertStatus(422)
             ->assertJsonPath('errors.0.0', 'Something went wrong. Please try again later.');
+    }
+
+    /**
+     * A resolver that answers from a script and records what the host calls, so
+     * the order of the host's steps can be asserted.
+     *
+     * @param  list<SocialUserResolution>  $finds  one answer per `find()` call
+     * @param  list<string>  $log  filled with the calls in order
+     */
+    private function fakeResolver(array $finds, ?User $registered, array &$log, ?\Closure $onSignedIn = null): void
+    {
+        $this->app->instance(SocialUserResolver::class, new class($finds, $registered, $log, $onSignedIn) implements SocialUserResolver
+        {
+            /**
+             * @param  list<SocialUserResolution>  $finds
+             * @param  list<string>  $log
+             */
+            public function __construct(private array $finds, private readonly ?User $registered, private array &$log, private readonly ?\Closure $onSignedIn) {}
+
+            public function find(SocialIdentity $identity): SocialUserResolution
+            {
+                $this->log[] = 'find';
+
+                return array_shift($this->finds) ?? throw new RuntimeException('find() called too often');
+            }
+
+            public function register(Request $request, SocialIdentity $identity): PanelUser
+            {
+                $this->log[] = 'register';
+
+                return $this->registered ?? throw new UniqueConstraintViolationException('sqlite', 'insert into users', [], new RuntimeException('duplicate'));
+            }
+
+            public function signedIn(PanelUser $user, SocialIdentity $identity): void
+            {
+                $this->log[] = 'signedIn';
+
+                if ($this->onSignedIn !== null) {
+                    ($this->onSignedIn)($user);
+                }
+            }
+        });
+    }
+
+    public function test_the_default_resolver_is_the_single_user_one(): void
+    {
+        $this->assertInstanceOf(SingleUserSocialResolver::class, app(SocialUserResolver::class));
+    }
+
+    public function test_a_register_answer_creates_the_user_signs_in_and_writes_the_link(): void
+    {
+        $user = User::factory()->create(['email' => 'new@example.com']);
+        $log = [];
+        $this->fakeResolver([SocialUserResolution::register()], $user, $log);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('g-9', 'new@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/google/callback');
+
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
+        $response->assertOk()->assertJsonPath('user.email', 'new@example.com');
+        $this->assertSame(['find', 'register', 'signedIn'], $log);
+        $this->assertAuthenticatedAs($user);
+        $user->refresh();
+        $this->assertSame('g-9', $user->social_auth['google_id'] ?? null);
+        $this->assertSame('g-9', $user->social_auth['google_user']['id'] ?? null);
+    }
+
+    public function test_a_found_two_factor_user_calls_neither_signed_in_nor_writes(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'panel@example.com',
+            'two_factor_secret' => encrypt(app(Google2FA::class)->generateSecretKey()),
+            'two_factor_confirmed_at' => now(),
+        ]);
+        $log = [];
+        $this->fakeResolver([SocialUserResolution::found($user)], null, $log);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('1', 'panel@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/google/callback')
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (`error_type`)
+            ->assertJsonPath('error_type', 'two_factor_enabled');
+
+        $this->assertSame(['find'], $log);
+        $this->assertGuest();
+        $user->refresh();
+        $this->assertNull($user->social_auth['google_id'] ?? null);
+    }
+
+    public function test_a_closed_registration_answers_its_error_type(): void
+    {
+        $log = [];
+        $this->fakeResolver([SocialUserResolution::registrationClosed()], null, $log);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('1', 'new@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/google/callback');
+
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (numeric keys show the message alone)
+        $response->assertStatus(422)
+            ->assertJsonPath('error_type', 'registration_closed')
+            ->assertJsonPath('errors.0.0', 'Sign-up is closed. Ask the administrator for an account.');
+        $this->assertSame(['find'], $log);
+        $this->assertGuest();
+    }
+
+    public function test_a_missing_email_answers_its_error_type(): void
+    {
+        $log = [];
+        $this->fakeResolver([SocialUserResolution::noEmail()], null, $log);
+        $this->enableProvider('github');
+        $this->fakeSocialite('github', $this->remoteUser('1', ''));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/github/callback');
+
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (numeric keys show the message alone)
+        $response->assertStatus(422)
+            ->assertJsonPath('error_type', 'no_email')
+            ->assertJsonPath('errors.0.0', 'Your account with this provider gives no confirmed e-mail address.');
+        $this->assertGuest();
+    }
+
+    public function test_signed_in_runs_after_login_and_before_the_link_write(): void
+    {
+        $user = User::factory()->create(['email' => 'panel@example.com']);
+        $log = [];
+        $seen = [];
+        $this->fakeResolver([SocialUserResolution::found($user)], null, $log, function (User $u) use (&$seen): void {
+            $seen = [
+                'authenticated' => auth()->check(),
+                'linked' => User::query()->find($u->id)?->social_auth['google_id'] ?? null,
+            ];
+        });
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('1', 'panel@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/google/callback')
+            ->assertOk();
+
+        $this->assertSame(['find', 'signedIn'], $log);
+        $this->assertSame(['authenticated' => true, 'linked' => null], $seen);
+        $this->assertSame('1', $user->refresh()->social_auth['google_id'] ?? null);
+    }
+
+    public function test_a_unique_violation_on_register_looks_again_and_signs_in_the_winner(): void
+    {
+        $user = User::factory()->create(['email' => 'new@example.com']);
+        $log = [];
+        $this->fakeResolver([SocialUserResolution::register(), SocialUserResolution::found($user)], null, $log);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('g-3', 'new@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $response = $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/google/callback');
+
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
+        $response->assertOk()->assertJsonPath('user.email', 'new@example.com');
+        $this->assertSame(['find', 'register', 'find', 'signedIn'], $log);
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame('g-3', $user->refresh()->social_auth['google_id'] ?? null);
+    }
+
+    public function test_the_callback_is_limited_to_five_requests_a_minute_per_ip(): void
+    {
+        RateLimiter::clear(TestNetwork::LOOPBACK);
+        User::factory()->create(['email' => 'panel@example.com', 'social_auth' => ['github_id' => 'stored']]);
+        $this->enableProvider('github');
+        $this->fakeSocialite('github', $this->remoteUser('other', 'panel@example.com'));
+
+        for ($i = 0; $i < 5; $i++) {
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+            $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+                ->postJson('/api/auth/github/callback')
+                ->assertStatus(422);
+        }
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
+            ->postJson('/api/auth/github/callback')
+            ->assertStatus(429);
     }
 }

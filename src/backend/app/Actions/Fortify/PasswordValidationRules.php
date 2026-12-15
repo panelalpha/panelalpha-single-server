@@ -32,6 +32,7 @@ trait PasswordValidationRules
      */
     protected function passwordPolicy(): array
     {
-        return ['required', 'string', Password::defaults()];
+        // bcrypt refuses a NUL byte (a ValueError), which the policy would count as a symbol.
+        return ['required', 'string', 'not_regex:/\x00/', Password::defaults()];
     }
 }

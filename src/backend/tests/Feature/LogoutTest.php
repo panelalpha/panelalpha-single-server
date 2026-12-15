@@ -20,8 +20,8 @@ class LogoutTest extends TestCase
         $user = User::factory()->create();
 
         // Origin makes Sanctum's stateful middleware start the session.
-        // CA: packages/client-area/src/apis/Auth.js:273 (`Api.post('/logout')`)
-        // CA reads: packages/client-area/src/apis/Auth.js:273 (the CA clears local state on success)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:266
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (the CA clears local state on success)
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/logout')
@@ -33,7 +33,7 @@ class LogoutTest extends TestCase
 
     public function test_logout_requires_authentication(): void
     {
-        // CA: packages/client-area/src/apis/Auth.js:273 (`Api.post('/logout')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:266
         $this->postJson('/api/logout')->assertUnauthorized();
     }
 }
