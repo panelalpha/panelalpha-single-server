@@ -6,8 +6,7 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * GET /projects/onboarding/themes – the old OnboardingController::themes query
- * (OnboardingChooseTemplateModal.vue builds it). Moved from client-area-legacy
- * with the catalog.
+ * (OnboardingChooseTemplateModal.vue builds it).
  */
 final class OnboardingThemesRequest extends FormRequest
 {

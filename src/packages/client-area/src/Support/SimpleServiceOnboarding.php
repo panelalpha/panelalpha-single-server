@@ -10,7 +10,7 @@ use PanelAlpha\ClientArea\Services\HostingService;
  * theme step, no advanced form, nothing installed from a template – the domain
  * step asks for a domain (a free subdomain of the Engine's sites base among
  * the choices), the site keeps the name sent (else its domain), every project
- * type is allowed and the theme browser blocks nothing (today's values).
+ * type is allowed and the theme browser blocks nothing.
  */
 final class SimpleServiceOnboarding implements ServiceOnboarding
 {
@@ -65,8 +65,7 @@ final class SimpleServiceOnboarding implements ServiceOnboarding
                     'files' => true,
                     // Exposed only for the CA "coming soon" chip (old panel).
                     'go' => true,
-                    // WordPress import through the Engine (Engine 2.2.0
-                    // Every old method but FTP).
+                    // WordPress import through the Engine: every old method but FTP.
                     'migrations' => true,
                 ],
                 'user_configurable_options' => [],
@@ -111,5 +110,11 @@ final class SimpleServiceOnboarding implements ServiceOnboarding
     public function allowsProjectType(HostingService $service, string $type): bool
     {
         return true;
+    }
+
+    /** No plan, so no site builder. */
+    public function hasExternalWordPressBuilder(HostingService $service): bool
+    {
+        return false;
     }
 }

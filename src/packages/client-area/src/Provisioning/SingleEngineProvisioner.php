@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Provisioning;
 
+use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
@@ -27,8 +28,21 @@ final class SingleEngineProvisioner implements ApplicationProvisioner
 
     public function provision(Authenticatable $owner, ProvisionRequest $request): ProvisionResult
     {
-        $response = (new ProjectsApi($this->engines->forEngine(EngineConnection::DEFAULT_ID)))
-            ->create($request->toEnginePayload());
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
+
+        if ($request->restoreFrom !== null) {
+            return $this->restore($request->restoreFrom, $request);
+        }
+
+        // A replacement is made on the Engine of the row it replaces
+        // (ProvisionRequest::$replaces); Community has that one Engine.
+        $engineId = $request->replaces !== null ? $request->replaces->engine_id : EngineConnection::DEFAULT_ID;
+        $projects = new ProjectsApi($this->engines->forEngine($engineId));
+        // A copy takes only its name and domain (ProvisionRequest::$copyOf).
+        $response = $request->copyOf !== null
+            ? $projects->copy($request->copyOf->engineProject(), true, $request->copyParams())
+            : $projects->create($request->toEnginePayload());
 
         $task = (array) $response->json('data');
         $username = $task['username'] ?? $request->username;
@@ -51,16 +65,40 @@ final class SingleEngineProvisioner implements ApplicationProvisioner
 
         // The panel knows the kind it asked for, so
         // the created row carries `type = custom` at once (a classic or container
-        // project is custom until the WordPress probe refines it). Without it
-        // every kind-gated action (rename, staging, copy, push) is refused until
-        // the hourly probe runs (up to an hour).
+        // project is custom until the WordPress probe refines it), so the
+        // kind-gated actions (rename, staging, copy, push) work at once.
         // The panel asked for this project, so panel-wide defaults (the
         // automatic-backup schedule) apply to it, unlike a mirrored one.
         $application = Application::query()->firstOrCreate(
-            ['engine_id' => EngineConnection::DEFAULT_ID, 'engine_username' => $username],
-            ['domain' => $domain, 'status' => 'pending', 'engine_created_at' => Carbon::now(), 'panel_created_at' => Carbon::now(), 'type' => Application::TYPE_CUSTOM],
+            ['engine_id' => $engineId, 'engine_username' => $username],
+            ['domain' => $domain, 'status' => 'pending', 'engine_created_at' => Carbon::now(), 'panel_created_at' => Carbon::now(), 'type' => $request->copyOf->type ?? Application::TYPE_CUSTOM],
         );
 
         return new ProvisionResult($application, Payload::int($task['id'] ?? null));
+    }
+
+    /**
+     * A project made from a backup (ProvisionRequest::$restoreFrom): the
+     * Engine creates it at the 202 and restores the backup into it in a task,
+     * so the row is recorded `pending` with the source's type, as a copy's.
+     * Community has no plan, so no limits go with it.
+     */
+    private function restore(BackupSource $source, ProvisionRequest $request): ProvisionResult
+    {
+        $engineId = $source->engineId();
+        $answer = $source->restoreInto($this->engines->forEngine($engineId), $request->restoreParams());
+
+        $username = Payload::nullableString($answer['project']['username'] ?? null) ?? $request->username;
+        if ($username === null || $username === '') {
+            throw new \RuntimeException('The Engine did not return the new project username.');
+        }
+        $domain = Payload::nullableString($answer['project']['domain'] ?? null) ?? $request->domain;
+
+        $application = Application::query()->firstOrCreate(
+            ['engine_id' => $engineId, 'engine_username' => $username],
+            ['domain' => $domain, 'status' => 'pending', 'engine_created_at' => Carbon::now(), 'panel_created_at' => Carbon::now(), 'type' => $source->type()],
+        );
+
+        return new ProvisionResult($application, $answer['task_id']);
     }
 }

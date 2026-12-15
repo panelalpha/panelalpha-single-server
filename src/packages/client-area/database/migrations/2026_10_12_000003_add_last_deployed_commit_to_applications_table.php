@@ -5,11 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Panel-owned git bookkeeping: the message and time of the commit
- * the panel last deployed, beside `git_last_commit_hash`. The Engine's deploy
- * task details carry only the hash (`Jobs/RebuildProject.php` writes
- * `details.git_commit`), so `WatchDeployLogJob` reads them from the Engine's
- * `git/commits` log and the `GitPresenter` shows them without a live call.
+ * Message and time of the commit the panel last deployed: the Engine's deploy
+ * task carries only the hash, so `WatchDeployLogJob` reads them from `git/commits`.
  */
 return new class extends Migration
 {

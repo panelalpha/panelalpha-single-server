@@ -6,22 +6,14 @@ use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\ClientArea\Models\Application;
-use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * The plain attacher of the `GitSourceAttacher` seam: attach the git
- * source to an eligible project with the Engine's plain
- * `POST /projects/{u}/source`. A definite `project_not_eligible` is the
- * old-style 422 with a user-safe message; a `source_already_attached` answers
- * the accepted state; any other Engine refusal –
- * including the busy 409 while the domain-step project still prepares –
- * bubbles. Waiting out that busy 409 in the background is the classic-project replacement
- * {@see ClassicOnboardingGitAttacher} layers on top of this attacher (see
- * {@see self::isBusy()}); that one is the seam's default, and this class is the
- * controller default no more.
- *
- * The caller ({@see OnboardingDeployService}) follows the accepted install;
- * this class only owns the Engine attach.
+ * The plain attacher of the `GitSourceAttacher` seam: attach the git source to
+ * an eligible project with `POST /projects/{u}/source`. A definite
+ * `project_not_eligible` is a 422 with a user-safe message, a
+ * `source_already_attached` answers the accepted state, and any other Engine
+ * refusal bubbles, the busy 409 included ({@see ClassicOnboardingGitAttacher}
+ * waits that one out).
  */
 final class EngineGitSourceAttacher implements GitSourceAttacher
 {
@@ -43,14 +35,14 @@ final class EngineGitSourceAttacher implements GitSourceAttacher
             // A classic project or one that already runs an application: the
             // old-style 422 with a user-safe message, never the Engine's caller
             // instruction.
-            if (self::hasProblemCode($e, 'project_not_eligible')) {
+            if ($e->hasProblem('project_not_eligible')) {
                 throw ValidationException::withMessages(['git_repo' => [self::CLASSIC_REFUSAL]]);
             }
 
             // The project already has the git source: a repeated
             // `POST /projects/deploy` answers the accepted state, so it never
             // writes a failed row or sends a notification.
-            if (self::hasProblemCode($e, 'source_already_attached')) {
+            if ($e->hasProblem('source_already_attached')) {
                 return GitSourceAttachResult::handled();
             }
 
@@ -61,8 +53,7 @@ final class EngineGitSourceAttacher implements GitSourceAttacher
     }
 
     /**
-     * The plain `POST source` default keeps no onboarding state: the domain
-     * step's classic-onboarding marker is the classic-replacement workaround's.
+     * The plain `POST source` attacher keeps no onboarding state.
      */
     public function domainStepCreated(Application $application, ?string $sourceType): void
     {
@@ -71,40 +62,14 @@ final class EngineGitSourceAttacher implements GitSourceAttacher
 
     /**
      * Whether the Engine refused the attach only because the domain-step
-     * project is still preparing (a 409 without a definite refusal code), so a
-     * background retry can still succeed.
+     * project is still preparing (`ProjectRebuild::whileIdle`), so a
+     * background retry can still succeed. Its definite 409 refusals
+     * (`SourceAttacher::assertEligible`, core/app/Lib/Project/SourceAttacher.php:82-99)
+     * carry a `problems[].code`; the busy ones do not
+     * (`core/app/Exceptions/DeployBusyException.php`).
      */
     public static function isBusy(EngineRequestException $e): bool
     {
-        return $e->engineStatus === 409 && ! self::isDefiniteAttachConflict($e);
-    }
-
-    /**
-     * Whether the Engine refusal carries a stable `problems[].code`
-     * (`core/app/Exceptions/ProblemException.php:38`, rendered by the Engine
-     * handler beside `errors`).
-     */
-    private static function hasProblemCode(EngineRequestException $e, string $code): bool
-    {
-        foreach (Payload::objects($e->response?->json('problems')) as $problem) {
-            if (Payload::nullableString($problem['code'] ?? null) === $code) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether the Engine's 409 is a definite refusal of the git source
-     * (`SourceAttacher::assertEligible`, core/app/Lib/Project/SourceAttacher.php:82-99)
-     * rather than the project still preparing (`ProjectRebuild::whileIdle`). The
-     * definite refusals carry a `problems[].code`; the busy ones do not
-     * (`core/app/Exceptions/DeployBusyException.php`).
-     */
-    private static function isDefiniteAttachConflict(EngineRequestException $e): bool
-    {
-        return self::hasProblemCode($e, 'source_already_attached')
-            || self::hasProblemCode($e, 'project_not_eligible');
+        return $e->engineStatus === 409 && ! $e->hasProblem('source_already_attached', 'project_not_eligible');
     }
 }

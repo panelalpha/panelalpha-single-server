@@ -14,9 +14,7 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * The panel keeps no deploy history, so the deploy-tracking seam
- * (`DeployTracker`, its `NullDeployTracker` default and client-area-legacy's
- * `deploy_logs` `DeployLogTracker`) is gone. The controller follows every deploy
+ * The panel keeps no deploy history: the controller follows every deploy
  * it starts with its own watcher (`DeployState::follow()` → `WatchDeployJob`) and
  * refuses a second deploy while the Engine runs one (`isDeployRunning()`, the
  * Engine's newest deploy).

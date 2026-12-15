@@ -7,33 +7,28 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
-use PanelAlpha\EngineClient\Api\ProjectsApi;
-use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Models\GitOperation;
-use PanelAlpha\ClientArea\Projects\DeployedCommit;
+use PanelAlpha\ClientArea\Projects\GitOperationSettlement;
 use PanelAlpha\ClientArea\Support\Payload;
 use Throwable;
 
 /**
- * Settles one accepted-but-queued git operation: a
- * deploy-managed checkout answers a `202 + Task` to `POST git/pull|revert`, so
+ * Settles one accepted-but-queued git operation: a deploy-managed checkout
+ * answers a `202 + Task` to `POST git/pull|revert`, so
  * {@see \PanelAlpha\ClientArea\Projects\GitService} records the operation
  * `in_progress` with the task id and dispatches this job. It polls the task
  * like {@see \PanelAlpha\ClientArea\Jobs\Application\WatchApplicationTaskJob}
- * but fires no CA notification – the old panel's pull/revert were synchronous.
+ * but fires no CA notification, since pull/revert answer synchronously in the CA.
  *
  * The row carries ids, not models; the project may be deleted while the task
  * runs. An Engine hiccup only delays the next poll; the 1 h cap ends the row
  * failed.
- *
- * Permanent panel code: the git operation history is the old panel's design
- * and the Engine does not need to keep it, so it moved from client-area-legacy
- * into the controller.
  */
 final class WatchGitOperationJob implements ShouldQueue
 {
@@ -50,10 +45,6 @@ final class WatchGitOperationJob implements ShouldQueue
     public const QUEUE = 'engine-tasks';
 
     private const POLL_SECONDS = 3;
-
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
 
     /**
      * @param  int  $startedAt  unix time of the first poll (0 = this dispatch is the first)
@@ -113,15 +104,9 @@ final class WatchGitOperationJob implements ShouldQueue
             return;
         }
 
-        if ($status === 'completed') {
-            $this->settleSuccess($application, $operation);
-
-            return;
-        }
-
-        // A failed/cancelled task carries the Engine message in `details.error`.
-        $details = Payload::object($task['details'] ?? null);
-        $this->fail($operation, $this->taskError($details));
+        // The same settlement a lost watcher's row gets when the Git page is read
+        // (`GitOperationLog::history()`), so both paths write one row shape.
+        GitOperationSettlement::settle($application, $operation, $task);
     }
 
     /**
@@ -137,69 +122,12 @@ final class WatchGitOperationJob implements ShouldQueue
         $this->fail($operation, null);
     }
 
-    private function settleSuccess(Application $application, GitOperation $operation): void
-    {
-        $commit = $this->headCommit($application);
-        $attributes = $commit === null ? [] : GitOperation::commitAttributes($commit);
-
-        $operation->forceFill([
-            'status' => GitOperation::STATUS_SUCCESS,
-            'error_message' => null,
-        ] + $attributes)->save();
-
-        // A completed pull left the checkout at this head; the Engine rebuilt
-        // from it, so it is the last deployed commit. Revert and change branch
-        // do not move the deployed commit here.
-        if ($attributes !== [] && $operation->action === GitOperation::ACTION_PULL) {
-            DeployedCommit::store($application, $attributes);
-        }
-    }
-
     private function fail(GitOperation $operation, ?string $message): void
     {
         $operation->forceFill([
             'status' => GitOperation::STATUS_FAILED,
             'error_message' => $message,
         ])->save();
-    }
-
-    /**
-     * @param  array<string, mixed>  $details
-     */
-    private function taskError(array $details): ?string
-    {
-        $error = Payload::nullableString($details['error'] ?? null);
-        if ($error !== null && $error !== '') {
-            return $error;
-        }
-
-        foreach (Payload::objects($details['problems'] ?? null) as $problem) {
-            $message = Payload::nullableString($problem['message'] ?? null);
-            if ($message !== null && $message !== '') {
-                return $message;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The newest commit of the checkout (Engine `git/commits` is newest-first),
-     * or null when the Engine cannot read it.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function headCommit(Application $application): ?array
-    {
-        try {
-            $rows = (new ProjectsApi($application->engine()))->gitCommits($application->engineProject(), $application->gitBranch(), 1);
-        } catch (EngineException $e) {
-            report($e);
-
-            return null;
-        }
-
-        return $rows[0] ?? null;
     }
 
     /**
@@ -218,9 +146,7 @@ final class WatchGitOperationJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch(
             $this->applicationId,

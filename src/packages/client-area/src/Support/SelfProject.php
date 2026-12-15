@@ -13,7 +13,7 @@ use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
 /**
  * The panel's own Engine project.
  *
- * v1 runs as an Engine project itself, so its own account is a normal project
+ * The panel runs as an Engine project itself, so its own account is a normal project
  * on that Engine. The panel must never manage it: the sync does not import it
  * and every route bound to it answers 404, exactly like an unknown project.
  *
@@ -52,6 +52,29 @@ final class SelfProject
         $self = self::username();
 
         return $self !== null && $username === $self;
+    }
+
+    /**
+     * Whether a project on this Engine is the panel's own project. The panel
+     * runs on its default Engine only: a customer project with the same
+     * username on another Engine is a normal project.
+     */
+    public static function matchesOn(int $engineId, ?string $username): bool
+    {
+        return self::matches($username) && $engineId === self::engineId();
+    }
+
+    /**
+     * The Engine the panel's own project runs on (the default Engine), or
+     * null when none is configured.
+     */
+    public static function engineId(): ?int
+    {
+        try {
+            return app(EngineResolver::class)->defaultEngineId();
+        } catch (EngineException) {
+            return null;
+        }
     }
 
     /**
@@ -106,10 +129,13 @@ final class SelfProject
 
     private static function defaultEngine(): ?EngineClient
     {
-        $engines = app(EngineResolver::class);
+        $id = self::engineId();
+        if ($id === null) {
+            return null;
+        }
 
         try {
-            return $engines->forEngine($engines->defaultEngineId());
+            return app(EngineResolver::class)->forEngine($id);
         } catch (EngineException) {
             return null;
         }

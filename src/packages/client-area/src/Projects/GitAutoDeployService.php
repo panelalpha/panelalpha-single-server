@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
@@ -15,15 +16,9 @@ use PanelAlpha\ClientArea\Support\Payload;
 use Throwable;
 
 /**
- * The auto-deploy/webhook implementation of the {@see GitAutoDeployHooks} seam,
- * extracted from {@see GitService} unchanged and moved to `client-area-legacy`;
- * it works around the Engine having no provider webhook. The hook-delivery
- * import into the panel deploy history is gone: the Engine's deploy history
- * lists hook deploys (`trigger: hook`).
- *
- * Permanent panel code: the Engine does not need a provider webhook (the panel
- * registers it itself, as the old panel did), so this moved from
- * client-area-legacy into the controller.
+ * The auto-deploy/webhook implementation of the {@see GitAutoDeployHooks} seam.
+ * The Engine has no provider webhook, so the panel registers it itself, as the
+ * old panel did. Hook deploys show in the Engine's deploy history (`trigger: hook`).
  */
 final class GitAutoDeployService implements GitAutoDeployHooks
 {
@@ -37,6 +32,8 @@ final class GitAutoDeployService implements GitAutoDeployHooks
      */
     public function enable(Application $application): void
     {
+        // A demo panel changes no git provider's webhooks ({@see DemoMode}).
+        DemoMode::refuse();
         $api = new ProjectsApi($application->engine());
 
         if ($application->git_webhook_id !== null) {
@@ -102,9 +99,18 @@ final class GitAutoDeployService implements GitAutoDeployHooks
      * Engine hook first: with the Engine down nothing may be cleared, or the
      * provider would keep calling a hook the panel can no longer delete
      * (persist after accept).
+     *
+     * Only the hook the panel registered is removed: without a stored provider
+     * webhook, an existing Engine hook was made through the API or MCP and
+     * entered at the git host by hand, so it is left alone.
      */
     public function disable(Application $application): void
     {
+        // A demo panel changes no git provider's webhooks ({@see DemoMode}).
+        DemoMode::refuse();
+        if ($application->git_webhook_id === null) {
+            return;
+        }
         $this->deleteEngineHook(new ProjectsApi($application->engine()), $application);
 
         // The provider webhook is ours to remove; a failure there is reported and
@@ -120,6 +126,8 @@ final class GitAutoDeployService implements GitAutoDeployHooks
      */
     public function rotate(Application $application): void
     {
+        // A demo panel changes no git provider's webhooks ({@see DemoMode}).
+        DemoMode::refuse();
         $target = ProviderTarget::of($application);
         $token = (string) ($application->gitToken() ?? '');
         $webhookId = $application->git_webhook_id;
@@ -179,6 +187,8 @@ final class GitAutoDeployService implements GitAutoDeployHooks
      */
     public function deleteProviderWebhook(Application $application): void
     {
+        // A demo panel changes no git provider's webhooks ({@see DemoMode}).
+        DemoMode::refuse();
         $id = $application->git_webhook_id;
         $target = ProviderTarget::of($application);
         $token = (string) ($application->gitToken() ?? '');

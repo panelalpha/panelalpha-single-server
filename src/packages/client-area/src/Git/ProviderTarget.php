@@ -8,12 +8,8 @@ use PanelAlpha\ClientArea\Models\Application;
 /**
  * Where a repository lives: the panel registers the auto-deploy push webhook at
  * the provider, so it needs the provider API base and the
- * owner/repo the URL names. Ported from the old
- * `App\Lib\Helpers\GitRepository::resolveRepoFromUrl()`.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller. Ported
- * from the old panel's `app/Lib/Helpers/GitRepository.php`.
+ * owner/repo the URL names, as the old panel's
+ * `GitRepository::resolveRepoFromUrl()` did.
  */
 final readonly class ProviderTarget
 {

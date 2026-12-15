@@ -24,7 +24,7 @@ use Tests\TestCase;
  * read hides it, so a route bound to it answers 404 like an unknown project.
  *
  * @see Engine core/routes/api.php:141 (GET /projects/all) – the source of the
- *      self project row a pre-fix sync imported
+ *      self project row
  */
 final class SelfProjectTest extends TestCase
 {
@@ -94,8 +94,7 @@ final class SelfProjectTest extends TestCase
 
     public function test_the_sync_removes_a_previously_mirrored_self_project(): void
     {
-        // A pre-fix install mirrored the panel's own project; a sync after the
-        // upgrade must drop it.
+        // A mirrored row of the panel's own project is dropped by the sync.
         $this->insertSelfRow();
         $this->enableSelfProject();
         $this->configureEngine();
@@ -104,6 +103,29 @@ final class SelfProjectTest extends TestCase
         app(ApplicationSynchronizer::class)->sync(EngineConnection::DEFAULT_ID);
 
         $this->assertDatabaseMissing('applications', ['engine_username' => 'panelv1']);
+    }
+
+    /** The panel's own project is on its default Engine; the same username elsewhere is a normal project. */
+    public function test_the_same_username_on_another_engine_is_a_customer_project(): void
+    {
+        $this->enableSelfProject();
+        $this->configureEngine();
+        $self = $this->insertSelfRow();
+        $other = Application::query()->create([
+            'engine_id' => EngineConnection::DEFAULT_ID + 1,
+            'engine_project_id' => 7,
+            'engine_username' => 'panelv1',
+            'name' => 'panelv1',
+            'domain' => 'customer.example.com',
+            'status' => 'active',
+        ]);
+
+        $visible = Application::query()->excludingSelf()->pluck('id')->all();
+
+        $this->assertNotContains($self->id, $visible);
+        $this->assertContains($other->id, $visible);
+        $this->assertTrue(SelfProject::matchesOn(EngineConnection::DEFAULT_ID, 'panelv1'));
+        $this->assertFalse(SelfProject::matchesOn(EngineConnection::DEFAULT_ID + 1, 'panelv1'));
     }
 
     public function test_the_project_list_excludes_the_self_project(): void
@@ -117,9 +139,9 @@ final class SelfProjectTest extends TestCase
         app(ApplicationSynchronizer::class)->sync(EngineConnection::DEFAULT_ID);
         $self = $this->insertSelfRow();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $response = $this->actingAs($user)->getJson('/api/projects');
-        // CA reads: packages/client-area/src/apis/Instances.js:80
+        // CA reads: src/frontend/client-area/src/views/hosting/domains/DomainsView.vue:234
         $response->assertOk()->assertJsonMissing(['id' => $self->id]);
     }
 
@@ -149,7 +171,7 @@ final class SelfProjectTest extends TestCase
         $this->configureEngine();
         $this->fakeProjects([]);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson(sprintf($uri, $self->id, $self->id))->assertStatus(404);
     }
 
@@ -167,14 +189,14 @@ final class SelfProjectTest extends TestCase
 
         // The service/domains list and the service/containers list read the
         // repository, not a bound id.
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
         $domains = $this->actingAs($user)->getJson('/api/services/1/domains');
-        // CA reads: packages/client-area/src/apis/Instances.js:80
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $domains->assertOk()->assertJsonMissing(['id' => $self->id]);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72
         $containers = $this->actingAs($user)->getJson('/api/services/1/containers');
-        // CA reads: packages/client-area/src/apis/Instances.js:80
+        // CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:56
         $containers->assertOk()->assertJsonMissing(['id' => $self->id]);
     }
 

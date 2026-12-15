@@ -22,8 +22,7 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The onboarding live log (`WatchDeployJob` now,
- * client-area-legacy's `WatchDeployLogJob` before). A git onboarding without a domain
+ * The onboarding live log (`WatchDeployJob`). A git onboarding without a domain
  * step creates the container project and deploys inside the create task; the
  * create task names its deploy in `details.deploy_id` like a rebuild (Engine
  * `6763cdc64`, `Jobs/DeployProject.php` `recordDeployId`), so the deploy
@@ -81,7 +80,7 @@ final class WatchDeployTaskTailTest extends TestCase
             ]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'source_type' => 'git',
@@ -105,8 +104,7 @@ final class WatchDeployTaskTailTest extends TestCase
     /**
      * The created project as the finishing sync lists it. Where the Engine's
      * rollback removed the account, the sync drops the mirror row and its
-     * deploy rows with it (an open question); these tests pin
-     * what the row stores while it is listed.
+     * deploy rows with it; these tests pin what the row stores while it is listed.
      *
      * @return array<string, mixed>
      */

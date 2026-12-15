@@ -1,10 +1,7 @@
 <?php
 
 /*
-| Onboarding catalog routes: moved verbatim out of the
-| controller's api.php into client-area-legacy and back. Mounted in the controller's `ClientAreaRoutes::group()`, so
-| the `/api` prefix and middleware stack match; each route keeps its path, and
-| its name follows the package (`client-area-legacy.*` → `client-area.*`).
+| Onboarding catalog routes, mounted in `ClientAreaRoutes::group()`.
 */
 
 use Illuminate\Support\Facades\Route;
@@ -12,8 +9,7 @@ use PanelAlpha\ClientArea\Http\Controllers\Project\OnboardingCatalogController;
 
 // The WordPress versions the onboarding form offers; the CA builds
 // `/instances/wordpress-versions`, so both spellings are registered. A fixed
-// third-party host (api.wordpress.org), throttled like the old route: not at
-// all.
+// third-party host (api.wordpress.org), so not throttled, like the old route.
 Route::get('/projects/wordpress-versions', [OnboardingCatalogController::class, 'wordpressVersions'])
     ->name('client-area.projects.wordpress_versions');
 Route::get('/instances/wordpress-versions', [OnboardingCatalogController::class, 'wordpressVersions'])

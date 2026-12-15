@@ -10,12 +10,14 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
+use PanelAlpha\ClientArea\Http\Controllers\Project\DeployController;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\ClientArea\Jobs\Application\ReplaceClassicOnboardingProjectJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PanelAlpha\ClientArea\Projects\ClassicOnboardingState;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -69,7 +71,7 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> destroy; the create task still runs -> busy 409
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> destroy; the create task still runs -> busy 409
         Http::fake([
             'engine.example.com/api/projects/shop' => Http::response(['message' => 'A deploy of this project is already queued or running: task 91.'], 409),
         ]);
@@ -92,14 +94,14 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
         $application = $this->application($user);
 
         if ($failure === 'connection') {
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> destroy (the classic project is still there)
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> destroy (the classic project is still there)
             // Engine: core/app/Http/Controllers/UserController.php:300 -> storeAsync
             Http::fake([
                 'engine.example.com/api/projects/shop' => Http::response(['data' => ['id' => 55, 'username' => 'shop']]),
                 'engine.example.com/api/projects' => Http::failedConnection(),
             ]);
         } else {
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> destroy (the classic project is still there)
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> destroy (the classic project is still there)
             // Engine: core/app/Http/Controllers/UserController.php:300 -> storeAsync
             Http::fake([
                 'engine.example.com/api/projects/shop' => Http::response(['data' => ['id' => 55, 'username' => 'shop']]),
@@ -130,7 +132,7 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
         $application = $this->application($user);
 
         Notification::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> destroy (still busy)
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> destroy (still busy)
         Http::fake([
             'engine.example.com/api/projects/shop' => Http::response(['message' => 'busy'], 409),
         ]);
@@ -170,6 +172,73 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
             && $job->sourceType === 'git');
     }
 
+    /**
+     * After the swap the row reads as one the panel just created, not as the
+     * deleted classic project (`active` over an empty site).
+     */
+    public function test_the_replaced_row_is_pending_and_unmirrored_until_the_sync_describes_the_new_project(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->assertTrue($application->isMirrored());
+
+        $this->fakeReplace();
+
+        $this->runOnce($application);
+
+        $fresh = Application::query()->findOrFail($application->id);
+        $this->assertSame('pending', $fresh->status);
+        $this->assertFalse($fresh->isMirrored(), 'the classic project\'s payload is not the new project\'s');
+    }
+
+    /**
+     * While the classic project is being replaced (the git deploy accepted, its
+     * project not created yet) a redeploy gets the running-deploy 409 with no
+     * Engine call, and the accepted git deploy marks the project `pending`.
+     */
+    public function test_a_redeploy_while_the_classic_project_is_replaced_answers_the_running_deploy_409(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['replacing_at' => now()])->save();
+
+        Queue::fake();
+        Http::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
+            ->postJson("/api/projects/{$application->id}/redeploy", [])
+            ->assertStatus(409)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
+            ->assertJsonPath('message', 'A deploy of this project is already running.');
+
+        Http::assertNothingSent();
+        Queue::assertNotPushed(WatchDeployJob::class);
+    }
+
+    /**
+     * Nothing runs on the Engine yet: the 409 the CA keeps polling on, with no
+     * Engine call.
+     */
+    public function test_a_deploy_cancel_while_the_classic_project_is_replaced_answers_409(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['replacing_at' => now()])->save();
+
+        Queue::fake();
+        Http::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:62
+            ->postJson("/api/projects/{$application->id}/deploy-cancel")
+            ->assertStatus(409)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:359
+            ->assertJsonPath('message', DeployController::STILL_STARTING);
+
+        Http::assertNothingSent();
+    }
+
     public function test_it_keeps_the_token_and_source_on_the_replaced_row(): void
     {
         $user = User::factory()->create();
@@ -207,11 +276,8 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
     }
 
     /**
-     * Review-fix: the job itself must write `replacing_at` before the
-     * Engine swap; only the sync's keep clause was proven before, so removing
-     * the job's write survived the suite. Here the delete answers busy (the
-     * create task still runs), the job requeues and a sync in the delete→create
-     * gap must keep the same CA row.
+     * The delete answers busy (the create task still runs), the job requeues and
+     * a sync in the delete→create gap must keep the same CA row.
      */
     public function test_the_job_marks_the_row_replacing_before_the_swap_so_a_sync_keeps_it(): void
     {
@@ -294,7 +360,7 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
      */
     private function fakeReplace(): void
     {
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy (the classic project is still there)
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy (the classic project is still there)
         // Engine: core/app/Http/Controllers/UserController.php:300 -> UserController::storeAsync
         Http::fake([
             'engine.example.com/api/projects/shop' => Http::response(['data' => ['id' => 55, 'username' => 'shop']]),
@@ -304,6 +370,62 @@ class ReplaceClassicOnboardingProjectJobTest extends TestCase
                 'details' => ['username' => 'shop', 'domain' => 'shop.example.com'],
             ]], 202),
         ]);
+    }
+
+    /**
+     * While the replacement swaps the Engine project, the Engine has no
+     * project between the job's delete and its create: a user's delete then
+     * would read the Engine 404 as "already gone", drop the row, and the job's
+     * create would bring the project back under a new row. It is refused
+     * before any Engine call.
+     */
+    public function test_a_project_delete_is_refused_while_the_replacement_runs(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['replacing_at' => now()])->save();
+
+        Http::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", ['confirm' => true])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
+            ->assertJsonPath('errors.0.0', EngineText::STILL_PREPARING);
+
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('applications', ['id' => $application->id]);
+    }
+
+    /**
+     * A row deleted while the job deleted the classic project (a delete that
+     * came before the marker) is not created again.
+     */
+    public function test_it_creates_nothing_when_the_project_was_deleted_meanwhile(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use ($application) {
+            if ($request->method() === 'DELETE' && str_ends_with($request->url(), '/api/projects/shop')) {
+                // The panel row goes while the Engine deletes the classic project.
+                Application::query()->whereKey($application->id)->delete();
+
+                // Engine: core/app/Http/Controllers/UserController.php:1389 -> destroy
+                return Http::response(['data' => ['id' => 55, 'username' => 'shop']]);
+            }
+
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> storeAsync (never reached: asserted below)
+            return Http::response(['message' => 'unexpected'], 500);
+        });
+
+        $this->runOnce($application);
+
+        Http::assertNotSent(fn (\Illuminate\Http\Client\Request $r): bool => $r->method() === 'POST');
+        Queue::assertNotPushed(WatchDeployJob::class);
+        Queue::assertNotPushed(ReplaceClassicOnboardingProjectJob::class);
+        $this->assertDatabaseMissing('applications', ['engine_username' => 'shop']);
     }
 
     private function runOnce(Application $application, int $startedAt = 0, int $hiccupAttempt = 0): void

@@ -103,12 +103,26 @@ final class GitCheckoutService
 
             // A git deploy is already recorded (the settle rebuild below counts as
             // one): repeat the call as a no-op only when no other branch is asked
-            // for, so a retry after a failed branch switch still switches.
+            // for, so a retry after a failed branch switch still switches. While
+            // that deploy runs the repeat is the wizard's double click; once it
+            // ended, the call would deploy nothing, so it is refused and the
+            // redeploy is named instead.
             $branch = trim(Payload::string($params['branch'] ?? null));
             $switchBranch = $branch !== '' && $branch !== $application->gitBranch();
             $hasInstall = $this->deployState->hasGitInstall($application);
             if ($hasInstall && ! $switchBranch) {
+                if (! $this->deployState->hasRunningGitInstall($application)) {
+                    throw ValidationException::withMessages([
+                        'branch' => ['This branch is already deployed. Redeploy the project to deploy it again.'],
+                    ]);
+                }
+
                 return $application;
+            }
+
+            if ($switchBranch && ! $hasInstall) {
+                // Before anything changes and before the settle rebuild waits.
+                $this->git->assertRemoteHasBranch($application, $branch);
             }
 
             $this->storeEnvVars($application, $params['env_vars'] ?? null);

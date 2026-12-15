@@ -43,7 +43,7 @@ use Tests\TestCase;
  *   GET  projects|instances/onboarding/themes           OnboardingChooseTemplateModal.vue:465 / :468 (response.data.data) / :473 (response.data.meta.total)
  *   POST projects|instances/upload-files OnboardingModalWrapper.vue:905 / :916
  *   POST projects|instances/deploy       OnboardingModalWrapper.vue:924 / :932
- *   POST projects|instances/deploy-key   (new in git-deploy-keys; no CA call site yet, body `{service_id, domain_id?, shared_access?, repo_url}`)
+ *   POST projects|instances/deploy-key   (no CA call site yet, body `{service_id, domain_id?, shared_access?, repo_url}`)
  *   GET  services                        Services.vue:166 / :168
  *   GET  services/{id}/instance-options  InstanceActionsMixin.js:643 / :645
  *   GET  services/{id}/domains           ServiceDomainsMixin.js:55 / :59
@@ -120,7 +120,7 @@ class OnboardingRouteMatrixTest extends TestCase
             // Engine-down cases are in OnboardingFilesDeployTest.
             'client-area.projects.deploy' => ['POST', 'api/projects/deploy', 'service.create_instance', 'plain'],
             'client-area.instances.deploy' => ['POST', 'api/instances/deploy', 'service.create_instance', 'plain'],
-            // Deploy-key onboarding (git-deploy-keys): the same user-level privilege;
+            // Deploy-key onboarding: the same user-level privilege;
             // the create-with-key flow is OnboardingSshDeployTest.
             'client-area.projects.deploy_key' => ['POST', 'api/projects/deploy-key', 'service.create_instance', 'plain'],
             'client-area.instances.deploy_key' => ['POST', 'api/instances/deploy-key', 'service.create_instance', 'plain'],
@@ -222,7 +222,7 @@ class OnboardingRouteMatrixTest extends TestCase
     #[DataProvider('onboardingServiceRoutes')]
     public function test_an_onboarding_or_service_route_requires_authentication(string $method, string $uri, ?string $privilege, string $kind): void
     {
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA calls the onboarding/service APIs authenticated)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (the CA calls the onboarding/service APIs authenticated)
         $this->json($method, '/'.str_replace('{service}', (string) VirtualService::ID, strtok($uri, '?')))->assertUnauthorized();
     }
 
@@ -232,7 +232,7 @@ class OnboardingRouteMatrixTest extends TestCase
         $user = User::factory()->create();
         $this->denyPrivilege($privilege);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566 (the CA's domain step is gated on service.create_instance)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501 (the CA's domain step is gated on service.create_instance)
         $this->actingAs($user)
             ->json($method, '/'.str_replace('{service}', (string) VirtualService::ID, strtok($uri, '?')), $this->bodyFor($name))
             ->assertForbidden();
@@ -243,7 +243,7 @@ class OnboardingRouteMatrixTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:55 (a service id the CA no longer sees)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124 (a service id the CA no longer sees)
         $this->actingAs($user)
             ->json($method, '/'.$uri, $this->bodyFor($name))
             ->assertNotFound();
@@ -257,7 +257,7 @@ class OnboardingRouteMatrixTest extends TestCase
         // an unknown id is then a 404, not a down-Engine 503.
         $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924 (a project id the CA no longer sees)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501 (a project id the CA no longer sees)
         $this->actingAs($user)
             ->json($method, '/'.$uri, $this->bodyFor($name))
             ->assertNotFound();
@@ -268,8 +268,8 @@ class OnboardingRouteMatrixTest extends TestCase
     {
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59 / :237 (result.success / result.error_message)
         $this->actingAs(User::factory()->create())
             ->json($method, '/'.$uri, $this->sourceBody($uri))
             ->assertOk()
@@ -282,8 +282,8 @@ class OnboardingRouteMatrixTest extends TestCase
         // Engine: core/app/Http/Controllers/SourceInspectionController.php:118 -> SourceInspectionController::inspect
         Http::fake(['engine.example.com/*' => Http::response(['message' => 'boom'], 500)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248 (POST /instances/git-branches)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:254 / :255 (branches / default_branch)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456 (POST /instances/git-branches)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:71 / :255 (branches / default_branch)
         $this->actingAs(User::factory()->create())
             ->json($method, '/'.$uri, $this->sourceBody($uri))
             ->assertOk()
@@ -295,7 +295,7 @@ class OnboardingRouteMatrixTest extends TestCase
     {
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:55 (the CA surfaces the Engine error instead of an empty list)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124 (the CA surfaces the Engine error instead of an empty list)
         $this->actingAs(User::factory()->create())
             ->json($method, '/'.str_replace('{service}', (string) VirtualService::ID, strtok($uri, '?')), $this->bodyFor($name))
             ->assertStatus(503);
@@ -310,7 +310,7 @@ class OnboardingRouteMatrixTest extends TestCase
 
         // A 5xx is the Engine's fault, not the user's: `EngineRequestException`
         // renders it 502, not 503.
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:55 (the CA surfaces the Engine error)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124 (the CA surfaces the Engine error)
         $this->actingAs(User::factory()->create())
             ->json($method, '/'.str_replace('{service}', (string) VirtualService::ID, strtok($uri, '?')), $this->bodyFor($name))
             ->assertStatus(502);
@@ -325,9 +325,9 @@ class OnboardingRouteMatrixTest extends TestCase
         $this->configureEngine();
         Http::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605 (Api.post('/instances/install', …))
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (Api.post('/instances/install', …))
         $response = $this->actingAs(User::factory()->create())->postJson('/api/projects/install');
-        // CA reads: packages/client-area/src/apis/Api.js:80 (field errors)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
         $response->assertStatus(422)->assertJsonValidationErrors(['service_id', 'domain_id']);
         Http::assertNothingSent();
     }
@@ -397,9 +397,9 @@ class OnboardingRouteMatrixTest extends TestCase
     private function bodyFor(string $name): array
     {
         return match ($name) {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566 (`{domain, name, ...}`)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150 (`{domain, name, ...}`)
             'client-area.hosting.services.domains.store' => ['domain' => 'shop.example.com'],
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924 (`{service_id, domain_id, source_type, remote_filepath, env_vars}`)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501 (`{service_id, domain_id, source_type, remote_filepath, env_vars}`)
             'client-area.projects.deploy' => ['service_id' => VirtualService::ID, 'domain_id' => 999, 'source_type' => 'files', 'remote_filepath' => ['project/.panelalpha-upload/site.zip']],
             'client-area.instances.deploy' => ['service_id' => VirtualService::ID, 'domain_id' => 999, 'source_type' => 'files', 'remote_filepath' => ['project/.panelalpha-upload/site.zip']],
             // CA: (new in git-deploy-keys, no CA call site yet) `{service_id, domain_id, shared_access, repo_url}`
@@ -415,9 +415,9 @@ class OnboardingRouteMatrixTest extends TestCase
     private function sourceBody(string $uri): array
     {
         return match ($uri) {
-            // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:268 (`{repo_url, token, branch}`)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:462 (`{repo_url, token, branch}`)
             'api/projects/preview-env-example' => ['repo_url' => 'https://github.com/acme/site', 'branch' => 'main'],
-            // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (`{repo_url, token}`)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (`{repo_url, token}`)
             default => ['repo_url' => 'https://github.com/acme/site'],
         };
     }

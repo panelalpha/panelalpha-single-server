@@ -59,11 +59,50 @@ class WizardGitTokenTest extends TestCase
             $payload['token'] = $token;
         }
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)->postJson('/api/projects/deploy', $payload)->assertOk();
 
         return Application::query()->where('engine_username', $username)->sole();
+    }
+
+    /** The new row has no mirror of the project yet, so the answer takes the branch from the create. */
+    public function test_a_wizard_create_answers_the_branch_it_was_created_on(): void
+    {
+        $this->configureEngine();
+        $user = User::factory()->create();
+        $this->fakeHostResolver([
+            'github.com' => [TestNetwork::routable(35)],
+            'api.github.com' => [TestNetwork::routable(36)],
+        ]);
+        $this->fakeEngineDeploys('siteb');
+
+        Queue::fake();
+        // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync (202 + TaskResource); the project keeps `git_branch` in its details
+        Http::fake([
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 58,
+                'username' => 'siteb',
+                'details' => ['username' => 'siteb', 'domain' => 'siteb.panelalpha.online', 'action' => 'deploy'],
+            ]], 202),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        $this->actingAs($user)->postJson('/api/projects/deploy', [
+            'service_id' => VirtualService::ID,
+            'source_type' => 'git',
+            'repo_url' => 'https://github.com/example/site.git',
+            'branch' => 'release',
+        ])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:502 (new: the branch, for an API client)
+            ->assertJsonPath('data.source.branch', 'release')
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:502 (new: the branch, for an API client)
+            ->assertJsonPath('data.git_repository.branch', 'release');
+
+        Http::assertSent(fn ($request): bool => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/api/projects')
+            && $request['git_branch'] === 'release');
     }
 
     public function test_a_wizard_create_with_a_token_shows_it_as_saved_and_lets_auto_deploy_enable(): void

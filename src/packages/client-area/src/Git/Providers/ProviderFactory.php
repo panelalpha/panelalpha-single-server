@@ -12,9 +12,6 @@ use PanelAlpha\ClientArea\Hosting\HostGuard;
  * A self-hosted provider sits on a user-controlled host, so the API host is
  * guarded and resolved once before the panel sends it the token; the client is
  * pinned to those addresses and follows no redirect.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller.
  */
 final class ProviderFactory
 {

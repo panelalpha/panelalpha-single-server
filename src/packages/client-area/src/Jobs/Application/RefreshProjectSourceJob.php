@@ -21,6 +21,13 @@ final class RefreshProjectSourceJob implements ShouldQueue, ShouldBeUnique
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
+    /**
+     * The sync worker's last queue (`sync,refresh`), never the `default`
+     * worker's: a burst of page refreshes never holds up a quick job a user
+     * waits for, such as a plan's limits.
+     */
+    public const QUEUE = 'refresh';
+
     public int $tries = 1;
 
     public int $timeout = 60;
@@ -30,7 +37,7 @@ final class RefreshProjectSourceJob implements ShouldQueue, ShouldBeUnique
 
     public function __construct(public readonly int $applicationId)
     {
-        $this->onQueue('default');
+        $this->onQueue(self::QUEUE);
     }
 
     public function uniqueId(): string

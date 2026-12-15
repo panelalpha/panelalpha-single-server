@@ -28,26 +28,9 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The Git page, backed by the Engine E:/git/* endpoints.
- * The HostGuard is injected/faked so a connect test never resolves a name.
+ * The Git page, backed by the Engine's git endpoints. The HostGuard is faked so a connect test never
+ * resolves a name. `show` reads git/status and, when connected, git/deploy-hook.
  *
- * Contract:
- *  - CA call sites / bodies: `GET /instances/{id}/git` (GitActionsMixin.js:8), branches :205,
- *    commits (GitRedeployModal.vue:551), connect (Git.vue:1199 -> buildConnectPayload Git.vue:1142-1148:
- *    `{repo_url, auth_type, token}` or `{git_repository_id}`), disconnect :529, repair :22,
- *    pull :294 (`{strategy}`), push :351, revert :387, credentials :464 (`{token, auth_type}`),
- *    auto-deploy :495 (`{auto_deploy_enabled}`), change-branch :264 (`{branch}`).
- *  - Keys the CA reads: git status `connected`, `repo_url`, `branch`, `local_repository_exists`,
- *    `commits_ahead|behind`, `async_status.git_auto_deploy`, `connection_health` (Git.vue:752-916);
- *    push `nothing_to_push` (GitActionsMixin.js:354); branches `data` string[] (:206); commits
- *    `data.commits|from|to|total` (GitRedeployModal.vue:557-561); credentials/auto-deploy `data`
- *    (GitActionsMixin.js:468,498).
- *  - Old routes `PUT /instances/{id}/auto-deploy` and `PUT /instances/{id}/git/credentials`
- *    (packages/api/routes/api.php:267,281), privilege `general.manage_git`; connect and credentials carry
- *    `throttle:outbound` (v1 routes/git.php).
- *  - Engine: core/routes/api.php:246-261 (git/*), envelope `{data: ...}`; a GitException error body on
- *    failure. `show` reads git/status and, when connected, git/deploy-hook.
- * @see packages/client-area/src/views/instance/advanced/Git.vue:1199, mixins/GitActionsMixin.js:205,351,464,495
  * @see Engine core/routes/api.php:246-261 (git/*)
  */
 class GitTest extends TestCase
@@ -95,8 +78,8 @@ class GitTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1', ['details' => ['git_repo' => 'https://github.com/acme/site', 'git_branch' => 'main']]),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
-        // CA reads: packages/client-area/src/apis/Instances.js:79 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (`response.data.data`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -124,25 +107,120 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:752,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1231,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertOk()
             ->assertJsonPath('data.connected', true)
             ->assertJsonPath('data.branch', 'main')
             ->assertJsonPath('data.repo_url', 'https://github.com/acme/site')
             ->assertJsonPath('data.commits_behind', 2)
-            // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:797 (`local_repository_exists`)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:28 (`local_repository_exists`)
             ->assertJsonPath('data.local_repository_exists', true)
-            // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:831 (`gitStatus.drift_status === "dirty"`)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/use-git-deploy-key.ts:24 (`gitStatus.drift_status === "dirty"`)
             ->assertJsonPath('data.drift_status', 'clean')
             ->assertJsonPath('data.commits_ahead', 0)
             // Passed through for a client to hide disconnect/push (the Engine refuses them for `deploy`).
             ->assertJsonPath('data.managed_by', 'deploy')
             // No provider token is saved: the CA asks for one.
-            // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:9 (`response.data.data`; `auth_type` is read only by client-area-next)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:17 (`response.data.data`; `auth_type` is read only by client-area-next)
             ->assertJsonPath('data.auth_type', null)
             ->assertJsonStructure(['data' => ['async_status' => ['git_attach', 'git_pull', 'git_auto_deploy']]]);
+    }
+
+    /**
+     * A pull's rebuild moves the project aside for a moment and the Engine answers 400 "fatal: cannot change to
+     * ...". The read is retried once, and a second refusal answers the page the client saw a moment ago instead of a 502.
+     */
+    public function test_show_retries_once_after_a_rebuilds_refusal(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        $calls = 0;
+        Http::fake([
+            'engine.example.com/api/projects/site1/git/status' => function () use (&$calls) {
+                $calls++;
+                if ($calls === 1) {
+                    // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status (a GitException
+                    // while the rebuild has the working tree moved aside)
+                    return Http::response(['message' => "fatal: cannot change to '/home/site1/project': No such file or directory"], 400);
+                }
+
+                // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status
+                return Http::response(['data' => ['connected' => true, 'branch' => 'main', 'repository_exists' => true]]);
+            },
+            // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status; deploy-hook GET DeployHookController.php:158 -> DeployHookController::show
+            'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
+        ]);
+        Sleep::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:19 (`connected`)
+            ->assertJsonPath('data.connected', true)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:399 (`response.data.data`)
+            ->assertJsonPath('data.branch', 'main');
+
+        $this->assertSame(2, $calls);
+    }
+
+    public function test_show_answers_the_last_state_while_the_engine_keeps_refusing(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $refuse = false;
+        Http::fake([
+            'engine.example.com/api/projects/site1/git/status' => function () use (&$refuse) {
+                return $refuse
+                    // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status (a GitException
+                    // while the rebuild has the working tree moved aside)
+                    ? Http::response(['message' => "fatal: cannot change to '/home/site1/project': No such file or directory"], 400)
+                    // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status
+                    : Http::response(['data' => ['connected' => true, 'branch' => 'main', 'repository_exists' => true, 'commits_ahead' => 3]]);
+            },
+            // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status; deploy-hook GET DeployHookController.php:158 -> DeployHookController::show
+            'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:26 (`response.data.data`)
+            ->assertJsonPath('data.commits_ahead', 3);
+
+        $refuse = true;
+        Sleep::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:26 (`response.data.data`)
+            ->assertJsonPath('data.commits_ahead', 3);
+    }
+
+    /**
+     * Without an earlier answer to stand in, the refusal stays the panel's 502: nothing is hidden.
+     */
+    public function test_show_reports_a_refusal_with_no_earlier_answer(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status (a GitException: a
+            // refusal that is not the rebuild's, a broken repository, which must stay visible)
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['message' => 'fatal: not a git repository'], 400),
+        ]);
+        Sleep::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertStatus(502);
     }
 
     /**
@@ -163,22 +241,22 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
             ->getJson("/api/projects/{$application->id}/git")
             ->assertOk()
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:9 (`response.data.data`; `auth_type` is read only by client-area-next's `hasAccessToken`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:17 (`response.data.data`; `auth_type` is read only by client-area-next's `hasAccessToken`)
             ->assertJsonPath('data.auth_type', 'pat')
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:9 (the git payload never carries the token)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37 (the git payload never carries the token)
             ->assertDontSee('ghp_saved');
 
         // A token the current APP_KEY cannot decrypt counts as none.
         DB::table('applications')->where('id', $application->id)->update(['git_token' => 'not-a-ciphertext']);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
             ->getJson("/api/projects/{$application->id}/git")
             ->assertOk()
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:9 (`response.data.data`; `auth_type` is read only by client-area-next)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:17 (`response.data.data`; `auth_type` is read only by client-area-next)
             ->assertJsonPath('data.auth_type', null);
     }
 
@@ -202,8 +280,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:831 (`gitStatus.drift_status === "dirty"`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/use-git-deploy-key.ts:24 (`gitStatus.drift_status === "dirty"`)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertOk()
             ->assertJsonPath('data.drift_status', 'dirty')
@@ -237,12 +315,12 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:797 (`local_repository_exists`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:28 (`local_repository_exists`)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertOk()
             ->assertJsonPath('data.local_repository_exists', false)
-            // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:831 (`gitStatus.drift_status`)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/use-git-deploy-key.ts:24 (`gitStatus.drift_status`)
             ->assertJsonPath('data.drift_status', null);
     }
 
@@ -267,8 +345,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:752,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:24,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertOk()
             ->assertJsonPath('data.connection_health.status', 'warning')
@@ -288,8 +366,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'auth_type' => null,
@@ -301,6 +379,39 @@ class GitTest extends TestCase
 
         // A public connect without a token has nothing to check at the provider.
         Http::assertNotSent(fn ($r) => str_contains($r->url(), 'api.github.com'));
+    }
+
+    /**
+     * MCP `git_connect` declares `auth_type` as `enum: ["pat"]`; anything else is refused on the field.
+     */
+    public function test_an_auth_type_other_than_pat_is_refused_on_the_field_before_the_engine_is_asked(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:220 -> connect (never reached: the panel refuses first)
+            'engine.example.com/api/projects/site1/git/*' => Http::response(['data' => ['connected' => true]]),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; MCP `git_connect` sends `auth_type` itself)
+            ->postJson("/api/projects/{$application->id}/git/connect", [
+                'repo_url' => 'https://github.com/acme/other',
+                'auth_type' => 'token',
+                'token' => 'ghp_x',
+            ])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`Api.getErrorMessage(error)` on the failed connect)
+            ->assertJsonValidationErrors(['auth_type']);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+            ->putJson("/api/projects/{$application->id}/git/credentials", ['auth_type' => 'zzz', 'token' => 'ghp_x'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`Api.getErrorMessage(error)` on the failed update)
+            ->assertJsonValidationErrors(['auth_type']);
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/git/'));
     }
 
     /** A slow first clone is not a failed connect: the Engine may spend its whole clone budget. */
@@ -318,7 +429,7 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'auth_type' => null,
@@ -347,8 +458,8 @@ class GitTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/site',
                 'auth_type' => 'pat',
@@ -357,7 +468,7 @@ class GitTest extends TestCase
             ->assertOk();
 
         // The token never reaches the CA.
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (the CA renders only the git payload, never the token)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (the CA renders only the git payload, never the token)
         $response->assertDontSee('ghp_secret');
 
         $fresh = $application->fresh();
@@ -377,7 +488,7 @@ class GitTest extends TestCase
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -393,8 +504,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the error toast; the v1 SPA's `connectFieldRefusal` puts `errors.token` under the Access token field)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`getErrorMessage(error)` -> the error toast; the v1 SPA's `connectFieldRefusal` puts `errors.token` under the Access token field)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'branch' => 'main',
@@ -434,7 +545,7 @@ class GitTest extends TestCase
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -452,8 +563,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`connectFieldRefusal` puts `errors.token` under the Access token field)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`connectFieldRefusal` puts `errors.token` under the Access token field)
             ->postJson("/api/projects/{$application->id}/git/connect", array_merge([
                 'repo_url' => 'https://github.com/acme/other',
                 'auth_type' => 'pat',
@@ -489,8 +600,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:476 (`Api.getErrorMessage(error)` on the failed update)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`Api.getErrorMessage(error)` on the failed update)
             ->putJson("/api/projects/{$application->id}/git/credentials", array_merge(['auth_type' => 'pat'], $credentials))
             ->assertStatus(422)
             ->assertJsonPath('errors.token.0', GitService::ACCESS_TOKEN_REQUIRED_MESSAGE);
@@ -518,8 +629,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'branch' => 'main',
@@ -551,15 +662,15 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data` – the git payload, never the token)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data` – the git payload, never the token)
             ->putJson("/api/projects/{$application->id}/git/credentials", [
                 'token' => 'ghp_new',
                 'auth_type' => 'pat',
             ])
             ->assertOk()
             // The returned status hides the CA's token field again.
-            // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data`; `auth_type` is read only by client-area-next)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data`; `auth_type` is read only by client-area-next)
             ->assertJsonPath('data.auth_type', 'pat');
 
         $this->assertSame('ghp_new', $application->fresh()->git_token);
@@ -591,9 +702,9 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'ghp_new', 'auth_type' => 'pat'])
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data`)
             ->assertOk();
 
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/api/source/refs')
@@ -627,8 +738,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:476 (`Api.getErrorMessage(error)` on the failed update)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`Api.getErrorMessage(error)` on the failed update)
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'not-a-real-token', 'auth_type' => 'pat'])
             ->assertStatus(422)
             ->assertJsonPath('errors.token.0', GitService::TOKEN_REFUSED_MESSAGE);
@@ -664,7 +775,7 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'ghp_new', 'auth_type' => 'pat'])
             ->assertOk();
 
@@ -748,9 +859,9 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'ghp_typo', 'auth_type' => 'pat'])
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:476 (`Api.getErrorMessage(error)` on the failed update)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`Api.getErrorMessage(error)` on the failed update)
             ->assertStatus(422)
             ->assertJsonPath('errors.token.0', $message);
 
@@ -778,9 +889,9 @@ class GitTest extends TestCase
         // the Engine would fail through Http::preventStrayRequests().
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'ghp_new', 'auth_type' => 'pat'])
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:476 (`Api.getErrorMessage(error)` on the failed update)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`Api.getErrorMessage(error)` on the failed update)
             ->assertStatus(422)
             ->assertJsonPath('errors.token.0', GitService::TOKEN_ADDRESS_UNREADABLE_MESSAGE);
 
@@ -808,8 +919,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'ghp_new', 'auth_type' => 'pat'])
             ->assertOk();
 
@@ -832,9 +943,9 @@ class GitTest extends TestCase
         $application->forceFill(['engine_payload' => $payload, 'git_token' => 'ghp_old'])->save();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => 'ghp_new', 'auth_type' => 'pat'])
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:476 (`Api.getErrorMessage(error)` on the failed update)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`Api.getErrorMessage(error)` on the failed update)
             ->assertStatus(422)
             ->assertJsonPath('errors.host.0', 'blocked');
 
@@ -858,11 +969,11 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             ->putJson("/api/projects/{$application->id}/git/credentials", ['token' => null])
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data`)
             ->assertOk()
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data`; `auth_type` is read only by client-area-next)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data`; `auth_type` is read only by client-area-next)
             ->assertJsonPath('data.auth_type', null);
 
         Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/api/source/refs'));
@@ -889,8 +1000,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data` – the git payload, never the token)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data` – the git payload, never the token)
             ->putJson("/api/projects/{$application->id}/git/credentials", [
                 'token' => 'ghp_new',
                 'auth_type' => 'pat',
@@ -934,8 +1045,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data` – the git payload, never the token)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data` – the git payload, never the token)
             ->putJson("/api/projects/{$application->id}/git/credentials", [
                 'token' => 'ghp_new',
                 'auth_type' => 'pat',
@@ -985,8 +1096,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data` – the git payload, never the token)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`response.data.data` – the git payload, never the token)
             ->putJson("/api/projects/{$application->id}/git/credentials", [
                 'token' => 'ghp_new',
                 'auth_type' => 'pat',
@@ -1027,8 +1138,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data` – the git payload, never the token)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1421 (`response.data.data` – the git payload, never the token)
             ->putJson("/api/projects/{$application->id}/git/credentials", [
                 'token' => 'ghp_new',
                 'auth_type' => 'pat',
@@ -1074,10 +1185,10 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`Api.put('/instances/{id}/git/credentials', {token, auth_type})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:468 (`response.data.data` – the git payload, never the token)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`response.data.data` – the git payload, never the token)
             ->putJson("/api/projects/{$application->id}/git/credentials", [
-                // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (body {token, auth_type})
+                // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (body {token, auth_type})
                 'token' => 'ghp_new',
                 'auth_type' => 'pat',
             ])
@@ -1121,8 +1232,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:529 (`Api.post('/instances/{id}/git/disconnect')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:9 (the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:83
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:83 (the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/disconnect")
             ->assertOk();
 
@@ -1146,8 +1257,8 @@ class GitTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", [])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['repo_url', 'git_repository_id']);
@@ -1172,8 +1283,8 @@ class GitTest extends TestCase
 
         // The CA sends only the pair's `git_repository_id` (Git.vue:1142-1147).
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", ['git_repository_id' => 5])
             ->assertOk();
 
@@ -1181,11 +1292,12 @@ class GitTest extends TestCase
             && $r['repo_url'] === 'https://github.com/acme/site'
             && $r['branch'] === 'main');
 
-        // A fresh connect starts the deploy record over: no old message or date.
+        // The recorded repository on the branch it follows is the same
+        // checkout: its deploy record stays.
         $fresh = $application->fresh();
-        $this->assertNull($fresh->git_last_commit_hash);
-        $this->assertNull($fresh->git_last_commit_message);
-        $this->assertNull($fresh->git_last_commit_at);
+        $this->assertSame(str_repeat('a', 40), $fresh->git_last_commit_hash);
+        $this->assertSame('Deployed', $fresh->git_last_commit_message);
+        $this->assertNotNull($fresh->git_last_commit_at);
     }
 
     public function test_repair_re_adopts_the_recorded_repository(): void
@@ -1206,8 +1318,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:22 (`Api.post('/instances/{id}/git/repair')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:24 (`refreshGitStatus`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:98
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:98 (`refreshGitStatus`)
             ->postJson("/api/projects/{$application->id}/git/repair")
             ->assertOk();
 
@@ -1231,8 +1343,8 @@ class GitTest extends TestCase
 
         // An unreachable Engine must not look like "not connected".
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:752,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1231,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertStatus(503);
     }
@@ -1260,22 +1372,22 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:296 (`refreshGitStatus`, no body read)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103 (`refreshGitStatus`, no body read)
             ->postJson("/api/projects/{$application->id}/git/pull", ['strategy' => 'ff'])
             ->assertOk();
 
         // The CA reads the top-level `nothing_to_push` flag (GitActionsMixin.js:354).
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:351 (`Api.post('/instances/{id}/git/push')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:354 (`response.data.nothing_to_push`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:108
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:109 (`response.data.nothing_to_push`)
             ->postJson("/api/projects/{$application->id}/git/push")
             ->assertOk()
             ->assertJsonPath('nothing_to_push', true);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:387 (`Api.post('/instances/{id}/git/revert')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:388 (`refreshGitStatus`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:88
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:88 (`refreshGitStatus`)
             ->postJson("/api/projects/{$application->id}/git/revert")
             ->assertOk();
 
@@ -1324,8 +1436,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:312 (`error_code === 'git_working_tree_dirty'` opens the pull dirty dialog),
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:336 (`error_code === 'git_working_tree_dirty'` opens the pull dirty dialog),
         // packages/client-area/src/apis/Api.js:79-85 (`error_code`, the `errors` groups and `message` of the error body)
             ->postJson("/api/projects/{$application->id}/git/pull")
             ->assertStatus(422)
@@ -1362,7 +1474,7 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', strategy ? { strategy } : {})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
             ->postJson("/api/projects/{$application->id}/git/pull", ['strategy' => 'force'])
             ->assertOk();
 
@@ -1393,8 +1505,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`Api.put('/instances/{id}/change-branch', {branch})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:312 (a dirty tree is `git_working_tree_dirty`, never a plain toast)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:148 (a dirty tree is `git_working_tree_dirty`, never a plain toast)
             ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
             ->assertStatus(422)
             ->assertJsonPath('error_code', WorkingTreeDirtyException::ERROR_CODE)
@@ -1427,14 +1539,43 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`Api.put('/instances/{id}/change-branch', {branch})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:312 (`error_code === 'git_working_tree_dirty'` is the dialog, not the message)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:148 (`error_code === 'git_working_tree_dirty'` is the dialog, not the message)
             ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
             ->assertStatus(422)
             ->assertJsonPath('error_code', WorkingTreeDirtyException::ERROR_CODE)
             ->assertJsonPath('message', WorkingTreeDirtyException::MESSAGE);
 
         Queue::assertNotPushed(WatchDeployJob::class);
+    }
+
+    /**
+     * The status read before a switch can fail while a rebuild replaces the
+     * work tree (git cannot enter it). That is no answer to the switch, which
+     * refuses a branch the remote lacks with the remote's branches.
+     */
+    public function test_a_failed_status_read_leaves_a_missing_branch_to_the_switchs_own_refusal(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy()]);
+        Queue::fake();
+        $refusal = "The remote has no branch named 'nope'. Its branches: main.";
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:102 -> GitController::status, a GitException answers its default 400 with git's stderr
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['message' => "fatal: cannot change to '[path]': No such file or directory\n"], 400),
+            // Engine: core/app/Http/Controllers/User/GitController.php:290 -> GitController::changeBranch, 422 for a branch the remote lacks
+            'engine.example.com/api/projects/site1/git/change-branch' => Http::response(['message' => $refusal, 'errors' => ['git' => [$refusal]]], 422),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+            ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'nope'])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:151 (any other 422 shows its message)
+            ->assertJsonPath('message', $refusal);
     }
 
     /**
@@ -1457,8 +1598,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:302 (`getErrorMessage(error)` -> the error toast)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`getErrorMessage(error)` -> the error toast)
             ->postJson("/api/projects/{$application->id}/git/pull")
             ->assertStatus(502)
             ->assertJsonPath('message', GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE);
@@ -1489,8 +1630,8 @@ class GitTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/commits*' => Http::response(['message' => $stderr], 400)]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:557-561 (`data.commits|from|to|total`, `data.branch_fetched`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:50 (`data.commits|from|to|total`, `data.branch_fetched`)
             ->getJson("/api/projects/{$application->id}/git/commits?branch=workflow-permissions")
             ->assertOk()
             ->assertJsonPath('data.commits', [])
@@ -1509,8 +1650,8 @@ class GitTest extends TestCase
         // Engine: core/app/System/Project/Git/WorkTree.php:606 -> commits (a checkout that cannot be read at all)
         Http::fake(['engine.example.com/api/projects/site1/git/commits*' => Http::response(['message' => 'fatal: not a git repository\n'], 400)]);
 
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:563-569 (`applyCommitsError` -> the fetch error line)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:45 (`applyCommitsError` -> the fetch error line)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/commits?branch=main")
             ->assertStatus(502);
@@ -1528,7 +1669,7 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['id' => 4242, 'status' => 'queued']], 202),
         ]);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/pull", [])
             ->assertOk();
@@ -1614,6 +1755,95 @@ class GitTest extends TestCase
         $fresh = $application->fresh();
         $this->assertSame(str_repeat('a', 40), $fresh?->git_last_commit_hash);
         $this->assertSame('Deployed', $fresh?->git_last_commit_message);
+    }
+
+    /**
+     * A watcher lost with a panel restart leaves the Pull `in_progress` with no
+     * commit while its Engine task has finished. The Git page's read
+     * settles it, once the row is a minute old.
+     */
+    public function test_the_git_log_read_settles_a_row_a_lost_watcher_left_running(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        $operation = GitOperation::query()->create([
+            'application_id' => $application->id,
+            'action' => GitOperation::ACTION_PULL,
+            'status' => GitOperation::STATUS_IN_PROGRESS,
+            'engine_task_id' => 4242,
+        ]);
+        $operation->forceFill(['created_at' => now()->subMinutes(5)])->save();
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/TaskController.php:180
+            'engine.example.com/api/tasks/4242*' => Http::response(['data' => ['id' => 4242, 'status' => 'completed']]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:113
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response(['data' => [[
+                'hash' => str_repeat('d', 40),
+                'short_hash' => 'ddddddd',
+                'subject' => 'Pulled later',
+                'author' => 'Dev',
+                'date' => '2026-10-11T12:00:00+00:00',
+            ]]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43 (`/instances/{id}/git/logs`)
+        $response = $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/git/logs")
+            ->assertOk();
+
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:45,103 (`item.commit_hash`, `item.status`)
+        $this->assertSame(GitOperation::STATUS_SUCCESS, $response->json('data.0.status'));
+        $this->assertSame(str_repeat('d', 40), $response->json('data.0.commit_hash'));
+    }
+
+    /** A row the watcher is still polling (seconds old) is left to it: no Engine read. */
+    public function test_the_git_log_read_leaves_a_fresh_running_row_alone(): void
+    {
+        Http::preventStrayRequests();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        GitOperation::query()->create([
+            'application_id' => $application->id,
+            'action' => GitOperation::ACTION_PULL,
+            'status' => GitOperation::STATUS_IN_PROGRESS,
+            'engine_task_id' => 4242,
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43
+        $response = $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/git/logs")
+            ->assertOk();
+
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:41 (`item.status`)
+        $this->assertSame(GitOperation::STATUS_IN_PROGRESS, $response->json('data.0.status'));
+    }
+
+    public function test_the_git_log_read_fails_a_row_whose_task_is_gone(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        $operation = GitOperation::query()->create([
+            'application_id' => $application->id,
+            'action' => GitOperation::ACTION_PULL,
+            'status' => GitOperation::STATUS_IN_PROGRESS,
+            'engine_task_id' => 4242,
+        ]);
+        $operation->forceFill(['created_at' => now()->subMinutes(5)])->save();
+
+        // Engine: core/app/Http/Controllers/TaskController.php:180 (the task is gone)
+        Http::fake(['engine.example.com/api/tasks/4242*' => Http::response(['message' => 'Not found.'], 404)]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43
+        $response = $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/git/logs")
+            ->assertOk();
+
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:41 (`item.status`)
+        $this->assertSame(GitOperation::STATUS_FAILED, $response->json('data.0.status'));
     }
 
     public function test_the_watcher_settles_a_failed_pull_with_the_engine_message(): void
@@ -1760,7 +1990,7 @@ class GitTest extends TestCase
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -1769,11 +1999,11 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/connect' => Http::response(['data' => ['connected' => true, 'branch' => 'main']]),
             'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => ['connected' => true, 'branch' => 'main', 'repository_exists' => true, 'dirty' => false]]),
             'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []], 404),
-            // The repair has no branch in the body: the panel inspects the remote (Engine: core/app/Http/Controllers/User/SourceInspectionController.php:116)
+            // The repair has no branch in the body: the panel inspects the remote (Engine: core/app/Http/Controllers/SourceInspectionController.php:162)
             'engine.example.com/api/source/inspect' => Http::response(['data' => ['source' => ['git' => ['branch' => 'main']]]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (connect)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (connect)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://github.com/acme/site.git', 'branch' => 'main'])
             ->assertOk();
@@ -1786,7 +2016,7 @@ class GitTest extends TestCase
 
         // A repair re-adopts the checkout and must not log a second clone.
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:22 (`Api.post('/instances/{id}/git/repair')`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:98
             ->postJson("/api/projects/{$application->id}/git/repair")
             ->assertOk();
 
@@ -1810,8 +2040,8 @@ class GitTest extends TestCase
             'status' => GitOperation::STATUS_SUCCESS,
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1042 (`sort_dir=desc`); the API accepts asc
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1044 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43 (`sort_dir=desc`); the API accepts asc
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43 (`response.data.data`)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/logs?sort_by=date&sort_dir=asc")
             ->assertOk();
@@ -1833,8 +2063,8 @@ class GitTest extends TestCase
             ]);
         }
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1039 (`?page=&per_page=&sort_by=date&sort_dir=desc`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1045 (`meta.last_page`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43 (`?page=&per_page=&sort_by=date&sort_dir=desc`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:48 (`meta.last_page`)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/logs")
             ->assertOk()
@@ -1867,15 +2097,15 @@ class GitTest extends TestCase
             'created_at' => now(),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1042 (`Api.get('/instances/${id}/git/logs?page=&per_page=&sort_by=date&sort_dir=desc')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1044-1047 (`response.data.data`, `meta.total`, `meta.last_page`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:48 (`response.data.data`, `meta.total`, `meta.last_page`)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/logs?page=1&per_page=5&sort_by=date&sort_dir=desc")
             ->assertOk()
             ->assertJsonPath('meta.total', 2)
             ->assertJsonPath('meta.per_page', 5);
 
-        // CA reads: packages/client-area/src/components/dataIterator/tables/GitLogsTable.vue:70,79-81,106,60,347 (`item.action`, `item.commit_hash`/`item.commit_message`, `item.status`, `item.created_at`, `item.error_message`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:47,79-81,106,60,347 (`item.action`, `item.commit_hash`/`item.commit_message`, `item.status`, `item.created_at`, `item.error_message`)
         $this->assertSame(GitOperation::ACTION_PUSH, $response->json('data.0.action'));
         $this->assertSame(GitOperation::STATUS_FAILED, $response->json('data.0.status'));
         $this->assertSame('build broke', $response->json('data.0.error_message'));
@@ -1895,7 +2125,7 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/pull' => fn () => throw new ConnectionException('Engine down'),
         ]);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/pull", [])
             ->assertStatus(503);
@@ -1925,8 +2155,8 @@ class GitTest extends TestCase
 
         // Branches are a sorted `string[]`.
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:205 (`Api.get('/instances/{id}/git/branches')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:206 (`response.data.data` string[])
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:539
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:539 (`response.data.data` string[])
             ->getJson("/api/projects/{$application->id}/git/branches")
             ->assertOk()
             ->assertJsonPath('data.0', 'main');
@@ -1936,8 +2166,8 @@ class GitTest extends TestCase
         $application->forceFill(['git_last_commit_hash' => 'aaa'])->save();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:557-561 (`data.commits`, `data.from`, `data.to`, `data.total`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:323 (`data.commits`, `data.from`, `data.to`, `data.total`)
             ->getJson("/api/projects/{$application->id}/git/commits?limit=10")
             ->assertOk()
             ->assertJsonPath('data.commits.0.subject', 'Initial')
@@ -1966,8 +2196,8 @@ class GitTest extends TestCase
         // The deployed commit is in the middle: only the two newer ones.
         $application->forceFill(['git_last_commit_hash' => 'c1'])->save();
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:557-561 (`data.commits`, `data.from`, `data.to`, `data.total`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:323 (`data.commits`, `data.from`, `data.to`, `data.total`)
             ->getJson($url)->assertOk()
             ->assertJsonPath('data.total', 2)
             ->assertJsonPath('data.commits.0.hash', 'c3')
@@ -1978,8 +2208,8 @@ class GitTest extends TestCase
         // The deployed commit is the tip: nothing new, `to` stays the tip.
         $application->forceFill(['git_last_commit_hash' => 'c3'])->save();
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:557-561 (`data.commits`, `data.from`, `data.to`, `data.total`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:323 (`data.commits`, `data.from`, `data.to`, `data.total`)
             ->getJson($url)->assertOk()
             ->assertJsonPath('data.total', 0)
             ->assertJsonPath('data.commits', [])
@@ -1988,8 +2218,8 @@ class GitTest extends TestCase
         // Nothing deployed from git yet: the whole log.
         $application->forceFill(['git_last_commit_hash' => null])->save();
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:557-561 (`data.commits`, `data.from`, `data.to`, `data.total`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:323 (`data.commits`, `data.from`, `data.to`, `data.total`)
             ->getJson($url)->assertOk()
             ->assertJsonPath('data.total', 3)
             ->assertJsonPath('data.from', null);
@@ -2014,12 +2244,12 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
             ->postJson("/api/projects/{$application->id}/git/pull", ['strategy' => 'ff'])
             ->assertOk();
 
-        // CA: packages/client-area/src/components/modal/GitRedeployModal.vue:551 (`Api.get('/instances/{id}/git/commits')`)
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:557-561 (`data.total`, `data.from`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:45
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:322 (`data.total`, `data.from`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/commits?limit=10")
             ->assertOk()
@@ -2042,8 +2272,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:205 (`Api.get('/instances/{id}/git/branches')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:206 (`response.data.data` string[])
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:539
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:539 (`response.data.data` string[])
             ->getJson("/api/projects/{$application->id}/git/branches")
             ->assertOk()
             ->assertJsonPath('data.0', 'develop')
@@ -2068,8 +2298,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`Api.put('/instances/{id}/change-branch', {branch})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:264 (`success`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1404 (`success`)
             ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
             ->assertOk()
             ->assertJson(['success' => true]);
@@ -2110,8 +2340,10 @@ class GitTest extends TestCase
         Sleep::fake();
         $this->fakeEngineDeploys('site1');
 
-        // Engine: core/app/Http/Controllers/UserController.php:738 -> UserController::rebuild (202 + TaskResource :813); the welcome files are excluded only after it
         Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:162 -> GitController::commits (the branch is on the remote)
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response(['data' => [['hash' => str_repeat('a', 40), 'message' => 'Initial']]]),
+            // Engine: core/app/Http/Controllers/UserController.php:738 -> UserController::rebuild (202 + TaskResource :813); the welcome files are excluded only after it
             'engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 47, 'status' => 'queued']], 202),
             // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show
             'engine.example.com/api/tasks/47*' => Http::response(['data' => ['id' => 47, 'status' => 'completed']]),
@@ -2123,7 +2355,7 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/change-branch' => Http::response(['data' => ['id' => 48, 'status' => 'queued']], 202),
         ]);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`Api.put('/instances/{id}/change-branch', {branch})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
             ->assertOk();
@@ -2135,6 +2367,92 @@ class GitTest extends TestCase
         $this->assertTrue(str_ends_with($order[0], '/site1/rebuild'));
         $this->assertTrue(str_ends_with((string) end($order), '/git/change-branch'));
         Queue::assertPushed(WatchDeployJob::class, fn (WatchDeployJob $job) => $job->taskId === 48);
+    }
+
+    /**
+     * On a never-deployed checkout the switch first waits for a settle rebuild
+     * of the connected branch; a branch the repository does not have is
+     * refused before it, not after minutes of rebuilding.
+     */
+    public function test_change_branch_to_a_branch_the_repository_does_not_have_is_refused_before_the_settle_rebuild(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Queue::fake();
+        $this->fakeEngineDeploys('site1');
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:162 -> GitController::commits (422 git_branch_not_found, WorkTree.php:1439)
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response([
+                'message' => "The repository has no branch 'no-such-branch'.",
+                'errors' => ['git' => ["The repository has no branch 'no-such-branch'."]],
+                'problems' => [['field' => 'git', 'code' => 'git_branch_not_found', 'message' => "The repository has no branch 'no-such-branch'."]],
+            ], 422),
+            // Engine: core/app/Http/Controllers/UserController.php:1245-1250 -> show
+            'engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1')]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'no-such-branch'])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (any other 422 shows its message)
+            ->assertJsonPath('errors.branch.0', sprintf(GitService::BRANCH_NOT_FOUND, 'no-such-branch'));
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/site1/rebuild') || str_ends_with($r->url(), '/git/change-branch'));
+        Queue::assertNothingPushed();
+    }
+
+    /**
+     * A files project has no checkout to settle: the switch answers the
+     * Engine's refusal at once and the live project is not rebuilt.
+     */
+    public function test_change_branch_on_a_project_that_is_not_a_git_checkout_is_refused_without_a_rebuild(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
+            $this->engineProject(10, 'site1', ['source' => ['type' => 'archive', 'upload_id' => 'upl_01']]),
+        ]])]);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
+        $this->assertNull($application->gitRepositoryUrl());
+
+        Queue::fake();
+        Sleep::fake();
+        $this->fakeEngineDeploys('site1');
+        $refusal = 'Git is not connected.';
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:162 -> GitController::commits
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response([
+                'message' => 'No git repository at path',
+                'errors' => ['git' => ['No git repository at path']],
+            ], 422),
+            // Engine: core/app/Http/Controllers/UserController.php:738 -> UserController::rebuild (202 + TaskResource :813)
+            'engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 47, 'status' => 'queued']], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show
+            'engine.example.com/api/tasks/47*' => Http::response(['data' => ['id' => 47, 'status' => 'completed']]),
+            // Engine: core/app/Http/Controllers/UserController.php:1245-1250 -> show
+            'engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1')]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => ['connected' => false, 'repository_exists' => false]]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:290 -> GitController::changeBranch
+            'engine.example.com/api/projects/site1/git/change-branch' => Http::response(['message' => $refusal, 'errors' => ['git' => [$refusal]]], 422),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+            ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'master'])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:151 (any other 422 shows its message)
+            ->assertJsonPath('message', $refusal);
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/site1/rebuild'));
+        Queue::assertNotPushed(WatchDeployJob::class);
     }
 
     public function test_change_branch_without_a_rebuild_records_the_switch_in_the_git_log(): void
@@ -2161,8 +2479,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`Api.put('/instances/{id}/change-branch', {branch})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:264 (`success`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1404 (`success`)
             ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
             ->assertOk()
             ->assertJson(['success' => true]);
@@ -2199,7 +2517,7 @@ class GitTest extends TestCase
             'status' => GitOperation::STATUS_SUCCESS,
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1042 (`Api.get('/instances/${id}/git/logs?page=&per_page=&sort_by=date&sort_dir=desc')`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/logs")
             ->assertOk();
@@ -2232,8 +2550,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertOk()
             ->assertJsonPath('data.auto_deploy_enabled', true)
@@ -2247,8 +2565,8 @@ class GitTest extends TestCase
 
         // Disable removes the provider webhook and the Engine hook.
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertOk()
             ->assertJsonPath('data.auto_deploy_enabled', false);
@@ -2278,8 +2596,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertOk();
 
@@ -2314,8 +2632,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertStatus(503);
 
@@ -2348,8 +2666,8 @@ class GitTest extends TestCase
         // concerned; the provider refusal is reported and the local marker is
         // still cleared, as the old toggleAutoDeploy ignored it.
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertOk();
 
@@ -2374,8 +2692,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1421 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertStatus(502)
             ->assertJsonPath('message', 'boom');
@@ -2413,8 +2731,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertOk();
 
@@ -2431,8 +2749,7 @@ class GitTest extends TestCase
     {
         // Engine 422 always arrives as EngineValidationException
         // (EngineClient::assertSuccessful), so it must bubble instead of the
-        // panel reading the status as "not connected" (this replaces
-        // the former grep test).
+        // panel reading the status as "not connected".
         $user = User::factory()->create();
         $application = $this->application($user);
 
@@ -2442,8 +2759,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:752,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1231,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertStatus(422);
     }
@@ -2463,7 +2780,7 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['message' => 'The path is not valid.'], 422),
         ]);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git")
             ->assertStatus(422);
@@ -2489,8 +2806,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => false])
             ->assertOk();
 
@@ -2534,8 +2851,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertOk();
 
@@ -2565,8 +2882,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertOk();
 
@@ -2609,11 +2926,11 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => ['connected' => true, 'branch' => 'main']]),
         ]);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
         // PUT /instances/{id}/auto-deploy {auto_deploy_enabled: true}.
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertOk()
             ->assertJsonPath('data.auto_deploy_enabled', true)
@@ -2650,8 +2967,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertStatus(422)
             // Old api/messages.git_webhook_registration_failed text, key 0.
@@ -2682,8 +2999,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertStatus(422)
             ->assertJsonPath('errors.auto_deploy_enabled.0', 'The repository credentials are missing; update the git credentials first.');
@@ -2710,8 +3027,8 @@ class GitTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`Api.put('/instances/{id}/auto-deploy', {auto_deploy_enabled})`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:498 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`response.data.data`)
             ->putJson("/api/projects/{$application->id}/auto-deploy", ['auto_deploy_enabled' => true])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['auto_deploy_enabled']);
@@ -2726,8 +3043,8 @@ class GitTest extends TestCase
 
         // A private host is refused before the Engine is asked.
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@'.TestNetwork::private(5).':acme/site.git'])
             ->assertStatus(422);
         Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/git/connect'));
@@ -2741,8 +3058,8 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git'])
             ->assertOk();
 
@@ -2764,8 +3081,8 @@ class GitTest extends TestCase
             ]], 201),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:421 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key", ['repo_url' => 'git@github.com:acme/site.git'])
             ->assertOk()
@@ -2778,8 +3095,8 @@ class GitTest extends TestCase
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/git/deploy-key') && ! array_key_exists('host', $r->data()));
 
         // No repo_url at all (the wizard shows the key before the URL is final).
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk();
@@ -2800,8 +3117,7 @@ class GitTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key", ['repo_url' => 'ssh://git@git.example.org:2222/acme/site.git'])
             ->assertOk()
@@ -2816,15 +3132,15 @@ class GitTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key", ['repo_url' => 'https://github.com/acme/site.git'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['repo_url']);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key", ['repo_url' => 'git@'.TestNetwork::private(5).':acme/site.git'])
             ->assertStatus(422);
@@ -2846,8 +3162,8 @@ class GitTest extends TestCase
             ], 422),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key", ['repo_url' => 'ssh://git@git.example.org/acme/site.git'])
             ->assertStatus(422)
@@ -2866,7 +3182,7 @@ class GitTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (GET /projects/{u}/git/deploy-key is engine-handoff ask 6: 200 {public_key, fingerprint, hosts})
+        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (GET /projects/{u}/git/deploy-key: 200 {public_key, fingerprint, hosts})
         Http::fake([
             'engine.example.com/api/projects/site1/git/deploy-key' => Http::response(['data' => [
                 'public_key' => 'ssh-ed25519 AAAA panelalpha-site1',
@@ -2875,8 +3191,8 @@ class GitTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (the rotation flow already calls deploy-key; the connected card reads the key through this GET, added in phase 2)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data.public_key`, `data.fingerprint`; the connected card, phase 2)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (the rotation flow already calls deploy-key; the connected card reads the key through this GET)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:471 (`data.public_key`, `data.fingerprint`; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -2895,13 +3211,13 @@ class GitTest extends TestCase
         $application = $this->application($user);
         $this->connectViaSsh($application);
 
-        // Engine: core/app/Http/Controllers/User/GitController.php:466 -> GitController::deleteDeployKey (404 when there is no key; the same answer is asked of the GET, engine-handoff ask 6)
+        // Engine: core/app/Http/Controllers/User/GitController.php:466 -> GitController::deleteDeployKey (404 when there is no key; the same answer is expected of the GET)
         Http::fake([
             'engine.example.com/api/projects/site1/git/deploy-key' => Http::response(['message' => 'No deploy key.'], 404),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (the rotation flow already calls deploy-key; the connected card reads the key through this GET, added in phase 2)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data` null shows the empty state; the connected card, phase 2)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (the rotation flow already calls deploy-key; the connected card reads the key through this GET)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`data` null shows the empty state; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -2916,7 +3232,7 @@ class GitTest extends TestCase
         $application = $this->application($user);
         $this->connectViaSsh($application);
 
-        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only today; Laravel answers 405 to the GET until engine-handoff ask 6 lands)
+        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only; Laravel answers 405 to the GET)
         Http::fake(function ($request) {
             if ($request->method() === 'GET') {
                 // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey
@@ -2932,8 +3248,8 @@ class GitTest extends TestCase
             ]]);
         });
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1517 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data.public_key`, `data.fingerprint`; the connected card)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:471 (`data.public_key`, `data.fingerprint`; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -2969,8 +3285,8 @@ class GitTest extends TestCase
             ]]);
         });
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1517 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data.public_key`; the connected card)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:421 (`data.public_key`; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -3000,8 +3316,8 @@ class GitTest extends TestCase
             ]]);
         });
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1517 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data.public_key`; the connected card)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:421 (`data.public_key`; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -3017,13 +3333,13 @@ class GitTest extends TestCase
         $application = $this->application($user);
         $this->connectViaSsh($application);
 
-        // Engine: core/app/Http/Controllers/User/GitController.php:468-472 -> GitController::deleteDeployKey (404 {message} when there is no key; the same answer is asked of the GET, engine-handoff ask 6)
+        // Engine: core/app/Http/Controllers/User/GitController.php:468-472 -> GitController::deleteDeployKey (404 {message} when there is no key; the same answer is expected of the GET)
         Http::fake([
             'engine.example.com/api/projects/site1/git/deploy-key' => Http::response(['message' => 'No deploy key.'], 404),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1517 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1518 (`response.data.data || null`: null shows the missing-key state)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`response.data.data || null`: null shows the missing-key state)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -3037,13 +3353,13 @@ class GitTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only today; Laravel answers 405 to the GET until engine-handoff ask 6 lands)
+        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only; Laravel answers 405 to the GET)
         Http::fake([
             'engine.example.com/api/projects/site1/git/deploy-key' => Http::response(['message' => 'Method not allowed.'], 405),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (the rotation flow already calls deploy-key; the connected card reads the key through this GET, added in phase 2)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data` null; the connected card, phase 2)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (the rotation flow already calls deploy-key; the connected card reads the key through this GET)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`data` null; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -3063,13 +3379,13 @@ class GitTest extends TestCase
             'git_source' => null,
         ])->save();
 
-        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only today; Laravel answers 405 to the GET until engine-handoff ask 6 lands)
+        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only; Laravel answers 405 to the GET)
         Http::fake([
             'engine.example.com/api/projects/site1/git/deploy-key' => Http::response(['message' => 'Method not allowed.'], 405),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (the rotation flow already calls deploy-key; the connected card reads the key through this GET, added in phase 2)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`data` null; the connected card, phase 2)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (the rotation flow already calls deploy-key; the connected card reads the key through this GET)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`data` null; the connected card)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk()
@@ -3092,14 +3408,14 @@ class GitTest extends TestCase
                 ->push(['message' => 'No deploy key.'], 404),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:78 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:78 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertNoContent();
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1142-1148 (the connect form's payload; the deploy-key panel is added in phase 4)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the CA reads `response.data.data` and refetches the status)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:78 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:78 (the CA reads `response.data.data` and refetches the status)
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertNoContent();
@@ -3112,8 +3428,8 @@ class GitTest extends TestCase
         // The mirror knows no branch either.
         $application->forceFill(['engine_payload' => array_merge($application->engine_payload ?? [], ['details' => []])])->save();
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git'])
             ->assertStatus(422)
@@ -3134,8 +3450,8 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'git@github.com:acme/site.git',
@@ -3174,8 +3490,8 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git', 'branch' => 'main'])
             ->assertOk();
@@ -3198,8 +3514,8 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/connect' => Http::response(['message' => 'The project is busy.', 'task_id' => 77], 409),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git', 'branch' => 'main'])
             ->assertStatus(409);
@@ -3222,8 +3538,8 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/env-vars.ts:95 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git', 'branch' => 'nope'])
             ->assertOk()
@@ -3247,8 +3563,8 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/disconnect' => Http::response(['data' => ['connected' => false]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://github.com/acme/other', 'branch' => 'main'])
             ->assertStatus(422)
@@ -3275,8 +3591,8 @@ class GitTest extends TestCase
             'engine.example.com/api/projects/site1/git/disconnect' => Http::response(['message' => 'The Engine is unavailable.'], 503),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://github.com/acme/other', 'branch' => 'main'])
             ->assertStatus(422)
@@ -3308,8 +3624,8 @@ class GitTest extends TestCase
             ], 422),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git', 'branch' => 'main'])
             ->assertStatus(422)
@@ -3339,10 +3655,10 @@ class GitTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
             ->postJson("/api/projects/{$application->id}/git/pull")
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:302 (`getErrorMessage(error)` -> the error toast)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1427 (`getErrorMessage(error)` -> the error toast)
             ->assertJsonPath('message', EngineText::SSH_KEY_REFUSED);
 
         $this->assertStringNotContainsString('Permission denied', $response->getContent());
@@ -3372,8 +3688,8 @@ class GitTest extends TestCase
                 'engine.example.com/api/projects/site1/git/connect' => Http::response($body, $status),
             ]);
 
-            // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-            // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
             $this->actingAs($user)
                 ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'git@github.com:acme/site.git', 'branch' => 'main'])
                 ->assertStatus(422)
@@ -3394,8 +3710,8 @@ class GitTest extends TestCase
             ], 422),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`response.data.data`; the CA refetches the status)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`response.data.data`; the CA refetches the status)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://github.com/acme/other', 'token' => 'bad'])
             ->assertStatus(422)
@@ -3448,14 +3764,14 @@ class GitTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/connect' => Http::response($body, 422)]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'auth_type' => 'pat',
                 'token' => 'ghp_refused',
             ])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the error toast)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`getErrorMessage(error)` -> the error toast)
             ->assertJsonPath("errors.{$field}.0", $message)
             ->assertJsonMissingPath('errors.git');
 
@@ -3474,7 +3790,7 @@ class GitTest extends TestCase
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -3495,14 +3811,14 @@ class GitTest extends TestCase
             ]);
 
             $this->actingAs($user)
-            // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
                 ->postJson("/api/projects/{$application->id}/git/connect", [
                     'repo_url' => 'https://github.com/acme/other',
                     'auth_type' => $case['auth_type'],
                     'token' => $case['token'],
                 ])
                 ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the error toast)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`getErrorMessage(error)` -> the error toast)
                 ->assertJsonPath("errors.{$case['field']}.0", $case['message']);
 
             Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/git/connect'));
@@ -3523,7 +3839,7 @@ class GitTest extends TestCase
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -3539,10 +3855,10 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://example.com:9999/x/x.git'])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the corner alert; the field message under Repository URL)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`getErrorMessage(error)` -> the corner alert; the field message under Repository URL)
             ->assertJsonPath('errors.repo_url.0', sprintf(GitService::REPOSITORY_UNREACHABLE_MESSAGE, 'example.com'))
             ->assertJsonMissingPath('errors.branch');
 
@@ -3562,7 +3878,7 @@ class GitTest extends TestCase
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -3577,10 +3893,10 @@ class GitTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://github.com/acme/empty.git'])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (the error under the field the `errors` bag names)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (the error under the field the `errors` bag names)
             ->assertJsonPath('errors.repo_url.0', GitService::REPOSITORY_EMPTY_MESSAGE)
             ->assertJsonMissingPath('errors.branch');
 
@@ -3606,14 +3922,14 @@ class GitTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/connect' => Http::response(['message' => $stderr], 400)]);
 
         $response = $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'auth_type' => 'pat',
                 'token' => 'ghp_refused',
             ])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the error toast)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`getErrorMessage(error)` -> the error toast)
             ->assertJsonPath('errors.token.0', GitService::TOKEN_REFUSED_MESSAGE)
             ->assertJsonMissingValidationErrors(['repo_url']);
 
@@ -3637,13 +3953,13 @@ class GitTest extends TestCase
         ], 400)]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => 'https://github.com/acme/other',
                 'branch' => 'main',
             ])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the error toast)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`getErrorMessage(error)` -> the error toast)
             ->assertJsonPath('errors.repo_url.0', GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE);
 
         $this->assertNull($application->fresh()->git_source);
@@ -3666,10 +3982,10 @@ class GitTest extends TestCase
         ], 422)]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
             ->postJson("/api/projects/{$application->id}/git/connect", ['repo_url' => 'https://github.com/acme/other', 'branch' => 'main'])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1201 (`getErrorMessage(error)` -> the error toast)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`getErrorMessage(error)` -> the error toast)
             ->assertJsonPath('errors.git.0', 'Could not reach github.com, so the repository cannot be read and nothing was connected. Check the address, and that this server can reach it.');
 
         $this->assertNull($application->fresh()->git_source);
@@ -3677,8 +3993,8 @@ class GitTest extends TestCase
 
     public function test_git_requires_authentication(): void
     {
-    // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (`Api.get('/instances/{id}/git')`)
-    // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:752,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
+    // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+    // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1231,797,806,831,913,916 (`connected`, `local_repository_exists`, `async_status.git_auto_deploy`, `drift_status`, `connection_health`)
         $this->getJson('/api/projects/1/git')->assertUnauthorized();
     }
 }

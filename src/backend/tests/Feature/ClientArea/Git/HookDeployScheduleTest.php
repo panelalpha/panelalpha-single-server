@@ -10,11 +10,8 @@ use PanelAlpha\ClientArea\Jobs\Git\FollowGitHookDeploysJob;
 use Tests\TestCase;
 
 /**
- * The hook-deploy follower was first scheduled from client-area-legacy's
- * provider (`follow-git-hook-deploys`, every five minutes, no overlap). It moved
- * with the auto-deploy hooks into the controller's provider unchanged: the same
- * name (the overlap mutex is derived from it, so a running follower still
- * blocks the next one across the deploy), frequency, overlap guard and job.
+ * The hook-deploy follower `follow-git-hook-deploys` runs every five minutes without
+ * overlap; its name is fixed because the overlap mutex is derived from it.
  */
 final class HookDeployScheduleTest extends TestCase
 {

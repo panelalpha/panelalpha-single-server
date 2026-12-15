@@ -7,8 +7,7 @@ use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Provisioning\ProvisionResult;
 
 /**
- * Question 4 of the edition contracts: "where does a new application go,
- * and who owns it?"
+ * Where does a new application go, and who owns it?
  *
  * Community: create on the one Engine. Pro: same, then link the owner.
  * Multi: pick an Engine (placement), create there, link the owner.

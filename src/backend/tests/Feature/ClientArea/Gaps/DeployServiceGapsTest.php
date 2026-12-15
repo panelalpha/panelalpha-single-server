@@ -159,6 +159,19 @@ class DeployServiceGapsTest extends TestCase
         }
     }
 
+    public function test_a_git_redeploy_without_a_branch_deploys_the_stored_branch(): void
+    {
+        Queue::fake();
+        $application = $this->application(['template' => 'dind', 'git_repo' => 'https://github.com/acme/site', 'git_branch' => 'master']);
+        // Engine: core/app/Http/Controllers/User/GitController.php:340 -> GitController::pull (202 + Task)
+        Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['id' => 46]], 202)]);
+
+        $this->service()->redeploy($application, []);
+
+        Http::assertSent(fn ($request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/git/pull'));
+        Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/git/change-branch'));
+    }
+
     public function test_a_files_redeploy_without_an_archive_is_refused(): void
     {
         $application = $this->application();

@@ -67,13 +67,41 @@ final class DeployedCommit
     }
 
     /**
+     * Record the commit a finished deploy left in place: the newest deployed
+     * item of the Engine deploy list ({@see self::newestDeployed()}), which
+     * also names a commit a webhook deploy moved the checkout to. When the
+     * list has no usable item (empty, an archive deploy, an older Engine, or
+     * a failed read, which is reported), the `details.git_commit` the Engine
+     * wrote when the deploy finished is the fallback.
+     */
+    public static function recordAfterDeploy(Application $application): void
+    {
+        $deployed = null;
+        try {
+            $deployed = self::newestDeployed((new ProjectsApi($application->engine()))->deploys($application->engineProject()));
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        if ($deployed === null) {
+            $details = Payload::object(($application->engine_payload ?? [])['details'] ?? null);
+            $commit = Payload::nullableString($details['git_commit'] ?? null);
+            if ($commit === null || $commit === '') {
+                return;
+            }
+
+            $deployed = ['commit' => $commit, 'branch' => null];
+        }
+
+        self::record($application, $deployed['commit'], $deployed['branch']);
+    }
+
+    /**
      * Record $hash as the last deployed commit. Message and date come from one
-     * `git/commits` read on $branch (the application's branch when null). When
-     * the hash is not in that list, or the read fails, the message and date are
-     * null: the previous commit's text is never kept. Best effort: a failed
-     * read is reported and never fails the caller. A failed read (not a hash
-     * missing from the list) is remembered, so {@see self::retryPending()} can
-     * fill the message and date on a later run.
+     * `git/commits` read on $branch (the application's branch when null); when
+     * the hash is not found or the read fails they are null, never the previous
+     * commit's. A failed read is reported, never thrown, and remembered for
+     * {@see self::retryPending()}.
      */
     public static function record(Application $application, string $hash, ?string $branch = null): void
     {

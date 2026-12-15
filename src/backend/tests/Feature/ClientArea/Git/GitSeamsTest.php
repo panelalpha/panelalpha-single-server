@@ -18,11 +18,9 @@ use Tests\TestCase;
 
 /**
  * The git operation log and the auto-deploy/provider webhook are controller
- * contracts with inert defaults, and {@see GitService} reaches `git_operations`
- * and the git provider only through those seams. The `git_operations` log is
- * the controller's default and the pass-through default is gone; the
- * auto-deploy hooks are the default too and the disabled default is gone, so
- * neither seam is a legacy seam any more.
+ * contracts, and {@see GitService} reaches `git_operations` and the git provider
+ * only through those seams. The controller's own implementations are the
+ * defaults, so neither is a legacy seam.
  *
  * @see src/Projects/GitOperationRecorder.php
  * @see src/Projects/GitAutoDeployHooks.php
@@ -45,7 +43,6 @@ class GitSeamsTest extends TestCase
         $hooks = new \ReflectionClass(GitAutoDeployHooks::class);
         $this->assertStringNotContainsString('@legacy-seam', (string) $hooks->getDocComment());
         $this->assertSame(
-            // `importDeliveries` left with the delivery import.
             ['deleteProviderWebhook', 'disable', 'enable', 'rotate'],
             $this->sortedMethods($hooks),
         );
@@ -57,19 +54,13 @@ class GitSeamsTest extends TestCase
         $this->assertInstanceOf(GitAutoDeployService::class, app(GitAutoDeployHooks::class));
     }
 
-    /**
-     * The pass-through default (no panel table) left with the
-     * move of the `git_operations` log into the controller.
-     */
+    /** No pass-through recorder (no panel table) exists. */
     public function test_the_pass_through_recorder_is_gone(): void
     {
         $this->assertFalse(class_exists('PanelAlpha\\ClientArea\\Projects\\PassThroughGitOperationRecorder'));
     }
 
-    /**
-     * The disabled default (auto-deploy refused) left with the
-     * move of the auto-deploy hooks into the controller.
-     */
+    /** No disabled default (auto-deploy refused) exists. */
     public function test_the_disabled_auto_deploy_hooks_are_gone(): void
     {
         $this->assertFalse(class_exists('PanelAlpha\\ClientArea\\Projects\\DisabledGitAutoDeployHooks'));
@@ -181,7 +172,7 @@ class GitSeamsTest extends TestCase
             $this->engineProject(10, 'site1', ['details' => $details]),
         ]])]);
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();

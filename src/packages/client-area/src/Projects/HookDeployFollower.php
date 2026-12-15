@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\GitAutoDeployHooks;
@@ -14,14 +15,11 @@ use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use Throwable;
 
 /**
- * Follows a project's git-hook deploys in the Engine's deploy history.
- * The hook-delivery import into the panel's `deploy_logs` is retired, because the Engine's history lists hook deploys
- * (`trigger: hook`); this restores what the import did besides the table, from
- * that history: for every hook deploy that finished since the last one handled,
- * the old `user.instance.git_auto_deploy_finished|failed` notification, the
- * `webhook_pull` git operation and the project's last commit; and, as the
- * import did first, the provider webhook is re-registered when the Engine's
- * hook URL moved.
+ * Follows a project's git-hook deploys in the Engine's deploy history
+ * (`trigger: hook`): for every hook deploy that finished since the last one
+ * handled, the `user.instance.git_auto_deploy_finished|failed` notification,
+ * the `webhook_pull` git operation and the project's last commit. The provider
+ * webhook is re-registered when the Engine's hook URL moved.
  *
  * Bookkeeping is one marker per project, `applications.git_hook_deploy_id`: the
  * newest finished Engine deploy (of any trigger) the follower has seen. Engine
@@ -32,12 +30,8 @@ use Throwable;
  * one deploy at a time, after that deploy's side effects, so nothing is sent
  * twice. Only the newest deploy can still run (one deploy at a time), so a
  * running deploy stays above the marker until it ends. The first run sets the
- * marker to the newest finished deploy and sends nothing: deploys that ended
- * before the follower existed are never replayed.
- *
- * Permanent panel code: the Engine does not need a provider webhook (the panel
- * registers it itself, as the old panel did), so this moved from
- * client-area-legacy into the controller.
+ * marker to the newest finished deploy and sends nothing, so older deploys are
+ * never replayed.
  */
 final class HookDeployFollower
 {
@@ -47,7 +41,7 @@ final class HookDeployFollower
     /**
      * The `detail` the Engine gave a hook delivery whose deploy failed or was
      * cancelled without an error (`Lib/DeployHook/DeliveryRunner.php:106-107`):
-     * the message the old import sent.
+     * the message the notification carries.
      */
     public const string DEPLOY_FAILED_MESSAGE = 'The deploy failed.';
 
@@ -121,12 +115,10 @@ final class HookDeployFollower
     /**
      * The Engine's address moved on since the hook was registered at the
      * provider (`url_changed_since_registration`, `Lib/DeployHook/DeployHookActions.php:59-60`):
-     * the provider still calls the old URL, so re-register there – a rotate is
-     * the only way to a new secret. As the retired import did: a
-     * background run cannot 422, so a failed re-registration switches
-     * auto-deploy off cleanly and the user re-enables it; a hook the Engine no
-     * longer has (404) has nothing to re-register, and the deploys are still
-     * followed.
+     * the provider still calls the old URL, so re-register there (a rotate is
+     * the only way to a new secret). A background run cannot 422, so a failed
+     * re-registration switches auto-deploy off cleanly; a hook the Engine no
+     * longer has (404) has nothing to re-register.
      */
     private function reRegisterMovedHook(ProjectsApi $api, Application $application): void
     {
@@ -175,6 +167,73 @@ final class HookDeployFollower
     }
 
     /**
+     * The hook deploys of a project whose Engine hook the panel did not
+     * register (one made through the API): {@see follow()} watches only the
+     * hooks of auto-deploy, so the Git page read logs these, without a
+     * notification. The first read starts at the newest deploy that started
+     * before the hook was created, so the hook's own deploys are logged and
+     * older ones are not.
+     *
+     * @param  list<array<string, mixed>>  $deploys  Engine deploy list items, newest first
+     * @param  array<string, mixed>  $hook  Engine deploy-hook `data`
+     */
+    public function followUnregisteredHook(Application $application, array $deploys, array $hook): void
+    {
+        if ($application->git_webhook_id !== null || $hook === []) {
+            return;
+        }
+
+        $lock = Cache::lock('git-hook-deploys:'.$application->id, 30);
+        if (! $lock->get()) {
+            return;
+        }
+
+        try {
+            $finished = $this->finished($deploys);
+            // Read again under the lock: a parallel read may have moved the marker.
+            $marker = Payload::nullableString($application->fresh()?->git_hook_deploy_id)
+                ?? $this->markerBefore($finished, Payload::nullableString($hook['created_at'] ?? null));
+
+            foreach (array_reverse($finished) as $deploy) {
+                if (strcmp($deploy['id'], $marker) <= 0) {
+                    continue;
+                }
+                if (Payload::nullableString($deploy['item']['trigger'] ?? null) === 'hook') {
+                    $this->handle($application, $deploy['item'], $deploy['status'], notify: false);
+                }
+                $marker = $deploy['id'];
+            }
+
+            $application->forceFill(['git_hook_deploy_id' => $marker])->save();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * The newest finished deploy that started before the hook was created;
+     * without a readable creation time, the newest finished deploy.
+     *
+     * @param  list<array{id: string, status: string, item: array<string, mixed>}>  $finished
+     */
+    private function markerBefore(array $finished, ?string $createdAt): string
+    {
+        try {
+            $before = $createdAt === null ? null : Carbon::parse($createdAt)->utc()->format('Ymd-His');
+        } catch (Throwable) {
+            $before = null;
+        }
+
+        foreach ($finished as $deploy) {
+            if ($before === null || strcmp(substr($deploy['id'], 0, 15), $before) < 0) {
+                return $deploy['id'];
+            }
+        }
+
+        return '';
+    }
+
+    /**
      * The commit a new hook deploy left the checkout at, with its branch: only a
      * `success` or `partial` deploy moved it, and only when no newer deploy (a
      * panel redeploy records its own commit) succeeded after it.
@@ -211,7 +270,7 @@ final class HookDeployFollower
     /**
      * @param  array<string, mixed>  $item
      */
-    private function handle(Application $application, array $item, string $status): void
+    private function handle(Application $application, array $item, string $status, bool $notify = true): void
     {
         $ok = in_array($status, ['success', 'partial'], true);
         $error = Payload::nullableString($item['error'] ?? null);
@@ -221,7 +280,7 @@ final class HookDeployFollower
 
         $startedAt = Payload::int($item['started_at'] ?? null);
 
-        // The delivery the old import read for this deploy, as the Engine
+        // The delivery outcome of this deploy, as the Engine
         // recorded it (`DeliveryRunner.php:104-109`: success → deployed,
         // partial → partial, failed and cancelled → deploy_failed).
         $this->operations->recordWebhookPull(
@@ -244,6 +303,10 @@ final class HookDeployFollower
         // The CA refetches the project on the notification: the Source card
         // must not keep the `running` deploy cached while this one ran.
         ProjectSourceDetails::forget($application);
+
+        if (! $notify) {
+            return;
+        }
 
         ClientAreaNotificationRequested::dispatch(
             $application,

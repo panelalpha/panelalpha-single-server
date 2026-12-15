@@ -5,8 +5,8 @@ namespace PanelAlpha\ClientArea\Git;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Parses and canonicalises a git repository URL before it reaches the Engine
- *The Engine only accepts a canonical `https`/`ssh`/scp
+ * Parses and canonicalises a git repository URL before it reaches the Engine.
+ * The Engine only accepts a canonical `https`/`ssh`/scp
  * form, so the panel sends the URL **rebuilt from its parsed parts** – never the
  * raw user string (no `\`, whitespace or embedded credentials).
  */
@@ -24,8 +24,9 @@ final class RepositoryUrl
 
         // scp-like `[user@]host:path` (no scheme). The user is the ssh login
         // (`git@`), not a credential, so it is kept (Engine
-        // core/app/Lib/Deploy/Source/GitUrl.php:148 keeps it too).
-        if (! str_contains($url, '://') && preg_match('/^(?:([^@\/]+)@)?([^\/:@]+):([^\/].*)$/', $url, $m) === 1) {
+        // core/app/Lib/Deploy/Source/GitUrl.php:148 keeps it too). The path may be
+        // absolute (`git@host:/srv/git/repo.git`), as git allows.
+        if (! str_contains($url, '://') && preg_match('/^(?:([^@\/]+)@)?([^\/:@]+):(.+)$/', $url, $m) === 1) {
             $host = self::normalizeHost($m[2]);
             if ($host === null) {
                 return null;
@@ -37,6 +38,9 @@ final class RepositoryUrl
             }
 
             $path = ltrim($m[3], '/');
+            if ($path === '') {
+                return null;
+            }
 
             return ['host' => $host, 'canonical' => 'ssh://'.($user !== null ? $user.'@' : '').$host.'/'.$path];
         }
@@ -75,6 +79,48 @@ final class RepositoryUrl
             : 'ssh://'.($user !== null ? $user.'@' : '').$host.$port.$path;
 
         return ['host' => $host, 'canonical' => $canonical];
+    }
+
+    /**
+     * The refusal of an https/http address with a user or password in it. The
+     * Engine refuses such an address (422 `embedded_credentials`, its git
+     * connect and create rules); the panel would otherwise drop the credentials
+     * from the canonical URL without a word, and a private repository then fails
+     * later as not found.
+     */
+    public const string EMBEDDED_CREDENTIALS = 'Remove the user name and password from the repository address. For a private repository, enter an access token instead.';
+
+    /**
+     * Whether a typed https/http address carries a user or a password. The
+     * login user of an SSH or scp-like address (`git@host:…`) is not a
+     * credential (Engine GitRepoInput::embedsCredentials() skips SSH too).
+     */
+    public static function embedsCredentials(string $url): bool
+    {
+        $url = trim($url);
+        if (! str_contains($url, '://') && preg_match('/^(?:([^@\/]+)@)?([^\/:@]+):(.+)$/', $url) === 1) {
+            return false;
+        }
+
+        $parts = parse_url(str_contains($url, '://') ? $url : 'https://'.$url);
+        if (! is_array($parts) || ! in_array(strtolower((string) ($parts['scheme'] ?? '')), ['https', 'http'], true)) {
+            return false;
+        }
+
+        return ($parts['user'] ?? '') !== '' || ($parts['pass'] ?? '') !== '';
+    }
+
+    /**
+     * Refuse a typed repository address that carries credentials, under the
+     * field the user filled in.
+     *
+     * @throws ValidationException
+     */
+    public static function assertNoCredentials(string $url): void
+    {
+        if (self::embedsCredentials($url)) {
+            throw ValidationException::withMessages(['repo_url' => [self::EMBEDDED_CREDENTIALS]]);
+        }
     }
 
     /**

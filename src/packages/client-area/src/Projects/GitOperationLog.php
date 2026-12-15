@@ -4,7 +4,6 @@ namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
-use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Jobs\Git\WatchGitOperationJob;
@@ -14,15 +13,8 @@ use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * The `git_operations` implementation of the {@see GitOperationRecorder} seam,
- * extracted from {@see GitService} unchanged and moved to `client-area-legacy`,
- * together with the history read the CA's git log table pages
- * through.
- *
- * Permanent panel code: the git operation history is the old panel's design
- * and the Engine does not need to keep one (checked 2026-10-14), so it moved
- * from client-area-legacy into the controller.
- * It is the `GitOperationRecorder` default; the pass-through default that
- * recorded nothing is gone.
+ * with the history the CA's git log table pages through. The git operation
+ * history is the old panel's design; the Engine keeps none.
  */
 final class GitOperationLog implements GitOperationRecorder
 {
@@ -163,14 +155,18 @@ final class GitOperationLog implements GitOperationRecorder
     }
 
     /**
-     * The panel-owned git operation history the CA's log table reads (moved
-     * from `GitService::gitOperations()`).
+     * The panel-owned git operation history the CA's log table reads.
      *
      * @param  array<string, mixed>  $params  CA query (`page`, `per_page`, `sort_by`, `sort_dir`)
      * @return array{data: list<array<string, mixed>>, meta: array<string, mixed>}
      */
     public function history(Application $application, array $params): array
     {
+        // A row the watcher never ended (a panel restart, a worker killed at its
+        // timeout) is settled here: the table is what the user is looking at, and
+        // a Pull that runs forever with no commit is worse than one Engine read.
+        GitOperationSettlement::settleStale($application);
+
         $page = max(1, Payload::int($params['page'] ?? null) ?? 1);
         $perPage = Payload::int($params['per_page'] ?? null) ?? 10;
         if ($perPage < 1 || $perPage > 100) {
@@ -243,27 +239,8 @@ final class GitOperationLog implements GitOperationRecorder
             }
         }
 
-        $commit ??= $this->headCommit($application);
+        $commit ??= GitOperationSettlement::headCommit($application);
 
         return $commit === null ? [] : GitOperation::commitAttributes($commit);
-    }
-
-    /**
-     * The newest commit of the checkout (Engine `git/commits` is newest-first),
-     * or null when the Engine cannot read it.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function headCommit(Application $application): ?array
-    {
-        try {
-            $rows = (new ProjectsApi($application->engine()))->gitCommits($application->engineProject(), $application->gitBranch(), 1);
-        } catch (EngineException $e) {
-            report($e);
-
-            return null;
-        }
-
-        return $rows[0] ?? null;
     }
 }

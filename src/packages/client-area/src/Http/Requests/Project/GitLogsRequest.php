@@ -6,8 +6,7 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * GET /projects/{application}/git/logs – the CA's list query
- * (`page`, `per_page`, `sort_by=date`, `sort_dir`; Git.vue:1036-1039). Moved
- * from client-area-legacy with the git operation log.
+ * (`page`, `per_page`, `sort_by=date`, `sort_dir`; Git.vue:1036-1039).
  */
 final class GitLogsRequest extends FormRequest
 {

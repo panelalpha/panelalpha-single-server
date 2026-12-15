@@ -2,43 +2,56 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Http\Client\Response;
 use Illuminate\Validation\ValidationException;
-use PanelAlpha\EngineClient\Api\FilesApi;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\ProtectedProject;
-use Throwable;
+use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
  * Container-project deploys: redeploy from git or from an
  * uploaded archive.
  *
- * Mirrors the old panel's RedeployController/DeployLog flow: a redeploy is
- * refused with 409 while the Engine runs another, validates everything, asks the
- * Engine for a 202 Task and only then follows the accepted deploy
- * (`DeployState::follow()` – the panel keeps no deploy row,
- * the history is the Engine's). The old
- * `mode` (overwrite/replace) is accepted for compatibility; the Engine applies
- * the archive itself. `skip` (panel categories, see {@see DeploySkip}) leaves
- * steps out of this one deploy and is refused 422 `deploy_skip_unsupported`
- * for a category the project's inspect does not announce as skippable.
+ * A redeploy is refused with 409 while the Engine runs another, validates
+ * everything, asks the Engine for a 202 Task and only then follows the accepted
+ * deploy (`DeployState::follow()`; the history is the Engine's).
  *
- * Deploy-log/deploy-cancel/rebuild are container (DinD) only on the Engine
- *Its `deploy-archive` answers 422 for a classic project
- * and `rebuild` ignores `zip_path` there, so both a git redeploy and a files
- * redeploy are refused 422 up front on a classic project.
+ * A files redeploy's `mode`: `overwrite` (the default) writes the archive over
+ * the files of the same name and keeps the rest, `replace` makes `~/project`
+ * the archive. An Engine before {@see EngineFeatures::ARCHIVE_IMPORT_MODE_SINCE}
+ * always replaces, so no `mode` is sent to it and an `overwrite` is refused 422.
+ * `skip` ({@see DeploySkip}) is refused 422 `deploy_skip_unsupported` for a
+ * category the project's inspect does not announce as skippable.
+ *
+ * Deploy-log/deploy-cancel/rebuild are container (DinD) only on the Engine, so
+ * every redeploy of a classic project is refused 422 up front.
  */
 final class DeployService
 {
+    /** An archive upload while the Engine has a task of the project queued or running. */
+    public const ENGINE_TASK_RUNNING = 'The project is busy with another task. Try again once it has finished.';
+
+    public const PROJECT_SUSPENDED = 'This project is suspended.';
+
+    /** The 409 of a redeploy while the project's first deploy runs. */
+    public const FIRST_DEPLOY_RUNNING = 'The project\'s first deploy has not finished yet. Try again once it has.';
+
     private const NOTIFY_FINISHED = 'user.instance.redeploy_finished';
 
     private const NOTIFY_FAILED = 'user.instance.redeploy_failed';
+
+    /** An Engine without the archive mode always replaces `~/project`: it cannot keep the files the caller asked to keep. */
+    public const OVERWRITE_UNSUPPORTED = 'This server cannot keep the project\'s other files: an uploaded version replaces them, and every file the archive does not carry is removed. Send mode replace, or leave mode out.';
 
     private const ARCHIVE_RETRY_REFUSED = 'This project deploys from an uploaded archive, and that archive is deleted when its deploy ends. Upload the archive again to retry.';
 
@@ -49,49 +62,81 @@ final class DeployService
         private readonly DeployState $state,
         private readonly WordPressInstallService $wordpressInstalls,
         private readonly ProjectSourceReport $sourceReport,
+        private readonly ApplicationSynchronizer $synchronizer,
     ) {}
 
     /**
+     * A files redeploy also answers `mode`: how the Engine writes the archive
+     * (`replace` on an Engine without the choice).
+     *
      * @param  array<string, mixed>  $params  validated RedeployRequest body
-     * @return array{deploy_log_id: null, target_id: int}
+     * @return array{deploy_log_id: null, target_id: int, mode?: string}
      *
      * @throws ValidationException  unsupported source / missing input / wrong kind
      * @throws EngineRequestException 409 while another deploy runs (bubbles through)
      */
     public function redeploy(Application $viewed, array $params): array
     {
-        $target = $this->resolveTarget($viewed, (bool) ($params['deploy_staging'] ?? false));
+        $target = $this->mirrorIfFirstDeployEnded($this->resolveTarget($viewed, (bool) ($params['deploy_staging'] ?? false)));
+        // A suspended project is not built: the Engine accepted the rebuild,
+        // ran it beside the suspension page and reported the 503 as the
+        // application's fault.
+        if ($target->status === 'suspended') {
+            throw new AccessDeniedHttpException(self::PROJECT_SUSPENDED);
+        }
+        // A project whose classic onboarding project is being replaced by the
+        // git one, or that the panel created and the Engine has not described
+        // yet, has its first deploy starting: the same 409 as a running deploy,
+        // not "only for container projects".
+        if (ClassicOnboardingState::isReplacing($target) || ($target->status === 'pending' && ! $target->isMirrored())) {
+            throw new EngineRequestException(409, 'A deploy of this project is already running.');
+        }
+        // A project the Engine is still creating can be mirrored before its
+        // payload names the container: the reason is the running first
+        // deploy, not "only for container projects".
+        if ($target->status === 'pending' && ! $target->isContainer()) {
+            throw new EngineRequestException(409, self::FIRST_DEPLOY_RUNNING);
+        }
         // The Engine's archive deploy (`deploy-archive`) is Dind-only and
         // `rebuild` ignores `zip_path` for a classic project, so neither the
         // git porcelain nor a files archive can deploy a classic project;
         // refuse up front.
         $this->assertContainer($target);
         $source = $this->sourceType($target);
+        // A git project never deploys an archive.
+        if ($source === DeployState::SOURCE_GIT && trim(Payload::string($params['remote_filepath'] ?? null)) !== '') {
+            throw ValidationException::withMessages(['remote_filepath' => [self::GIT_PROJECT_ARCHIVE]]);
+        }
 
         $this->assertNotRunning($target);
 
         // Validate the source-specific input before touching the Engine.
         $archive = null;
         if ($source === DeployState::SOURCE_GIT) {
-            $params['branch'] = $this->requiredBranch($params);
+            $params['branch'] = $this->requiredBranch($target, $params);
         } else {
             $archive = $this->archivePath($params);
+            RefusedArchives::assertDeployable($target, $archive);
         }
 
+        $api = new ProjectsApi($target->engine());
+        $mode = null;
         try {
             $skip = $this->engineSkip($target, $params);
+            if ($archive !== null) {
+                $mode = $this->archiveMode($api, $params);
+            }
         } catch (ValidationException $e) {
             // Refused before any Engine call: the staged archive has no deploy.
-            $this->deleteStagedArchive($target, $archive);
+            StagedArchive::delete($target, $archive);
 
             throw $e;
         }
 
-        $api = new ProjectsApi($target->engine());
         try {
             $response = $source === DeployState::SOURCE_GIT
                 ? $this->gitRedeploy($api, $target, $params, $skip)
-                : $api->rebuild($target->engineProject(), ['zip_path' => $archive], $skip);
+                : $api->rebuild($target->engineProject(), array_filter(['zip_path' => $archive, 'mode' => $mode], static fn (?string $value): bool => $value !== null), $skip);
         } catch (EngineValidationException|EngineException $e) {
             // No 202 means no deploy task, so nothing else will delete the
             // staged archive.
@@ -106,10 +151,14 @@ final class DeployService
         ProjectSourceReport::forget($target);
         $this->state->follow($target, $this->taskIdOf($response), new DeployWatch(self::NOTIFY_FINISHED, self::NOTIFY_FAILED, $archive), $source);
 
-        // The panel row id the CA stores and never reads
-        // (`GitRedeployModal.vue:611`, `FilesUploadVersionModal.vue:524`): the
-        // panel writes no row.
-        return ['deploy_log_id' => null, 'target_id' => $target->id];
+        // The CA stores this id and never reads it
+        // (`GitRedeployModal.vue:611`, `FilesUploadVersionModal.vue:524`).
+        $result = ['deploy_log_id' => null, 'target_id' => $target->id];
+        if ($archive !== null) {
+            $result['mode'] = $mode ?? ProjectsApi::ARCHIVE_MODE_REPLACE;
+        }
+
+        return $result;
     }
 
     /**
@@ -130,9 +179,19 @@ final class DeployService
      */
     public function retryInstall(Application $application, bool $clientAreaRetry = false): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
+        $application = $this->mirrorIfFirstDeployEnded($application);
         // "Install WordPress" on a classic project is the panel's own job:
         // a failed one re-runs with its recorded form.
         if ($application->wordpressInstall !== null) {
+            // The Engine's own first deploy failed (e.g. cut by a reboot), so
+            // the install has nothing to install into: the deploy runs again
+            // first and the install waits for it (`InstallWordPressJob::waitForCreate()`).
+            if ($this->wordpressInstalls->retryable($application) && self::firstDeployFailed($application)) {
+                $this->assertNotRunning($application);
+                (new ProjectsApi($application->engine()))->rebuild($application->engineProject());
+            }
             if (! $this->wordpressInstalls->retry($application)) {
                 // Old custom_validation.cannot_retry_installation text, key 0.
                 throw ValidationException::withMessages(['Cannot retry installation on this instance.']);
@@ -156,7 +215,7 @@ final class DeployService
         $source = $this->sourceType($application);
 
         if ($clientAreaRetry && $source === DeployState::SOURCE_FILES) {
-            throw ValidationException::withMessages([self::ARCHIVE_RETRY_REFUSED]);
+            throw ValidationException::withMessages(['archive' => [self::ARCHIVE_RETRY_REFUSED]]);
         }
 
         // Rebuild first (follow-after-accept). A files project rebuilds from
@@ -228,14 +287,36 @@ final class DeployService
             ]);
         }
 
+        // A git project deploys its branch and never reads an archive.
+        if ($this->sourceType($target) === DeployState::SOURCE_GIT) {
+            throw ValidationException::withMessages(['filename' => [self::GIT_PROJECT_ARCHIVE]]);
+        }
+
         $filename = basename(str_replace('\\', '/', Payload::string($params['filename'] ?? null)));
+        // A `"` or a control character cannot travel in the multipart file
+        // name: the Engine would store a truncated name.
+        if (preg_match(self::NAME_REFUSED, $filename) === 1) {
+            throw ValidationException::withMessages([
+                'filename' => ['The filename field format is invalid.'],
+            ]);
+        }
         if (! self::isAllowedArchiveName($filename)) {
             throw ValidationException::withMessages([
                 'filename' => [self::ONLY_ARCHIVES],
             ]);
         }
 
+        // A demo panel uploads nothing: its refusal is no refused upload the
+        // next deploy of the path must be stopped for.
+        DemoMode::refuse();
+
+        // Until the Engine stores this upload, the path holds what an earlier
+        // upload of the name left there: no deploy may read it meanwhile.
+        RefusedArchives::remember($target, $dir.'/'.$filename);
+        self::assertArchiveContents($filename, $contents);
+
         $this->assertNotRunning($target);
+        $this->assertNoEngineTask($target);
 
         $client = $target->engine();
         if ($timeout !== null) {
@@ -251,6 +332,7 @@ final class DeployService
         }
 
         $api->uploadFile($target->engineProject(), $dir, $contents, $filename);
+        RefusedArchives::forget($target, $dir.'/'.$filename);
 
         return ['remote_filepath' => $dir.'/'.$filename];
     }
@@ -263,14 +345,15 @@ final class DeployService
     public function deleteStagedArchiveIfNoTask(Application $application, ?string $archive, EngineValidationException|EngineException $e): void
     {
         if ($this->refusedWithoutTask($e)) {
-            $this->deleteStagedArchive($application, $archive);
+            StagedArchive::delete($application, $archive);
         }
     }
 
     /**
      * Delete the archive a client uploaded to the project's staging folder when
-     * v1's own validation refuses the deploy that would have used it: the Engine pre-validated nothing here, so the refused deploy used to
-     * leave the archive behind until the next deploy or the project's deletion.
+     * the panel's own validation refuses the deploy that would have used it:
+     * the Engine never saw that deploy, so nothing else would delete it before
+     * the next deploy or the project's deletion.
      *
      * Only a path inside the project's archive upload directory is touched; a
      * malformed or foreign path is ignored (the deploy would have refused it too),
@@ -286,7 +369,7 @@ final class DeployService
         }
 
         foreach ($this->candidateArchives($paths, $dir) as $archive) {
-            $this->deleteStagedArchive($application, $archive);
+            StagedArchive::delete($application, $archive);
         }
     }
 
@@ -316,23 +399,6 @@ final class DeployService
     }
 
     /**
-     * Delete a staged archive from the project home. A failed delete must not
-     * hide the Engine's refusal.
-     */
-    private function deleteStagedArchive(Application $application, ?string $archive): void
-    {
-        if ($archive === null || $archive === '') {
-            return;
-        }
-
-        try {
-            (new FilesApi($application->engine()))->remove($application->engineProject(), $archive);
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    /**
      * Whether the Engine refused the request before creating a task: a 422 (the
      * CA's validation error) or another 4xx. A 5xx or a connection error is not
      * proof that no task started, so the archive is left for the watcher.
@@ -343,9 +409,13 @@ final class DeployService
             return true;
         }
 
+        // A 409 is the project busy with another operation, which may be the
+        // deploy of this very archive (a double click, two tabs, a retry): the
+        // refused request has no task, but the running one still reads it.
         return $e instanceof EngineRequestException
             && $e->engineStatus >= 400
-            && $e->engineStatus < 500;
+            && $e->engineStatus < 500
+            && $e->engineStatus !== 409;
     }
 
     /**
@@ -399,6 +469,30 @@ final class DeployService
     }
 
     /**
+     * The `mode` a files redeploy sends the Engine: the one asked for, else
+     * `overwrite`, the old panel's default for "Upload new version" (the files
+     * the archive does not carry are kept). Null on an Engine without the
+     * choice, which always replaces; asking it to overwrite is refused, since
+     * the deploy would remove the files the caller asked to keep.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function archiveMode(ProjectsApi $api, array $params): ?string
+    {
+        $requested = Payload::nullableString($params['mode'] ?? null);
+        if ($api->choosesArchiveMode()) {
+            return $requested ?? ProjectsApi::ARCHIVE_MODE_OVERWRITE;
+        }
+        if ($requested === ProjectsApi::ARCHIVE_MODE_OVERWRITE) {
+            throw ValidationException::withMessages(['mode' => [self::OVERWRITE_UNSUPPORTED]]);
+        }
+
+        return null;
+    }
+
+    /**
      * The Engine `skip` list for the requested panel categories; empty when
      * nothing is skipped. A category the target does not announce as skippable
      * is a 422 `deploy_skip_unsupported`.
@@ -448,11 +542,16 @@ final class DeployService
     }
 
     /**
+     * The branch to redeploy: the one sent, else the one the project deploys from.
+     *
      * @param  array<string, mixed>  $params
      */
-    private function requiredBranch(array $params): string
+    private function requiredBranch(Application $target, array $params): string
     {
         $branch = trim(Payload::string($params['branch'] ?? null));
+        if ($branch === '') {
+            $branch = trim($target->gitBranch() ?? '');
+        }
         if ($branch === '') {
             throw ValidationException::withMessages([
                 'branch' => ['A branch is required to redeploy from git.'],
@@ -494,8 +593,47 @@ final class DeployService
 
     public const ONLY_ARCHIVES = 'Only .zip and .tar.gz archives are supported.';
 
+    /** An archive for a project that deploys from git, which no deploy of it reads. */
+    public const GIT_PROJECT_ARCHIVE = 'This project deploys from its git repository, so an archive is not used. Push the files to the repository and redeploy the branch.';
+
+    public const EMPTY_ARCHIVE = 'The uploaded archive is empty. Send the archive as the request body.';
+
+    public const NOT_AN_ARCHIVE = 'The uploaded file is not a valid %s archive.';
+
     /**
-     * Only the archive types the Engine can deploy (old FilesArchive).
+     * Refuse an empty body or a file whose first bytes are not those of the
+     * archive type its name claims, which would fail the redeploy with the
+     * extractor's raw output. A resource is rewound for the upload that follows.
+     *
+     * @param  resource|string  $contents
+     */
+    public static function assertArchiveContents(string $filename, $contents): void
+    {
+        $head = '';
+        if (is_resource($contents)) {
+            $head = (string) fread($contents, 2);
+            rewind($contents);
+        } elseif (is_string($contents)) {
+            $head = substr($contents, 0, 2);
+        }
+
+        if ($head === '') {
+            throw ValidationException::withMessages(['filename' => [self::EMPTY_ARCHIVE]]);
+        }
+
+        // Every zip record starts with "PK"; a gzip stream with 1f 8b.
+        $zip = str_ends_with(strtolower($filename), '.zip');
+        $valid = str_starts_with($head, $zip ? 'PK' : "\x1f\x8b");
+        if (! $valid) {
+            throw ValidationException::withMessages([
+                'filename' => [sprintf(self::NOT_AN_ARCHIVE, $zip ? '.zip' : '.tar.gz')],
+            ]);
+        }
+    }
+
+    /**
+     * Only the archive types the Engine can deploy (old FilesArchive): `.zip`, and `.tar.gz` with its short
+     * form `.tgz`, which the Engine unpacks the same way (`UploadedArchive::formatOf()`).
      */
     public static function isAllowedArchiveName(string $filename): bool
     {
@@ -504,7 +642,7 @@ final class DeployService
             return false;
         }
 
-        return str_ends_with($base, '.zip') || str_ends_with($base, '.tar.gz');
+        return str_ends_with($base, '.zip') || str_ends_with($base, '.tar.gz') || str_ends_with($base, '.tgz');
     }
 
     /**
@@ -517,13 +655,37 @@ final class DeployService
             return true;
         }
 
-        return ! str_starts_with($path, '/') && ! preg_match('#^[A-Za-z0-9._/-]+$#', $path);
+        // Every name the archive upload stores (spaces, brackets, accents) is
+        // accepted back here. The Engine re-checks it.
+        return str_contains($path, '\\') || preg_match(self::NAME_REFUSED, $path) === 1;
     }
+
+    /** What an archive name or path may not hold: a `"` (the multipart file name ends there) or a control character. */
+    private const NAME_REFUSED = '~["\x00-\x1F\x7F]~';
 
     /**
      * Deploy-log/deploy-cancel/rebuild are container-only on the Engine; refuse
      * a classic project here instead of retrying a 403.
      */
+    /**
+     * Whether the Engine's last deploy of the project failed and none ever
+     * succeeded: the project was never set up, as {@see RunState} shows it. A
+     * deploy a reboot cut short counts too, though only the deploy log records it.
+     */
+    private static function firstDeployFailed(Application $application): bool
+    {
+        // The synced copy may predate the failure (the server was down when it
+        // happened); asked now, a server that does not answer is the 503.
+        try {
+            $project = (new ProjectsApi($application->engine()))->show($application->engineProject());
+        } catch (EngineRequestException|EngineValidationException $e) {
+            report($e);
+            $project = [];
+        }
+
+        return RunState::firstDeployFailed($project === [] ? $application : (clone $application)->forceFill(['engine_payload' => $project]));
+    }
+
     private function assertContainer(Application $application): void
     {
         if (! $application->isContainer()) {
@@ -534,9 +696,56 @@ final class DeployService
     }
 
     /**
-     * 409 while the Engine runs another deploy of the project – the old panel
-     * refused a second deploy until the first finished (the Engine's newest
-     * deploy; deploys started outside the panel count too).
+     * A row the panel created reads `pending` until a sync mirrors it, and a deploy of it is refused meanwhile as the
+     * first one starting. A first deploy that ended before that sync (an Engine restart cut it: "Deploy again to
+     * retry") is mirrored here, as the sync would mirror it, so the retry it asks for is not refused as running.
+     */
+    private function mirrorIfFirstDeployEnded(Application $application): Application
+    {
+        if ($application->status !== 'pending' || $application->isMirrored() || ClassicOnboardingState::isReplacing($application)) {
+            return $application;
+        }
+        if (! $this->state->newestDeployEnded($application) || $this->engineHasTask($application)) {
+            return $application;
+        }
+
+        $project = (new ProjectsApi($application->engine()))->show($application->engineProject());
+
+        return $this->synchronizer->mirror($application->engine_id, $project) ?? $application->refresh();
+    }
+
+    /**
+     * 409 while the Engine has a task of the project queued or running: a
+     * rebuild, deploy or restore replaces `project/` when it runs, so an archive
+     * written meanwhile would be lost. A project still waiting for its first
+     * files ({@see DeployState::isDeployRunning()}) is not held back.
+     */
+    private function assertNoEngineTask(Application $target): void
+    {
+        if ($target->onboarding_files_at !== null) {
+            return;
+        }
+
+        if ($this->engineHasTask($target)) {
+            throw new EngineRequestException(409, self::ENGINE_TASK_RUNNING);
+        }
+    }
+
+    private function engineHasTask(Application $application): bool
+    {
+        $active = (new TasksApi($application->engine()))->list([
+            'username' => (string) $application->engine_username,
+            'status' => 'active',
+            'scope' => 'all',
+            'per_page' => 1,
+        ]);
+
+        return $active['total'] > 0 || $active['tasks'] !== [];
+    }
+
+    /**
+     * 409 while the Engine runs another deploy of the project, as in the old
+     * panel; deploys started outside the panel count too.
      */
     private function assertNotRunning(Application $target): void
     {

@@ -6,11 +6,6 @@ namespace PanelAlpha\ClientArea\Git\Providers;
  * A git host's webhook API, as far as auto-deploy needs it.
  * Ported from the old `GitProviderInterface` (registration, rotation and
  * deletion); the incoming hook itself is verified by the Engine, not here.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller. Ported
- * from the old panel's
- * `app/Lib/Interfaces/Integrations/GitProvider/GitProviderInterface.php`.
  */
 interface GitProvider
 {

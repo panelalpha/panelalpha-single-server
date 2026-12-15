@@ -297,6 +297,8 @@ class GitServiceGapsTest extends TestCase
         Http::fake([
             'engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 31]], 202),
             'engine.example.com/api/tasks/31' => Http::response(['data' => ['id' => 31, 'status' => 'failed', 'details' => ['error' => 'Rebuild failed.']]]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:162 -> GitController::commits (the branch is on the remote)
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response(['data' => [['hash' => str_repeat('a', 40), 'message' => 'Initial']]]),
         ]);
 
         try {

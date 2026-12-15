@@ -8,17 +8,21 @@ use PanelAlpha\EngineClient\Api\ContainersApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 
 /**
- * The runtime stack of a project (old `ProjectStackDetector`,
- * packages/api/app/Lib/Project/ProjectStackDetector.php): WordPress for a
- * WordPress project, else read from the Engine's `docker compose ps` rows
- * (`GET /projects/{u}/containers`) – the first application image, skipping
- * databases and caches, labelled by a known recipe repository or the image
- * name, with its tag or OCI version label. A classic project has no containers
- * and a failed read falls back to the repository/source label, as before.
+ * The runtime stack of a project: WordPress for a
+ * WordPress project, else read from the project's containers
+ * (`GET /projects/{u}/containers`, {@see ContainersApi::list()}) – the first
+ * application image, skipping databases and caches, labelled by a known recipe
+ * repository or the image name, with its tag. One rule names the stack for
+ * every caller: the Engine's own recipe label (`details.deploy_label`) first,
+ * then a known recipe repository, then the image name, each shown through
+ * {@see ProjectStack::displayName()}. The answer also carries `runtime`: the
+ * Engine's `details.deploy_runtime`, else the image name in lower case, so a
+ * screen can pick an icon for a recipe it has no logo for. A classic project
+ * has no containers and a failed read falls back to the repository/source
+ * label.
  *
- * The old panel cached the result on the panel row; the mirror has no column
- * for it, so it is computed when asked: the Admin Area's detected-stack
- * refresh, and the Client Area Source card's queued refresh
+ * Computed when asked (the mirror has no column for it): the Admin Area's
+ * detected-stack refresh and the Source card's queued refresh
  * ({@see ProjectSourceDetails}).
  */
 final class StackDetector
@@ -50,9 +54,20 @@ final class StackDetector
     public function detect(Application $application): array
     {
         if ($application->type === Application::TYPE_WORDPRESS) {
-            return ['label' => 'WordPress', 'kind' => 'wordpress', 'source' => 'wordpress', 'version' => null, 'primary_image' => null, 'services' => []];
+            return ['label' => 'WordPress', 'name' => 'WordPress', 'kind' => 'wordpress', 'source' => 'wordpress', 'version' => null, 'primary_image' => null, 'services' => [], 'runtime' => null];
         }
 
+        return $this->named($application, $this->read($application));
+    }
+
+    /**
+     * The stack as the containers (or the fallback) give it, before the
+     * Engine's recipe label and the runtime are applied.
+     *
+     * @return array<string, mixed>
+     */
+    private function read(Application $application): array
+    {
         if (! $application->isContainer()) {
             return $this->fallback($application);
         }
@@ -66,6 +81,40 @@ final class StackDetector
         }
 
         return $this->fromContainers($application, $containers);
+    }
+
+    /**
+     * Apply the Engine's recipe label and add the runtime. The label wins over
+     * the image name (`project-app` for a Dockerfile build); it is shown alone,
+     * without the image tag.
+     *
+     * @param  array<string, mixed>  $stack
+     * @return array<string, mixed>
+     */
+    private function named(Application $application, array $stack): array
+    {
+        $details = Payload::object(Payload::object($application->engine_payload ?? [])['details'] ?? []);
+
+        $recipe = Payload::nullableString($details['deploy_label'] ?? null);
+        if ($recipe !== null && $recipe !== '') {
+            $name = ProjectStack::displayName($recipe);
+            $stack['name'] = $name;
+            $stack['label'] = $name;
+            // The tag is the base image's (`node:22` under Express): not the recipe's version.
+            if (strcasecmp($name, (string) self::displayImageName(Payload::nullableString($stack['primary_image'] ?? null))) !== 0) {
+                $stack['version'] = null;
+            }
+        }
+
+        $runtime = Payload::nullableString($details['deploy_runtime'] ?? null);
+        if ($runtime === null || $runtime === '') {
+            $image = Payload::nullableString($stack['primary_image'] ?? null);
+            $runtime = self::imageBasename($image);
+            $runtime = $runtime !== null ? strtolower($runtime) : null;
+        }
+        $stack['runtime'] = $runtime;
+
+        return $stack;
     }
 
     /**
@@ -90,16 +139,16 @@ final class StackDetector
     }
 
     /**
-     * @param  list<array<string, mixed>>  $containers
+     * @param  list<array{name: string, service: string, status: string, status_text: string, health: string|null, image: string, created_at: string|null, exit_code: int, ports?: list<array{target_port: int, published_port: int, protocol: string, host_ip: string|null}>}>  $containers
      * @return array<string, mixed>
      */
     private function fromContainers(Application $application, array $containers): array
     {
         $services = [];
         foreach ($containers as $row) {
-            $name = $this->serviceName($row);
-            $image = Payload::nullableString($row['Image'] ?? $row['image'] ?? null);
-            $state = Payload::nullableString($row['State'] ?? $row['state'] ?? $row['Status'] ?? null);
+            // The compose service; the container name (`project-service-1`) without one.
+            $name = $row['service'] !== '' ? $row['service'] : $row['name'];
+            $image = $row['image'] !== '' ? $row['image'] : null;
             if ($name === '' && $image === null) {
                 continue;
             }
@@ -107,8 +156,7 @@ final class StackDetector
             $services[] = [
                 'name' => $name !== '' ? $name : (self::imageBasename($image) ?? 'service'),
                 'image' => $image,
-                'state' => $state,
-                'labels' => $row['Labels'] ?? $row['labels'] ?? null,
+                'state' => $row['status'] !== '' ? $row['status'] : null,
             ];
         }
 
@@ -117,23 +165,20 @@ final class StackDetector
         }
 
         $primaryImage = $this->primaryImage($services);
-        $version = self::imageTag($primaryImage) ?? $this->versionFromLabels($services, $primaryImage);
+        $version = self::tagVersion(self::imageTag($primaryImage));
 
         $context = self::context($application);
-        $base = ProjectStack::KNOWN_REPO_LABELS[strtolower((string) $context['repo_name'])] ?? self::imageBasename($primaryImage)
+        $base = ProjectStack::KNOWN_REPO_LABELS[strtolower((string) $context['repo_name'])] ?? self::displayImageName($primaryImage)
             ?? ProjectStack::label($context['type'], null, $context['source_type'], $context['repo_name'], null);
 
         return [
             'label' => self::withVersion($base, $version),
+            'name' => $base,
             'kind' => 'custom',
             'source' => 'containers',
             'version' => $version,
             'primary_image' => $primaryImage,
-            'services' => array_map(static fn (array $service): array => [
-                'name' => $service['name'],
-                'image' => $service['image'],
-                'state' => $service['state'],
-            ], $services),
+            'services' => $services,
         ];
     }
 
@@ -143,9 +188,11 @@ final class StackDetector
     private function fallback(Application $application): array
     {
         $context = self::context($application);
+        $label = ProjectStack::label($context['type'], null, $context['source_type'], $context['repo_name'], null);
 
         return [
-            'label' => ProjectStack::label($context['type'], null, $context['source_type'], $context['repo_name'], null),
+            'label' => $label,
+            'name' => $label,
             'kind' => 'custom',
             'source' => 'repo_infer',
             'version' => null,
@@ -155,7 +202,7 @@ final class StackDetector
     }
 
     /**
-     * @param  list<array{name: string, image: string|null, state: string|null, labels: mixed}>  $services
+     * @param  list<array{name: string, image: string|null, state: string|null}>  $services
      */
     private function primaryImage(array $services): ?string
     {
@@ -192,50 +239,11 @@ final class StackDetector
         return false;
     }
 
-    /**
-     * @param  array<string, mixed>  $row
-     */
-    private function serviceName(array $row): string
+    private static function displayImageName(?string $image): ?string
     {
-        // Compose's `Name` is `project-service-1`; `Service` wins when present.
-        foreach (['Service', 'Name', 'name', 'service'] as $key) {
-            $value = Payload::nullableString($row[$key] ?? null);
-            if ($value !== null && $value !== '') {
-                return $value;
-            }
-        }
+        $basename = self::imageBasename($image);
 
-        return '';
-    }
-
-    /**
-     * The OCI `org.opencontainers.image.version` label of the primary image's
-     * service (a map, or compose's `key=value,…` string).
-     *
-     * @param  list<array{name: string, image: string|null, state: string|null, labels: mixed}>  $services
-     */
-    private function versionFromLabels(array $services, ?string $primaryImage): ?string
-    {
-        $key = 'org.opencontainers.image.version';
-        $version = '';
-        foreach ($services as $service) {
-            if ($primaryImage === null || $service['image'] !== $primaryImage) {
-                continue;
-            }
-            if (is_array($service['labels'])) {
-                $version = Payload::string($service['labels'][$key] ?? null);
-            } elseif (is_string($service['labels'])) {
-                foreach (explode(',', $service['labels']) as $part) {
-                    $pair = explode('=', trim($part), 2);
-                    if (count($pair) === 2 && $pair[0] === $key) {
-                        $version = $pair[1];
-                    }
-                }
-            }
-            break;
-        }
-
-        return $version === '' || strcasecmp($version, 'latest') === 0 ? null : $version;
+        return $basename !== null ? ProjectStack::displayName($basename) : null;
     }
 
     private static function withVersion(string $base, ?string $version): string
@@ -284,6 +292,19 @@ final class StackDetector
         $tag = substr($name, $colon + 1);
 
         return $tag === '' || strcasecmp($tag, 'latest') === 0 ? null : $tag;
+    }
+
+    /**
+     * The version a tag names (`1.27-alpine` → `1.27`, `v2.4.1` → `2.4.1`),
+     * or null for a tag that names none (`alpine`, `bookworm-slim`, `stable`).
+     */
+    public static function tagVersion(?string $tag): ?string
+    {
+        if ($tag === null || preg_match('/^v?(\d+(?:\.\d+)*)(?:[-_+].*)?$/i', $tag, $match) !== 1) {
+            return null;
+        }
+
+        return $match[1];
     }
 
     /**

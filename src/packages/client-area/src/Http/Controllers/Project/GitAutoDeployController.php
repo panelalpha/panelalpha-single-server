@@ -11,11 +11,7 @@ use PanelAlpha\ClientArea\Http\Requests\Project\GitAutoDeployRequest;
 /**
  * PUT /projects/{application}/auto-deploy – enable/disable the Engine deploy
  * hook and the provider webhook (the Engine has no provider webhook, so the
- * panel registers it). Extracted from `GitController` and moved to
- * `client-area-legacy`.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller.
+ * panel registers it, as the old panel did).
  */
 final class GitAutoDeployController extends Controller
 {

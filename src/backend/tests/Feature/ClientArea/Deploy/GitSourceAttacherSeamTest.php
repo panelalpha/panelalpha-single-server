@@ -19,13 +19,9 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * The git source attach is a controller contract with the plain `POST source`
- * {@see EngineGitSourceAttacher} as its default and the classic-onboarding
- * replacement extracted. The deploy-log relations were dynamic relations
- * registered by the legacy provider's boot() (the label relation was one too
- * until it became the model's own). The classic-onboarding replacement is
- * controller code and the seam's default (it delegates to the plain
- * attacher), so the attach is no longer a legacy seam.
+ * The git source attach is a controller contract: the classic-onboarding
+ * replacement is its default and delegates to the plain `POST source`
+ * {@see EngineGitSourceAttacher}.
  *
  * @see src/Projects/GitSourceAttacher.php
  * @see ../packages/client-area-legacy/src/Models/ApplicationRelations.php
@@ -89,15 +85,16 @@ class GitSourceAttacherSeamTest extends TestCase
             'env_vars' => [],
         ], 'user.instance.installation_finished', 'user.instance.installation_failed');
 
-        // The replacement job owns the attach; no Engine call happens here. The
-        // swap is marked at once (the pending install row used to do
-        // this), so a repeated deploy answers the accepted state without a
-        // second replacement.
+        // The replacement job owns the attach; the only Engine call here is
+        // the repository read before the classic project is given up. The swap
+        // is marked at once, so a repeated deploy answers the accepted state
+        // without a second replacement.
         $this->assertFalse($result->accepted);
         $this->assertNotNull($application->fresh()->replacing_at);
         $this->assertTrue(ClassicOnboardingState::isReplacing($application->fresh()));
         Queue::assertPushed(ReplaceClassicOnboardingProjectJob::class, 1);
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/api/source/refs'));
 
         $again = $attacher->attach($application->fresh(), [
             'git_repo' => 'https://github.com/acme/site.git',
@@ -108,7 +105,7 @@ class GitSourceAttacherSeamTest extends TestCase
 
         $this->assertFalse($again->accepted);
         Queue::assertPushed(ReplaceClassicOnboardingProjectJob::class, 1);
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
     }
 
     public function test_the_onboarding_deploy_uses_the_attacher_seam(): void
@@ -142,8 +139,8 @@ class GitSourceAttacherSeamTest extends TestCase
         ]);
 
         $this->assertSame(1, $attacher->calls);
-        // The only Engine read is the git-install check on the Engine's deploys
-        //The attach itself is the seam's.
+        // The only Engine read is the git-install check on the Engine's deploys;
+        // the attach itself is the seam's.
         Http::assertNotSent(static fn ($request): bool => ! str_ends_with($request->url(), '/api/projects/site1/deploys'));
     }
 
@@ -152,9 +149,7 @@ class GitSourceAttacherSeamTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Labels are a Client Area feature, so the controller
-        // model declares their relation. The deploy-log relations (legacy's
-        // dynamic relations) left with the panel deploy history.
+        // Labels are a Client Area feature, so the controller model declares their relation.
         $this->assertTrue(method_exists(Application::class, 'applicationLabels'));
         $this->assertFalse(method_exists(Application::class, 'deployLogs'));
         $this->assertFalse(method_exists(Application::class, 'latestDeployLog'));
@@ -185,7 +180,7 @@ class GitSourceAttacherSeamTest extends TestCase
         $attacher = new W3RecordingGitSourceAttacher;
         $this->app->instance(GitSourceAttacher::class, $attacher);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com'])
             ->assertStatus(202);
@@ -229,7 +224,7 @@ class GitSourceAttacherSeamTest extends TestCase
             $this->engineProject(10, 'site1', ['details' => $details]),
         ]])]);
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();

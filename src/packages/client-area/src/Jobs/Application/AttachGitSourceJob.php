@@ -2,48 +2,39 @@
 
 namespace PanelAlpha\ClientArea\Jobs\Application;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\EngineGitSourceAttacher;
 use PanelAlpha\ClientArea\Projects\GitSourceRecord;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
-use PanelAlpha\ClientArea\Support\Payload;
 use Throwable;
 
 /**
  * Attaches the git source to the container project the onboarding domain step
- * created, once that project's create task has finished.
- * The domain step answers `202` while the Engine still builds the
- * container, and `POST /projects/{u}/source` answers a busy 409 until then
- * (`ProjectRebuild::whileIdle`, core/app/Lib/Project/ProjectRebuild.php:123 and
- * `DeployBusyException`). The attach therefore retries inside this job, so the
- * Client Area gets the old-style accepted answer and follows the deploy log
- * like the files onboarding; a definite `project_not_eligible` or any other
- * non-transient refusal notifies `installation_failed`.
+ * created, once that project's create task has finished. The domain step
+ * answers `202` while the Engine still builds the container, and
+ * `POST /projects/{u}/source` answers a busy 409 until then, so the attach
+ * retries inside this job; a `project_not_eligible` or any other non-transient
+ * refusal notifies `installation_failed`.
  *
- * Once the Engine accepts, the task goes to the controller's
- * {@see WatchDeployJob}, which follows the source rebuild to its end (the same
- * watcher the files deploy uses). A `source_already_attached` means another
- * deploy is already following the source, so this attach ends without a
- * failure or notification. The job carries its own
- * state: the panel keeps no deploy row.
- *
- * Permanent panel code: the Engine attaches a source to a container project
- * only, and the classic replacement the CA's domain step needs with several
- * services is panel code, so this moved from client-area-legacy into the
- * controller.
+ * Once the Engine accepts, the task goes to {@see WatchDeployJob}. A
+ * `source_already_attached` means another deploy already follows the source,
+ * so this attach ends without a failure or notification.
  */
-final class AttachGitSourceJob implements ShouldQueue
+final class AttachGitSourceJob implements ShouldQueue, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -57,10 +48,6 @@ final class AttachGitSourceJob implements ShouldQueue
     public const WALL_CLOCK_SECONDS = 1800;
 
     private const POLL_SECONDS = 3;
-
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
 
     /**
      * @param  array{git_repo: string, git_branch: string|null, git_token: string|null, env_vars: array<string, string|null>}  $source
@@ -95,11 +82,11 @@ final class AttachGitSourceJob implements ShouldQueue
             // The source is already attached: this attach duplicates the
             // deploy the CA is already following, so it ends without a failure
             // or notification.
-            if ($e->engineStatus === 409 && self::hasProblemCode($e, 'source_already_attached')) {
+            if ($e->engineStatus === 409 && $e->hasProblem('source_already_attached')) {
                 return;
             }
 
-            if ($e->engineStatus === 409 && ! self::isDefiniteAttachConflict($e)) {
+            if (EngineGitSourceAttacher::isBusy($e)) {
                 // The create task is still preparing the container: wait.
                 $this->retryLater($application, $startedAt, 0);
 
@@ -158,9 +145,7 @@ final class AttachGitSourceJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch(
             $this->applicationId,
@@ -175,34 +160,5 @@ final class AttachGitSourceJob implements ShouldQueue
     private function fail(Application $application, string $message): void
     {
         ClientAreaNotificationRequested::dispatch($application, $this->failedType, message: $message, isError: true);
-    }
-
-    /**
-     * Whether the Engine refusal carries a stable `problems[].code`
-     * (`core/app/Exceptions/ProblemException.php:38`, rendered by the Engine
-     * handler beside `errors`).
-     */
-    private static function hasProblemCode(EngineRequestException $e, string $code): bool
-    {
-        foreach (Payload::objects($e->response?->json('problems')) as $problem) {
-            if (Payload::nullableString($problem['code'] ?? null) === $code) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether the Engine's 409 is a definite refusal of the git source
-     * (`SourceAttacher::assertEligible`, core/app/Lib/Project/SourceAttacher.php:82-99)
-     * rather than the project still preparing (`ProjectRebuild::whileIdle`). The
-     * definite refusals carry a `problems[].code`; the busy ones do not
-     * (`core/app/Exceptions/DeployBusyException.php`).
-     */
-    private static function isDefiniteAttachConflict(EngineRequestException $e): bool
-    {
-        return self::hasProblemCode($e, 'source_already_attached')
-            || self::hasProblemCode($e, 'project_not_eligible');
     }
 }

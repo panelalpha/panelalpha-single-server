@@ -3,7 +3,10 @@
 namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\EngineClient;
@@ -11,6 +14,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
+use PanelAlpha\EngineClient\Support\RefusalCodes;
 use PanelAlpha\ClientArea\Git\Providers\ProviderFactory;
 use PanelAlpha\ClientArea\Git\Providers\TokenRefusedException;
 use PanelAlpha\ClientArea\Git\ProviderTarget;
@@ -22,6 +26,7 @@ use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use Throwable;
 
 /**
@@ -31,6 +36,9 @@ use Throwable;
  */
 final class GitService
 {
+    /** A branch switch to a branch the repository does not have. */
+    public const BRANCH_NOT_FOUND = 'The repository has no branch named "%s".';
+
     /**
      * Old `api/messages.git_webhook_registration_failed` text; the old panel
      * raised it with `ValidationException::withMessages([...])`, so key `0`.
@@ -39,11 +47,10 @@ final class GitService
 
     /**
      * Old `api/messages.git_nothing_to_push`; the CA shows the message of a
-     * skipped operation in the git log (`GitLogsTable.vue:347`). v1 records a
-     * nothing-to-push push as `skipped`, which the old panel marked success –
-     * so the old text must ride on it.
+     * skipped operation in the git log (`GitLogsTable.vue:347`). A
+     * nothing-to-push push is recorded as `skipped`, so it carries the 1.x text.
      */
-    public const PUSH_NOTHING_MESSAGE = 'There are no file changes on this site to send to the repository.';
+    public const PUSH_NOTHING_MESSAGE = 'There are no file changes in this project to send to the repository.';
 
     /**
      * Old `api/messages.git_already_up_to_date`; the old `GitAutoDeploy` job's
@@ -53,6 +60,16 @@ final class GitService
 
     /** The Engine's fast-forward pull (`WorkTree::STRATEGY_FF`), which keeps local changes. */
     private const STRATEGY_FF = 'ff';
+
+    /**
+     * The Engine answers 400 "fatal: cannot change to '<path>': No such file or
+     * directory" for a moment while a rebuild (the pull's own, a deploy) moves
+     * the project aside; the page recovers on its next poll.
+     */
+    private const int REBUILD_REFUSAL_STATUS = 400;
+
+    /** How long the last answer the Engine gave stands in for a rebuild's refusal. */
+    private const int LAST_SHOW_SECONDS = 600;
 
     /**
      * The token check before a credentials update:
@@ -130,6 +147,8 @@ final class GitService
         private readonly DeployState $deploys,
         private readonly ProvisionWaiter $waiter,
         private readonly ProviderFactory $providers,
+        private readonly ApplicationSynchronizer $synchronizer,
+        private readonly HookDeployFollower $hookDeploys,
     ) {}
 
     /**
@@ -137,15 +156,78 @@ final class GitService
      */
     public function show(Application $application): array
     {
+        try {
+            $presented = $this->readShow($application);
+        } catch (EngineRequestException $e) {
+            // A rebuild of the project's own files refused the read: answer what the page showed a moment ago
+            // rather than the 502 the CA renders as a broken page.
+            $last = $this->lastShow($application);
+            if ($last !== null && $e->engineStatus === self::REBUILD_REFUSAL_STATUS) {
+                return $last;
+            }
+
+            throw $e;
+        }
+
+        Cache::put(self::lastShowKey($application), $presented, self::LAST_SHOW_SECONDS);
+
+        return $presented;
+    }
+
+    /**
+     * One read of the Git page, retried once after a rebuild's 400: the pull the user just started moves the
+     * working tree for a moment, and the second read usually finds it back.
+     *
+     * @return array<string, mixed>  the CA git payload
+     */
+    private function readShow(Application $application): array
+    {
+        try {
+            return $this->readShowOnce($application);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus !== self::REBUILD_REFUSAL_STATUS) {
+                throw $e;
+            }
+            Sleep::usleep(500_000);
+
+            return $this->readShowOnce($application);
+        }
+    }
+
+    /**
+     * The answer this page gave within {@see LAST_SHOW_SECONDS}, if any.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function lastShow(Application $application): ?array
+    {
+        /** @var mixed $last */
+        $last = Cache::get(self::lastShowKey($application));
+
+        return is_array($last) ? Payload::object($last) : null;
+    }
+
+    private static function lastShowKey(Application $application): string
+    {
+        return 'client-area:project-git:'.$application->id;
+    }
+
+    /**
+     * @return array<string, mixed>  the CA git payload
+     */
+    private function readShowOnce(Application $application): array
+    {
         $api = new ProjectsApi($application->engine());
 
-        // Degrade only on absence (no git repository): an unreachable Engine
-        // must bubble, not look like "not connected".
+        // Degrade only on absence (no git repository) or while the first
+        // deploy is still preparing the container git runs in, as the live
+        // deploy log does: an unreachable Engine must bubble, not look like
+        // "not connected".
         $status = [];
         try {
             $status = $api->gitStatus($application->engineProject());
         } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 404) {
+            if ($e->engineStatus !== 404 && $this->deploys->installation($application) !== DeployState::INSTALL_IN_PROGRESS) {
                 throw $e;
             }
         }
@@ -161,7 +243,91 @@ final class GitService
             }
         }
 
-        return $this->presenter->present($application, $status, $hook);
+        $lastDeployedAt = ($status['connected'] ?? false) === true
+            ? $this->followEngineDeploys($application, $hook)
+            : $application->gitLastDeployedAt();
+
+        return $this->presenter->present($application, $status, $hook, $lastDeployedAt);
+    }
+
+    /**
+     * The deploys the Engine runs without the panel (an API-made hook's
+     * rebuilds, a redeploy) leave no git operation. The hook deploys are
+     * logged, and the newest successful deploy, when it started no earlier
+     * than the newest recorded operation, gives the deployed commit and time.
+     * Best effort: a failed read leaves the page as recorded.
+     *
+     * @param  array<string, mixed>  $hook
+     */
+    private function followEngineDeploys(Application $application, array $hook): ?Carbon
+    {
+        try {
+            $deploys = (new ProjectsApi($application->engine()))->deploys($application->engineProject());
+            $this->hookDeploys->followUnregisteredHook($application, $deploys, $hook);
+        } catch (Throwable $e) {
+            report($e);
+
+            return $application->gitLastDeployedAt();
+        }
+
+        $recorded = $application->gitLastDeployedAt();
+        foreach ($deploys as $deploy) {
+            $status = Payload::nullableString($deploy['status'] ?? null);
+            if ($status !== 'success' && $status !== 'partial') {
+                continue;
+            }
+
+            $startedAt = Payload::int($deploy['started_at'] ?? null);
+            if ($startedAt === null) {
+                return $recorded;
+            }
+            $started = Carbon::createFromTimestamp($startedAt);
+            if ($recorded !== null && $started->lessThan($recorded)) {
+                return $recorded;
+            }
+
+            $deployed = DeployedCommit::newestDeployed([$deploy]);
+            if ($deployed !== null && $deployed['commit'] !== $application->git_last_commit_hash) {
+                DeployedCommit::record($application, $deployed['commit'], $deployed['branch']);
+            }
+
+            return $started;
+        }
+
+        return $recorded;
+    }
+
+    /**
+     * Two connects or pushes of one project at once race in its checkout (`remote origin already exists`,
+     * `index.lock: File exists`). One runs; the other is told the project is busy.
+     */
+    private const GIT_OPERATION_LOCK_SECONDS = 600;
+
+    public static function operationLockKey(int $applicationId): string
+    {
+        return "git-operation:{$applicationId}";
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $operation
+     * @return T
+     *
+     * @throws ValidationException 409 while another connect or push of the project runs
+     */
+    private function oneAtATime(Application $application, callable $operation): mixed
+    {
+        $lock = Cache::lock(self::operationLockKey($application->id), self::GIT_OPERATION_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages(['git' => [EngineText::SAFE_REFUSAL]])->status(409);
+        }
+
+        try {
+            return $operation();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -170,10 +336,21 @@ final class GitService
      */
     public function connect(Application $application, array $params): array
     {
+        return $this->oneAtATime($application, fn (): array => $this->connectOnce($application, $params));
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    private function connectOnce(Application $application, array $params): array
+    {
         // Guard the host and send the Engine a URL rebuilt from parsed parts
         // – never the raw user string.
         $canonical = null;
         $repoUrl = Payload::string($params['repo_url'] ?? null);
+        // A typed address; a reused one was recorded before and is not the user's input.
+        $typed = $repoUrl !== '';
         if ($repoUrl === '' && isset($params['git_repository_id'])) {
             // Reuse the repository already recorded for this project or its
             // pair (the CA sends the pair's `git_repository_id`).
@@ -188,6 +365,9 @@ final class GitService
             $parsed = RepositoryUrl::parse($repoUrl);
             if ($parsed === null) {
                 throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
+            }
+            if ($typed) {
+                RepositoryUrl::assertNoCredentials($repoUrl);
             }
             $this->hosts->assertAllowed($parsed['host']);
             $canonical = $parsed['canonical'];
@@ -223,6 +403,10 @@ final class GitService
             throw ValidationException::withMessages(['branch' => ['Enter the branch to deploy.']]);
         }
 
+        $sameCheckout = $canonical !== null && $branch !== ''
+            && self::sameRepository($application->gitRepositoryUrl(), $canonical)
+            && $application->gitBranch() === $branch;
+
         $payload = array_filter([
             'repo_url' => $canonical,
             'branch' => $branch !== '' ? $branch : null,
@@ -249,9 +433,13 @@ final class GitService
         // A repair re-adopts the existing checkout: keep the panel's record of
         // what it last deployed and the provider token. A fresh connect starts
         // the deploy record over, but a public repository has no token to keep
-        // (the token is stored encrypted, never sent to the CA).
+        // (the token is stored encrypted, never sent to the CA). A connect to
+        // the repository and branch the checkout already follows changes no
+        // files, so its deploy record stays; otherwise the Redeploy dialog
+        // lists the whole history as new commits.
         $provider = $canonical !== null ? RepositoryUrl::provider($canonical) : null;
         $wasConnected = $application->gitRepositoryUrl() !== null;
+        $keepsDeployRecord = $repair || $sameCheckout;
 
         $application->forceFill([
             'git_source' => $canonical,
@@ -261,9 +449,9 @@ final class GitService
             'git_token' => $repair
                 ? $application->gitToken()
                 : $token,
-            'git_last_commit_hash' => $repair ? $application->git_last_commit_hash : null,
-            'git_last_commit_message' => $repair ? $application->git_last_commit_message : null,
-            'git_last_commit_at' => $repair ? $application->git_last_commit_at : null,
+            'git_last_commit_hash' => $keepsDeployRecord ? $application->git_last_commit_hash : null,
+            'git_last_commit_message' => $keepsDeployRecord ? $application->git_last_commit_message : null,
+            'git_last_commit_at' => $keepsDeployRecord ? $application->git_last_commit_at : null,
         ])->save();
 
         // The Engine connect performs the initial clone; the recorder logs it
@@ -282,6 +470,24 @@ final class GitService
         }
 
         return $result;
+    }
+
+    /**
+     * Whether a recorded repository address and a canonical one name the same
+     * repository: a `.git` suffix, a trailing slash and the host's case aside.
+     */
+    private static function sameRepository(?string $recorded, string $canonical): bool
+    {
+        if ($recorded === null || $recorded === '') {
+            return false;
+        }
+        $parsed = RepositoryUrl::parse($recorded);
+        if ($parsed === null) {
+            return false;
+        }
+        $key = static fn (string $url): string => preg_replace('/\.git$/', '', rtrim($url, '/')) ?? $url;
+
+        return $key($parsed['canonical']) === $key($canonical);
     }
 
     /**
@@ -336,8 +542,8 @@ final class GitService
         try {
             return (new ProjectsApi($engine))->gitConnect($application->engineProject(), $payload);
         } catch (EngineValidationException $e) {
-            foreach ($e->problems as $problem) {
-                $refusal = self::CONNECT_REFUSALS[Payload::string($problem['code'] ?? null)] ?? null;
+            foreach ($e->problemCodes() as $code) {
+                $refusal = self::CONNECT_REFUSALS[$code] ?? null;
                 if ($refusal !== null) {
                     throw ValidationException::withMessages([$refusal[0] => [$refusal[1]]]);
                 }
@@ -390,11 +596,7 @@ final class GitService
                 $connected = (new ProjectsApi($engine))->gitConnect($application->engineProject(), $payload);
             }
         } catch (EngineValidationException $e) {
-            /** @var list<string> $codes */
-            $codes = array_values(array_filter(array_map(
-                static fn (array $problem): mixed => $problem['code'] ?? null,
-                $e->problems,
-            ), 'is_string'));
+            $codes = $e->problemCodes();
             $code = Payload::nullableString($e->response?->json('code'));
             if ($code !== null) {
                 $codes[] = $code;
@@ -412,13 +614,7 @@ final class GitService
                 throw $e;
             }
 
-            /** @var list<string> $codes */
-            $codes = array_values(array_filter(array_merge(
-                [$e->engineCode],
-                array_map(static fn (array $problem): mixed => $problem['code'] ?? null, $e->problems),
-            ), 'is_string'));
-
-            throw $this->sshFailure($codes);
+            throw $this->sshFailure(RefusalCodes::of($e));
         }
 
         return [$application, $connected];
@@ -504,11 +700,7 @@ final class GitService
             ], static fn ($v) => $v !== null && $v !== '');
             $report = (new ProjectsApi($application->engine()))->inspectSource($source);
         } catch (EngineValidationException $e) {
-            foreach ($e->problems as $problem) {
-                if (Payload::nullableString($problem['code'] ?? null) !== self::SOURCE_UNREADABLE) {
-                    continue;
-                }
-
+            if ($e->hasProblem(self::SOURCE_UNREADABLE)) {
                 throw ValidationException::withMessages($token !== null && $token !== ''
                     ? ['token' => [self::TOKEN_REFUSED_MESSAGE]]
                     : ['repo_url' => [self::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE]]);
@@ -571,6 +763,20 @@ final class GitService
             'git_token' => null,
             'git_webhook_id' => null,
         ])->save();
+
+        // The mirrored Engine `source` still names the repository until the
+        // next sync, and a redeploy picks git or files from it, so re-read it now.
+        // The Engine forgets the checkout in the disconnect call itself, so
+        // its project read is already current.
+        try {
+            $application = $this->synchronizer->mirror(
+                $application->engine_id,
+                (new ProjectsApi($application->engine()))->show($application->engineProject()),
+            ) ?? $application;
+        } catch (Throwable $e) {
+            // The next sync catches up; the disconnect itself succeeded.
+            report($e);
+        }
 
         return $this->show($application);
     }
@@ -679,6 +885,12 @@ final class GitService
      */
     public function push(Application $application): array
     {
+        return $this->oneAtATime($application, fn (): array => $this->pushOnce($application));
+    }
+
+    /** @return array<string, mixed> */
+    private function pushOnce(Application $application): array
+    {
         return $this->operations->record($application, GitOperationRecorder::ACTION_PUSH, function () use ($application): array {
             return (new ProjectsApi($application->engine()))->gitPush($application->engineProject());
         }, static fn (mixed $result): string => is_array($result) && ($result['nothing_to_push'] ?? false) === true
@@ -758,19 +970,16 @@ final class GitService
 
     /**
      * The Engine reads the repository with the new token before anything is
-     * stored (`POST /source/refs`, `git ls-remote`; the old panel's
-     * `testRemoteAccess` ran after it had saved the token). A refusal is
-     * a 422 on `token`. git sends the token only when the host asks for
-     * credentials, so the provider's API is asked with the token as well. An SSH repository
+     * stored (`POST /source/refs`, `git ls-remote`). A refusal is a 422 on
+     * `token`. git sends the token only when the host asks for credentials, so
+     * the provider's API is asked with the token as well. An SSH repository
      * uses its key.
      *
-     * The URL comes from the Engine mirror, not from the request, and the Engine
-     * reports the repository it stored: an Engine `git_repo` may be a remote
-     * `RepositoryUrl::parse()` refuses (its `GitRepoInput` takes a scp remote
-     * whose host holds a `_` or an IPv6 literal, `GitRepoInput.php:14-16`), so
-     * the URL is parsed and host-checked here as well. One
-     * the panel cannot parse is never sent anywhere and the token is refused
-     * unchecked – no unverified token is stored.
+     * The URL comes from the Engine mirror, which may hold a remote
+     * `RepositoryUrl::parse()` refuses (`GitRepoInput.php:14-16`), so it is
+     * parsed and host-checked here too. One the panel cannot parse is never
+     * sent anywhere and the token is refused unchecked: no unverified token is
+     * stored.
      */
     private function assertTokenReadsRepository(Application $application, #[\SensitiveParameter] string $token): void
     {
@@ -854,18 +1063,10 @@ final class GitService
      */
     private function tokenRefusalMessage(EngineValidationException $e): string
     {
-        $codes = [];
-        foreach ($e->problems as $problem) {
-            $code = Payload::nullableString($problem['code'] ?? null);
-            if ($code !== null) {
-                $codes[$code] = true;
-            }
-        }
-
         return match (true) {
-            isset($codes['authentication_failed']) => self::TOKEN_REFUSED_MESSAGE,
-            isset($codes['repository_not_found']) => self::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE,
-            isset($codes['host_refused']) => self::TOKEN_ADDRESS_REFUSED_MESSAGE,
+            $e->hasProblem('authentication_failed') => self::TOKEN_REFUSED_MESSAGE,
+            $e->hasProblem('repository_not_found') => self::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE,
+            $e->hasProblem('host_refused') => self::TOKEN_ADDRESS_REFUSED_MESSAGE,
             default => EngineErrors::message($e),
         };
     }
@@ -883,16 +1084,16 @@ final class GitService
      * projects (the CA follows the task).
      *
      * The Engine starts a rebuild and answers 202 + Task; the panel follows it
-     * with the redeploy notifications (`DeployState::follow()`), and the Engine's
-     * history lists it in `GET deploy-logs` and the live log. The switch is a git operation of the panel's log like pull
-     * and revert, so the CA's Deployment log lists it, with the branches it
-     * switched between (the Engine's checkout keeps only the current one).
+     * with the redeploy notifications (`DeployState::follow()`). The panel's git
+     * log records the switch with both branches, since the Engine's checkout
+     * keeps only the current one.
      */
     public function changeBranch(Application $application, string $branch): void
     {
         // A checkout that was never deployed still has the Engine's untracked
         // welcome files, which make it refuse the switch.
-        if (! $this->deploys->hasGitInstall($application)) {
+        if (! $this->deploys->hasGitInstall($application)
+            && $this->assertRemoteHasBranch($application, $branch)) {
             $this->settleCheckout($application, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
         }
 
@@ -925,6 +1126,40 @@ final class GitService
     }
 
     /**
+     * Refuse a branch the repository does not have before the settle rebuild
+     * ({@see self::settleCheckout()}), which may wait many minutes. The Engine's
+     * commit list answers `git_branch_not_found` for one the remote lacks; any
+     * other answer leaves the switch to say what the Engine finds.
+     *
+     * @return bool  false when the Engine refused the listing for the checkout
+     *               itself (no git repository at the path, a name git refuses):
+     *               the switch gets the same refusal, so there is nothing to settle
+     *
+     * @throws ValidationException
+     */
+    public function assertRemoteHasBranch(Application $application, string $branch): bool
+    {
+        // A protected project's switch is refused before any Engine call.
+        if ($application->isProtected()) {
+            return true;
+        }
+
+        try {
+            (new ProjectsApi($application->engine()))->gitCommits($application->engineProject(), $branch, 1);
+        } catch (EngineValidationException $e) {
+            if ($e->hasProblem('git_branch_not_found')) {
+                throw ValidationException::withMessages(['branch' => [sprintf(self::BRANCH_NOT_FOUND, $branch)]]);
+            }
+
+            return $e->hasProblem('git_branch_not_fetched');
+        } catch (EngineException) {
+            // The switch that follows asks the Engine again.
+        }
+
+        return true;
+    }
+
+    /**
      * Rebuild the unchanged checkout and wait for it: the Engine then lists its
      * own files in `.git/info/exclude`, so they stop counting as changes when
      * the branch is switched.
@@ -950,8 +1185,7 @@ final class GitService
 
     /**
      * PUT /projects/{id}/auto-deploy – enable/disable the Engine deploy hook
-     * through the auto-deploy seam (the route itself is registered by
-     * `client-area-legacy`).
+     * through the auto-deploy seam.
      *
      * @return array<string, mixed>
      */
@@ -967,10 +1201,8 @@ final class GitService
     }
 
     /**
-     * Delete only the provider webhook through the auto-deploy seam. Kept on
-     * GitService as the controller-facing entry point ({@see ProjectService}
-     * uses it when a project is deleted); the implementation lives in
-     * `client-area-legacy`.
+     * Delete only the provider webhook through the auto-deploy seam
+     * ({@see ProjectService} uses it when a project is deleted).
      */
     public function deleteProviderWebhook(Application $application): void
     {
@@ -978,7 +1210,9 @@ final class GitService
     }
 
     /**
-     * A missing project or repository is left to the operation itself to answer.
+     * A status the Engine cannot give (a missing project or repository, a
+     * work tree a rebuild is replacing) is left to the operation itself to
+     * answer, rather than git's own error as a 502.
      *
      * @throws WorkingTreeDirtyException
      */
@@ -991,12 +1225,8 @@ final class GitService
 
         try {
             $status = (new ProjectsApi($application->engine()))->gitStatus($application->engineProject());
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus === 404) {
-                return;
-            }
-
-            throw $e;
+        } catch (EngineException) {
+            return;
         }
 
         if (Payload::bool($status['dirty'] ?? null) === true) {
@@ -1026,7 +1256,7 @@ final class GitService
      */
     public function ignoreDrift(Application $application): void
     {
-        // The Engine never reports drift to v1 (no drift key), so this is a no-op
+        // The Engine never reports drift (no drift key), so this is a no-op
         // kept for CA compatibility.
     }
 }

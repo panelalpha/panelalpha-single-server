@@ -17,7 +17,7 @@ final class GitCredentialsRequest extends FormRequest
     {
         return [
             'token' => ['nullable', 'string'],
-            'auth_type' => ['nullable', 'string'],
+            'auth_type' => ['nullable', 'string', 'in:pat'],
         ];
     }
 }

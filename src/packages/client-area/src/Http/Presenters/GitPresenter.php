@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Http\Presenters;
 
+use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -20,7 +21,7 @@ final class GitPresenter
      * The CA's branch list is a sorted `string[]`.
      *
      * @param  list<array<string, mixed>|string>  $branches  Engine `git/branches` rows
-     *         (`{name: …}` objects or bare branch names – W15)
+     *         (`{name: …}` objects or bare branch names)
      * @return list<string>
      */
     public function branches(array $branches): array
@@ -105,9 +106,10 @@ final class GitPresenter
     /**
      * @param  array<string, mixed>  $status  Engine git/status `data`
      * @param  array<string, mixed>  $deployHook  Engine deploy-hook `data` (may be empty)
+     * @param  Carbon|null  $lastDeployedAt  the page's deploy time when the caller read the Engine's deploys
      * @return array<string, mixed>
      */
-    public function present(Application $application, array $status, array $deployHook = []): array
+    public function present(Application $application, array $status, array $deployHook = [], ?Carbon $lastDeployedAt = null): array
     {
         $connected = (bool) ($status['connected'] ?? false);
         $branch = Payload::nullableString($status['branch'] ?? null);
@@ -133,7 +135,11 @@ final class GitPresenter
             'auth_type' => $application->gitToken() !== null ? 'pat' : null,
             'last_deployed_commit_hash' => $application->gitLastCommitHash(),
             'last_deployed_commit_message' => $application->gitLastCommitMessage(),
+            // The commit's own date (`Committed` in the CA), not the deploy.
             'last_deployed_commit_at' => $application->gitLastCommitAt()?->toJSON(),
+            // When the checkout was last deployed (`Deployed` in the CA): the newest recorded git operation, or a
+            // newer Engine deploy the caller read.
+            'last_deployed_at' => ($lastDeployedAt ?? $application->gitLastDeployedAt())?->toJSON(),
             'has_synced_once' => $connected,
             'drift_status' => $driftStatus,
             'commits_behind' => $status['commits_behind'] ?? null,

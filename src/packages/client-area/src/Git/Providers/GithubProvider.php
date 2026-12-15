@@ -7,10 +7,6 @@ use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * GitHub repository webhooks (old `App\Lib\Apis\Github`).
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller. Ported
- * from the old panel's `app/Lib/Apis/Github.php`.
  */
 final class GithubProvider extends AbstractProvider
 {

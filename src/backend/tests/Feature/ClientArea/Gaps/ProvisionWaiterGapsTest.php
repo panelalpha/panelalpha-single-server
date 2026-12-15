@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
+use PanelAlpha\EngineClient\EngineClient;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -46,7 +47,7 @@ class ProvisionWaiterGapsTest extends TestCase
         Http::fake(['engine.example.com/api/tasks/61*' => Http::response(['data' => ['id' => 61, 'status' => 'failed', 'details' => $details]])]);
 
         try {
-            app(ProvisionWaiter::class)->wait($application, 61);
+            app(ProvisionWaiter::class)->waitForTask($application, 61, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
             $this->fail('A failed task must stop the wait.');
         } catch (ValidationException $e) {
             $this->assertSame([$message], $e->errors()['domain']);
@@ -66,7 +67,7 @@ class ProvisionWaiterGapsTest extends TestCase
         ]);
 
         try {
-            app(ProvisionWaiter::class)->wait($application, 61);
+            app(ProvisionWaiter::class)->waitForTask($application, 61, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
             $this->fail('A refused read must stop the wait.');
         } catch (ValidationException $e) {
             $this->assertNotEmpty($e->errors()['domain'][0]);

@@ -2,6 +2,9 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
@@ -12,7 +15,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
 
 /**
  * A container project's deploys as the Engine reports them, in the Client
- * Area's vocabulary (the Engine lists its deploys since `53c9a6ff4`).
+ * Area's vocabulary.
  *
  * The installation state (`async_status.installation`) comes from
  * the synced project first: the Engine records the outcome of the latest deploy
@@ -20,10 +23,9 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
  * `System/Project/Deployment/FailureRetention.php:31-39`) and sets
  * `details.deployed_before` when a deploy fails after one succeeded, so a failed
  * redeploy never undoes an install. Only a project whose install has not
- * succeeded – it failed, or it was created within {@see self::INSTALL_WINDOW_SECONDS}
- * and has no outcome yet – reads its newest deploy from `GET /projects/{u}/deploys`
- * to tell a running install or retry apart; every other row makes no Engine
- * call, so the project list stays one sync.
+ * succeeded (failed, or created within {@see self::INSTALL_WINDOW_SECONDS}
+ * without an outcome) reads its newest deploy from the Engine, so the project
+ * list stays one sync.
  *
  * The Engine's deploy statuses are `running|success|partial|failed|cancelled`
  * plus `unknown` for an older log that ends without a verdict
@@ -64,13 +66,46 @@ final class DeployState
     public const int INSTALL_WINDOW_SECONDS = 3600;
 
     /**
+     * The Engine's outcome of a create deploy that waited for a files project's
+     * archive when a later deploy brought it (`DeployLogger::WAITING_TAKEN_OVER`):
+     * the install goes on in that deploy, nothing failed.
+     */
+    public const string WAITING_TAKEN_OVER = 'The project waited for its files, and a later deploy brought them.';
+
+    /**
+     * The Engine status of a create deploy that set a container project up and
+     * waits for its files (`DeployLogger::STATUS_WAITING`): nothing runs and
+     * nothing failed.
+     */
+    public const string ENGINE_WAITING = 'waiting';
+
+    /**
+     * How long after the panel handed the Engine a deploy a `waiting` create
+     * deploy still reads as the install going on: the Engine lists the new
+     * deploy only when it starts, a few seconds (up to ~30 s on a busy host)
+     * after accepting it.
+     */
+    public const int ACCEPTED_SECONDS = 120;
+
+    /**
+     * How long the project list reuses a project's newest deploy: the list's
+     * mirror is up to `client-area.sync_ttl` (15 s) old anyway, and one Engine
+     * call per installing row made every poll slow on a busy Engine.
+     */
+    public const int LISTED_DEPLOY_SECONDS = 15;
+
+    /**
      * The installation state of a non-staging project in the CA vocabulary
      * (`in_progress`, `finished`, `failed`), or null when it has none: a classic
      * project, a project still waiting for its files – a files-onboarding one,
      * or one whose create deploy waits on the Engine ({@see self::waitsForFiles()})
      * – or an older project without a recorded deploy outcome.
+     *
+     * `$listed`: the project list asks, and may reuse the newest deploy it read
+     * a moment ago ({@see self::listedNewestDeploy()}); the single project and
+     * every guard read it live.
      */
-    public function installation(Application $application): ?string
+    public function installation(Application $application, bool $listed = false): ?string
     {
         // A WordPress import fills the project on the Engine; the
         // panel follows it. A dead run (`stale`) reads as failed, so the CA
@@ -94,6 +129,11 @@ final class DeployState
             };
         }
 
+        if ($application->onboarding_files_at === null && FollowFilesCreateJob::following($application->id)) {
+            // The files domain step answered before the Engine created the
+            // project; the Client Area waits for this before it uploads.
+            return self::INSTALL_IN_PROGRESS;
+        }
         if ($application->onboarding_files_at !== null) {
             return null;
         }
@@ -109,7 +149,9 @@ final class DeployState
             return self::INSTALL_FINISHED;
         }
 
-        $failed = $outcome === 'failed';
+        // A first deploy a reboot cut short is failed too, though only the
+        // Engine's `app.status` says it ({@see RunState::firstDeployFailed()}).
+        $failed = $outcome === 'failed' || RunState::firstDeployFailed($application);
         if ($failed && ($details['deployed_before'] ?? null) === true) {
             // A redeploy failed after the install succeeded.
             return self::INSTALL_FINISHED;
@@ -120,7 +162,7 @@ final class DeployState
         }
 
         try {
-            $newest = $this->newestDeploy($application);
+            $newest = $listed ? $this->listedNewestDeploy($application, $outcome, $failed) : $this->newestDeploy($application);
         } catch (EngineException $e) {
             // Best effort: the synced outcome stands until the Engine answers.
             report($e);
@@ -139,6 +181,23 @@ final class DeployState
             // The install, or a retry of a failed one, is running.
             return self::INSTALL_IN_PROGRESS;
         }
+        if ($status === self::ENGINE_WAITING) {
+            // The create deploy waits for the files. Right after the panel
+            // handed the Engine the deploy that brings them, that deploy is not
+            // listed yet: the install is going on. Otherwise there is no install
+            // the panel can show or cancel, and it never reads as failed.
+            if (Cache::has(self::acceptedKey($application->id))) {
+                return self::INSTALL_IN_PROGRESS;
+            }
+
+            return $failed ? self::INSTALL_FAILED : null;
+        }
+        if ($newest !== null && self::waitingTakenOver($newest)) {
+            // The archive's deploy took over the waiting create deploy, which the
+            // Engine closes as cancelled at once; until the new deploy is listed
+            // (and the mirror has its outcome) the install is still running.
+            return self::INSTALL_IN_PROGRESS;
+        }
         if ($failed) {
             return self::INSTALL_FAILED;
         }
@@ -152,6 +211,46 @@ final class DeployState
         return self::caStatus($status) === self::STATUS_FINISHED ? self::INSTALL_FINISHED : self::INSTALL_FAILED;
     }
 
+    /** Refusal of a backup, restore or staging copy while {@see self::panelInstallRunning()}. */
+    public const string INSTALLATION_IN_PROGRESS = 'The project is still being installed. Try again once the installation has finished.';
+
+    /**
+     * Whether the panel's own WordPress install or import of the project is
+     * still running ({@see self::installation()}'s first two cases), read from
+     * the panel's rows only. The project is `active` on the Engine meanwhile,
+     * but its files and database are still being written: a backup taken then
+     * holds the placeholder page and no database.
+     */
+    public function panelInstallRunning(Application $application): bool
+    {
+        $import = $application->wordpressImport;
+        if ($import !== null) {
+            return $import->status !== WordPressImport::COMPLETED
+                && ! in_array($import->status, [WordPressImport::FAILED, WordPressImport::CANCELLED], true)
+                && ! $import->isStale();
+        }
+
+        $install = $application->wordpressInstall;
+
+        return $install !== null
+            && ! in_array($install->status, [WordPressInstall::FINISHED, WordPressInstall::FAILED], true);
+    }
+
+    /**
+     * A change the running install would undo is refused with 409: the install
+     * writes WordPress's `siteurl`/`home` and site title from the project as it
+     * began, so a domain change or site name sent meanwhile would be lost. A
+     * project the Engine still creates (`pending`) is being installed too.
+     *
+     * @throws ValidationException
+     */
+    public function refuseWhileInstalling(Application $application, string $field): void
+    {
+        if ($application->status === 'pending' || $this->panelInstallRunning($application)) {
+            throw ValidationException::withMessages([$field => [self::INSTALLATION_IN_PROGRESS]])->status(409);
+        }
+    }
+
     /**
      * Whether the project's install failed and nothing is retrying it – what the
      * old panel's `cannot_retry_installation` guard and staging refusal read.
@@ -163,17 +262,30 @@ final class DeployState
 
     /**
      * Whether the Engine lists a git deploy of the project that is running or
-     * succeeded – the git onboarding the CA is already following;
-     * a project that deploys from git would refuse a second attach anyway
-     * (`source_already_attached`).
-     * An Engine failure bubbles: the attach the caller would make next needs the
-     * Engine too.
+     * succeeded: the git onboarding the CA is already following. An Engine
+     * failure bubbles: the attach the caller would make next needs it too.
      */
     public function hasGitInstall(Application $application): bool
     {
         foreach ((new ProjectsApi($application->engine()))->deploys($application->engineProject()) as $deploy) {
             if (Payload::nullableString($deploy['source'] ?? null) === 'git'
                 && in_array(Payload::nullableString($deploy['status'] ?? null), ['running', 'success', 'partial'], true)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a git deploy the Engine lists for the project still runs.
+     */
+    public function hasRunningGitInstall(Application $application): bool
+    {
+        foreach ((new ProjectsApi($application->engine()))->deploys($application->engineProject()) as $deploy) {
+            if (Payload::nullableString($deploy['source'] ?? null) === 'git'
+                && Payload::nullableString($deploy['status'] ?? null) === 'running'
             ) {
                 return true;
             }
@@ -199,6 +311,8 @@ final class DeployState
             $application->forceFill(['onboarding_files_at' => null])->save();
         }
 
+        Cache::put(self::acceptedKey($application->id), true, now()->addSeconds(self::ACCEPTED_SECONDS));
+
         WatchDeployJob::dispatch(
             $application->id,
             $taskId,
@@ -210,13 +324,11 @@ final class DeployState
     }
 
     /**
-     * Whether the Engine runs a deploy of the project – its newest deploy is
-     * `running` – so a second one must be refused with the old 409. A project
-     * still in files onboarding has not deployed yet: the Engine's create deploy
-     * waits there for the archive (`running`, `DeployLogger::WAITING_FOR_FILES`),
-     * which the onboarding upload must not count; the same wait on a project the
-     * panel adopted (`{@see self::waitsForFiles()}`) is what the upload delivers.
-     * An Engine failure bubbles: the deploy that follows needs the Engine too.
+     * Whether the Engine runs a deploy of the project (its newest deploy is
+     * `running`), so a second one is refused with 409. The create deploy that
+     * waits for the archive of a project in files onboarding
+     * (`DeployLogger::WAITING_FOR_FILES`) does not count. An Engine failure
+     * bubbles: the deploy that follows needs the Engine too.
      */
     public function isDeployRunning(Application $application): bool
     {
@@ -231,6 +343,14 @@ final class DeployState
             && ! self::waitsForFiles($newest);
     }
 
+    /** Whether the Engine lists a deploy of the project and its newest one has ended. */
+    public function newestDeployEnded(Application $application): bool
+    {
+        $newest = $this->newestDeploy($application);
+
+        return $newest !== null && Payload::nullableString($newest['status'] ?? null) !== 'running';
+    }
+
     /**
      * Whether the deploy is a create the Engine ran in its request and left
      * `running` until the project's files arrive (`DeployLogger::WAITING_FOR_FILES`):
@@ -243,6 +363,25 @@ final class DeployState
     {
         return Payload::nullableString($deploy['source'] ?? null) === 'template'
             && Payload::int($deploy['task_id'] ?? null) === null;
+    }
+
+    /** The marker {@see self::follow()} leaves for a deploy the Engine accepted but may not list yet. */
+    private static function acceptedKey(int $applicationId): string
+    {
+        return 'deploy-state:accepted:'.$applicationId;
+    }
+
+    /**
+     * The create deploy that waited for the files, closed because a later deploy
+     * brought them.
+     *
+     * @param  array<string, mixed>  $deploy
+     */
+    private static function waitingTakenOver(array $deploy): bool
+    {
+        return Payload::nullableString($deploy['source'] ?? null) === 'template'
+            && Payload::nullableString($deploy['status'] ?? null) === 'cancelled'
+            && Payload::nullableString($deploy['error'] ?? null) === self::WAITING_TAKEN_OVER;
     }
 
     /**
@@ -272,6 +411,29 @@ final class DeployState
         }
 
         return null;
+    }
+
+    /**
+     * The newest deploy for the project list, reused for
+     * {@see self::LISTED_DEPLOY_SECONDS}. The key holds what the mirror says
+     * about the install, so a synced outcome (the deploy failed, the row is no
+     * longer `pending`) reads the Engine again at once; a deploy the panel just
+     * handed the Engine ({@see self::follow()}) is read live, so a retry never
+     * lists the failed deploy it replaced. An Engine failure is not kept.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function listedNewestDeploy(Application $application, ?string $outcome, bool $failed): ?array
+    {
+        if (Cache::has(self::acceptedKey($application->id))) {
+            return $this->newestDeploy($application);
+        }
+
+        $key = 'deploy-state:listed:'.$application->id.':'.$application->status.':'.($outcome ?? '').':'.($failed ? '1' : '0');
+        $kept = Cache::remember($key, now()->addSeconds(self::LISTED_DEPLOY_SECONDS), fn (): array => ['deploy' => $this->newestDeploy($application)]);
+        $deploy = is_array($kept) ? ($kept['deploy'] ?? null) : null;
+
+        return is_array($deploy) ? Payload::object($deploy) : null;
     }
 
     /**

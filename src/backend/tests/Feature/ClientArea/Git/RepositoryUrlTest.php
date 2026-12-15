@@ -30,6 +30,19 @@ class RepositoryUrlTest extends TestCase
         );
     }
 
+    public function test_scp_urls_with_an_absolute_path_stay_ssh(): void
+    {
+        $this->assertSame(
+            ['host' => 'git.example.org', 'canonical' => 'ssh://git@git.example.org/srv/git/site.git'],
+            RepositoryUrl::parse('git@git.example.org:/srv/git/site.git'),
+        );
+        $this->assertSame(
+            'ssh://git.example.org/srv/git/site.git',
+            RepositoryUrl::parse('git.example.org:/srv/git/site.git')['canonical'] ?? null,
+        );
+        $this->assertNull(RepositoryUrl::parse('git@git.example.org:/'));
+    }
+
     public function test_ssh_urls_keep_the_login_user_and_drop_a_password(): void
     {
         $this->assertSame(
@@ -48,6 +61,21 @@ class RepositoryUrlTest extends TestCase
             'https://github.com/acme/site.git',
             RepositoryUrl::parse('https://user@github.com/acme/site.git')['canonical'] ?? null,
         );
+    }
+
+    /**
+     * What a typed address may not carry: an https/http user or password. The
+     * ssh/scp login user is not a credential.
+     *
+     * @see Engine core/app/Lib/Deploy/Source/GitRepoInput.php:96-104 (embedsCredentials, SSH skipped)
+     */
+    public function test_only_https_userinfo_counts_as_embedded_credentials(): void
+    {
+        $this->assertTrue(RepositoryUrl::embedsCredentials('https://user:secret@github.com/acme/site.git'));
+        $this->assertTrue(RepositoryUrl::embedsCredentials('http://user@git.example.com/acme/site.git'));
+        $this->assertFalse(RepositoryUrl::embedsCredentials('https://github.com/acme/site.git'));
+        $this->assertFalse(RepositoryUrl::embedsCredentials('git@github.com:acme/site.git'));
+        $this->assertFalse(RepositoryUrl::embedsCredentials('ssh://git@github.com/acme/site.git'));
     }
 
     public function test_invalid_urls_are_rejected(): void

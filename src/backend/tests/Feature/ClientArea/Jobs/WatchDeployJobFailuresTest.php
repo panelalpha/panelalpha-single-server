@@ -188,6 +188,8 @@ class WatchDeployJobFailuresTest extends TestCase
 
     public function test_a_task_log_line_with_an_unreadable_time_is_still_kept_in_the_tail(): void
     {
+        // A clock far from the real one: the fallback time must come from the frozen app clock, not time().
+        $this->travelTo(now()->subDay());
         $application = $this->bareApplication();
         $this->fakeProjectListing();
         Http::fake([
@@ -344,6 +346,47 @@ class WatchDeployJobFailuresTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => $this->page('success')]),
             // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll (the sync after the deploy fails)
             'engine.example.com/api/projects/all*' => Http::response(['message' => 'boom'], 500),
+        ]);
+
+        $this->watch($application, deployId: 'd-1');
+
+        $this->endedAs('finished');
+        $this->assertNotified(self::FINISHED, false);
+    }
+
+    public function test_a_successful_deploy_whose_domain_the_webserver_answers_is_not_announced_as_installed(): void
+    {
+        $application = $this->bareApplication();
+        $this->fakeProjectListing(['details' => ['template' => 'dind']]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DeployLogController.php:59 -> DeployLogController::show (the Engine ends it `success`)
+            'engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => $this->page('success')]),
+            // Engine: core/app/Http/Controllers/UserController.php:1172 -> UserController::show (details.health_reachable from AppHealth::remember)
+            'engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', [
+                'details' => ['template' => 'dind', 'health_healthy' => true, 'health_reachable' => 'not_routed', 'health_reachable_code' => 404],
+            ])]),
+        ]);
+
+        // The Engine ends the deploy `success` while the domain shows the
+        // webserver's own "Page Not Found": not announced as installed.
+        $this->watch($application, deployId: 'd-1');
+
+        $this->endedAs('finished');
+        $this->assertNotified(self::FAILED, true, 'The project was deployed, but its domain does not reach it: the web server answers its own "Page Not Found" page.');
+        Event::assertNotDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $event): bool => $event->type === self::FINISHED);
+    }
+
+    public function test_a_successful_deploy_whose_domain_reaches_the_app_is_announced_as_installed(): void
+    {
+        $application = $this->bareApplication();
+        $this->fakeProjectListing(['details' => ['template' => 'dind']]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DeployLogController.php:59 -> DeployLogController::show
+            'engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => $this->page('success')]),
+            // Engine: core/app/Http/Controllers/UserController.php:1172 -> UserController::show (the domain answers the app)
+            'engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', [
+                'details' => ['template' => 'dind', 'health_healthy' => true, 'health_reachable' => 'ok', 'health_reachable_code' => 200],
+            ])]),
         ]);
 
         $this->watch($application, deployId: 'd-1');

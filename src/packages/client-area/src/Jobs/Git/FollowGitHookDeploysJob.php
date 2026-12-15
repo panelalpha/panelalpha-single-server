@@ -11,13 +11,10 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\EngineClient\EngineHealth;
 
 /**
- * Scheduled entry point of the hook-deploy follower (the
- * successor of the retired `SyncAutoDeployDeliveriesJob`): selects the ids of every project with auto-deploy on and
- * dispatches one {@see FollowProjectHookDeploysJob} per id – the scheduled job
- * itself makes no Engine or provider call.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller.
+ * Scheduled entry point of the hook-deploy follower: selects the ids of every
+ * project with auto-deploy on and dispatches one
+ * {@see FollowProjectHookDeploysJob} per id. The scheduled job itself makes no
+ * Engine or provider call.
  */
 final class FollowGitHookDeploysJob implements ShouldQueue, ShouldBeUnique
 {

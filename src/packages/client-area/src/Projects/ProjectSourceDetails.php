@@ -12,23 +12,16 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
 /**
  * What the Source card of a deployed (git/files) project shows on its General
- * page (old `InstanceSourceResource`, packages/api/app/Http/Resources/
- * InstanceSourceResource.php, and the cached `details.detected_stack` of
- * `ProjectStackDetector`): the stack label, the database container and the
- * last deploy. The CA reads `details.detected_stack.label`,
- * `source.database {present, label}` and `source.last_deploy {status,
- * finished_at}` (`FilesSourceInfoCard.vue:101-134`, `GitSourceInfoCard.vue`).
+ * page: the stack label, the database container and the last deploy. The CA
+ * reads `details.detected_stack.label`, `source.database {present, label}` and
+ * `source.last_deploy {status, finished_at}` (`FilesSourceInfoCard.vue:101-134`,
+ * `GitSourceInfoCard.vue`).
  *
- * Only the single project answer carries it, and the answer never calls the
- * Engine: it reads the facts from the cache and, when they are
- * missing or older than FRESH_SECONDS, queues {@see RefreshProjectSourceJob},
- * which reads the containers and the deploy history. Stale facts are still
- * shown while the refresh runs (kept KEEP_SECONDS), so the card never falls
- * back to empty; only a project never refreshed – or one whose Engine reads
- * failed – shows the card's defaults. A cached `running` deploy is the
- * exception: it is shown only until RUNNING_TRUST_SECONDS, so a deploy that
- * ended (and a refresh that never replaced its facts) cannot keep the card
- * waiting.
+ * Only the single project answer carries it, and it never calls the Engine:
+ * facts come from the cache, and missing or stale ones (FRESH_SECONDS) queue
+ * {@see RefreshProjectSourceJob}. Stale facts are shown meanwhile, except a
+ * cached `running` deploy, shown only until RUNNING_TRUST_SECONDS so an ended
+ * deploy cannot keep the card waiting.
  */
 final class ProjectSourceDetails
 {
@@ -84,7 +77,10 @@ final class ProjectSourceDetails
         $details = Payload::object($project['details'] ?? []);
         $details['detected_stack'] = [
             'label' => Payload::nullableString($facts['label'] ?? null),
+            'name' => Payload::nullableString($facts['name'] ?? null),
+            'version' => Payload::nullableString($facts['version'] ?? null),
             'services' => Payload::objects($facts['services'] ?? []),
+            'runtime' => Payload::nullableString($facts['runtime'] ?? null),
         ];
         $project['details'] = $details;
 
@@ -126,15 +122,39 @@ final class ProjectSourceDetails
     }
 
     /**
-     * Read the facts from the Engine and keep them (the queued refresh).
+     * Read the facts from the Engine and keep them (the queued refresh, and
+     * the manual "Refresh now"). Returns the stack that was read.
+     *
+     * With `$keepOnFailedRead` a container project whose containers could not
+     * be read (the detector fell back to the repository label) leaves the
+     * cache as it is and reads no deploy history, so one Engine hiccup does
+     * not replace good facts with fallback facts.
+     *
+     * @return array<string, mixed>
      */
-    public function refresh(Application $application): void
+    public function refresh(Application $application, bool $keepOnFailedRead = false): array
     {
+        $stack = $this->stacks->detect($application);
+
+        if ($keepOnFailedRead && $application->isContainer() && ($stack['source'] ?? null) === 'repo_infer') {
+            return $stack;
+        }
+
         Cache::put(
             self::cacheKey($application),
-            ['facts' => $this->facts($application), 'refreshed_at' => now()->getTimestamp()],
+            ['facts' => $this->facts($application, $stack), 'refreshed_at' => now()->getTimestamp()],
             self::KEEP_SECONDS,
         );
+
+        return $stack;
+    }
+
+    /**
+     * Whether the facts of this project are cached at all (fresh or stale).
+     */
+    public function hasEntry(Application $application): bool
+    {
+        return is_array(Cache::get(self::cacheKey($application)));
     }
 
     public static function cacheKey(Application $application): string
@@ -143,21 +163,18 @@ final class ProjectSourceDetails
     }
 
     /**
-     * @return array{label: string, services: list<array<string, mixed>>, database: array{present: bool, label: string|null}, last_deploy: array{status: string, finished_at: string|null, waiting_for_files: bool}|null}
+     * @param  array<string, mixed>  $stack  the detector's answer, which already names the stack
+     * @return array{label: string, name: string, version: string|null, runtime: string|null, services: list<array<string, mixed>>, database: array{present: bool, label: string|null}, last_deploy: array{status: string, finished_at: string|null, waiting_for_files: bool}|null}
      */
-    private function facts(Application $application): array
+    private function facts(Application $application, array $stack): array
     {
-        $stack = $this->stacks->detect($application);
         $services = Payload::objects($stack['services'] ?? []);
 
-        // The Engine's own recipe label ("PanelAlpha", "Node.js", …) names a
-        // project built from a Dockerfile better than its local image
-        // (`project-app`); the container label is the fallback.
-        $details = Payload::object(($application->engine_payload ?? [])['details'] ?? []);
-        $label = Payload::nullableString($details['deploy_label'] ?? null);
-
         return [
-            'label' => $label !== null && $label !== '' ? $label : Payload::string($stack['label'] ?? ''),
+            'label' => Payload::string($stack['label'] ?? ''),
+            'name' => Payload::string($stack['name'] ?? ''),
+            'version' => Payload::nullableString($stack['version'] ?? null),
+            'runtime' => Payload::nullableString($stack['runtime'] ?? null),
             'services' => $services,
             'database' => $this->database($services),
             'last_deploy' => $this->lastDeploy($application),
@@ -165,7 +182,7 @@ final class ProjectSourceDetails
     }
 
     /**
-     * The newest deploy (old `deployLogs()->first()`), in the CA's status
+     * The newest deploy, in the CA's status
      * vocabulary (`finished`, `failed`, `running`, `cancelled`). A files project
      * whose files have not arrived yet is `running` and `waiting_for_files`: the
      * Upload new version dialog uploads instead of waiting for its end.
@@ -196,7 +213,7 @@ final class ProjectSourceDetails
     }
 
     /**
-     * The first database container (old `databaseFromStack`): by service name
+     * The first database container: by service name
      * or image, labelled with the engine's name and the image tag.
      *
      * @param  list<array<string, mixed>>  $services

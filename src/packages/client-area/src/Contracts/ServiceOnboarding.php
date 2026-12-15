@@ -6,15 +6,11 @@ use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Services\HostingService;
 
 /**
- * How a service's plan sets up the onboarding (old `Plan` onboarding methods,
- * packages/api/app/Models/Plan.php:393-427, :500-560, :780-830, :1161-1168,
- * :1319-1338, :1417-1515, :1600-1626, :1684-1693, :1883-1955): the `/home`
- * service keys the Client Area's wizard is gated by (store/store.js:13-28,
- * mixins/Onboarding/SelectedServiceMixin.js:1-103), the mode the install
- * follows, the wordpress.org themes the plan removes, and the domain, site name
- * and project types the onboarding steps accept. Community has no plans: the
- * controller's default answers the simple onboarding with today's values; the
- * paid Admin Area binds the plan's answer.
+ * How a service's plan sets up the onboarding (old `Plan` onboarding methods):
+ * the `/home` service keys the wizard is gated by (store/store.js:13-28,
+ * mixins/Onboarding/SelectedServiceMixin.js:1-103), the install mode, the
+ * themes the plan removes, and the domain, site name and project types the
+ * steps accept. Community has no plans and answers the simple onboarding.
  */
 interface ServiceOnboarding
 {
@@ -41,8 +37,7 @@ interface ServiceOnboarding
     public function mode(HostingService $service): string;
 
     /**
-     * The `/home` `user.services[]` keys that come from the plan (old
-     * `User::getServicesDetails()`, packages/api/app/Models/User.php:329-366).
+     * The `/home` `user.services[]` keys that come from the plan.
      * `onboarding.subdomain_bases` null means "the Engine's sites base domain"
      * (Community's answer, which the host reads from the Engine).
      *
@@ -60,8 +55,7 @@ interface ServiceOnboarding
 
     /**
      * The domain the onboarding's domain step gives a site whose user was not
-     * asked for one (old `DomainController::create()` :150-173 with
-     * `Plan::generateSubdomainForQuickInstall()`): a subdomain of the plan's
+     * asked for one (old `Plan::generateSubdomainForQuickInstall()`): a subdomain of the plan's
      * base, or null when the Engine allocates the domain (the old
      * panelalpha.online / sslip fallbacks). Only asked when `homeFields()`'s
      * `ask_for_domain` is false.
@@ -69,16 +63,14 @@ interface ServiceOnboarding
     public function generatedDomain(HostingService $service, ?string $siteName): ?string;
 
     /**
-     * Whether the plan lets the onboarding use the domain (old
-     * `DomainController::check()` :371-401: the domain and subdomain
-     * blacklists).
+     * Whether the plan's domain and subdomain blacklists let the onboarding
+     * use the domain.
      */
     public function allowsDomain(HostingService $service, string $domain): bool;
 
     /**
-     * The WordPress site name the install uses (old
-     * `InstanceInstallRequest::generateSuperQuickInstallParams()` :117-143):
-     * the sent name, a generated one, or null for v1's default (the domain).
+     * The WordPress site name the install uses: the sent name, a generated one,
+     * or null for the 1.x default (the domain).
      *
      * @param  list<string>  $taken  the site names the user's projects carry
      *
@@ -93,4 +85,12 @@ interface ServiceOnboarding
      * @param  self::TYPE_*  $type
      */
     public function allowsProjectType(HostingService $service, string $type): bool;
+
+    /**
+     * Whether the plan's onboarding hands a new site over to an external
+     * WordPress site builder (old `Plan::hasExternalWordPressBuilder()`): the
+     * project's `plan_settings.onboarding.has_external_wordpress_builder`,
+     * which gives the Client Area's super-quick progress its builder wording.
+     */
+    public function hasExternalWordPressBuilder(HostingService $service): bool;
 }

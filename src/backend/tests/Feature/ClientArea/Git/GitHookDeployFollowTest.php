@@ -34,10 +34,8 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The hook-deploy follower restores what the retired delivery import
- * (`ImportAutoDeployDeliveriesJob`, `GitAutoDeployService::importDeliveries()`,
- * tested by the deleted `GitAutoDeployImportTest`) did besides the
- * `deploy_logs` rows, on top of the Engine's deploy history.
+ * The hook-deploy follower reports hook deploys from the Engine's deploy history
+ * as the old panel's delivery import did (without its `deploy_logs` rows).
  *
  * Contract:
  * - Engine `GET /projects/{u}/deploys` (`Http/Controllers/User/DeployHistoryController.php:39-42`,
@@ -156,7 +154,7 @@ final class GitHookDeployFollowTest extends TestCase
             $this->engineProject(10, 'site1', ['details' => ['git_repo' => 'https://github.com/acme/site']]),
             $this->engineProject(11, 'site2', ['details' => ['git_repo' => 'https://github.com/acme/site2']]),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $site1 = Application::query()->where('engine_username', 'site1')->firstOrFail();
         $site2 = Application::query()->where('engine_username', 'site2')->firstOrFail();
@@ -338,7 +336,7 @@ final class GitHookDeployFollowTest extends TestCase
 
         $this->follow($application);
 
-        // The recipients are `AccessResolver::usersFor()`, as before.
+        // The recipients are `AccessResolver::usersFor()`.
         Notification::assertSentToTimes($first, ApplicationNotification::class, 1);
         Notification::assertSentToTimes($second, ApplicationNotification::class, 1);
     }
@@ -600,7 +598,7 @@ final class GitHookDeployFollowTest extends TestCase
 
         $this->follow($application);
 
-        // The same provider calls as the retired import's rotate: the old
+        // The same provider calls as the old panel's rotate: the old
         // webhook goes, a new one is registered at the moved URL (self-signed:
         // TLS verification off), and its id is kept.
         $this->assertSame('999', $application->fresh()?->git_webhook_id);
@@ -702,8 +700,7 @@ final class GitHookDeployFollowTest extends TestCase
 
     public function test_the_follower_requests_the_notification_event(): void
     {
-        // Ported from the import's firing test: the follower fires
-        // ClientAreaNotificationRequested; the controller's listener delivers
+        // The follower fires ClientAreaNotificationRequested; the controller's listener delivers
         // it through ApplicationNotifier.
         $user = User::factory()->create();
         $application = $this->hookedApplication($user);
@@ -731,8 +728,7 @@ final class GitHookDeployFollowTest extends TestCase
         $this->fakeEngine();
         Notification::fake();
         // Two pushes of the same commit between two runs; the second failed.
-        // Each is its own deploy, so neither hides the other (the old import's
-        // same-second and same-commit cases).
+        // Each is its own deploy, so neither hides the other.
         $this->deploys = [
             $this->hookDeploy(self::NEWER, ['status' => 'failed', 'error' => 'build failed', 'commit' => 'samec0ffee', 'started_at' => 1791976500, 'finished_at' => 1791976600]),
             $this->hookDeploy(self::HOOK, ['commit' => 'samec0ffee', 'started_at' => 1791972900, 'finished_at' => 1791973000]),
@@ -760,8 +756,7 @@ final class GitHookDeployFollowTest extends TestCase
         $user = User::factory()->create();
         $application = $this->hookedApplication($user);
         // The marker passed HOOK (handled or older than the first run): even
-        // when the newer deploys are pruned away, HOOK stays handled (the old
-        // watermark/keys cases).
+        // when the newer deploys are pruned away, HOOK stays handled.
         $application->forceFill(['git_hook_deploy_id' => self::NEWER])->save();
         $this->fakeEngine();
         Notification::fake();

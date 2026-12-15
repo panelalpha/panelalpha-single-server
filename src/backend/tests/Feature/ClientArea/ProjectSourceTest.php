@@ -14,13 +14,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\ProjectSourceDetails;
 use PanelAlpha\ClientArea\Projects\ProjectSourceReport;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use Tests\TestCase;
 
 /**
  * The General page's Source card, the redeploy/upload modals and the status
  * alert read one answer built from the Engine's project inspect and deploy
- * history, instead of the hardcoded `source` of the project payload.
+ * history.
  *
  * Contract:
  * - CA calls: `GET /instances/{id}/source` (`Instances.projectSource`), rewritten
@@ -85,7 +88,7 @@ final class ProjectSourceTest extends TestCase
 
     private function source(User $user, int $id): TestResponse
     {
-        // CA: src/apis/Instances.js:38-52 (`Api.get(`/instances/${id}/source`)`, reads `response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:143 (`Api.get(`/instances/${id}/source`)`, reads `response.data.data`)
         return $this->actingAs($user)->getJson('/api/projects/'.$id.'/source');
     }
 
@@ -109,10 +112,10 @@ final class ProjectSourceTest extends TestCase
             ])]),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
-        // CA reads: src/components/modal/GitRedeployModal.vue:402-405 (`source.available`, `source.deploy_steps`)
-        // CA reads: src/components/instances/InstanceStatusTabAlert.vue:152-156 (`source.warnings`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:189 (`source.available`, `source.deploy_steps`)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/status-issues/collect-instance-issues.ts:124 (`source.warnings`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.available', true)
@@ -133,6 +136,45 @@ final class ProjectSourceTest extends TestCase
             ]);
     }
 
+    /**
+     * @return array<string, array{string|null, list<string>}>
+     */
+    public static function archiveModeEngines(): array
+    {
+        return [
+            'Engine 2.4.1' => ['2.4.1', ['overwrite', 'replace']],
+            'a later Engine' => ['2.5.0', ['overwrite', 'replace']],
+            'Engine 2.4.0' => ['2.4.0', ['replace']],
+            'no version' => [null, ['replace']],
+        ];
+    }
+
+    /**
+     * "Upload new version" offers overwrite or replace only where the Engine's
+     * archive deploy takes `mode` (2.4.1); an older Engine ignores it and always
+     * replaces, so the dialog says so instead.
+     *
+     * @param  list<string>  $modes
+     */
+    #[DataProvider('archiveModeEngines')]
+    public function test_the_upload_offers_the_archive_modes_the_engine_takes(?string $version, array $modes): void
+    {
+        $user = User::factory()->create();
+        $application = $this->container($user);
+        // Engine: core/app/Http/Controllers/SystemController.php:60 -> info `version`
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), ['version' => $version, 'features' => []]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DeployHistoryController.php:39
+            self::DEPLOYS => Http::response(['data' => [$this->engineDeploy()]]),
+            // Engine: core/app/Http/Controllers/SourceInspectionController.php:190
+            self::INSPECT => Http::response(['data' => self::laravelInspect()]),
+        ]);
+
+        $this->source($user, $application->id)
+            ->assertOk()
+            ->assertJsonPath('data.archive_modes', $modes);
+    }
+
     public function test_the_engines_coded_deploy_warnings_reach_the_alert(): void
     {
         $user = User::factory()->create();
@@ -151,7 +193,7 @@ final class ProjectSourceTest extends TestCase
             ])]),
         ]);
 
-        // CA reads: src/components/instances/InstanceStatusTabAlert.vue:152-156 (`source.warnings`, details on separate lines)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/status-issues/collect-instance-issues.ts:124 (`source.warnings`, details on separate lines)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.warnings', [[
@@ -180,8 +222,8 @@ final class ProjectSourceTest extends TestCase
 
         $this->assertNotSame(ProjectSourceDetails::cacheKey($application), ProjectSourceReport::cacheKey($application->id));
 
-        // CA reads: src/components/modal/GitRedeployModal.vue:402-405 (`source.available`, `source.deploy_steps`)
-        // CA reads: src/components/deploy/DeploySteps.vue:65-69 (`steps[key].commands`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:189 (`source.available`, `source.deploy_steps`)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/deploy/deploy-skip.ts:20 (`steps[key].commands`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.available', true)
@@ -195,7 +237,7 @@ final class ProjectSourceTest extends TestCase
         Http::fake([
             // Engine: core/app/Http/Controllers/User/DeployHistoryController.php:39
             self::DEPLOYS => Http::response(['data' => [$this->engineDeploy()]]),
-            // ASSUMED Engine contract (engine-handoff.md item 2): `application.skippable`
+            // Assumed Engine contract: `application.skippable`
             // lists the Engine step names; panel `build` is the Engine's `assets`.
             // Engine: core/app/Http/Controllers/SourceInspectionController.php:190
             self::INSPECT => Http::response(['data' => self::laravelInspect([
@@ -203,7 +245,7 @@ final class ProjectSourceTest extends TestCase
             ])]),
         ]);
 
-        // CA reads: src/components/modal/GitRedeployModal.vue:402-405 (`source.available`, `source.deploy_steps`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:189 (`source.available`, `source.deploy_steps`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.deploy_steps.dependencies.skippable', false)
@@ -225,9 +267,9 @@ final class ProjectSourceTest extends TestCase
             ])]),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
-        // CA reads: src/components/modal/GitRedeployModal.vue:402-405 (`source.available`, `source.deploy_steps`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:143 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:143 (the same `data`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:143 (`source.available`, `source.deploy_steps`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.stack.label', 'Next.js')
@@ -248,8 +290,8 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['data' => self::laravelInspect(['application' => ['database' => null]])]),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:150 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)->assertJsonPath('data.database', ['present' => false, 'label' => null]);
     }
 
@@ -264,9 +306,9 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['data' => self::laravelInspect(['application' => ['deployable' => false, 'issue' => 'x'], 'deployment' => ['warnings' => ['w']]])]),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
-        // CA reads: src/components/instances/InstanceStatusTabAlert.vue:152-156 (`source.warnings`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:111 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:111 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:111 (`source.warnings`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.last_deploy.status', 'running')
@@ -293,7 +335,7 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['data' => self::laravelInspect()]),
         ]);
 
-        // CA reads: packages/client-area/src/components/modal/FilesUploadVersionModal.vue:342 (`canSubmit` -> `source.last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:111 (`canSubmit` -> `source.last_deploy`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.last_deploy.status', 'running')
@@ -301,7 +343,7 @@ final class ProjectSourceTest extends TestCase
 
         // A deploy a task ran is a deploy in flight, not a wait: the dialog stays locked.
         ProjectSourceReport::forget($application);
-        // CA reads: packages/client-area/src/components/modal/FilesUploadVersionModal.vue:342 (`canSubmit` -> `source.last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:111 (`canSubmit` -> `source.last_deploy`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.last_deploy.status', 'running')
@@ -323,7 +365,7 @@ final class ProjectSourceTest extends TestCase
         ]);
         $application->forceFill(['onboarding_files_at' => now()])->save();
 
-        // CA reads: packages/client-area/src/components/modal/FilesUploadVersionModal.vue:342 (`canSubmit` -> `source.last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:111 (`canSubmit` -> `source.last_deploy`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.last_deploy.status', 'running')
@@ -341,8 +383,8 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['data' => self::laravelInspect()]),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.available', true)
@@ -354,8 +396,8 @@ final class ProjectSourceTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user, 'site1');
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertExactJson(['data' => ['available' => false]]);
@@ -384,10 +426,10 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['message' => 'nope'], $status),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
-        // CA reads: src/components/modal/GitRedeployModal.vue:402-405 (`source.available`, `source.deploy_steps`)
-        // CA reads: src/components/instances/InstanceStatusTabAlert.vue:152-156 (`source.warnings`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:189 (`source.available`, `source.deploy_steps`)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/status-issues/collect-instance-issues.ts:124 (`source.warnings`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.available', true)
@@ -413,8 +455,8 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.available', true)
@@ -435,8 +477,8 @@ final class ProjectSourceTest extends TestCase
             self::INSPECT => Http::response(['message' => 'forbidden'], 403),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertExactJson(['data' => ['available' => false]]);
@@ -483,15 +525,15 @@ final class ProjectSourceTest extends TestCase
                 ->push(['data' => self::laravelInspect()]),
         ]);
 
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertExactJson(['data' => ['available' => false]]);
 
         // The brief outage is over: the next read asks the Engine again.
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:237-240 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
-        // CA reads: src/components/cards/FilesSourceInfoCard.vue:154 (the same `data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:147-155 (`data` of GET /source: `available`, `stack`, `database`, `last_deploy`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/FilesSourceInfoCard.vue:92 (the same `data`)
         $this->source($user, $application->id)
             ->assertOk()
             ->assertJsonPath('data.available', true);

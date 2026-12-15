@@ -5,15 +5,9 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The deploy history comes from the Engine, so
- * the panel keeps no deploy rows. What the Engine cannot list is a watched deploy
- * task that ended without a deploy log of its own – it failed or was cancelled
- * before the log started, or a failed create's rollback deleted the log – whose
- * only record is the end of the task's log (`GET /tasks/{id}/logs`).
- * The watcher stores that tail here, one row per Engine task.
- *
- * Idempotent like the other review-time controller migrations: a re-run on a
- * database that already has the table is a no-op.
+ * The log tail of a watched deploy task that ended without a deploy log of its
+ * own (failed or cancelled early, or its log deleted by a rollback), one row
+ * per Engine task; the Engine's deploy history cannot list it. Idempotent.
  */
 return new class extends Migration
 {

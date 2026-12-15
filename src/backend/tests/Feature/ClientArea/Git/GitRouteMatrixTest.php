@@ -29,27 +29,6 @@ use Tests\TestCase;
  * Engine, so a down Engine cannot change their answer; that exception is
  * pinned by its own test rather than a wrong status.
  *
- * CA call sites (request body and the keys read) per route:
- *   GET  git              packages/client-area/src/mixins/GitActionsMixin.js:8
- *   GET  git/branches     packages/client-area/src/mixins/GitActionsMixin.js:205
- *   GET  git/commits      packages/client-area/src/components/modal/GitRedeployModal.vue:551
- *   GET  git/logs         packages/client-area/src/views/instance/advanced/Git.vue:1042
- *   POST git/connect      packages/client-area/src/views/instance/advanced/Git.vue:1199 (body Git.vue:1149-1153)
- *   GET  git/deploy-key   (new in app-lite-source-containers-ux; the current key for the Git tab, none is created)
- *   POST git/deploy-key   (new in git-deploy-keys; no CA call site yet, body `{repo_url?}`)
- *   DELETE git/deploy-key (new in git-deploy-keys; no CA call site yet)
- *   GET  git/env-example  (new in git-deploy-keys; no CA call site yet, reads the checkout's `.env.example`)
- *   POST git/deploy       (new in git-deploy-keys; no CA call site yet, body `{branch, env_vars?}`)
- *   POST git/disconnect   packages/client-area/src/mixins/GitActionsMixin.js:529
- *   POST git/repair       packages/client-area/src/mixins/GitActionsMixin.js:22
- *   POST git/pull         packages/client-area/src/mixins/GitActionsMixin.js:294
- *   POST git/push         packages/client-area/src/mixins/GitActionsMixin.js:351
- *   POST git/revert       packages/client-area/src/mixins/GitActionsMixin.js:387
- *   PUT  git/credentials  packages/client-area/src/mixins/GitActionsMixin.js:464
- *   POST git/drift/ignore packages/client-area/src/mixins/GitActionsMixin.js:440
- *   PUT  auto-deploy      packages/client-area/src/mixins/GitActionsMixin.js:495
- *   PUT  change-branch    packages/client-area/src/mixins/GitActionsMixin.js:264
- *
  * @see packages/api/routes/api.php:267,281 (old auto-deploy / git credentials, both `privilege:general.manage_git`)
  * @see Engine core/routes/api.php:246-261 (git/*)
  */
@@ -98,8 +77,8 @@ class GitRouteMatrixTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1', ['details' => ['git_repo' => 'https://github.com/acme/site', 'git_branch' => 'main']]),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
-        // CA reads: packages/client-area/src/apis/Instances.js:79 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (`response.data.data`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -179,7 +158,7 @@ class GitRouteMatrixTest extends TestCase
     #[DataProvider('gitRoutes')]
     public function test_a_git_route_requires_authentication(string $method, string $suffix, ?string $privilege = null): void
     {
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (the CA always calls the git page authenticated)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37 (the CA always calls the git page authenticated)
         $this->json($method, "/api/projects/1/{$suffix}")->assertUnauthorized();
     }
 
@@ -191,7 +170,7 @@ class GitRouteMatrixTest extends TestCase
         $this->denyPrivilege($privilege);
 
         $method = $this->methodFor($suffix);
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (the CA gates each mutation behind `general.manage_git`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:60 (the CA gates each mutation behind `general.manage_git`)
         $response = $this->actingAs($user)->json($method, "/api/projects/{$application->id}/{$suffix}", $this->bodyFor($suffix));
 
         $this->assertSame(403, $response->status(), "{$name} ({$suffix}) did not answer 403 without {$privilege}.");
@@ -203,7 +182,7 @@ class GitRouteMatrixTest extends TestCase
         $user = User::factory()->create();
         $this->application($user);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (a project id the CA no longer sees)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37 (a project id the CA no longer sees)
         $this->actingAs($user)
             ->json($method, "/api/projects/999999/{$suffix}", $this->bodyFor($suffix))
             ->assertNotFound();
@@ -217,7 +196,7 @@ class GitRouteMatrixTest extends TestCase
 
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (an unreachable Engine must not look like "not connected")
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37 (an unreachable Engine must not look like "not connected")
         $this->actingAs($user)
             ->json($method, "/api/projects/{$application->id}/{$suffix}", $this->bodyFor($suffix))
             ->assertStatus(503);
@@ -234,7 +213,7 @@ class GitRouteMatrixTest extends TestCase
 
         // A 5xx is the Engine's fault, not the user's: `EngineRequestException`
         // renders it 502, not 503.
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:8 (the CA surfaces `Api.getErrorMessage(error)`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:60 (the CA surfaces `Api.getErrorMessage(error)`)
         $this->actingAs($user)
             ->json($method, "/api/projects/{$application->id}/{$suffix}", $this->bodyFor($suffix))
             ->assertStatus(502);
@@ -249,15 +228,15 @@ class GitRouteMatrixTest extends TestCase
 
         // `GET git/logs` is the panel's own (empty) operation log and
         // `POST git/drift/ignore` is a no-op: neither may depend on the Engine.
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1042 (`Api.get('/instances/{id}/git/logs')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Git.vue:1046-1048 (`response.data.data`, `meta.total`, `meta.last_page`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:48 (`response.data.data`, `meta.total`, `meta.last_page`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/git/logs")
             ->assertOk()
             ->assertJsonPath('data', []);
 
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:440 (`Api.post('/instances/{id}/git/drift/ignore')`)
-        // CA reads: packages/client-area/src/mixins/GitActionsMixin.js:441 (the CA shows a success alert, no body read)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:93
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:1404 (the CA shows a success alert, no body read)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/drift/ignore")
             ->assertOk()
@@ -309,17 +288,17 @@ class GitRouteMatrixTest extends TestCase
     private function bodyFor(string $suffix): array
     {
         return match ($suffix) {
-            // CA: packages/client-area/src/views/instance/advanced/Git.vue:1149-1153 (`{repo_url, auth_type, token}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:60 (`{repo_url, auth_type, token}`)
             'git/connect' => ['repo_url' => 'https://github.com/acme/site'],
             // CA: (new in git-deploy-keys, no CA call site yet) `{branch, env_vars?}`
             'git/deploy' => ['branch' => 'main'],
-            // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`{strategy}` or `{}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103 (`{strategy}` or `{}`)
             'git/pull' => ['strategy' => 'ff'],
-            // CA: packages/client-area/src/mixins/GitActionsMixin.js:464 (`{token, auth_type}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114 (`{token, auth_type}`)
             'git/credentials' => ['token' => 'ghp_new', 'auth_type' => 'pat'],
-            // CA: packages/client-area/src/mixins/GitActionsMixin.js:495 (`{auto_deploy_enabled}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:120 (`{auto_deploy_enabled}`)
             'auto-deploy' => ['auto_deploy_enabled' => false],
-            // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`{branch}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126 (`{branch}`)
             'change-branch' => ['branch' => 'main'],
             default => [],
         };

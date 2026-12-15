@@ -4,22 +4,29 @@ namespace Tests\Feature\ClientArea\Deploy;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Http\Controllers\Project\AppHealthController;
+use PanelAlpha\ClientArea\Projects\DeployService;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\ProjectSourceReport;
 use PanelAlpha\ClientArea\Jobs\Application\WatchApplicationTaskJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\EngineText;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineFeatures;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
  * Redeploy, retry-install, upload and deploy-cancel for custom
- * projects. The deploy-log history, live view and download moved to
- * {@see DeployHistoryTest} with the routes.
+ * projects. The deploy-log history, live view and download are in
+ * {@see DeployHistoryTest}.
  * @see packages/client-area/src/apis/Instances.js:24-42, components/deploy/DeployLogsViewer.vue
  * @see Engine core/routes/api.php:114-117 (tasks), 354 (deploy-log)
  */
@@ -47,7 +54,7 @@ class DeployLogTest extends TestCase
             $this->engineProject(10, 'site1', array_merge($project, ['details' => $details])),
         ]])]);
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         // The deploy guard reads the Engine's newest deploy:
@@ -55,6 +62,9 @@ class DeployLogTest extends TestCase
         // matching fake answers).
         // Engine: core/app/Http/Controllers/User/DeployHistoryController.php:39-42 -> index
         Http::fake(['engine.example.com/api/projects/*/deploys' => Http::response(['data' => []])]);
+        // The upload guard reads the project's active Engine tasks: none.
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+        Http::fake(['engine.example.com/api/tasks*' => Http::response(['data' => [], 'meta' => ['last_page' => 1, 'total' => 0]])]);
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
     }
@@ -69,10 +79,10 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['status' => 'running']], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main'])
             ->assertStatus(202)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:71
             ->assertJsonStructure(['deploy_log_id', 'target_id']);
 
         // The redeploy is followed with the redeploy notifications; the panel
@@ -97,7 +107,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['status' => 'running']], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main'])
             ->assertStatus(202);
 
@@ -115,7 +125,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['message' => 'boom'], 500)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main'])
             ->assertStatus(502);
 
@@ -132,7 +142,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/change-branch' => Http::response(['data' => ['status' => 'queued']], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'develop'])
             ->assertStatus(202);
 
@@ -151,10 +161,9 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['status' => 'queued']], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
-                'mode' => 'overwrite',
             ])
             ->assertStatus(202);
 
@@ -167,6 +176,188 @@ class DeployLogTest extends TestCase
         Queue::assertPushed(WatchDeployJob::class, fn (WatchDeployJob $job): bool => $job->archivePath === 'project/.panelalpha-upload/site.zip');
     }
 
+    /**
+     * A files project with a connected checkout: right after the disconnect an
+     * archive redeploy deploys the archive, although the mirror still names the
+     * repository until the next sync.
+     */
+    public function test_an_archive_redeploy_right_after_a_git_disconnect_deploys_the_archive(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        // Engine: core/app/Lib/Project/Create/ProjectSourceView.php:33-38 (a dind project's checkout is its `source`)
+        $application = $this->application($user, ['template' => 'dind'], [
+            'source' => ['type' => 'git', 'url' => 'https://github.com/acme/site', 'branch' => 'main', 'auth' => 'none', 'rebuild' => 'checkout'],
+        ]);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:248 -> disconnect (WorkTree.php:1243 forgets the checkout)
+            'engine.example.com/api/projects/site1/git/disconnect' => Http::response(['data' => ['connected' => false]]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:102 -> status
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => ['connected' => false]]),
+            // Engine: core/app/Http/Controllers/UserController.php:1164 -> show (no checkout left: `source` none)
+            'engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', [
+                'details' => ['template' => 'dind'],
+                'source' => ['type' => 'none'],
+            ])]),
+            // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
+            'engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['status' => 'queued']], 202),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:83
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/git/disconnect")
+            ->assertOk();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/redeploy", [
+                'remote_filepath' => 'project/.panelalpha-upload/site.zip',
+            ])
+            ->assertStatus(202);
+
+        Http::assertSent(fn ($request) => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/projects/site1/rebuild')
+            && $request['zip_path'] === 'project/.panelalpha-upload/site.zip');
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/git/pull'));
+    }
+
+    /**
+     * An Engine whose archive deploy takes `mode` (Engine 2.4.1): the fixture's
+     * Engine reports no version, which is an older one.
+     */
+    private function engineWithArchiveMode(): void
+    {
+        // Engine: core/app/Http/Controllers/SystemController.php:60 -> info `version`
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), ['version' => '2.4.1', 'features' => []]);
+    }
+
+    /**
+     * @return array<string, array{string|null, string}>
+     */
+    public static function archiveModes(): array
+    {
+        return [
+            'none asked: the old default' => [null, 'overwrite'],
+            'overwrite' => ['overwrite', 'overwrite'],
+            'replace' => ['replace', 'replace'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('archiveModes')]
+    public function test_files_redeploy_sends_the_mode_to_an_engine_that_takes_it(?string $asked, string $sent): void
+    {
+        // "Upload new version" overwrites the files of the same name and keeps
+        // the others unless the user picks "Replace everything", as in the old
+        // panel; the Engine's own default is replace, so the mode is always sent.
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->engineWithArchiveMode();
+
+        // Engine: core/app/Http/Controllers/UserController.php:699 -> UserController::rebuild (ArchiveModeInput::parse)
+        Http::fake(['engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['status' => 'queued']], 202)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (`remote_filepath`, `mode: fileMode`)
+            ->postJson("/api/projects/{$application->id}/redeploy", array_filter([
+                'remote_filepath' => 'project/.panelalpha-upload/site.zip',
+                'mode' => $asked,
+            ], static fn (?string $value): bool => $value !== null))
+            ->assertStatus(202)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (the answer; `mode` is new, for API clients)
+            ->assertJsonPath('mode', $sent);
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/rebuild')
+            && $request->data() === ['zip_path' => 'project/.panelalpha-upload/site.zip', 'mode' => $sent]);
+    }
+
+    /**
+     * @return array<string, array{string|null}>
+     */
+    public static function modesAnOlderEngineTakes(): array
+    {
+        return ['none asked' => [null], 'replace' => ['replace']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('modesAnOlderEngineTakes')]
+    public function test_an_older_engine_gets_no_mode_and_the_answer_says_it_replaces(?string $asked): void
+    {
+        // An Engine before 2.4.1 ignores `mode` and always replaces the
+        // project's files with the archive: nothing but the archive is sent,
+        // and the answer says how the files were written.
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/SystemController.php:60 -> info `version`
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), ['version' => '2.4.0', 'features' => []]);
+
+        // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
+        Http::fake(['engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['status' => 'queued']], 202)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (`remote_filepath`, `mode: fileMode`)
+            ->postJson("/api/projects/{$application->id}/redeploy", array_filter([
+                'remote_filepath' => 'project/.panelalpha-upload/site.zip',
+                'mode' => $asked,
+            ], static fn (?string $value): bool => $value !== null))
+            ->assertStatus(202)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (the answer; `mode` is new, for API clients)
+            ->assertJsonPath('mode', 'replace');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/rebuild')
+            && $request->data() === ['zip_path' => 'project/.panelalpha-upload/site.zip']);
+    }
+
+    public function test_an_older_engine_refuses_overwrite_and_deletes_the_staged_archive(): void
+    {
+        // Overwriting is asking to keep the files the archive does not carry;
+        // an older Engine would remove them, so the panel refuses before it.
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/FileController.php:95 -> FileController::remove
+        Http::fake(['engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed'])]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (`remote_filepath`, `mode: fileMode`)
+            ->postJson("/api/projects/{$application->id}/redeploy", [
+                'remote_filepath' => 'project/.panelalpha-upload/site.zip',
+                'mode' => 'overwrite',
+            ])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (the refusal's message)
+            ->assertJsonValidationErrors(['mode' => DeployService::OVERWRITE_UNSUPPORTED]);
+
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/rebuild'));
+        Http::assertSent(fn ($request) => $request->method() === 'DELETE'
+            && str_contains($request->url(), '/projects/site1/files/remove')
+            && $request['path'] === 'project/.panelalpha-upload/site.zip');
+        Queue::assertNotPushed(WatchDeployJob::class);
+    }
+
+    public function test_a_git_redeploy_answers_no_mode(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user, ['git_repo' => 'https://github.com/acme/site', 'git_branch' => 'main']);
+        $this->engineWithArchiveMode();
+
+        // Engine: core/app/Http/Controllers/User/GitController.php:340 -> GitController::pull
+        Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['status' => 'running']], 202)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `branch`)
+            ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main'])
+            ->assertStatus(202)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
+            ->assertJsonMissingPath('mode');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/git/pull')
+            && ! array_key_exists('mode', $request->data()));
+    }
+
     public function test_files_redeploy_refuses_a_file_that_is_not_an_archive(): void
     {
         Queue::fake();
@@ -175,13 +366,13 @@ class DeployLogTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/dump.sql',
                 'mode' => 'overwrite',
             ])
             ->assertStatus(422)
-        // CA reads: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
             ->assertJsonValidationErrors(['remote_filepath' => 'Only .zip and .tar.gz archives are supported.']);
 
         Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/rebuild'));
@@ -207,8 +398,8 @@ class DeployLogTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
         Http::fake(['engine.example.com/api/projects/site1stg/rebuild' => Http::response(['data' => ['id' => 7]], 202)]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:522 (`deploy_staging: deployStaging`)
-        // CA reads: src/components/modal/FilesUploadVersionModal.vue:523-524 (`target_id`, `deploy_log_id`)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (`deploy_staging: deployStaging`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:99 (`target_id`, `deploy_log_id`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$live->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
@@ -251,8 +442,8 @@ class DeployLogTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
         Http::fake(['engine.example.com/api/projects/site1new/rebuild' => Http::response(['data' => ['id' => 7]], 202)]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:522 (`deploy_staging: deployStaging`)
-        // CA reads: src/components/modal/FilesUploadVersionModal.vue:523-524 (`target_id`, `deploy_log_id`)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (`deploy_staging: deployStaging`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:99 (`target_id`, `deploy_log_id`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$live->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
@@ -274,10 +465,9 @@ class DeployLogTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
-                'mode' => 'overwrite',
             ])
             ->assertStatus(409);
 
@@ -286,7 +476,7 @@ class DeployLogTest extends TestCase
     }
 
     /**
-     * ASSUMED Engine contract (engine-handoff.md items 1-2): inspect announces
+     * Assumed Engine contract: inspect announces
      * `application.skippable` with Engine step names.
      *
      * @param  list<string>  $announced
@@ -313,7 +503,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['id' => 3]], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/GitRedeployModal.vue:710-714 (POST /instances/{id}/redeploy: `branch`, `skip`)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `branch`, `skip`)
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main', 'skip' => ['migrations', 'build']])
             ->assertStatus(202);
 
@@ -331,7 +521,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/change-branch' => Http::response(['data' => ['id' => 3]], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/GitRedeployModal.vue:710-714 (POST /instances/{id}/redeploy: `branch`, `skip`)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `branch`, `skip`)
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'develop', 'skip' => ['dependencies']])
             ->assertStatus(202);
 
@@ -350,7 +540,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 3]], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:530-534 (POST /instances/{id}/redeploy: `remote_filepath`, `skip`)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `remote_filepath`, `skip`)
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
                 'skip' => ['migrations'],
@@ -371,7 +561,7 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['id' => 3]], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/GitRedeployModal.vue:710-714 (POST /instances/{id}/redeploy: `branch`, `skip`)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `branch`, `skip`)
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main', 'skip' => []])
             ->assertStatus(202);
 
@@ -388,9 +578,9 @@ class DeployLogTest extends TestCase
         $this->fakeInspectSkippable([]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/GitRedeployModal.vue:710-714 (POST /instances/{id}/redeploy: `branch`, `skip`)
-        // CA reads: src/apis/Api.js:99-101 (`error.response.data.error_code`)
-        // CA reads: src/components/modal/GitRedeployModal.vue:710-714 (the 422 `errors.skip` shown as the alert message)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `branch`, `skip`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/modals/FilesUploadVersionModal.vue:100 (`error.response.data.error_code`)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (the 422 `errors.skip` shown as the alert message)
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main', 'skip' => ['migrations']])
             ->assertStatus(422)
             ->assertJsonPath('error_code', 'deploy_skip_unsupported')
@@ -406,8 +596,8 @@ class DeployLogTest extends TestCase
         $application = $this->application($user, ['git_repo' => 'https://github.com/acme/site', 'git_branch' => 'main']);
 
         $this->actingAs($user)
-        // CA: src/components/modal/GitRedeployModal.vue:710-714 (POST /instances/{id}/redeploy: `branch`, `skip`)
-        // CA reads: src/components/modal/GitRedeployModal.vue:710-714 (the 422 `errors.skip` shown as the alert message)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16 (POST /instances/{id}/redeploy: `branch`, `skip`)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (the 422 `errors.skip` shown as the alert message)
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main', 'skip' => ['assets']])
             ->assertStatus(422)
             ->assertJsonValidationErrors('skip.0');
@@ -420,13 +610,13 @@ class DeployLogTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => '../../etc/passwd',
                 'mode' => 'overwrite',
             ])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
             ->assertJsonValidationErrors('remote_filepath');
     }
 
@@ -443,15 +633,46 @@ class DeployLogTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
             ], 'PK-zip-bytes')
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
             ->assertJson(['remote_filepath' => 'project/.panelalpha-upload/site.zip']);
 
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/files/upload'));
+    }
+
+    /**
+     * The Engine lists a deploy only once its task starts, and a rebuild
+     * replaces `project/` when it runs, so an archive staged while a task of the
+     * project is queued or running would be lost. It is refused instead.
+     */
+    public function test_upload_is_409_while_the_engine_has_a_task_of_the_project(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index (status=active, username)
+            'engine.example.com/api/tasks*' => Http::response(['data' => [
+                ['id' => 560, 'job_id' => null, 'queue' => 'default', 'job_type' => 'App\\Jobs\\RebuildProject', 'status' => 'running', 'details' => ['action' => 'rebuild'], 'username' => 'site1'],
+            ], 'meta' => ['last_page' => 1, 'total' => 1]]),
+        ]);
+        $application = $this->application($user);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
+            ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
+                'CONTENT_TYPE' => 'application/octet-stream',
+            ], 'PK-zip-bytes')
+            ->assertStatus(409)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
+            ->assertJsonPath('message', DeployService::ENGINE_TASK_RUNNING);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/api/tasks')
+            && $request['username'] === 'site1' && $request['status'] === 'active');
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload'));
     }
 
     public function test_upload_is_422_for_a_classic_project(): void
@@ -462,13 +683,13 @@ class DeployLogTest extends TestCase
         // reads an archive from.
         $application = $this->application($user, ['template' => '']);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
         $this->actingAs($user)
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
             ], 'PK-zip-bytes')
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Api.js:73 (errors group loop)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (errors group loop)
             ->assertJsonValidationErrors('filename');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload'));
@@ -481,13 +702,13 @@ class DeployLogTest extends TestCase
         // directory the Engine's archive deploy can read.
         $application = $this->application($user, ['template' => ''], ['domain' => null]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
         $this->actingAs($user)
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
             ], 'PK-zip-bytes')
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Api.js:73 (errors group loop)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (errors group loop)
             ->assertJsonValidationErrors('filename');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload'));
@@ -499,14 +720,14 @@ class DeployLogTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user, ['template' => '']);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
                 'mode' => 'overwrite',
             ])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Api.js:73 (errors group loop)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (errors group loop)
             ->assertJsonValidationErrors('deploy');
 
         // No Engine deploy call and no deploy watcher for the refused classic
@@ -526,11 +747,11 @@ class DeployLogTest extends TestCase
         $application = $this->application($user, ['template' => '']);
         $application->forceFill(['git_source' => 'https://github.com/acme/site.git'])->save();
 
-        // CA: src/components/modal/GitRedeployModal.vue:401
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main'])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Api.js:73 (errors group loop)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (errors group loop)
             ->assertJsonValidationErrors('deploy');
 
         // No Engine deploy call and no deploy watcher for the refused classic
@@ -558,15 +779,16 @@ class DeployLogTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $response = $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
-                'mode' => 'overwrite',
             ])
             ->assertStatus(422);
 
         $this->assertStringNotContainsString('/home/', (string) $response->json('errors.zip_path.0'));
+        // An archive already used up or deleted says so, instead of the generic refusal.
+        $this->assertSame(EngineText::ARCHIVE_NOT_FOUND, $response->json('errors.zip_path.0'));
 
         Http::assertSent(fn ($request) => $request->method() === 'DELETE'
             && str_contains($request->url(), '/projects/site1/files/remove')
@@ -577,7 +799,7 @@ class DeployLogTest extends TestCase
 
     public function test_a_v1_validation_refusal_deletes_the_staged_archive(): void
     {
-        // An invalid `mode` is v1's own 422 (no Engine call),
+        // An invalid `strategy` is v1's own 422 (no Engine call),
         // so the uploaded archive must not stay in the Engine's staging folder.
         Queue::fake();
         $user = User::factory()->create();
@@ -588,15 +810,15 @@ class DeployLogTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
-                'mode' => 'not-a-mode',
+                'strategy' => 'not-a-strategy',
             ])
-            // CA reads: src/components/modal/FilesUploadVersionModal.vue:518
+            // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
             ->assertStatus(422)
-            ->assertJsonValidationErrors('mode');
+            ->assertJsonValidationErrors('strategy');
 
         Http::assertSent(fn ($request) => $request->method() === 'DELETE'
             && str_contains($request->url(), '/projects/site1/files/remove')
@@ -617,15 +839,15 @@ class DeployLogTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'public_html/index.php',
-                'mode' => 'not-a-mode',
+                'strategy' => 'not-a-strategy',
             ])
-            // CA reads: src/components/modal/FilesUploadVersionModal.vue:518
+            // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
             ->assertStatus(422)
-            ->assertJsonValidationErrors('mode');
+            ->assertJsonValidationErrors('strategy');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/remove'));
     }
@@ -644,16 +866,43 @@ class DeployLogTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
-                'mode' => 'overwrite',
             ])
             ->assertStatus(502);
 
         // A 5xx is not proof that no task started, so the archive is left for
         // the watcher.
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/remove'));
+        Queue::assertNotPushed(WatchDeployJob::class);
+    }
+
+    public function test_a_redeploy_the_engine_refuses_as_busy_keeps_the_staged_archive(): void
+    {
+        // Two redeploys of the same uploaded archive at once (double click, retry): the Engine starts the first and
+        // answers the second 409, so the archive the running deploy is about to unpack is not deleted.
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Queue::fake();
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
+            'engine.example.com/api/projects/site1/rebuild' => Http::response(['message' => 'Another operation is running for this project.', 'task_id' => 41], 409),
+            // Engine: core/app/Http/Controllers/User/FileController.php:95 -> FileController::remove
+            'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/redeploy", [
+                'remote_filepath' => 'project/.panelalpha-upload/site.zip',
+            ])
+            ->assertStatus(409);
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/rebuild'));
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/remove'));
         Queue::assertNotPushed(WatchDeployJob::class);
     }
@@ -664,13 +913,79 @@ class DeployLogTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.exe", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
             ], 'nope')
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Api.js:73 (errors group loop)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (errors group loop)
             ->assertJsonValidationErrors('filename');
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function unusableArchiveBodyProvider(): array
+    {
+        return [
+            'empty body' => ['site.zip', '', 'The uploaded archive is empty. Send the archive as the request body.'],
+            'html named .zip' => ['site.zip', '<html>not a zip</html>', 'The uploaded file is not a valid .zip archive.'],
+            'zip named .tar.gz' => ['site.tar.gz', "PK\x03\x04zip", 'The uploaded file is not a valid .tar.gz archive.'],
+        ];
+    }
+
+    #[DataProvider('unusableArchiveBodyProvider')]
+    public function test_upload_refuses_an_empty_or_invalid_archive_body(string $filename, string $body, string $message): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
+        $this->actingAs($user)
+            ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename={$filename}", [], [], [], [
+                'CONTENT_TYPE' => 'application/octet-stream',
+                'HTTP_ACCEPT' => 'application/json',
+            ], $body)
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (errors group loop)
+            ->assertJsonPath('errors.filename.0', $message);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/'));
+    }
+
+    public function test_upload_reads_an_archive_sent_as_a_multipart_form(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $sentBody = null;
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/FileController.php:149 -> FileController::mkdir
+            'engine.example.com/api/projects/site1/files/mkdir' => Http::response(['success' => true]),
+            // Engine: core/app/Http/Controllers/User/FileController.php:665 -> FileController::upload
+            'engine.example.com/api/projects/site1/files/upload' => function ($request) use (&$sentBody) {
+                $sentBody = $request->body();
+
+                // Engine: core/app/Http/Controllers/User/FileController.php:665 -> FileController::upload
+                return Http::response(['success' => true]);
+            },
+        ]);
+
+        $archive = UploadedFile::fake()->createWithContent('site.zip', "PK\x03\x04multipart-zip");
+
+        // An API script posting `-F file=@site.zip` to the route the CA posts the raw body to.
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
+        $this->actingAs($user)
+            ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], ['file' => $archive], [
+                'HTTP_ACCEPT' => 'application/json',
+            ])
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
+            ->assertJson(['remote_filepath' => 'project/.panelalpha-upload/site.zip']);
+
+        $this->assertIsString($sentBody);
+        $this->assertStringContainsString("PK\x03\x04multipart-zip", $sentBody);
     }
 
     public function test_upload_bubbles_a_connection_error(): void
@@ -685,7 +1000,7 @@ class DeployLogTest extends TestCase
             'engine.example.com/api/projects/site1/files/upload' => Http::failedConnection(),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
         $this->actingAs($user)
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
@@ -705,7 +1020,7 @@ class DeployLogTest extends TestCase
             'engine.example.com/api/projects/site1/files/upload' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
         $this->actingAs($user)
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
@@ -722,10 +1037,9 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/deploy-cancel' => Http::response(['data' => ['cancelled' => true]])]);
 
         $this->actingAs($user)
-        // CA: src/apis/Instances.js:39
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:62
             ->postJson("/api/projects/{$application->id}/deploy-cancel")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
             ->assertJsonPath('data.cancelled', true);
     }
 
@@ -738,9 +1052,25 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/deploy-cancel' => Http::response(['message' => 'No running deploy to cancel'], 409)]);
 
         $this->actingAs($user)
-        // CA: src/apis/Instances.js:39
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:62
             ->postJson("/api/projects/{$application->id}/deploy-cancel")
             ->assertStatus(409);
+    }
+
+    /** The refusal on a classic (WordPress) project names the cancel, not the deploy logs. */
+    public function test_cancel_deploy_is_422_for_a_classic_project_and_names_the_cancel(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user, ['template' => '']);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:62
+            ->postJson("/api/projects/{$application->id}/deploy-cancel")
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:359 (message)
+            ->assertJsonPath('message', 'Deploys can be cancelled for container projects only.');
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/deploy-cancel'));
     }
 
     public function test_retry_install_requires_a_failed_last_deploy(): void
@@ -752,11 +1082,11 @@ class DeployLogTest extends TestCase
 
         // Nothing to retry yet: no recorded deploy outcome on an older project.
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertStatus(422)
             // Old custom_validation.cannot_retry_installation text, key 0.
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
             ->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
 
         // The next sync brings the Engine's failed outcome:
@@ -770,12 +1100,12 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['status' => 'queued']], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->assertJsonPath('data.id', $application->id)
-        // CA reads: src/components/onboarding/OnboardingModalWrapper.vue:1656 (the item the CA shows follows the new install)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:571 (the item the CA shows follows the new install)
             ->assertJsonPath('data.async_status.installation', 'in_progress');
 
         // The retry is followed with the installation notifications the CA
@@ -794,10 +1124,10 @@ class DeployLogTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
             ->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
 
         Queue::assertNotPushed(WatchDeployJob::class);
@@ -819,10 +1149,10 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/git/pull' => Http::response(['data' => ['status' => 'queued']], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->assertJsonPath('data.id', $application->id);
 
         Queue::assertPushed(WatchDeployJob::class);
@@ -844,11 +1174,11 @@ class DeployLogTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
-            ->assertJsonPath('errors.0.0', 'This project deploys from an uploaded archive, and that archive is deleted when its deploy ends. Upload the archive again to retry.');
+        // CA reads: src/frontend/client-area/src/entities/project/retry-install.ts:53
+            ->assertJsonValidationErrors(['archive' => 'This project deploys from an uploaded archive, and that archive is deleted when its deploy ends. Upload the archive again to retry.']);
 
         Http::assertNotSent(static fn ($request): bool => str_ends_with($request->url(), '/rebuild'));
         Queue::assertNotPushed(WatchDeployJob::class);
@@ -874,10 +1204,10 @@ class DeployLogTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->assertJsonPath('data.id', $application->id);
 
         Http::assertSent(static fn ($request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/projects/site1/rebuild'));
@@ -894,7 +1224,7 @@ class DeployLogTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             // The deploy guard answers first: the old 409 while a deploy runs
             // (read from the Engine, as the panel row did).
@@ -916,10 +1246,10 @@ class DeployLogTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
             ->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
 
         Queue::assertNotPushed(WatchDeployJob::class);
@@ -933,7 +1263,7 @@ class DeployLogTest extends TestCase
         $application = $this->application($user, ['template' => '']);
 
         $this->actingAs($user)
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
             ->putJson("/api/projects/{$application->id}/retry-install")
             ->assertStatus(422);
     }
@@ -951,7 +1281,7 @@ class DeployLogTest extends TestCase
             ->push(['data' => ['id' => 7]], 202);
 
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
             ])
@@ -961,7 +1291,7 @@ class DeployLogTest extends TestCase
 
         // A second attempt is not blocked by a stuck `running` row.
         $this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", [
                 'remote_filepath' => 'project/.panelalpha-upload/site.zip',
             ])
@@ -977,20 +1307,20 @@ class DeployLogTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
         $this->actingAs(User::factory()->create())
-        // CA: src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson('/api/projects/999/deploy-logs')
             ->assertNotFound();
     }
 
     public function test_redeploy_requires_authentication(): void
     {
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->postJson('/api/projects/1/redeploy', ['branch' => 'main'])->assertUnauthorized();
     }
 
     public function test_deploy_logs_require_authentication(): void
     {
-        // CA: src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
         $this->getJson('/api/projects/1/deploy-logs')->assertUnauthorized();
     }
 }

@@ -42,7 +42,7 @@ final class GitDeployKeyService
         try {
             $key = (new ProjectsApi($application->engine()))->gitDeployKey($application->engineProject(), $host);
         } catch (EngineValidationException $e) {
-            if ($this->refusesHost($e)) {
+            if ($e->hasProblem(...self::HOST_CODES)) {
                 throw ValidationException::withMessages(['repo_url' => [EngineErrors::message($e)]]);
             }
 
@@ -120,16 +120,5 @@ final class GitDeployKeyService
         $parsed = RepositoryUrl::parse($repoUrl);
 
         return $parsed !== null && RepositoryUrl::isSsh($parsed['canonical']);
-    }
-
-    private function refusesHost(EngineValidationException $e): bool
-    {
-        foreach ($e->problems as $problem) {
-            if (in_array($problem['code'] ?? null, self::HOST_CODES, true)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

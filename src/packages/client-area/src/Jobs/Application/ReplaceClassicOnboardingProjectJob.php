@@ -2,21 +2,27 @@
 
 namespace PanelAlpha\ClientArea\Jobs\Application;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Arr;
+use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\GitSourceRecord;
+use PanelAlpha\ClientArea\Projects\OnboardingDeployService;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
@@ -25,35 +31,37 @@ use Throwable;
 
 /**
  * Replaces the untouched classic project the CA's plain domain step created
- * with a container project that carries the repository, then follows the create
- * task.
+ * with a container project that carries the repository, then follows the
+ * create task.
  *
- * The CA never sends a `source_type` in the domain step
- * (`OnboardingModalWrapper.vue:1561-1572`), so that step creates a classic
- * project, and the Engine refuses `POST /projects/{u}/source` on it
- * (`SourceAttacher::assertEligible`, core/app/Lib/Project/SourceAttacher.php:91).
- * The replace runs in the background – the CA reads the accepted answer and
- * `async_status` and never the Engine's caller instruction. The empty classic
- * project is deleted first (`DELETE /projects/{u}`), then the container project
- * is created with the same domain and **username**, so
- * `ApplicationProvisioner::provision()` finds the panel row the CA already holds
- * (its `firstOrCreate` is keyed `engine_id` + `engine_username`) instead of
- * orphaning it. The row's `onboarding_at` marker is cleared and the create task
- * is handed to the controller's {@see WatchDeployJob}. The job carries its own
- * state: the panel keeps no deploy row.
- *
- * Permanent panel code: the Engine attaches a source to a container project
- * only, and the classic replacement the CA's domain step needs with several
- * services is panel code, so this moved from client-area-legacy into the
- * controller.
+ * The domain step creates a classic project, and the Engine refuses
+ * `POST /projects/{u}/source` on it. So the empty classic project is deleted
+ * and the container project is created with the same domain and username, on
+ * the row's own Engine and in the row's own service
+ * (`ProvisionRequest::$replaces`), so `ApplicationProvisioner::provision()`
+ * finds the panel row the CA already holds instead of orphaning it. The
+ * create task is handed to {@see WatchDeployJob}; the panel keeps no deploy row.
  */
-final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
+final class ReplaceClassicOnboardingProjectJob implements ShouldQueue, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 1;
 
+    /**
+     * One attempt makes two Engine calls, the delete and the create, each
+     * allowed `engine_timeout`; set in the constructor to
+     * {@see OnboardingDeployService::deployLockSeconds()}, so a busy Engine
+     * cannot get the job killed between the delete and the create.
+     */
     public int $timeout = 60;
+
+    /**
+     * The fast worker's own `--timeout`, below the `database` connection's
+     * `retry_after` (150), so a long `engine_timeout` cannot let a second
+     * worker take the job while the first still runs it.
+     */
+    public const MAX_TIMEOUT_SECONDS = 120;
 
     public const QUEUE = 'engine-tasks';
 
@@ -65,13 +73,9 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
      * job is lost: the wall-clock cap plus the longest backoff a survivor could
      * still be sleeping (mirrors `WatchStagingJob::STALE_AFTER_SECONDS`).
      */
-    public const STALE_AFTER_SECONDS = self::WALL_CLOCK_SECONDS + self::BACKOFF_MAX_SECONDS;
+    public const STALE_AFTER_SECONDS = self::WALL_CLOCK_SECONDS + EnginePoll::BACKOFF_MAX_SECONDS;
 
     private const POLL_SECONDS = 3;
-
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
 
     /**
      * @param  array{git_repo: string, git_branch: string|null, git_token: string|null, env_vars: array<string, string|null>}  $source
@@ -85,6 +89,7 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
         public readonly int $hiccupAttempt = 0,
     ) {
         $this->onQueue(self::QUEUE);
+        $this->timeout = min(OnboardingDeployService::deployLockSeconds(), self::MAX_TIMEOUT_SECONDS);
     }
 
     public function handle(
@@ -100,8 +105,9 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
 
         // 0. Keep the row across the Engine gap: the delete below removes the
         //    only Engine project with this username, so a concurrent sync would
-        //    delete the row the CA holds before the create lands on it.
-        $application->forceFill(['replacing_at' => now()])->save();
+        //    delete the row the CA holds before the create lands on it. The row
+        //    stays `pending` across the swap.
+        $application->forceFill(['replacing_at' => now(), 'status' => 'pending'])->save();
 
         // 1. Delete the empty classic project. A 404 means an earlier attempt
         //    already deleted it (the delete ran, but its answer was lost).
@@ -135,7 +141,13 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
             return;
         }
 
-        // 2. Create the container project with the same domain and username.
+        // 2. Create the container project with the same domain and username,
+        //    unless the project was deleted meanwhile: the create would bring
+        //    it back.
+        if (! Application::query()->whereKey($application->id)->exists()) {
+            return;
+        }
+
         $owner = $access->usersFor($application)->first();
         if (! $owner instanceof Authenticatable) {
             $this->fail($application, 'The project could not be replaced.');
@@ -152,8 +164,18 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
                 gitToken: $this->source['git_token'],
                 template: 'dind',
                 envVars: $this->source['env_vars'],
+                replaces: $application,
             ));
+        } catch (ValidationException $e) {
+            // The provisioner's own refusal (a suspended service, a service
+            // gone): the swap ends with its message.
+            $message = Payload::nullableString(Arr::first(Arr::flatten($e->errors())));
+            $this->restoreClassic($provisioner, $owner, $application);
+            $this->fail($application, $message !== null && $message !== '' ? $message : 'The project could not be replaced.');
+
+            return;
         } catch (EngineValidationException $e) {
+            $this->restoreClassic($provisioner, $owner, $application);
             $this->fail($application, EngineErrors::message($e));
 
             return;
@@ -166,6 +188,7 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
                 return;
             }
 
+            $this->restoreClassic($provisioner, $owner, $application);
             $this->fail($application, EngineErrors::message($e));
 
             return;
@@ -175,28 +198,17 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
             return;
         }
 
-        if ($result->application->id !== $application->id) {
-            // The Engine ignored the requested username and the provisioner
-            // mirrored a second row. Keep the row the CA already holds: move the
-            // new Engine binding onto it and drop the stray row.
-            $new = $result->application;
-            $binding = [
-                'engine_username' => $new->engine_username,
-                'engine_project_id' => $new->engine_project_id,
-                'engine_payload' => $new->engine_payload,
-                'domain' => $new->domain,
-                'status' => $new->status,
-            ];
-            $new->delete();
-            $application->forceFill($binding)->save();
-        }
+        self::keepTheRow($application, $result->application);
 
         // The row is no longer a fresh classic onboarding project, and its task
         // is what the watcher follows. Clearing the marker lets the sync
-        // reconcile the row again (the new Engine project already exists).
-        // The replacement Engine project has no backup schedule: reopen the
-        // default-schedule decision (controller column).
+        // reconcile the row again. The replacement has no backup schedule, so
+        // the default-schedule decision is reopened. Until the next sync the row
+        // reads as one the panel just created (`pending`, nothing mirrored), so a
+        // redeploy or a cancel is not refused as "classic".
         $application->forceFill([
+            'status' => 'pending',
+            'engine_payload' => null,
             'onboarding_at' => null,
             'replacing_at' => null,
             'auto_backup_state' => null,
@@ -224,10 +236,32 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
             return;
         }
 
-        // The swap is over: let the sync reconcile the row again.
-        $application->forceFill(['replacing_at' => null])->save();
+        // The job can die mid-swap, with the classic project deleted and the
+        // container project still landing. Releasing the marker then would let
+        // a sync delete the row while the Engine lists no project, and the
+        // finished project would come back as a row of no service. So the
+        // marker is released only while the Engine has a project of the row's
+        // username; otherwise it keeps the row until it goes stale.
+        if (self::engineHasProject($application)) {
+            $application->forceFill(['replacing_at' => null])->save();
+        }
 
         ClientAreaNotificationRequested::dispatch($application, $this->failedType, message: 'The project could not be replaced.', isError: true);
+    }
+
+    /**
+     * Whether the row's Engine answers its project. Not found, a refusal or no
+     * answer all count as no.
+     */
+    private static function engineHasProject(Application $application): bool
+    {
+        try {
+            (new ProjectsApi($application->engine()))->show($application->engineProject());
+        } catch (Throwable) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -243,9 +277,7 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch(
             $this->applicationId,
@@ -255,6 +287,56 @@ final class ReplaceClassicOnboardingProjectJob implements ShouldQueue
             $startedAt,
             $hiccupAttempt,
         )->delay(now()->addSeconds($delay));
+    }
+
+    /**
+     * When the Engine ignored the requested username, the provisioner mirrors a
+     * second row. Keep the row the CA already holds: move the new Engine binding
+     * onto it and drop the stray row.
+     */
+    private static function keepTheRow(Application $application, Application $new): void
+    {
+        if ($new->id === $application->id) {
+            return;
+        }
+
+        $binding = [
+            'engine_id' => $new->engine_id,
+            'engine_username' => $new->engine_username,
+            'engine_project_id' => $new->engine_project_id,
+            'engine_payload' => $new->engine_payload,
+            'domain' => $new->domain,
+            'status' => $new->status,
+        ];
+        $new->delete();
+        $application->forceFill($binding)->save();
+    }
+
+    /**
+     * The create was refused after the empty classic project was deleted, which
+     * would leave the row `pending` with no project behind it. The classic
+     * project is put back with the same domain and username, so the client can
+     * correct the deploy and send it again. If the Engine refuses the classic
+     * project too, the row stays as it was and the failure is still reported.
+     */
+    private function restoreClassic(ApplicationProvisioner $provisioner, Authenticatable $owner, Application $application): void
+    {
+        try {
+            $result = $provisioner->provision($owner, new ProvisionRequest(
+                domain: $application->domain,
+                username: $application->engine_username,
+                replaces: $application,
+            ));
+        } catch (Throwable $e) {
+            report($e);
+
+            return;
+        }
+
+        self::keepTheRow($application, $result->application);
+        // Nothing of the deleted project is mirrored any more; the sync
+        // describes the new one. The onboarding marker stays.
+        $application->forceFill(['status' => 'pending', 'engine_payload' => null])->save();
     }
 
     private function fail(Application $application, string $message): void

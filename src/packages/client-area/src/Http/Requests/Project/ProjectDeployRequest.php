@@ -24,14 +24,17 @@ final class ProjectDeployRequest extends FormRequest
     {
         return [
             'service_id' => ['required', 'integer'],
-            'domain_id' => ['nullable', 'integer'],
+            // The files source deploys into the project the domain step made.
+            'domain_id' => ['nullable', 'required_if:source_type,files', 'integer'],
             'shared_access' => ['nullable', 'array'],
             'shared_access.*' => ['string'],
             'source_type' => ['required', 'string', 'in:git,files'],
-            'repo_url' => ['nullable', 'string'],
+            // The same bound as the pre-flight (TestGitUrlRequest) and git connect.
+            'repo_url' => ['nullable', 'string', 'max:2048'],
             'token' => ['nullable', 'string'],
             'branch' => ['nullable', 'string', 'max:255'],
-            'env_vars' => ['nullable', 'array', 'max:200'],
+            // The Engine's own name rule: it reads the map only after this request has been answered.
+            'env_vars' => ['nullable', 'bail', new EnvVarNames, 'array', 'max:200'],
             'env_vars.*' => ['nullable', 'string', 'max:8192'],
             'remote_filepath' => ['nullable', 'array'],
             'remote_filepath.*' => ['string'],
@@ -39,9 +42,9 @@ final class ProjectDeployRequest extends FormRequest
     }
 
     /**
-     * v1's own validation refused the deploy after the CA uploaded the archive
-     * (more than 200 env vars, an env value over 8192 characters, and similar),
-     * so the Engine's staging folder must not keep it. Runs before
+     * A deploy refused here comes after the CA uploaded the archive (more than
+     * 200 env vars, an env value over 8192 characters, and similar), so the
+     * Engine's staging folder must not keep it. Runs before
      * `parent::failedValidation()` throws; a cleanup failure never hides the 422.
      */
     protected function failedValidation(Validator $validator): void

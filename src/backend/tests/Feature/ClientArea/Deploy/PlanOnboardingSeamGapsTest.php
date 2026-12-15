@@ -99,6 +99,11 @@ class PlanOnboardingSeamGapsTest extends TestCase
             {
                 return $this->allowsType;
             }
+
+            public function hasExternalWordPressBuilder(HostingService $service): bool
+            {
+                return false;
+            }
         });
     }
 
@@ -113,8 +118,8 @@ class PlanOnboardingSeamGapsTest extends TestCase
             'engine.example.com/api/projects' => Http::response(['data' => ['id' => 55, 'username' => 'generated']], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1575
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['name' => 'My Blog'])
             ->assertStatus(202)
@@ -137,8 +142,8 @@ class PlanOnboardingSeamGapsTest extends TestCase
             'engine.example.com/api/projects/myblog' => Http::response(['data' => $finished]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['name' => 'My Blog'])
             ->assertStatus(202)
@@ -151,8 +156,8 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $this->configureEngine();
         Http::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1716-1723
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1730-1733 (the error alert)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310 (the error alert)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'WWW.Shop.example.com'])
             ->assertStatus(422)
@@ -165,8 +170,8 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $this->configureEngine();
         Http::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1716-1723
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1730-1733 (the error alert)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310 (the error alert)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com', 'source_type' => 'git', 'repo_url' => 'not a repository'])
             ->assertStatus(422)
@@ -186,8 +191,8 @@ class PlanOnboardingSeamGapsTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:496-505
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:496-505
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:83
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:83
         $response = $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/onboarding/themes?service_id='.VirtualService::ID)
             ->assertOk();
@@ -201,7 +206,8 @@ class PlanOnboardingSeamGapsTest extends TestCase
     public static function advancedInstallTypes(): array
     {
         return [
-            'a template' => ['template', 'template_id'],
+            // The edition gives no template (Community's NoOnboardingTemplate): refused, not a clean install.
+            'a template' => ['template', 'instance_template_id'],
             'a clone' => ['clone', 'install_type'],
         ];
     }
@@ -214,11 +220,11 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $user = User::factory()->create(['email' => 'owner@example.com']);
         $application = $this->domainStepProject($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1756-1765 (+ OnboardingStandardFormModal.vue:496-505)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
         $this->actingAs($user)->postJson('/api/projects/install', [
             'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'install_type' => $type,
         ])
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1767-1768 (response.data.data)
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (response.data.data)
             ->assertStatus(422)
             ->assertJsonValidationErrors($field);
 
@@ -232,11 +238,11 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $user = User::factory()->create(['email' => 'owner@example.com']);
         $application = $this->domainStepProject($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1756-1765 (+ OnboardingStandardFormModal.vue:496-505)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
         $this->actingAs($user)->postJson('/api/projects/install', [
             'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'install_type' => 'template',
         ])
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1767-1768 (response.data.data)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (response.data.data)
             ->assertCreated();
 
         Queue::assertPushed(InstallWordPressJob::class);
@@ -263,17 +269,17 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $user = User::factory()->create(['email' => 'owner@example.com']);
         $application = $this->domainStepProject($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1756-1765 (+ OnboardingStandardFormModal.vue:496-505)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
         $response = $this->actingAs($user)->postJson('/api/projects/install', [
             'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'db_name' => $name,
         ]);
 
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1767-1768 (response.data.data)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (response.data.data)
         $response->assertStatus($status);
         if ($error === null) {
             $this->assertSame($name, $application->refresh()->wordpressInstall?->params['db_name']);
         } else {
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:496-505
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             $response->assertJsonValidationErrors(['db_name' => $error]);
         }
     }
@@ -284,9 +290,9 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $user = User::factory()->create(['email' => '']);
         $application = $this->domainStepProject($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1756-1765 (+ OnboardingStandardFormModal.vue:496-505)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
         $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $application->id])
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1767-1768 (response.data.data)
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (response.data.data)
             ->assertStatus(422)
             ->assertJsonValidationErrors('admin_email');
     }

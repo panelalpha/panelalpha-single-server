@@ -4,6 +4,7 @@ namespace Tests\Feature\ClientArea\Deploy;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Jobs\Application\RefreshProjectScreenshotJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchPushJob;
+use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -45,7 +47,7 @@ final class ProjectScreenshotQueueTest extends TestCase
     }
 
     #[DataProvider('finishedTypes')]
-    public function test_a_finished_change_queues_the_screenshot_on_the_long_queue(string $type): void
+    public function test_a_finished_change_queues_the_screenshot_for_the_long_worker(string $type): void
     {
         $application = $this->syncedApplication(User::factory()->create());
         Notification::fake();
@@ -54,7 +56,7 @@ final class ProjectScreenshotQueueTest extends TestCase
         ClientAreaNotificationRequested::dispatch($application, $type);
 
         Queue::assertPushed(RefreshProjectScreenshotJob::class, fn (RefreshProjectScreenshotJob $job): bool => $job->applicationId === $application->id
-            && $job->queue === 'long'
+            && $job->queue === 'screenshots'
             && $job->connection === 'database-long'
             && $job->delay === RefreshProjectScreenshotJob::DELAY_SECONDS);
     }
@@ -121,5 +123,25 @@ final class ProjectScreenshotQueueTest extends TestCase
         RefreshProjectScreenshotJob::dispatchSync($application->id);
 
         Storage::disk('local')->assertMissing("screenshots/{$application->id}.jpg");
+    }
+
+    /**
+     * A WordPress install never waits for the screenshots of the projects made
+     * before it (each up to {@see RefreshProjectScreenshotJob::$timeout}): installs
+     * have workers of their own (`installs`), and the long worker leaves them to those.
+     */
+    public function test_an_install_worker_takes_a_waiting_install_while_a_screenshot_waits(): void
+    {
+        $application = $this->syncedApplication(User::factory()->create());
+
+        RefreshProjectScreenshotJob::dispatch($application->id, thumbnailOnly: true);
+        // No install recorded: the job ends at once.
+        InstallWordPressJob::dispatch($application->id);
+        $this->assertSame(['screenshots', 'installs'], DB::table('jobs')->orderBy('id')->pluck('queue')->all());
+
+        // The install workers' queue, as src/config/supervisord.conf starts them.
+        $this->artisan('queue:work', ['connection' => 'database-long', '--queue' => 'installs', '--once' => true])->assertSuccessful();
+
+        $this->assertSame(['screenshots'], DB::table('jobs')->pluck('queue')->all());
     }
 }

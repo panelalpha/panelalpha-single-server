@@ -25,14 +25,20 @@ class StackDetectorGapsTest extends TestCase
     }
 
     /**
-     * @param  list<array<string, mixed>>  $rows
+     * The containers the Engine lists, each a documented Container with only
+     * the fields the test cares about set.
+     *
+     * @param  list<array<string, mixed>>  $containers
      * @return array<string, mixed>
      */
-    private function detect(array $rows): array
+    private function detect(array $containers): array
     {
         $application = $this->application();
+        $rows = array_map(static fn (array $container): array => $container + [
+            'name' => '', 'service' => '', 'status' => 'running', 'status_text' => 'Up 2 hours', 'health' => null, 'image' => '', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0,
+        ], $containers);
 
-        // Engine: core/app/Http/Controllers/User/ContainerController.php:82 -> containers index
+        // Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index
         Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => $rows])]);
 
         return app(StackDetector::class)->detect($application);
@@ -40,7 +46,7 @@ class StackDetectorGapsTest extends TestCase
 
     public function test_a_row_without_a_name_and_an_image_is_ignored_and_no_rows_fall_back_to_the_repo_label(): void
     {
-        $stack = $this->detect([['State' => 'running']]);
+        $stack = $this->detect([['status' => 'running']]);
 
         $this->assertSame('repo_infer', $stack['source']);
         $this->assertSame([], $stack['services']);
@@ -49,20 +55,24 @@ class StackDetectorGapsTest extends TestCase
     public function test_the_primary_image_skips_the_database_service(): void
     {
         $stack = $this->detect([
-            ['Service' => 'db', 'Image' => 'mariadb:11', 'State' => 'running'],
-            ['Service' => 'web', 'Image' => 'ghcr.io/acme/shop:2.4', 'State' => 'running'],
+            ['service' => 'db', 'image' => 'mariadb:11'],
+            ['service' => 'web', 'image' => 'ghcr.io/acme/shop:2.4'],
         ]);
 
         $this->assertSame('ghcr.io/acme/shop:2.4', $stack['primary_image']);
         $this->assertSame('2.4', $stack['version']);
         $this->assertSame('shop 2.4', $stack['label']);
+        $this->assertSame([
+            ['name' => 'db', 'image' => 'mariadb:11', 'state' => 'running'],
+            ['name' => 'web', 'image' => 'ghcr.io/acme/shop:2.4', 'state' => 'running'],
+        ], $stack['services']);
     }
 
     public function test_a_service_with_a_database_image_is_internal_whatever_its_name(): void
     {
         $stack = $this->detect([
-            ['Service' => 'store', 'Image' => 'postgres:16', 'State' => 'running'],
-            ['Service' => 'app', 'Image' => 'acme/api:1.0', 'State' => 'running'],
+            ['service' => 'store', 'image' => 'postgres:16'],
+            ['service' => 'app', 'image' => 'acme/api:1.0'],
         ]);
 
         $this->assertSame('acme/api:1.0', $stack['primary_image']);
@@ -71,8 +81,8 @@ class StackDetectorGapsTest extends TestCase
     public function test_when_every_service_is_internal_the_first_image_is_the_primary_one(): void
     {
         $stack = $this->detect([
-            ['Service' => 'db', 'Image' => 'postgres:16', 'State' => 'running'],
-            ['Service' => 'cache', 'Image' => 'redis:7', 'State' => 'running'],
+            ['service' => 'db', 'image' => 'postgres:16'],
+            ['service' => 'cache', 'image' => 'redis:7'],
         ]);
 
         $this->assertSame('postgres:16', $stack['primary_image']);
@@ -80,54 +90,71 @@ class StackDetectorGapsTest extends TestCase
 
     public function test_services_without_an_image_have_no_primary_image(): void
     {
-        $stack = $this->detect([['Service' => 'web', 'State' => 'running']]);
+        $stack = $this->detect([['service' => 'web']]);
 
         $this->assertNull($stack['primary_image']);
         $this->assertNull($stack['version']);
     }
 
+    public function test_a_row_without_a_service_takes_the_container_name(): void
+    {
+        $stack = $this->detect([['name' => 'site1-web-1', 'image' => 'acme/shop:1.0', 'status' => 'exited']]);
+
+        $this->assertSame(['name' => 'site1-web-1', 'image' => 'acme/shop:1.0', 'state' => 'exited'], $stack['services'][0]);
+    }
+
     public function test_a_row_without_a_name_takes_the_image_name_as_its_service_name(): void
     {
-        $stack = $this->detect([['Image' => 'ghcr.io/acme/shop', 'State' => 'running']]);
+        $stack = $this->detect([['image' => 'ghcr.io/acme/shop']]);
 
         $this->assertSame('shop', $stack['services'][0]['name']);
     }
 
-    public function test_the_version_comes_from_the_image_label_list_when_the_image_has_no_tag(): void
+    public function test_an_image_without_a_tag_has_no_version(): void
     {
-        $stack = $this->detect([
-            ['Service' => 'web', 'Image' => 'acme/shop', 'Labels' => 'a=b,org.opencontainers.image.version=3.1,c=d'],
-        ]);
-
-        $this->assertSame('3.1', $stack['version']);
-    }
-
-    public function test_the_version_comes_from_the_image_label_map_when_the_image_has_no_tag(): void
-    {
-        $stack = $this->detect([
-            ['Service' => 'web', 'Image' => 'acme/shop', 'Labels' => ['org.opencontainers.image.version' => '4.2']],
-        ]);
-
-        $this->assertSame('4.2', $stack['version']);
-    }
-
-    public function test_the_version_of_another_service_image_is_not_taken(): void
-    {
-        $stack = $this->detect([
-            ['Service' => 'web', 'Image' => 'acme/shop', 'Labels' => 'org.opencontainers.image.version=1.0'],
-            ['Service' => 'db', 'Image' => 'mariadb', 'Labels' => 'org.opencontainers.image.version=11.0'],
-        ]);
-
-        $this->assertSame('1.0', $stack['version']);
-    }
-
-    public function test_a_latest_label_is_no_version(): void
-    {
-        $stack = $this->detect([
-            ['Service' => 'web', 'Image' => 'acme/shop', 'Labels' => 'org.opencontainers.image.version=LATEST'],
-        ]);
+        $stack = $this->detect([['service' => 'web', 'image' => 'acme/shop']]);
 
         $this->assertNull($stack['version']);
+        $this->assertSame('shop', $stack['label']);
+    }
+
+    /**
+     * @return array<string, array{string, ?string, string}>
+     */
+    public static function tagProvider(): array
+    {
+        return [
+            'a distribution only' => ['nginx:alpine', null, 'Nginx'],
+            'a version and a variant' => ['node:22-bookworm-slim', '22', 'Node.js 22'],
+            'a dotted version and a variant' => ['nginx:1.27-alpine', '1.27', 'Nginx 1.27'],
+            'a v prefix' => ['ghcr.io/acme/shop:v2.4.1', '2.4.1', 'shop 2.4.1'],
+            'a channel' => ['acme/shop:stable', null, 'shop'],
+        ];
+    }
+
+    #[DataProvider('tagProvider')]
+    public function test_only_a_tag_that_names_a_version_is_the_version(string $image, ?string $version, string $label): void
+    {
+        $stack = $this->detect([['service' => 'web', 'image' => $image]]);
+
+        $this->assertSame($version, $stack['version']);
+        $this->assertSame($label, $stack['label']);
+    }
+
+    public function test_an_older_engines_compose_rows_are_read(): void
+    {
+        $application = $this->application();
+
+        // Engine: core/app/System/Project/Dind/ContainerOperations.php:58 -> getContainers, `docker compose ps --format json` rows (the containers list before 2.5.0)
+        Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
+            ['Name' => 'site1-db-1', 'Service' => 'db', 'Image' => 'mariadb:11', 'State' => 'running', 'Status' => 'Up 2 hours'],
+            ['Name' => 'site1-web-1', 'Service' => 'web', 'Image' => 'ghcr.io/acme/shop:2.4', 'State' => 'exited', 'Status' => 'Exited (0) 1 minute ago'],
+        ]])]);
+
+        $stack = app(StackDetector::class)->detect($application);
+
+        $this->assertSame('shop 2.4', $stack['label']);
+        $this->assertSame(['name' => 'web', 'image' => 'ghcr.io/acme/shop:2.4', 'state' => 'exited'], $stack['services'][1]);
     }
 
     /**

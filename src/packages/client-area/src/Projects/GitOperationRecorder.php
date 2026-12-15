@@ -6,12 +6,9 @@ use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * A seam: the panel-owned git operation log (the Engine
- * keeps no git operation history, only the current checkout).
- *
- * The controller default is the `git_operations` log {@see GitOperationLog}
- * (`bindIf`, so an edition may still replace it); the Engine does not need to
- * keep the history. The action and status values the callers pass are defined here.
+ * The panel-owned git operation log (the Engine keeps no git operation
+ * history, only the current checkout). The action and status values the
+ * callers pass are defined here.
  */
 interface GitOperationRecorder
 {

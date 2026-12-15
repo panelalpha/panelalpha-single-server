@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
@@ -14,8 +15,10 @@ use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
+use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
+use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Git\RepositoryUrl;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -46,6 +49,12 @@ final class OnboardingDeployService
 
     private const NOTIFY_FAILED = 'user.instance.installation_failed';
 
+    /**
+     * A git project asked to deploy another repository: the Engine's own
+     * refusal of the Git card's connect to another remote.
+     */
+    public const string OTHER_REPOSITORY = 'Remote URL does not match the existing origin.';
+
     public function __construct(
         private readonly ApplicationRepository $applications,
         private readonly DeployService $deploys,
@@ -57,12 +66,23 @@ final class OnboardingDeployService
 
     /**
      * The per-application lock key that refuses a second concurrent onboarding
-     * deploy. Public so a test can hold the lock
-     * and prove the refusal.
+     * deploy. Public so a test can hold the lock.
      */
     public static function deployLockKey(int $applicationId): string
     {
         return "user-application:onboarding-deploy:{$applicationId}";
+    }
+
+    /**
+     * The per-service lock key that refuses a second concurrent git create
+     * (`POST /projects/deploy` without a `domain_id`) of the same user.
+     * Public so a test can hold the lock.
+     */
+    public static function createLockKey(Authenticatable $user, ?int $serviceId): string
+    {
+        $userId = Payload::int($user->getAuthIdentifier()) ?? 0;
+
+        return "user-application:onboarding-create:{$userId}:".($serviceId ?? 0);
     }
 
     /**
@@ -85,6 +105,8 @@ final class OnboardingDeployService
      */
     public function uploadFiles(Authenticatable $user, array $params, $contents): array
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $application = $this->applications->findForUser($user, Payload::int($params['domain_id'] ?? null) ?? 0);
         $this->assertStillOnboarding($application);
 
@@ -111,6 +133,8 @@ final class OnboardingDeployService
      */
     public function deployFromFiles(Authenticatable $user, array $params): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $application = $this->applications->findForUser($user, Payload::int($params['domain_id'] ?? null) ?? 0);
         $this->assertStillOnboarding($application);
 
@@ -132,6 +156,7 @@ final class OnboardingDeployService
             $this->assertStillOnboarding($application);
 
             $archive = $this->archivePath($application, $params);
+            RefusedArchives::assertDeployable($application, $archive);
             $this->assertReceived($application, $archive);
 
             try {
@@ -166,10 +191,9 @@ final class OnboardingDeployService
      * container project with the repository in **one** Engine call and follows
      * its create task like the files deploy. When the CA does send a
      * `domain_id` (`OnboardingModalWrapper.vue:612-624`), the repository is
-     * attached to that container project with `POST /projects/{u}/source`; if
-     * the domain-step create task is still preparing, the Engine answers its
-     * busy 409 and the attach job (`AttachGitSourceJob`) retries the attach
-     * so the CA gets the old-style accepted answer and never the busy 409.
+     * attached to that container project with `POST /projects/{u}/source`; a
+     * busy 409 while the domain-step create task still prepares is retried by
+     * `AttachGitSourceJob`, so the CA gets the accepted answer.
      *
      * @param  array<string, mixed>  $params  validated ProjectDeployRequest body
      * @return Application the project, to present in the old InstanceResource shape
@@ -178,6 +202,25 @@ final class OnboardingDeployService
      */
     public function deployFromGit(Authenticatable $user, array $params): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
+        return $this->startFromGit($user, $params)->application;
+    }
+
+    /**
+     * {@see self::deployFromGit()} with the Engine task the started install
+     * follows (the create task, or the source attach task; null when the
+     * Engine answered none or the install was already accepted), for a
+     * caller that follows the install itself.
+     *
+     * @param  array<string, mixed>  $params  validated ProjectDeployRequest body
+     *
+     * @throws ValidationException a missing/invalid repository or a foreign project
+     */
+    public function startFromGit(Authenticatable $user, array $params): OnboardingStart
+    {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $repoUrl = Payload::nullableString($params['repo_url'] ?? null);
         if ($repoUrl === null || $repoUrl === '') {
             throw ValidationException::withMessages(['repo_url' => ['The repository URL is required.']]);
@@ -189,6 +232,7 @@ final class OnboardingDeployService
         if ($parsed === null) {
             throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
         }
+        RepositoryUrl::assertNoCredentials($repoUrl);
         $this->hosts->assertAllowed($parsed['host']);
 
         /** @var array{git_repo: string, git_branch: string|null, git_token: string|null, env_vars: array<string, string|null>} $source */
@@ -216,21 +260,59 @@ final class OnboardingDeployService
      * @param  array{git_repo: string, git_branch: string|null, git_token: string|null, env_vars: array<string, string|null>}  $source
      * @param  int|null  $serviceId  the hosting service the project joins (the request's checked `service_id`)
      */
-    private function createGitProject(Authenticatable $user, array $source, ?int $serviceId): Application
+    private function createGitProject(Authenticatable $user, array $source, ?int $serviceId): OnboardingStart
     {
-        $result = $this->provisioner->provision($user, new ProvisionRequest(
-            template: 'dind',
-            gitRepo: $source['git_repo'],
-            gitBranch: $source['git_branch'],
-            gitToken: $source['git_token'],
-            envVars: $source['env_vars'],
-            serviceId: $serviceId,
-        ));
+        // One git create per service at a time: a double click or the same
+        // request sent several times at once would otherwise create one
+        // project (and hosting account) per request. The losers are refused
+        // before any Engine call; the TTL outlasts the Engine create call.
+        $lock = Cache::lock(self::createLockKey($user, $serviceId), self::deployLockSeconds());
+        if (! $lock->get()) {
+            throw ValidationException::withMessages([
+                'service_id' => ['A project is already being created for this service. Try again in a moment.'],
+            ]);
+        }
 
-        GitSourceRecord::store($result->application, $source['git_repo'], $source['git_token']);
+        try {
+            $result = $this->provisioner->provision($user, new ProvisionRequest(
+                template: 'dind',
+                gitRepo: $source['git_repo'],
+                gitBranch: $source['git_branch'],
+                gitToken: $source['git_token'],
+                envVars: $source['env_vars'],
+                serviceId: $serviceId,
+            ));
+        } catch (EngineValidationException $e) {
+            throw self::onRequestFields($e);
+        } finally {
+            $lock->release();
+        }
+
+        GitSourceRecord::store($result->application, $source['git_repo'], $source['git_token'], $source['git_branch']);
         $this->recordAcceptedGitDeploy($result->application, $result->taskId);
 
-        return $result->application;
+        return new OnboardingStart($result->application, $result->taskId);
+    }
+
+    /**
+     * The Engine names the branch `git_branch` and its refusal says "omit `git_branch`"; the refusal is keyed and
+     * worded by this endpoint's own `branch` field instead.
+     */
+    private static function onRequestFields(EngineValidationException $e): \Throwable
+    {
+        if (! array_key_exists('git_branch', $e->errors)) {
+            return $e;
+        }
+
+        $errors = [];
+        foreach ($e->errors as $field => $messages) {
+            $key = $field === 'git_branch' ? 'branch' : (string) $field;
+            foreach ($messages as $message) {
+                $errors[$key][] = str_replace('`git_branch`', '`branch`', Payload::string($message));
+            }
+        }
+
+        return ValidationException::withMessages($errors);
     }
 
     /**
@@ -247,7 +329,7 @@ final class OnboardingDeployService
      * @throws ValidationException a foreign project, a concurrent deploy or a
      *                             project that cannot take a git source
      */
-    private function attachGitSource(Authenticatable $user, array $source, int $domainId): Application
+    private function attachGitSource(Authenticatable $user, array $source, int $domainId): OnboardingStart
     {
         $application = $this->applications->findForUser($user, $domainId);
 
@@ -267,7 +349,13 @@ final class OnboardingDeployService
             // onboarding was already accepted; answer the same accepted state
             // without another Engine attach (read from the Engine's deploys).
             if ($this->deployState->hasGitInstall($application)) {
-                return $application;
+                // Only for the same repository (a double submit); another one
+                // is refused rather than silently ignored.
+                if (! self::sameRepository($application->gitRepositoryUrl(), $source['git_repo'])) {
+                    throw ValidationException::withMessages(['repo_url' => [self::OTHER_REPOSITORY]]);
+                }
+
+                return new OnboardingStart($application, null);
             }
 
             $result = $this->attacher->attach($application, $source, self::NOTIFY_FINISHED, self::NOTIFY_FAILED);
@@ -276,11 +364,27 @@ final class OnboardingDeployService
         }
 
         if ($result->accepted) {
-            GitSourceRecord::store($application, $source['git_repo'], $source['git_token']);
+            GitSourceRecord::store($application, $source['git_repo'], $source['git_token'], $source['git_branch']);
             $this->recordAcceptedGitDeploy($application, $result->taskId);
         }
 
-        return $application;
+        return new OnboardingStart($application, $result->accepted ? $result->taskId : null);
+    }
+
+    /**
+     * Whether a project's recorded repository is the requested one, compared
+     * as canonical URLs without case, a trailing `/` or `.git`. A record the
+     * panel cannot read counts as the same.
+     */
+    private static function sameRepository(?string $recorded, string $requested): bool
+    {
+        $parsed = $recorded === null ? null : RepositoryUrl::parse($recorded);
+        if ($parsed === null) {
+            return true;
+        }
+        $key = static fn (string $url): string => (string) preg_replace('#(\.git)?/*$#', '', strtolower($url));
+
+        return $key($parsed['canonical']) === $key($requested);
     }
 
     /**
@@ -318,13 +422,9 @@ final class OnboardingDeployService
 
     /**
      * Onboarding upload/deploy act only on a project still in **files**
-     * onboarding – one the domain step marked after the Engine create task
-     * finished. The old "no install
-     * row" test matched every live git/WordPress/staging project (only files
-     * onboarding and retry-install write install rows), so onboarding work could
-     * flip a live site's installation state. Every other
-     * project goes through `/projects/{id}/deploy/upload` + `redeploy` with
-     * `general.redeploy`.
+     * onboarding (marked by the domain step after the Engine create task
+     * finished), so they never touch a live site. Every other project goes
+     * through `/projects/{id}/deploy/upload` + `redeploy`.
      *
      * A project the repository hides never reaches this method: `findForUser()`
      * throws a 404 first (the "cannot see" case).
@@ -336,6 +436,18 @@ final class OnboardingDeployService
     private function assertStillOnboarding(Application $application): void
     {
         if ($application->onboarding_files_at === null) {
+            // The files domain step answers before the Engine created the
+            // project, and the row is marked only once the create task has
+            // completed (FollowFilesCreateJob), which can take minutes. A caller
+            // that uploads meanwhile is told the project is still being created.
+            // A plain domain step's project is never marked, so it never gets
+            // "try again in a minute".
+            if (FollowFilesCreateJob::following($application->id)
+                || ($application->status === 'pending' && $application->onboarding_at === null)) {
+                throw ValidationException::withMessages([
+                    'domain_id' => [ProvisionWaiter::STILL_CREATING],
+                ]);
+            }
             throw ValidationException::withMessages([
                 'domain_id' => ['This project is not in files onboarding. Use the project deploy instead.'],
             ]);

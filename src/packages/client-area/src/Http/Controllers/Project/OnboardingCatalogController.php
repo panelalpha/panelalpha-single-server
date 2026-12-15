@@ -14,12 +14,6 @@ use PanelAlpha\ClientArea\Onboarding\WordPressOrg;
  * The onboarding form's WordPress.org catalog: the
  * WordPress versions it offers and the theme browser. The Engine has no catalog
  * so the panel asks api.wordpress.org itself, as the old panel did.
- * Split out of the old `OnboardingController` and moved to legacy with
- * `WordPressOrg`; every route keeps its path.
- *
- * Permanent panel code: the Engine does not need a catalog, so the
- * controller moved back from client-area-legacy; the route names follow the
- * package (`client-area.*`).
  */
 final class OnboardingCatalogController extends Controller
 {
@@ -34,9 +28,7 @@ final class OnboardingCatalogController extends Controller
      * WordPress.org themes API (old OnboardingController::themes). The CA reads
      * `response.data.data` and `response.data.meta.total`. With `service_id` of
      * one of the user's services, the themes its plan removes are left out of
-     * the page (old `getThemesToUninstall()`: none in Community, the
-     * paid plan's through the controller's `ServiceOnboarding`); `meta` stays
-     * the directory's, as before.
+     * the page (none in Community); `meta` stays the directory's.
      */
     public function themes(OnboardingThemesRequest $request): JsonResponse
     {

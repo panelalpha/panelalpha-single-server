@@ -21,7 +21,8 @@ final class GitConnectRequest extends FormRequest
             // The CA may reuse a stored repository instead of a URL.
             'git_repository_id' => ['nullable', 'integer', 'min:1', 'required_without:repo_url'],
             'branch' => ['nullable', 'string', 'max:255'],
-            'auth_type' => ['nullable', 'string'],
+            // The Engine takes only `pat` (its GitConnectRequest `nullable|in:pat`); the MCP tools declare that enum.
+            'auth_type' => ['nullable', 'string', 'in:pat'],
             'token' => ['nullable', 'string'],
             'repair' => ['sometimes', 'boolean'],
         ];

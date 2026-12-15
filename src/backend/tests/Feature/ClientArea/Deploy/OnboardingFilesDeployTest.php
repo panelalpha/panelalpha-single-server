@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
@@ -21,12 +22,17 @@ use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Jobs\Application\AttachGitSourceJob;
+use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
 use PanelAlpha\ClientArea\Jobs\Application\ReplaceClassicOnboardingProjectJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchApplicationTaskJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
+use PanelAlpha\ClientArea\Projects\ClassicOnboardingGitAttacher;
+use PanelAlpha\ClientArea\Projects\GitService;
 use PanelAlpha\ClientArea\Projects\OnboardingDeployService;
+use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
+use PanelAlpha\ClientArea\Git\RepositoryUrl;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -87,8 +93,7 @@ class OnboardingFilesDeployTest extends TestCase
     private function domainStepApplication(User $user): Application
     {
         $this->configureEngine();
-        // A `pending` row reads its install state from the Engine's deploys
-        //Nothing is deployed yet.
+        // A `pending` row reads its install state from the Engine's deploys: nothing is deployed yet.
         $this->fakeEngineDeploys('shop');
 
         return Application::query()->create([
@@ -121,9 +126,9 @@ class OnboardingFilesDeployTest extends TestCase
             },
         ]);
 
-        $payload = 'ZIP-BYTES';
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:916
+        $payload = "PK\x03\x04ZIP-BYTES";
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
@@ -158,8 +163,8 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/upload' => Http::response(['success' => true]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:916
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
@@ -168,7 +173,7 @@ class OnboardingFilesDeployTest extends TestCase
                 [],
                 [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertOk()
             ->assertJsonPath('remote_filepath', 'project/.panelalpha-upload/site.zip');
@@ -181,7 +186,7 @@ class OnboardingFilesDeployTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
@@ -190,7 +195,7 @@ class OnboardingFilesDeployTest extends TestCase
                 [],
                 [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertNotFound();
     }
@@ -200,7 +205,7 @@ class OnboardingFilesDeployTest extends TestCase
         $user = User::factory()->create();
         $application = $this->dindApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
@@ -209,7 +214,7 @@ class OnboardingFilesDeployTest extends TestCase
                 [],
                 [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertNotFound();
 
@@ -218,9 +223,9 @@ class OnboardingFilesDeployTest extends TestCase
 
     public function test_upload_files_requires_authentication(): void
     {
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->postJson('/api/projects/upload-files')->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->postJson('/api/instances/upload-files')->assertUnauthorized();
     }
 
@@ -244,8 +249,8 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-archive' => Http::response(['data' => ['id' => 7]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -272,8 +277,7 @@ class OnboardingFilesDeployTest extends TestCase
             && $job->sourceType === 'files'
             && $job->finishedType === 'user.instance.installation_finished'
             && $job->failedType === 'user.instance.installation_failed'
-            // The watcher can only delete the archive it was told about
-            //So the service must pass the path.
+            // The watcher can only delete the archive it was told about.
             && $job->archivePath === 'project/.panelalpha-upload/site.zip');
     }
 
@@ -290,8 +294,8 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-archive' => Http::response(['data' => ['id' => 7]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/instances/deploy', [
                 'service_id' => VirtualService::ID,
@@ -305,14 +309,13 @@ class OnboardingFilesDeployTest extends TestCase
 
     public function test_deploy_git_without_a_repo_url_is_422(): void
     {
-        // Git onboarding is implemented: the source
-        // attach needs a repository, so a git deploy without one is refused
-        // before any Engine call.
+        // The source attach needs a repository, so a git deploy without one is
+        // refused before any Engine call.
         $user = User::factory()->create();
         $application = $this->dindApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:630
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -325,10 +328,6 @@ class OnboardingFilesDeployTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/source'));
     }
 
-    /**
-     * A git-onboarding DinD project: the domain step created a container
-     * project and did not set the files marker.
-     */
     /**
      * The container project the git domain step created. The onboarding check
      * reads the Engine's deploys: none is listed, unless the test
@@ -358,8 +357,8 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/source' => Http::response(['data' => ['id' => 9, 'status' => 'queued']], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -409,8 +408,8 @@ class OnboardingFilesDeployTest extends TestCase
             ]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -448,8 +447,8 @@ class OnboardingFilesDeployTest extends TestCase
 
         // The CA's default git path has no domain step (OnboardingModalWrapper.vue:533),
         // so the project and the repository are created in one call.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -506,8 +505,8 @@ class OnboardingFilesDeployTest extends TestCase
             ], 409),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -527,6 +526,38 @@ class OnboardingFilesDeployTest extends TestCase
         Queue::assertNotPushed(WatchDeployJob::class);
     }
 
+    public function test_a_git_deploy_while_a_deployed_project_runs_its_own_deploy_answers_the_busy_409(): void
+    {
+        // A files project that has deployed, redeploying: the busy wait is only for the domain-step project still
+        // preparing.
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind', 'deployment_status' => 'success']]);
+        $this->fakeEngineDeploys('site1');
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+
+        Queue::fake();
+        // Engine: core/app/Exceptions/DeployBusyException.php:19 -> whileIdle's busy 409
+        Http::fake([
+            'engine.example.com/api/projects/site1/source' => Http::response([
+                'message' => 'A deploy of this project is already queued or running: task 91.',
+            ], 409),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        $this->actingAs($user)
+            ->postJson('/api/projects/deploy', [
+                'service_id' => VirtualService::ID,
+                'domain_id' => $application->id,
+                'source_type' => 'git',
+                'repo_url' => 'https://github.com/example/site.git',
+            ])
+            ->assertStatus(409);
+
+        Queue::assertNotPushed(AttachGitSourceJob::class);
+        Queue::assertNotPushed(WatchDeployJob::class);
+    }
+
     public function test_deploy_from_git_answers_the_accepted_state_when_a_source_is_already_attached(): void
     {
         Queue::fake();
@@ -543,8 +574,8 @@ class OnboardingFilesDeployTest extends TestCase
             ], 409),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -586,9 +617,19 @@ class OnboardingFilesDeployTest extends TestCase
                 'details' => ['username' => 'shop', 'domain' => 'shop.example.com'],
             ]], 202),
         ]);
+        // The git deploy reads the repository on the Engine before the
+        // replacement; the branch is there, so the swap goes on.
+        // Engine: core/app/Http/Controllers/SourceRefsController.php:80 -> SourceRefsController::refs
+        Http::fake(['engine.example.com/api/source/refs' => Http::response(['data' => [
+            'repository' => 'https://github.com/example/site',
+            'default_branch' => 'main',
+            'branches' => ['main'],
+            'tags' => [],
+            'truncated' => false,
+        ]])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1575
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs($user)->postJson('/api/services/'.VirtualService::ID.'/domains', [
             'domain' => 'shop.example.com',
             'name' => 'shop',
@@ -599,8 +640,8 @@ class OnboardingFilesDeployTest extends TestCase
         $application = Application::query()->where('engine_username', 'shop')->sole();
         $this->assertNotNull($application->onboarding_at);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -611,8 +652,8 @@ class OnboardingFilesDeployTest extends TestCase
         ])->assertOk()->assertJsonPath('data.id', $application->id);
 
         // The CA never reads the Engine's attach refusal: the replacement runs
-        // in the background job.
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/source'));
+        // in the background job (the repository read before it is not an attach).
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/source') && ! str_ends_with($request->url(), '/source/refs'));
         // The swap is marked before the job runs, so a repeated deploy answers
         // the accepted state instead of a second replacement.
         $this->assertNotNull($application->fresh()->replacing_at);
@@ -630,7 +671,7 @@ class OnboardingFilesDeployTest extends TestCase
         $application->forceFill(['onboarding_at' => now()])->save();
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> destroy (DELETE /projects/{u}); :300 -> projects storeAsync
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> destroy (DELETE /projects/{u}); :300 -> projects storeAsync
         Http::fake([
             'engine.example.com/api/projects/shop' => Http::response(['data' => ['id' => 55, 'username' => 'shop']]),
             'engine.example.com/api/projects' => Http::response(['data' => [
@@ -686,8 +727,8 @@ class OnboardingFilesDeployTest extends TestCase
 
         app(ApplicationSynchronizer::class)->sync(EngineConnection::DEFAULT_ID);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1575 (createDomain stores response.data.data as newDomain)
-        // CA reads: packages/client-area/src/apis/Instances.js:17 (the project payload)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (createDomain stores response.data.data as newDomain)
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the project payload)
         $this->actingAs($user)->getJson("/api/projects/{$application->id}")
             ->assertOk()
             ->assertJsonPath('data.id', $application->id);
@@ -704,7 +745,7 @@ class OnboardingFilesDeployTest extends TestCase
         $application = $this->domainStepApplication($user);
         $commit = str_repeat('a', 40);
         Notification::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy (the classic project is still there)
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy (the classic project is still there)
         // Engine: core/app/Http/Controllers/UserController.php:300 -> UserController::storeAsync (202 + TaskResource)
         // Engine: core/app/Http/Controllers/TaskController.php:180 -> TaskController::show; the create task never writes deploy_id, it ends from deployment_status
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll (the container project carries the deployed commit)
@@ -754,13 +795,88 @@ class OnboardingFilesDeployTest extends TestCase
         Notification::assertSentToTimes($user, ApplicationNotification::class, 1);
         Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n): bool => $n->broadcastType() === $finishedType && $n->isError === false);
 
-        // Review-fix: the CA's own project read must report the finished
-        // install, not only the panel log/notification.
-        // CA: packages/client-area/src/apis/Instances.js:17 (the project page re-reads the instance)
-        // CA reads: packages/client-area/src/apis/Instances.js:202 (async_status.installation)
+        // The CA's own project read must report the finished install, not only
+        // the panel log/notification.
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the project page re-reads the instance)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:147 (async_status.installation)
         $this->actingAs($user)->getJson("/api/projects/{$application->id}")
             ->assertOk()
             ->assertJsonPath('data.async_status.installation', 'finished');
+    }
+
+    /**
+     * The replacement deletes the classic project before it creates the git
+     * one, so the Engine reads the repository first: its refusal is a 422 on
+     * `repo_url` and the classic project stays as it was.
+     */
+    public function test_a_git_deploy_the_engine_cannot_read_keeps_the_classic_project(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => []]);
+        $this->fakeEngineDeploys('site1');
+        $application->forceFill(['onboarding_at' => now()])->save();
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+
+        // Engine: core/app/Http/Controllers/SourceRefsController.php:106-119 -> repository_not_found
+        Http::fake(['engine.example.com/api/source/refs' => Http::response([
+            'message' => 'The repository was not found.',
+            'errors' => ['repository' => ['The repository was not found.']],
+            'problems' => [['field' => 'repository', 'code' => 'repository_not_found', 'message' => 'The repository was not found.']],
+        ], 422)]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+        $this->actingAs($user)->postJson('/api/projects/deploy', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'source_type' => 'git',
+            'repo_url' => 'https://github.com/example/no-such-repo.git',
+            'branch' => 'main',
+        ])->assertStatus(422)
+            ->assertJsonPath('errors.repo_url.0', GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE);
+
+        $fresh = $application->fresh();
+        $this->assertNotNull($fresh->onboarding_at);
+        $this->assertNull($fresh->replacing_at);
+        Queue::assertNotPushed(ReplaceClassicOnboardingProjectJob::class);
+        Http::assertNotSent(fn ($request) => $request->method() === 'DELETE');
+    }
+
+    /**
+     * A branch the repository does not have is a 422 on `branch`.
+     */
+    public function test_a_git_deploy_of_a_branch_the_repository_lacks_keeps_the_classic_project(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => []]);
+        $this->fakeEngineDeploys('site1');
+        $application->forceFill(['onboarding_at' => now()])->save();
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+
+        // Engine: core/app/Http/Controllers/SourceRefsController.php:80 -> SourceRefsController::refs
+        Http::fake(['engine.example.com/api/source/refs' => Http::response(['data' => [
+            'repository' => 'https://github.com/example/site',
+            'default_branch' => 'main',
+            'branches' => ['main', 'develop'],
+            'tags' => [],
+            'truncated' => false,
+        ]])]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+        $this->actingAs($user)->postJson('/api/projects/deploy', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'source_type' => 'git',
+            'repo_url' => 'https://github.com/example/site.git',
+            'branch' => 'no-such-branch-xyz',
+        ])->assertStatus(422)
+            ->assertJsonPath('errors.branch.0', ClassicOnboardingGitAttacher::NO_SUCH_BRANCH);
+
+        $this->assertNull($application->fresh()->replacing_at);
+        Queue::assertNotPushed(ReplaceClassicOnboardingProjectJob::class);
     }
 
     /**
@@ -770,7 +886,7 @@ class OnboardingFilesDeployTest extends TestCase
     {
         return [
             'classic non-onboarding' => [false, false],
-            // An accepted install row no longer marks a touched
+            // An accepted install row does not mark a touched
             // onboarding project; the files marker does (`ClassicOnboardingState`).
             'files onboarding' => [true, true],
         ];
@@ -801,8 +917,8 @@ class OnboardingFilesDeployTest extends TestCase
             ], 409),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:630
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -844,11 +960,11 @@ class OnboardingFilesDeployTest extends TestCase
             'branch' => 'main',
         ];
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', $body)->assertOk()->assertJsonPath('data.id', $application->id);
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', $body)->assertOk()->assertJsonPath('data.id', $application->id);
 
         // The second submit answers the accepted state without another Engine
@@ -861,6 +977,51 @@ class OnboardingFilesDeployTest extends TestCase
         $this->assertCount(1, $attaches);
         // The repeat sends no `installation_failed`.
         Notification::assertNothingSent();
+    }
+
+    /**
+     * The same repository answers the already-accepted state of a double
+     * submit; another one is a 422 on `repo_url`, without an Engine attach.
+     */
+    public function test_a_git_deploy_of_another_repository_onto_a_git_project_is_refused(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind']]);
+        $application->forceFill(['git_source' => 'https://github.com/example/site.git'])->save();
+        // Engine: core/app/Lib/Deploy/DeployLog/DeployStartLine.php:75-82 -> a start line naming the repo is kind install
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy(['kind' => 'install', 'source' => 'git', 'action' => 'attach_source', 'task_id' => 9])]);
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+
+        Queue::fake();
+        Notification::fake();
+        // Engine: core/app/Http/Controllers/UserController.php:1045 -> attachSource (202 + TaskResource)
+        Http::fake([
+            'engine.example.com/api/projects/site1/source' => Http::response(['data' => ['id' => 10, 'status' => 'queued']], 202),
+        ]);
+        $body = [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'source_type' => 'git',
+            'branch' => 'main',
+        ];
+
+        // The same repository (another spelling of it): the accepted state.
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
+        $this->actingAs($user)->postJson('/api/projects/deploy', [...$body, 'repo_url' => 'https://github.com/example/site'])
+            ->assertOk()
+            ->assertJsonPath('data.id', $application->id);
+
+        // Another repository: refused.
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+        $this->actingAs($user)->postJson('/api/projects/deploy', [...$body, 'repo_url' => 'https://github.com/example/other.git'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['repo_url' => OnboardingDeployService::OTHER_REPOSITORY]);
+
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/api/projects/site1/source'));
+        Queue::assertNotPushed(WatchDeployJob::class);
+        $this->assertSame('https://github.com/example/site.git', $application->refresh()->git_source);
     }
 
     public function test_a_running_install_that_is_not_git_does_not_count_as_the_git_onboarding(): void
@@ -878,8 +1039,8 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/source' => Http::response(['data' => ['id' => 9, 'status' => 'queued']], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -903,8 +1064,8 @@ class OnboardingFilesDeployTest extends TestCase
         Notification::fake();
         // Only the deploy list may be read: any other request is stray and
         // fails this test.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -931,8 +1092,8 @@ class OnboardingFilesDeployTest extends TestCase
         $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
 
         Notification::fake();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -966,8 +1127,8 @@ class OnboardingFilesDeployTest extends TestCase
             ], 409),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:624
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)->postJson('/api/projects/deploy', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -990,8 +1151,8 @@ class OnboardingFilesDeployTest extends TestCase
         // Engine call.
         $this->fakeHostResolver([TestNetwork::private(5) => [TestNetwork::private(5)]]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:630
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1001,6 +1162,67 @@ class OnboardingFilesDeployTest extends TestCase
             ])
             ->assertStatus(422)
             ->assertJsonValidationErrors('host');
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/source'));
+    }
+
+    /**
+     * A user and password typed into the address are refused on `repo_url`, as
+     * the Engine's own git rules refuse them, not silently dropped from the
+     * canonical URL.
+     */
+    public function test_deploy_from_git_refuses_credentials_in_the_repository_address(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->gitApplication($user);
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        $this->actingAs($user)
+            ->postJson('/api/projects/deploy', [
+                'service_id' => VirtualService::ID,
+                'domain_id' => $application->id,
+                'source_type' => 'git',
+                'repo_url' => 'https://deployer:hunter2@github.com/acme/private.git',
+                'branch' => 'main',
+            ])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+            ->assertJsonPath('errors.repo_url.0', RepositoryUrl::EMBEDDED_CREDENTIALS);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        $this->actingAs($user)
+            ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://deployer:hunter2@github.com/acme/private.git'])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error_message', RepositoryUrl::EMBEDDED_CREDENTIALS);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/source'));
+        $this->assertNull($application->refresh()->git_source);
+    }
+
+    /**
+     * The deploy's address has the bound of the pre-flight check and git
+     * connect, so no project is created that the Engine then rolls back.
+     */
+    public function test_deploy_from_git_refuses_an_address_over_2048_characters(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->gitApplication($user);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        $this->actingAs($user)
+            ->postJson('/api/projects/deploy', [
+                'service_id' => VirtualService::ID,
+                'domain_id' => $application->id,
+                'source_type' => 'git',
+                'repo_url' => 'https://github.com/'.str_repeat('a', 2048).'.git',
+                'branch' => 'main',
+            ])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+            ->assertJsonValidationErrors('repo_url');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/source'));
     }
@@ -1020,8 +1242,8 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/exists*' => Http::response(['exists' => $exists, 'path' => '/project/.panelalpha-upload/site.zip']),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1062,8 +1284,8 @@ class OnboardingFilesDeployTest extends TestCase
         // Engine: core/app/Http/Controllers/User/FileController.php:54 -> files/exists
         Http::fake(['engine.example.com/api/projects/site1/files/exists*' => Http::response(['path' => '/project/.panelalpha-upload/site.zip'])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1085,7 +1307,7 @@ class OnboardingFilesDeployTest extends TestCase
 
         $this->denyPrivilege('service.create_instance');
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1105,7 +1327,7 @@ class OnboardingFilesDeployTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1129,7 +1351,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-archive' => Http::failedConnection(),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1156,7 +1378,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-archive' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1181,7 +1403,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/upload' => Http::failedConnection(),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
@@ -1190,7 +1412,7 @@ class OnboardingFilesDeployTest extends TestCase
                 [],
                 [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertStatus(503);
     }
@@ -1206,7 +1428,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/upload' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
@@ -1215,7 +1437,7 @@ class OnboardingFilesDeployTest extends TestCase
                 [],
                 [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertStatus(502);
     }
@@ -1245,17 +1467,17 @@ class OnboardingFilesDeployTest extends TestCase
             ], 500),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $response = $this->actingAs($user)
             ->call(
                 'POST',
                 "/api/projects/upload-files?service_id=".VirtualService::ID."&domain_id={$application->id}&filename=site.zip",
                 [], [], [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertStatus(502)
-            // CA reads: packages/client-area/src/apis/Api.js:67
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonPath('message', "mkdir: cannot create directory '".EngineText::REDACTED_PATH."': Permission denied\n (exit code 1)");
 
         $this->assertStringNotContainsString('/home/', (string) $response->json('message'));
@@ -1289,7 +1511,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $response = $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1299,7 +1521,7 @@ class OnboardingFilesDeployTest extends TestCase
             ])
             ->assertStatus(422);
 
-        // CA reads: packages/client-area/src/apis/Api.js:67 (errors are read before message)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501 (errors are read before message)
         $this->assertStringNotContainsString('/home/', (string) $response->json('errors.zip_path.0'));
 
         // The refused deploy left no task, so the panel deletes the archive it
@@ -1313,9 +1535,9 @@ class OnboardingFilesDeployTest extends TestCase
 
     public function test_deploy_requires_authentication(): void
     {
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->postJson('/api/projects/deploy')->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->postJson('/api/instances/deploy')->assertUnauthorized();
     }
 
@@ -1335,14 +1557,14 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/upload' => Http::response(['success' => true]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
                 "/api/projects/upload-files?service_id=".VirtualService::ID."&domain_id={$application->id}&filename=site.zip",
                 [], [], [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertOk();
 
@@ -1359,15 +1581,15 @@ class OnboardingFilesDeployTest extends TestCase
         $user = User::factory()->create();
         $application = $this->dindApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:916
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
         $this->actingAs($user)
             ->call(
                 'POST',
                 '/api/projects/upload-files?service_id='.VirtualService::ID."&domain_id={$application->id}&filename=".rawurlencode($filename),
                 [], [], [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertStatus(422)
             ->assertJsonValidationErrors('filename');
@@ -1393,21 +1615,20 @@ class OnboardingFilesDeployTest extends TestCase
     {
         // Only files onboarding carries the marker, so a
         // live git DinD project that finished a redeploy must use the project
-        // upload route. The old "no install row" test matched this project and
-        // let onboarding flip its installation state.
+        // upload route.
         $user = User::factory()->create();
         $application = $this->liveGitDindApplication($user);
         $this->assertNull($application->onboarding_files_at);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:916
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
         $this->actingAs($user)
             ->call(
                 'POST',
                 "/api/projects/upload-files?service_id=".VirtualService::ID."&domain_id={$application->id}&filename=site.zip",
                 [], [], [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertStatus(422)
             ->assertJsonValidationErrors('domain_id');
@@ -1421,8 +1642,8 @@ class OnboardingFilesDeployTest extends TestCase
         $user = User::factory()->create();
         $application = $this->liveGitDindApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1451,7 +1672,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-archive' => Http::response(['data' => ['id' => 7]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1464,8 +1685,8 @@ class OnboardingFilesDeployTest extends TestCase
         $this->assertNull($application->fresh()->onboarding_files_at);
 
         // A second onboarding deploy is refused: the project has left onboarding.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1510,14 +1731,14 @@ class OnboardingFilesDeployTest extends TestCase
             'remote_filepath' => ['project/.panelalpha-upload/site.zip'],
         ];
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)->postJson('/api/projects/deploy', $body)->assertStatus(503);
         $this->assertNotNull($application->fresh()->onboarding_files_at);
         Queue::assertNotPushed(WatchDeployJob::class);
 
         // The Engine recovers: the retry is accepted and only now is the marker
         // cleared (the CA retries the same body after the lost response).
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)->postJson('/api/projects/deploy', $body)->assertOk();
         $this->assertNull($application->fresh()->onboarding_files_at);
     }
@@ -1555,12 +1776,12 @@ class OnboardingFilesDeployTest extends TestCase
             'remote_filepath' => ['project/.panelalpha-upload/site.zip'],
         ];
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)->postJson('/api/projects/deploy', $body)->assertStatus(502);
         $this->assertNotNull($application->fresh()->onboarding_files_at);
         Queue::assertNotPushed(WatchDeployJob::class);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)->postJson('/api/projects/deploy', $body)->assertOk();
         $this->assertNull($application->fresh()->onboarding_files_at);
     }
@@ -1611,7 +1832,7 @@ class OnboardingFilesDeployTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1663,7 +1884,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/exists*' => Http::response(['exists' => true, 'path' => '/project/.panelalpha-upload/site.zip']),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1671,7 +1892,7 @@ class OnboardingFilesDeployTest extends TestCase
                 'source_type' => 'files',
                 'remote_filepath' => ['project/.panelalpha-upload/site.zip'],
             ])
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
             ->assertStatus(422)
             ->assertJsonValidationErrors('domain_id');
 
@@ -1703,7 +1924,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/deploy-archive' => Http::response(['data' => ['id' => 7]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1744,8 +1965,8 @@ class OnboardingFilesDeployTest extends TestCase
         $this->assertTrue($lock->get());
 
         try {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
             $this->actingAs($user)
                 ->postJson('/api/projects/deploy', [
                     'service_id' => VirtualService::ID,
@@ -1763,7 +1984,7 @@ class OnboardingFilesDeployTest extends TestCase
 
         // The held lock was the only reason for the refusal: once it is free the
         // deploy starts normally.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1782,14 +2003,14 @@ class OnboardingFilesDeployTest extends TestCase
         $application = $this->dindApplication($user);
         $this->hideProject();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
                 "/api/projects/upload-files?service_id=".VirtualService::ID."&domain_id={$application->id}&filename=site.zip",
                 [], [], [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertNotFound();
 
@@ -1802,7 +2023,7 @@ class OnboardingFilesDeployTest extends TestCase
         $application = $this->dindApplication($user);
         $this->hideProject();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1823,7 +2044,7 @@ class OnboardingFilesDeployTest extends TestCase
         $this->dindApplication($user);
         $this->denyPrivilege('service.create_instance');
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [])
             ->assertForbidden();
@@ -1835,9 +2056,10 @@ class OnboardingFilesDeployTest extends TestCase
     {
         // One end-to-end chain with the CA's request shapes
         // (OnboardingModalWrapper.vue:754, 805-813, 924); the project comes from
-        // the real domain step, never `syncedApplication()`.
+        // the real domain step, never `syncedApplication()`. The create follower
+        // runs at once on the test queue, as a worker runs it after the answer.
         $this->configureEngine();
-        Queue::fake();
+        Queue::fake()->except([FollowFilesCreateJob::class]);
         // Every read re-syncs, so the post-create domain read really exercises the
         // sync against the Engine list.
         config(['client-area.sync_ttl' => 0]);
@@ -1885,16 +2107,16 @@ class OnboardingFilesDeployTest extends TestCase
         // domains (OnboardingModalWrapper.vue:753-760 ensureFilesDeployDomain ->
         // listServiceDomains at :692-696), then POSTs the create. The Engine list
         // is still empty here, so the read consumes the first, empty response.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:694
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:701
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains?per_page=50&sort_by=id&sort_dir=desc')
             ->assertOk()
             ->assertExactJson(['data' => []]);
 
         // The CA's files-source create (OnboardingModalWrapper.vue:754).
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $domain = $this->actingAs($user)
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => 'site1'])
             ->assertStatus(202)
@@ -1907,30 +2129,30 @@ class OnboardingFilesDeployTest extends TestCase
         // The Engine now lists the created project: the
         // next synced read keeps the just-mirrored row because the Engine list
         // contains it, not because the sync exempts the onboarding marker.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:694
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:701
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains?per_page=50&sort_by=id&sort_dir=desc')
             ->assertOk()
             ->assertJsonFragment(['id' => $id, 'domain' => 'site1.panelalpha.online']);
 
         // 2. The archive upload the CA makes next (OnboardingModalWrapper.vue:805-813).
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:905
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:916
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
         $this->actingAs($user)
             ->call(
                 'POST',
                 "/api/instances/upload-files?service_id=".VirtualService::ID."&domain_id={$id}&filename=site.zip",
                 [], [], [],
                 ['CONTENT_TYPE' => 'application/zip'],
-                'ZIP-BYTES',
+                "PK\x03\x04ZIP-BYTES",
             )
             ->assertOk()
             ->assertJsonPath('remote_filepath', 'project/.panelalpha-upload/site.zip');
 
         // 3. The deploy the CA starts after the upload (OnboardingModalWrapper.vue:924).
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs($user)
             ->postJson('/api/instances/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1966,7 +2188,7 @@ class OnboardingFilesDeployTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'removed']),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -1991,8 +2213,8 @@ class OnboardingFilesDeployTest extends TestCase
 
         // A non-string entry fails the old `shared_access.*` rule, so the whole
         // body is validated before anything is deployed.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -2028,7 +2250,7 @@ class OnboardingFilesDeployTest extends TestCase
             $envVars['VAR_'.$i] = 'v';
         }
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -2037,7 +2259,7 @@ class OnboardingFilesDeployTest extends TestCase
                 'remote_filepath' => ['project/.panelalpha-upload/site.zip'],
                 'env_vars' => $envVars,
             ])
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:932
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
             ->assertStatus(422)
             ->assertJsonValidationErrors('env_vars');
 
@@ -2048,13 +2270,283 @@ class OnboardingFilesDeployTest extends TestCase
     }
 
     /**
-     * A live git DinD project: the Engine deploys every git repo into DinD
-     *And its deploy is a redeploy, not an install.
+     * The CA's domain step asked for a domain and named the
+     * files source (`source_type: files`), so the panel creates the container
+     * project on that domain and marks it in files onboarding – then the
+     * upload of the archive the CA picked right after it goes through.
+     */
+    public function test_the_files_domain_step_leaves_the_project_the_upload_needs(): void
+    {
+        $this->configureEngine();
+        $finished = $this->engineProject(91, 'ssbfiles1', [
+            'domain' => 'ssbfiles1.example.com',
+            'details' => ['template' => 'dind', 'domain' => 'ssbfiles1.example.com'],
+        ]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 91,
+                'username' => 'ssbfiles1',
+                'details' => ['username' => 'ssbfiles1', 'domain' => 'ssbfiles1.example.com'],
+            ]], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show
+            'engine.example.com/api/tasks/91' => Http::response(['data' => ['id' => 91, 'status' => 'completed']]),
+            // Engine: core/app/Http/Controllers/UserController.php:1310 -> projects show
+            'engine.example.com/api/projects/ssbfiles1' => Http::response(['data' => $finished]),
+            // Engine: core/app/Http/Controllers/User/FileController.php:149 -> files/mkdir; :581 -> files/upload
+            'engine.example.com/api/projects/ssbfiles1/files/mkdir' => Http::response(['success' => true]),
+            'engine.example.com/api/projects/ssbfiles1/files/upload' => Http::response(['success' => true]),
+        ]);
+
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
+        $domain = $this->actingAs($user)
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'domain' => 'ssbfiles1.example.com',
+                'source_type' => 'files',
+                'name' => 'site.zip',
+            ])
+            ->assertStatus(202)
+            ->assertJsonPath('data.domain', 'ssbfiles1.example.com');
+
+        Http::assertSent(fn ($request) => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/api/projects')
+            && $request['template'] === 'dind'
+            && $request['domain'] === 'ssbfiles1.example.com');
+
+        // The upload the CA sends next (`data.id` of the domain step).
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        $this->actingAs($user)
+            ->call(
+                'POST',
+                '/api/projects/upload-files?service_id='.VirtualService::ID.'&domain_id='.$domain->json('data.id').'&filename=site.zip',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'application/zip'],
+                "PK\x03\x04ZIP-BYTES",
+            )
+            ->assertOk()
+            ->assertJsonPath('remote_filepath', 'project/.panelalpha-upload/site.zip');
+    }
+
+    /**
+     * The files domain step answers once the Engine accepted the create, and
+     * the create task can queue behind other deploys for minutes. An upload or
+     * a deploy sent meanwhile answers that the project is still being created,
+     * not "not in files onboarding" – also once a sync has mirrored the row
+     * out of `pending` while the task is still followed.
+     */
+    public function test_an_upload_while_the_files_create_still_runs_says_it_is_being_created(): void
+    {
+        $this->configureEngine();
+        Queue::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 93,
+                'username' => 'ssbfiles3',
+                'details' => ['username' => 'ssbfiles3', 'domain' => 'ssbfiles3.example.com'],
+            ]], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (still running)
+            'engine.example.com/api/tasks/93' => function () {
+                // A wait in the request would poll until its budget: the wall
+                // clock jumps past it, so a regression ends instead of hanging.
+                Carbon::setTestNow(Carbon::now()->addSeconds(EngineClient::LONG_TIMEOUT_SECONDS + 1));
+
+                // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
+                return Http::response(['data' => ['id' => 93, 'status' => 'running']]);
+            },
+        ]);
+
+        $user = User::factory()->create();
+        try {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
+            $this->actingAs($user)
+                ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                    'domain' => 'ssbfiles3.example.com',
+                    'source_type' => 'files',
+                    'name' => 'site.zip',
+                ])
+                ->assertStatus(202);
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $application = Application::query()->where('engine_username', 'ssbfiles3')->sole();
+        $this->assertSame('pending', $application->status);
+        $this->assertNull($application->onboarding_files_at);
+        Queue::assertPushed(FollowFilesCreateJob::class, fn (FollowFilesCreateJob $job): bool => $job->applicationId === $application->id && $job->taskId === 93);
+
+        // A sync mirrored the project the Engine already lists, while its create
+        // task still runs.
+        $application->forceFill(['status' => 'active'])->save();
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
+        $this->actingAs($user)
+            ->call(
+                'POST',
+                '/api/projects/upload-files?service_id='.VirtualService::ID.'&domain_id='.$application->id.'&filename=site.zip',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'application/zip'],
+                "PK\x03\x04ZIP-BYTES",
+            )
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain_id.0', ProvisionWaiter::STILL_CREATING);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+        $this->actingAs($user)
+            ->postJson('/api/projects/deploy', [
+                'service_id' => VirtualService::ID,
+                'domain_id' => $application->id,
+                'source_type' => 'files',
+                'remote_filepath' => ['project/.panelalpha-upload/site.zip'],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain_id.0', ProvisionWaiter::STILL_CREATING);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload')
+            || str_contains($request->url(), '/deploy-archive'));
+    }
+
+    /**
+     * A project the *plain* domain step
+     * created (no `source_type`, so the classic project a WordPress or git
+     * install uses) is not in files onboarding, and the upload refuses it with
+     * "This project is not in files onboarding". The CA therefore has to name
+     * the files source on the domain step.
+     */
+    public function test_the_plain_domain_step_project_answers_the_reported_422(): void
+    {
+        $this->configureEngine();
+        $finished = $this->engineProject(92, 'ssbfiles2', ['domain' => 'ssbfiles2.example.com']);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 92,
+                'username' => 'ssbfiles2',
+                'details' => ['username' => 'ssbfiles2', 'domain' => 'ssbfiles2.example.com'],
+            ]], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show
+            'engine.example.com/api/tasks/92' => Http::response(['data' => ['id' => 92, 'status' => 'completed']]),
+            // Engine: core/app/Http/Controllers/UserController.php:1310 -> projects show
+            'engine.example.com/api/projects/ssbfiles2' => Http::response(['data' => $finished]),
+        ]);
+
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        $domain = $this->actingAs($user)
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'domain' => 'ssbfiles2.example.com',
+                'name' => 'ssbfiles2',
+            ])
+            ->assertStatus(202);
+
+        $application = Application::query()->where('engine_username', 'ssbfiles2')->sole();
+        $this->assertNull($application->onboarding_files_at);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
+        $this->actingAs($user)
+            ->call(
+                'POST',
+                '/api/projects/upload-files?service_id='.VirtualService::ID.'&domain_id='.$domain->json('data.id').'&filename=site.zip',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'application/zip'],
+                "PK\x03\x04ZIP-BYTES",
+            )
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('domain_id');
+    }
+
+    /**
+     * The project of a plain domain step is never marked for files onboarding,
+     * so a files deploy or upload answers "not in files onboarding" at once,
+     * even while its create task still runs: retrying cannot help.
+     */
+    public function test_a_files_deploy_onto_a_pending_plain_domain_step_project_is_refused_at_once(): void
+    {
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 94,
+                'username' => 'ssbfiles4',
+                'details' => ['username' => 'ssbfiles4', 'domain' => 'ssbfiles4.example.com'],
+            ]], 202),
+        ]);
+
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        $domain = $this->actingAs($user)
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'domain' => 'ssbfiles4.example.com',
+                'name' => 'ssbfiles4',
+            ])
+            ->assertStatus(202);
+
+        $application = Application::query()->where('engine_username', 'ssbfiles4')->sole();
+        $this->assertSame('pending', $application->status, 'the create task still runs');
+        $this->assertNotNull($application->onboarding_at, 'the plain domain step marks its classic project');
+
+        $refusal = 'This project is not in files onboarding. Use the project deploy instead.';
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519
+        $this->actingAs($user)
+            ->postJson('/api/projects/deploy', [
+                'service_id' => VirtualService::ID,
+                'domain_id' => $domain->json('data.id'),
+                'source_type' => 'files',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain_id.0', $refusal);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:492
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
+        $this->actingAs($user)
+            ->call(
+                'POST',
+                '/api/projects/upload-files?service_id='.VirtualService::ID.'&domain_id='.$domain->json('data.id').'&filename=site.zip',
+                [],
+                [],
+                [],
+                ['CONTENT_TYPE' => 'application/zip'],
+                "PK\x03\x04ZIP-BYTES",
+            )
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain_id.0', $refusal);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload')
+            || str_contains($request->url(), '/deploy-archive'));
+    }
+
+    /**
+     * A live git DinD project (the Engine deploys every git repo into DinD);
+     * its deploy is a redeploy, not an install.
      */
     private function liveGitDindApplication(User $user): Application
     {
-        // Its last deploy succeeded (`details.deployment_status`; the
-        // panel's redeploy row used to say so).
+        // Its last deploy succeeded (`details.deployment_status`).
         $application = $this->syncedApplication($user, 'site1', [
             'details' => ['template' => 'dind', 'git_repo' => 'https://github.com/example/site.git', 'deployment_status' => 'success'],
         ]);

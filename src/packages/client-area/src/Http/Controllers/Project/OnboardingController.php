@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
@@ -12,12 +13,15 @@ use PanelAlpha\ClientArea\Http\Requests\Project\ProjectDeployKeyRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\ProjectDeployRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\UploadFilesRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\TestGitUrlRequest;
+use PanelAlpha\ClientArea\Contracts\PreCreatedSites;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
+use PanelAlpha\ClientArea\Contracts\ServiceStatusGate;
 use PanelAlpha\ClientArea\Projects\OnboardingDeployService;
 use PanelAlpha\ClientArea\Projects\OnboardingGate;
 use PanelAlpha\ClientArea\Projects\OnboardingService;
 use PanelAlpha\ClientArea\Projects\OnboardingSshDeployService;
 use PanelAlpha\ClientArea\Projects\WordPressInstallService;
+use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\RequestBody;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
@@ -41,6 +45,8 @@ final class OnboardingController extends Controller
         private readonly ProjectPresenter $projects,
         private readonly WordPressInstallService $wordpress,
         private readonly OnboardingGate $gate,
+        private readonly PreCreatedSites $preCreated,
+        private readonly ServiceStatusGate $status,
     ) {}
 
     public function testGitUrl(TestGitUrlRequest $request): JsonResponse
@@ -67,9 +73,8 @@ final class OnboardingController extends Controller
     {
         $params = $request->validated();
 
-        // The files flow needs a project/domain to read the uploaded archive
-        // from; onboarding files deploys are gated on section O, so this only
-        // supports the git source for now (the CA tolerates has_example:false).
+        // Git source only: the files flow has no project to read the archive
+        // from yet (the CA tolerates has_example:false).
         return response()->json($this->onboarding->previewEnvExample([
             'repo_url' => Payload::nullableString($params['repo_url'] ?? null),
             'token' => Payload::nullableString($params['token'] ?? null),
@@ -81,24 +86,20 @@ final class OnboardingController extends Controller
      * POST /projects/upload-files (and the /instances alias): the raw body is
      * stored in the DinD project the files-source domain step created; the CA
      * sends `service_id`, `domain_id` and `filename` as query parameters and
-     * reads `response.data.remote_filepath`
-     * (`OnboardingModalWrapper.vue:905-916`). The old route had no
-     * privilege.
+     * reads `response.data.remote_filepath`. The old route had no privilege.
      */
     public function uploadFiles(UploadFilesRequest $request): JsonResponse
     {
         $params = $request->validated();
-        $this->gate->service($this->authenticatedUser($request), Payload::int($params['service_id'] ?? null) ?? 0);
+        $user = $this->authenticatedUser($request);
+        $this->refuseInactiveService($user, $params);
+        $service = $this->gate->service($user, Payload::int($params['service_id'] ?? null) ?? 0);
+        $this->gate->assertDomainOfService($user, $service, $params['domain_id'] ?? null);
 
-        $contents = RequestBody::buffer($request);
-
-        try {
-            $result = $this->deploySource->uploadFiles($this->authenticatedUser($request), $params, $contents);
-        } finally {
-            if (is_resource($contents)) {
-                fclose($contents);
-            }
-        }
+        $result = RequestBody::using(
+            $request,
+            fn ($contents): array => $this->deploySource->uploadFiles($user, $params, $contents),
+        );
 
         return response()->json($result);
     }
@@ -106,29 +107,53 @@ final class OnboardingController extends Controller
     /**
      * POST /projects/deploy (and the /instances alias): start the files-source
      * install deploy, or attach a git source to the container project the domain
-     * step created, and answer the old `InstanceResource` shape
-     * (`OnboardingModalWrapper.vue:924-940` / :607-624). The old
-     * route used the user-level `service.create_instance` privilege
-     *Enforced by the `privilege-user:` route middleware
-     * before validation. The plan's project types and the
-     * onboarding's shares as the old `deploy()` (InstanceController.php:1965,
-     * :2061-2078).
+     * step created, and answer the old `InstanceResource` shape. The user-level
+     * `service.create_instance` privilege is the `privilege-user:` route
+     * middleware's, checked before validation. The plan's project types and the
+     * onboarding's shares as the old `deploy()`.
      */
     public function deploy(ProjectDeployRequest $request): JsonResponse
     {
         $params = $request->validated();
         $user = $this->authenticatedUser($request);
-        $service = $this->gate->service($user, Payload::int($params['service_id'] ?? null) ?? 0);
+        $this->refuseInactiveService($user, $params);
         $git = ($params['source_type'] ?? null) === 'git';
-        $this->gate->assertProjectType($service, $git ? ServiceOnboarding::TYPE_GIT : ServiceOnboarding::TYPE_FILES);
+        $this->assertPlanAllows($user, $params, $git ? ServiceOnboarding::TYPE_GIT : ServiceOnboarding::TYPE_FILES);
         $shares = $this->gate->shares($user, $params);
 
-        $application = $git
-            ? $this->deploySource->deployFromGit($user, $params)
-            : $this->deploySource->deployFromFiles($user, $params);
+        $start = $git ? $this->deploySource->startFromGit($user, $params) : null;
+        $application = $start !== null ? $start->application : $this->deploySource->deployFromFiles($user, $params);
         $this->gate->share($user, $application, $shares);
 
-        return response()->json(['data' => $this->projects->present($application, $user)]);
+        $project = $this->projects->present($application, $user);
+        if ($start?->taskId !== null) {
+            $project = self::withStartedBranch($project, Payload::nullableString($params['branch'] ?? null));
+        }
+
+        return response()->json(['data' => $project]);
+    }
+
+    /**
+     * The branch the Engine accepted, until the next sync mirrors it; a branch
+     * the mirror already shows is left as it is.
+     *
+     * @param  array<string, mixed>  $project
+     * @return array<string, mixed>
+     */
+    private static function withStartedBranch(array $project, ?string $branch): array
+    {
+        if ($branch === null || $branch === '') {
+            return $project;
+        }
+        if (is_array($project['source'] ?? null) && ($project['source']['branch'] ?? null) === null) {
+            $project['source']['branch'] = $branch;
+        }
+        if (is_array($project['git_repository'] ?? null) && ($project['git_repository']['connected'] ?? null) === true
+            && ($project['git_repository']['branch'] ?? null) === null) {
+            $project['git_repository']['branch'] = $branch;
+        }
+
+        return $project;
     }
 
     /**
@@ -142,8 +167,7 @@ final class OnboardingController extends Controller
     {
         $params = $request->validated();
         $user = $this->authenticatedUser($request);
-        $service = $this->gate->service($user, Payload::int($params['service_id'] ?? null) ?? 0);
-        $this->gate->assertProjectType($service, ServiceOnboarding::TYPE_GIT);
+        $this->assertPlanAllows($user, $params, ServiceOnboarding::TYPE_GIT);
         $shares = $this->gate->shares($user, $params);
 
         $result = $this->sshDeploy->create($user, $params);
@@ -156,26 +180,60 @@ final class OnboardingController extends Controller
     }
 
     /**
-     * POST /projects/install: the CA's "Install WordPress" create
-     * (`OnboardingModalWrapper.vue:1605-1621`) on the classic project its domain
-     * step created (`domain_id`). Queues the install (Engine 2.2.0) and
-     * answers the old 201 `InstanceResource` (old InstanceController::install
-     * :438-492) with `async_status.installation: in_progress`; the CA waits for
+     * POST /projects/install: the CA's "Install WordPress" create on the
+     * classic project its domain step created (`domain_id`). Queues the install
+     * and answers the old 201 `InstanceResource` with
+     * `async_status.installation: in_progress`; the CA waits for
      * `user.instance.installation_finished|failed`. The plan's project types
-     * and the onboarding's shares as the old `install()`
-     * (InstanceController.php:338, :472-486).
+     * and the onboarding's shares as the old `install()`.
      */
     public function install(InstallWordPressRequest $request): JsonResponse
     {
         $params = $request->validated();
         $user = $this->authenticatedUser($request);
-        $service = $this->gate->service($user, Payload::int($params['service_id'] ?? null) ?? 0);
-        $this->gate->assertProjectType($service, ServiceOnboarding::TYPE_WORDPRESS);
+        // The install writes to an existing project (`domain_id`) that no route
+        // parameter names, so the service status middleware does not see it.
+        $refusal = $this->status->serviceRefusal($user, Payload::int($params['service_id'] ?? null) ?? 0);
+        if ($refusal !== null) {
+            abort(403, $refusal);
+        }
+        $service = $this->assertPlanAllows($user, $params, ServiceOnboarding::TYPE_WORDPRESS);
         $shares = $this->gate->shares($user, $params);
 
-        $application = $this->wordpress->start($user, $params);
+        $application = $this->preCreated->take($user, $service, $params) ?? $this->wordpress->start($user, $params);
         $this->gate->share($user, $application, $shares);
 
         return response()->json(['data' => $this->projects->present($application, $user)], 201);
+    }
+
+    /**
+     * The upload and the deploy write into the domain step's project, which no
+     * route parameter names, so the service status middleware never sees them.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function refuseInactiveService(Authenticatable $user, array $params): void
+    {
+        $refusal = $this->status->serviceRefusal($user, Payload::int($params['service_id'] ?? null) ?? 0);
+        if ($refusal !== null) {
+            abort(403, $refusal);
+        }
+    }
+
+    /**
+     * The request's `service_id` is one of the user's services (else 404) and
+     * its plan offers the project type.
+     *
+     * @param  array<string, mixed>  $params
+     * @param  ServiceOnboarding::TYPE_*  $type
+     */
+    private function assertPlanAllows(Authenticatable $user, array $params, string $type): HostingService
+    {
+        $service = $this->gate->service($user, Payload::int($params['service_id'] ?? null) ?? 0);
+        $this->gate->assertProjectType($service, $type);
+        // The project in `domain_id` is the named service's.
+        $this->gate->assertDomainOfService($user, $service, $params['domain_id'] ?? null);
+
+        return $service;
     }
 }

@@ -5,13 +5,16 @@ namespace Tests\Feature\ClientArea;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
-use PanelAlpha\ClientArea\Jobs\Application\CopyProjectJob;
+use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Jobs\Application\WatchCopyJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\ProjectService;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -228,14 +231,14 @@ class TypedProjectSourceTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1', ['details' => ['template' => 'dind']]),
         ]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
     }
 
     /**
-     * Run the 2.3.0 copy job with the Engine's 202 and return the pending row it
+     * Run the 2.3.0 copy with the Engine's 202 and return the pending row it
      * records for the copy. WatchCopyJob is faked: the row's later fate is each
      * test's own.
      */
@@ -252,7 +255,7 @@ class TypedProjectSourceTest extends TestCase
             'details' => ['domain' => 'site1copy.example.com', 'action' => 'copy', 'source_type' => 'project', 'from' => 'site1', 'copy_databases' => true],
         ]], 202)]);
 
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
+        app(ProjectService::class)->copy($source, User::query()->firstOrFail(), null);
 
         return Application::query()->where('engine_username', 'site1copy')->firstOrFail();
     }
@@ -261,7 +264,7 @@ class TypedProjectSourceTest extends TestCase
      * The copy is a create with a `project` source (202 + `CopyProject`
      * task), never the synchronous clone; the task is followed by WatchCopyJob.
      */
-    public function test_the_copy_job_creates_the_copy_and_watches_its_task(): void
+    public function test_the_copy_creates_the_copy_and_watches_its_task(): void
     {
         $user = User::factory()->create();
         $source = $this->copySource($user);
@@ -276,7 +279,7 @@ class TypedProjectSourceTest extends TestCase
             'details' => ['action' => 'copy', 'source_type' => 'project', 'from' => 'site1', 'copy_databases' => true],
         ]], 202)]);
 
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
+        app(ProjectService::class)->copy($source, User::query()->firstOrFail(), null);
 
         Http::assertSent(fn ($request) => $request->method() === 'POST'
             && str_ends_with($request->url(), '/api/projects')
@@ -293,7 +296,7 @@ class TypedProjectSourceTest extends TestCase
      * files and databases. The local row is `pending` at once, so a CA read
      * cannot insert the copy as `active` and offer actions on it.
      */
-    public function test_the_copy_job_records_a_pending_row_for_the_copy(): void
+    public function test_the_copy_records_a_pending_row_for_the_copy(): void
     {
         $user = User::factory()->create();
         $source = $this->copySource($user);
@@ -374,8 +377,81 @@ class TypedProjectSourceTest extends TestCase
         $copy->refresh();
         $this->assertSame('suspended', $copy->status);
         $this->assertSame(11, $copy->engine_project_id);
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FINISHED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FINISHED_TYPE
             && $n->application->id === $copy->id);
+    }
+
+    /**
+     * A finished copy of a WordPress project is a new site for the paid
+     * edition's plan steps (old `CopyInstanceController` installed it through
+     * `InstallInstance`, which queued `PostInstallInstanceSteps`), also when an
+     * Admin Area clone made it; a template's own frozen copy and a copy of
+     * another kind are not.
+     */
+    public function test_a_finished_wordpress_copy_is_announced_as_a_new_site(): void
+    {
+        $user = User::factory()->create();
+        $source = $this->copySource($user);
+        $source->update(['type' => Application::TYPE_WORDPRESS]);
+        $copy = $this->pendingCopy($source);
+
+        Notification::fake();
+        // Engine: core/app/Http/Controllers/TaskController.php:206 -> show
+        Http::fake(['engine.example.com/api/tasks/77*' => Http::response(['data' => ['id' => 77, 'status' => 'completed', 'details' => ['action' => 'copy']]])]);
+        // Engine: core/app/Http/Resources/UserResource.php:60 (`source` on UserController::show)
+        Http::fake(['engine.example.com/api/projects/site1copy' => Http::response(['data' => $this->engineProject(11, 'site1copy', ['domain' => 'site1copy.example.com'])])]);
+
+        foreach ([[null, true], [WatchCopyJob::PURPOSE_CLONE, true], [WatchCopyJob::PURPOSE_TEMPLATE.'4', false]] as [$purpose, $announced]) {
+            Event::fake([WordPressSiteCreated::class]);
+
+            (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp(), purpose: $purpose))->handle(app(ApplicationSynchronizer::class));
+
+            if ($announced) {
+                Event::assertDispatched(WordPressSiteCreated::class, fn (WordPressSiteCreated $e): bool => $e->application->id === $copy->id && $e->origin === WordPressSiteCreated::COPY);
+            } else {
+                Event::assertNotDispatched(WordPressSiteCreated::class);
+            }
+        }
+
+        $source->update(['type' => Application::TYPE_CUSTOM]);
+        $copy->update(['type' => null]);
+        Event::fake([WordPressSiteCreated::class]);
+        (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
+        Event::assertNotDispatched(WordPressSiteCreated::class);
+    }
+
+    /**
+     * The Client Area's Copy offers its `installation_finished` to the new
+     * site's listeners, which may hold it (the paid onboarding solution); an
+     * Admin Area clone tells the user nothing, so it has nothing to hold.
+     */
+    public function test_a_copys_finished_notification_can_be_held(): void
+    {
+        $user = User::factory()->create();
+        $source = $this->copySource($user);
+        $source->update(['type' => Application::TYPE_WORDPRESS]);
+        $this->pendingCopy($source);
+
+        Notification::fake();
+        // Engine: core/app/Http/Controllers/TaskController.php:206 -> show
+        Http::fake(['engine.example.com/api/tasks/77*' => Http::response(['data' => ['id' => 77, 'status' => 'completed', 'details' => ['action' => 'copy']]])]);
+        // Engine: core/app/Http/Resources/UserResource.php:60 (`source` on UserController::show)
+        Http::fake(['engine.example.com/api/projects/site1copy' => Http::response(['data' => $this->engineProject(11, 'site1copy', ['domain' => 'site1copy.example.com'])])]);
+
+        Event::fake([ClientAreaNotificationRequested::class]);
+        $seen = [];
+        Event::listen(WordPressSiteCreated::class, function (WordPressSiteCreated $event) use (&$seen): void {
+            $seen[] = $event->finishedNotification;
+            $event->holdFinishedNotification();
+        });
+        foreach ([[null, WatchCopyJob::FINISHED_TYPE], [WatchCopyJob::PURPOSE_CLONE, null]] as [$purpose, $offered]) {
+            $seen = [];
+
+            (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp(), purpose: $purpose))->handle(app(ApplicationSynchronizer::class));
+
+            $this->assertSame([$offered], $seen);
+            Event::assertNotDispatched(ClientAreaNotificationRequested::class);
+        }
     }
 
     /**
@@ -397,7 +473,7 @@ class TypedProjectSourceTest extends TestCase
         (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
 
         $this->assertDatabaseMissing('applications', ['engine_username' => 'site1copy']);
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FAILED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FAILED_TYPE
             && $n->application->id === $source->id);
     }
 
@@ -414,7 +490,7 @@ class TypedProjectSourceTest extends TestCase
         (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
 
         $this->assertDatabaseMissing('applications', ['engine_username' => 'site1copy']);
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FAILED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FAILED_TYPE
             && $n->application->id === $source->id
             && ($n->payload['message'] ?? null) === 'The copy was cancelled.');
     }
@@ -435,7 +511,7 @@ class TypedProjectSourceTest extends TestCase
         (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
 
         $copy = Application::query()->where('engine_username', 'site1copy')->firstOrFail();
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FINISHED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FINISHED_TYPE
             && $n->application->id === $copy->id);
     }
 
@@ -475,7 +551,7 @@ class TypedProjectSourceTest extends TestCase
 
         $copy = Application::query()->where('engine_username', 'site1copy')->firstOrFail();
         $this->assertSame('active', $copy->status);
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FINISHED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FINISHED_TYPE
             && $n->application->id === $copy->id);
     }
 
@@ -493,7 +569,7 @@ class TypedProjectSourceTest extends TestCase
         (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
 
         $this->assertSame(0, Application::query()->where('engine_username', 'site1copy')->count());
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FAILED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FAILED_TYPE
             && $n->application->id === $source->id);
     }
 
@@ -508,7 +584,7 @@ class TypedProjectSourceTest extends TestCase
 
         (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
 
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FAILED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FAILED_TYPE
             && $n->application->id === $source->id);
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/projects/site1copy'));
     }
@@ -530,7 +606,7 @@ class TypedProjectSourceTest extends TestCase
 
         (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp()))->handle(app(ApplicationSynchronizer::class));
 
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === CopyProjectJob::FAILED_TYPE
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === WatchCopyJob::FAILED_TYPE
             && $n->application->id === $source->id
             && $n->isError === true
             && ! str_contains((string) ($n->payload['message'] ?? ''), '/home/'));

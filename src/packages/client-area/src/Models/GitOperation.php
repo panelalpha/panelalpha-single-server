@@ -35,10 +35,6 @@ use Throwable;
  * @property Carbon $created_at
  * @property Carbon $updated_at
  * @property Application $application
- *
- * Permanent panel code: the git operation history is the old panel's design
- * and the Engine does not need to keep one (checked 2026-10-14), so it moved
- * from client-area-legacy into the controller.
  */
 class GitOperation extends Model
 {
@@ -129,7 +125,7 @@ class GitOperation extends Model
         if ($date !== null && $date !== '') {
             try {
                 // An Engine `git/commits` `date` carries the author's UTC offset
-                // (recorded: `2026-03-20T09:28:21-04:00`); the panel stores UTC, so
+                // (`2026-03-20T09:28:21-04:00`); the panel stores UTC, so
                 // convert before the datetime cast drops the offset.
                 $at = Carbon::parse($date)->utc();
             } catch (Throwable) {

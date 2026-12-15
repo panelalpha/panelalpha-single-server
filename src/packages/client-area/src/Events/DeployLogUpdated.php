@@ -18,11 +18,8 @@ use PanelAlpha\ClientArea\Models\Application;
  * The Client Area appends `lines` to the console and uses `base_offset` /
  * `next_offset` to detect gaps; a terminal `status` (no lines) tells it to
  * reconcile once via GET. It subscribes with Echo's default namespace
- * (`App\Events`), so `broadcastAs()` returns that legacy name.
- *
- * The controller's deploy watcher (`WatchDeployJob`) fires it; it was
- * client-area-legacy's with the panel deploy
- * history until then, under the same broadcast name and payload.
+ * (`App\Events`), so `broadcastAs()` returns that legacy name. Fired by
+ * `WatchDeployJob`.
  */
 final class DeployLogUpdated implements ShouldBroadcast
 {

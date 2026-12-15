@@ -5,12 +5,8 @@ namespace PanelAlpha\ClientArea\Projects;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * A seam: the auto-deploy Engine hook and the git provider
- * webhook (the Engine has no provider webhook, so the panel registers it, as
- * the old panel did; not needed from the Engine).
- *
- * The controller default is {@see GitAutoDeployService} (`bindIf`, so an
- * edition may still replace it).
+ * The auto-deploy Engine hook and the git provider webhook. The Engine has no
+ * provider webhook, so the panel registers it, as the old panel did.
  */
 interface GitAutoDeployHooks
 {

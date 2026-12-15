@@ -10,8 +10,8 @@ use PanelAlpha\ClientArea\Support\Payload;
 /**
  * The end of a watched deploy task's log, kept for a deploy the Engine's history
  * cannot list: the task ended without
- * naming a deploy (it failed or was cancelled before the deploy log started, or
- * an Engine before `6763cdc64`), or a failed create's rollback deleted the deploy
+ * naming a deploy (it failed or was cancelled before the deploy log started),
+ * or a failed create's rollback deleted the deploy
  * log (Engine `Jobs/DeployProject.php:144-166`, `Lib/Task/DeployLogTail.php`).
  * The task log is the only record of why it failed, and the Engine prunes tasks,
  * so the watcher keeps the last lines here, one row per Engine task. Everything

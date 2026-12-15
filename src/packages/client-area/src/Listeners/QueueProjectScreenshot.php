@@ -9,6 +9,7 @@ final class QueueProjectScreenshot
 {
     public const TYPES = [
         'user.instance.installation_finished',
+        'user.instance.import_finished',
         'user.instance.redeploy_finished',
         'user.instance.git_auto_deploy_finished',
         'user.instance.create_staging_finished',

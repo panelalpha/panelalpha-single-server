@@ -16,13 +16,8 @@ use Throwable;
 
 /**
  * Follows one project's git-hook deploys in the Engine's deploy history
- * ({@see HookDeployFollower}). Fanned out by
- * `FollowGitHookDeploysJob`, one job per hooked application, so a slow or
- * failing project cannot hold up the rest. The queue behaviour is
- * the retired `ImportAutoDeployDeliveriesJob`'s.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller.
+ * ({@see HookDeployFollower}). Fanned out by `FollowGitHookDeploysJob`, one job
+ * per hooked application, so a slow or failing project cannot hold up the rest.
  */
 final class FollowProjectHookDeploysJob implements ShouldQueue, ShouldBeUnique
 {
@@ -81,9 +76,8 @@ final class FollowProjectHookDeploysJob implements ShouldQueue, ShouldBeUnique
 
     /**
      * The worker gave up on this run (timeout or an unexpected error): tell the
-     * CA with the auto-deploy failure type, as the retired import did. Normal
-     * Engine hiccups never reach here – `handle()` reports them so the next
-     * scheduled run retries.
+     * CA with the auto-deploy failure type. Normal Engine hiccups never reach
+     * here – `handle()` reports them so the next scheduled run retries.
      */
     public function failed(?Throwable $exception = null): void
     {

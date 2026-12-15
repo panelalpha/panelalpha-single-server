@@ -9,22 +9,17 @@ use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 
 /**
  * The deploy history and the live deploy view of a container project, read from
- * the Engine (which lists them since `53c9a6ff4`).
+ * the Engine.
  *
  * The Engine lists the deploys it keeps a log of, newest first
- * (`GET /projects/{u}/deploys`), whoever started them – the panel, Connect AI/MCP,
- * `pae` or a deploy hook – and pages any kept deploy's log by its id
- * (`GET /projects/{u}/deploys/{id}/log`). A deploy the Engine no longer keeps is
- * not shown. The only panel-side entries are the task-log tails of watched
- * deploys that never had a log the Engine could list ({@see DeployTaskTail},
- * the fallback); their CA id is `task-<engine task id>`.
- *
- * Each entry is normalised to the Client Area's vocabulary here (status,
- * `source_type`, the warning of a partial deploy) and shaped by
- * `DeployHistoryPresenter`.
+ * (`GET /projects/{u}/deploys`), whoever started them, and pages any kept
+ * deploy's log by its id (`GET /projects/{u}/deploys/{id}/log`). The only
+ * panel-side entries are the task-log tails of watched deploys the Engine never
+ * listed ({@see DeployTaskTail}); their CA id is `task-<engine task id>`.
  */
 final class DeployHistoryService
 {
@@ -55,7 +50,7 @@ final class DeployHistoryService
     {
         $entries = [];
         $listed = [];
-        foreach ((new ProjectsApi($application->engine()))->deploys($application->engineProject()) as $item) {
+        foreach ($this->engineDeploys($application) as $item) {
             $entry = $this->fromEngine($application, $item);
             if ($entry === null) {
                 continue;
@@ -80,6 +75,25 @@ final class DeployHistoryService
     }
 
     /**
+     * The Engine's deploys of the project. A project the Engine does not have
+     * (yet, or any more) has none rather than a "Project not found" error.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function engineDeploys(Application $application): array
+    {
+        try {
+            return (new ProjectsApi($application->engine()))->deploys($application->engineProject());
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus === 404) {
+                return [];
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
      * One deploy with its whole log (paged from the Engine), or a stored task
      * tail. An unknown id is a 404, like the old `findOrFail`.
      *
@@ -101,8 +115,7 @@ final class DeployHistoryService
 
         $api = new ProjectsApi($application->engine());
         // The Engine keeps only its newest deploy logs: a pruned or unknown
-        // deploy is its 404 "Deploy not found", which renders as the CA's 404
-        // like the old `findOrFail`.
+        // deploy is its 404, rendered as the CA's 404.
         $read = $api->deployLogOf($application->engineProject(), $logId);
         $entry = $this->fromEngine($application, $read);
         if ($entry === null) {
@@ -173,6 +186,14 @@ final class DeployHistoryService
             $page['error'] = EngineText::sanitize($error);
         }
 
+        // A deploy the Engine finished with warnings (`partial`: no application recognised in the files, a failed health check) is
+        // a finished one, as in the history: what it warns about is the CA's `warning` (its amber box and the create wizard's
+        // result), never the red `error`. The Engine's page lists them as `warnings`, which the CA does not read.
+        if (Payload::nullableString($page['status'] ?? null) === 'partial') {
+            $page['warning'] = self::warningOf($page);
+            $page['error'] = null;
+        }
+
         return ['panel' => $newest, 'engine' => $page];
     }
 
@@ -223,7 +244,10 @@ final class DeployHistoryService
         }
 
         $engineStatus = Payload::nullableString($item['status'] ?? null);
-        $status = DeployState::caStatus($engineStatus);
+        // A create deploy waiting for the project's files has neither run nor
+        // failed: the CA reads it as `running` beside `waiting_for_files`
+        // ({@see ProjectSourceDetails}), never as "Last deploy failed".
+        $status = $engineStatus === DeployState::ENGINE_WAITING ? DeployState::STATUS_RUNNING : DeployState::caStatus($engineStatus);
         $error = Payload::nullableString($item['error'] ?? null);
         $error = $error === null || $error === '' ? null : EngineText::sanitize($error);
         // A partial deploy is a finished one with a warning: the CA renders `error` as a red box even on a green

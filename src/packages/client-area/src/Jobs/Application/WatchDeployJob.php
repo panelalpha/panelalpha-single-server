@@ -10,17 +10,21 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\DeployLogUpdated;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\DeployTaskTail;
+use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PanelAlpha\ClientArea\Projects\DeployedCommit;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\ProjectSourceDetails;
 use PanelAlpha\ClientArea\Projects\ProjectSourceReport;
+use PanelAlpha\ClientArea\Projects\StagedArchive;
+use PanelAlpha\ClientArea\Projects\TaskLogTail;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Tasks\EngineTaskError;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
-use PanelAlpha\EngineClient\Api\FilesApi;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
@@ -30,18 +34,13 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use Throwable;
 
 /**
- * Follows one container-project deploy the panel started to its end
- * (formerly client-area-legacy's `WatchDeployLogJob`, which kept a
- * `deploy_logs` row – the history is the Engine's now, so this job keeps
- * none).
+ * Follows one container-project deploy the panel started to its end. The
+ * deploy history is the Engine's, so this job keeps none.
  *
  * It polls `GET tasks/{taskId}` until the task names its deploy in
- * `details.deploy_id` (`Jobs/RebuildProject.php::recordDeployId`; a create task
- * too since Engine `6763cdc64`, `Jobs/DeployProject.php::recordDeployId`), then
- * accepts only `deploy-log` pages whose `id` equals it (any other page is the
- * previous deploy) and broadcasts each chunk as `DeployLogUpdated` for the CA's
- * live console. It never compares clock values (`started_at` is unix seconds –
- * `Lib/Deploy/DeployLog/DeployStatus.php:66`). `more=true` is drained over
+ * `details.deploy_id`, then accepts only `deploy-log` pages whose `id` equals
+ * it (any other page is the previous deploy) and broadcasts each chunk as
+ * `DeployLogUpdated` for the CA's live console. `more=true` is drained over
  * re-dispatches; 403/404 from `deploy-log` are terminal, 5xx is a hiccup.
  *
  * When the deploy ends it deletes the staged archive, syncs the mirror, records
@@ -49,13 +48,9 @@ use Throwable;
  * notification it was given (`*_finished` / `*_failed`). A partial deploy is a
  * finished one; its Engine `error` is a warning and is not sent.
  *
- * When the task ends without naming a deploy (it failed or was cancelled before
- * the deploy log started, or an older Engine), or a failed create's rollback
- * deleted the deploy log, the Engine's history has nothing to list: the end of
- * the task's own log (`GET tasks/{id}/logs`, which carries every deploy line and
- * the deploy log's last lines, `Lib/Task/DeployLogTail.php`) is kept as the
- * task's {@see DeployTaskTail}. The tail is best
- * effort and never fails the watcher. `failed()` always ends the CA spinner.
+ * When the task ends without naming a deploy, or a failed create's rollback
+ * deleted the deploy log, the end of the task's own log is kept as the task's
+ * {@see DeployTaskTail} (best effort). `failed()` always ends the CA spinner.
  */
 final class WatchDeployJob implements ShouldQueue
 {
@@ -72,32 +67,25 @@ final class WatchDeployJob implements ShouldQueue
 
     private const POLL_SECONDS = 3;
 
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
-
     /** Engine deploy-log terminal statuses (`DeployLogger`). */
     private const TERMINAL = ['success', 'partial', 'failed', 'cancelled'];
+
+    public const NOT_ROUTED_MESSAGE = 'The project was deployed, but its domain does not reach it: the web server answers its own "Page Not Found" page.';
 
     /**
      * How long after the deploy log's `finished_at` the watcher waits for the
      * deploy's Engine task to end before it notifies anyway. The Engine closes
-     * the log before its post-deploy steps (the generation settle, the
-     * webserver rebuild, the create follow-up – Engine #1528), and every
-     * project action answers 409 busy until the task ends: a notification
-     * sent at the log's end lets the CA enable actions 10–50 s too early.
+     * the log before its post-deploy steps and every project action answers
+     * 409 busy until the task ends, so notifying at the log's end would let the
+     * CA enable actions too early.
      */
     public const SETTLE_WAIT_SECONDS = 180;
 
-    /**
-     * Task-log lines kept when the deploy log is missing: the Engine keeps the
-     * last 150 deploy-log lines of a failed deploy on its task
-     * (`DeployLogTail::MAX_LINES`).
-     */
-    public const TASK_LOG_TAIL_LINES = 150;
+    /** Task-log lines kept when the deploy log is missing. */
+    public const TASK_LOG_TAIL_LINES = TaskLogTail::MAX_LINES;
 
-    /** Task-log pages (2000 lines each) read for the tail before giving up. */
-    public const TASK_LOG_MAX_PAGES = 10;
+    /** Task-log pages read for the tail before giving up. */
+    public const TASK_LOG_MAX_PAGES = TaskLogTail::MAX_PAGES;
 
     public function __construct(
         public readonly int $applicationId,
@@ -250,7 +238,7 @@ final class WatchDeployJob implements ShouldQueue
             return;
         }
 
-        $this->deleteArchive($application);
+        StagedArchive::delete($application, $this->archivePath);
 
         // The watcher gave up: whatever it cached about the deploy is the next
         // read's to re-read, not something to keep showing.
@@ -313,9 +301,9 @@ final class WatchDeployJob implements ShouldQueue
             $error = $ok ? null : $this->taskError($details);
         } elseif (in_array($status, ['failed', 'cancelled'], true)) {
             // A cancellation is its own terminal state; the installation counts
-            // it as failed and retry-install accepts it (V6).
+            // it as failed and retry-install accepts it.
             $outcome = $status === 'cancelled' ? DeployState::STATUS_CANCELLED : DeployState::STATUS_FAILED;
-            $error = $this->taskError($details);
+            $error = $this->taskError($details, $status);
         } else {
             // Queued/running, deploy not started yet.
             $this->retryLater($application, $startedAt, null, $this->offset, 0);
@@ -360,7 +348,7 @@ final class WatchDeployJob implements ShouldQueue
         }
 
         $outcome = $status === 'cancelled' ? DeployState::STATUS_CANCELLED : DeployState::STATUS_FAILED;
-        $error = $this->taskError(Payload::object($task['details'] ?? null));
+        $error = $this->taskError(Payload::object($task['details'] ?? null), $status);
         $this->storeTaskLogTail($application, $taskId, $deployId, $outcome, $error, $startedAt);
         $this->finish($application, $outcome, $error);
 
@@ -368,15 +356,15 @@ final class WatchDeployJob implements ShouldQueue
     }
 
     /**
-     * Keep the end of the task's log (`GET /tasks/{id}/logs`, its last
-     * `TASK_LOG_TAIL_LINES`) as the task's {@see DeployTaskTail}, which the
-     * deploy history lists beside the Engine's deploys. Best effort: a failed
-     * read is reported and the deploy finishes without it.
+     * Keep the end of the task's log ({@see TaskLogTail}) as the task's
+     * {@see DeployTaskTail}, which the deploy history lists beside the
+     * Engine's deploys. Best effort: a failed read is reported and the deploy
+     * finishes without it.
      */
     private function storeTaskLogTail(Application $application, int $taskId, ?string $deployId, string $status, ?string $error, int $startedAt): void
     {
         try {
-            $tail = $this->taskLogTail($application, $taskId);
+            $tail = TaskLogTail::read($application, $taskId);
         } catch (EngineException|EngineValidationException $e) {
             report($e);
 
@@ -396,50 +384,6 @@ final class WatchDeployJob implements ShouldQueue
     }
 
     /**
-     * @return list<array{ts: int, stage: string|null, level: string, msg: string}>
-     */
-    private function taskLogTail(Application $application, int $taskId): array
-    {
-        $api = new TasksApi($application->engine());
-        $tail = [];
-        $afterId = 0;
-
-        for ($page = 0; $page < self::TASK_LOG_MAX_PAGES; $page++) {
-            $read = $api->logs($taskId, $afterId);
-            foreach ($read['lines'] as $line) {
-                $tail[] = [
-                    'ts' => self::unixTime($line['created_at'] ?? null),
-                    'stage' => Payload::nullableString($line['stage'] ?? null),
-                    'level' => Payload::nullableString($line['level'] ?? null) ?? 'info',
-                    'msg' => Payload::string($line['log'] ?? ''),
-                ];
-            }
-            $tail = array_slice($tail, -self::TASK_LOG_TAIL_LINES);
-
-            if ($read['lines'] === [] || $read['next_after_id'] <= $afterId) {
-                break;
-            }
-            $afterId = $read['next_after_id'];
-        }
-
-        return $tail;
-    }
-
-    private static function unixTime(mixed $value): int
-    {
-        $raw = Payload::nullableString($value);
-        if ($raw === null || $raw === '') {
-            return time();
-        }
-
-        try {
-            return Carbon::parse($raw)->getTimestamp();
-        } catch (Throwable) {
-            return time();
-        }
-    }
-
-    /**
      * @param  array<string, mixed>  $details
      */
     private function deployIdOf(array $details): ?string
@@ -456,23 +400,15 @@ final class WatchDeployJob implements ShouldQueue
     }
 
     /**
-     * @param  array<string, mixed>  $details  task `details` (`error` / `problems[].message`)
+     * The task's own error. A task cancelled before its deploy started has
+     * none and did not fail: it is recorded as cancelled with no error, not
+     * as "The deploy failed before it started.".
+     *
+     * @param  array<string, mixed>  $details
      */
-    private function taskError(array $details): string
+    private function taskError(array $details, string $status = 'failed'): ?string
     {
-        $error = Payload::nullableString($details['error'] ?? null);
-        if ($error !== null && $error !== '') {
-            return $error;
-        }
-
-        foreach (Payload::objects($details['problems'] ?? null) as $problem) {
-            $message = Payload::nullableString($problem['message'] ?? null);
-            if ($message !== null && $message !== '') {
-                return $message;
-            }
-        }
-
-        return 'The deploy failed before it started.';
+        return EngineTaskError::ofDetails($details) ?? ($status === 'cancelled' ? null : 'The deploy failed before it started.');
     }
 
     /**
@@ -488,7 +424,7 @@ final class WatchDeployJob implements ShouldQueue
             $error = EngineText::sanitize($error);
         }
 
-        $this->deleteArchive($application);
+        StagedArchive::delete($application, $this->archivePath);
 
         $this->broadcast($application, $status, $this->offset, [], null, null);
 
@@ -496,6 +432,14 @@ final class WatchDeployJob implements ShouldQueue
             app(ApplicationSynchronizer::class)->sync($application->engine_id);
         } catch (EngineException $e) {
             report($e);
+        }
+
+        // A create the user cancelled: the Engine removes the project, and the
+        // sync above dropped its row. Nothing failed and nothing is left, so no
+        // "Installation of … failed." notification, alert or bell entry; the
+        // cancelled broadcast above ends the deploy log.
+        if ($status === DeployState::STATUS_CANCELLED && ! Application::query()->whereKey($application->id)->exists()) {
+            return;
         }
 
         $finished = $status === DeployState::STATUS_FINISHED;
@@ -506,59 +450,30 @@ final class WatchDeployJob implements ShouldQueue
         $this->refreshSourceFacts($application);
 
         if ($finished) {
-            $this->recordDeployedCommit($application);
+            // The mirror was just synced; the fallback commit is on the fresh row.
+            $fresh = $application->fresh();
+            if ($fresh !== null) {
+                DeployedCommit::recordAfterDeploy($fresh);
+            }
+        }
+
+        // The Engine ends a deploy `success` while the domain answers the
+        // webserver's own 404 page (no vhost routes to the app); it records that
+        // only in the project's reachability detail.
+        if ($finished && $this->domainNotRouted($application)) {
+            $finished = false;
+            $error = self::NOT_ROUTED_MESSAGE;
         }
 
         // A finished (also partial) deploy's Engine `error` is a warning (e.g.
         // a self-signed certificate) and is not sent.
         $payload = ! $finished && is_string($error) && $error !== '' ? ['message' => $error] : [];
+        // A cancel is no failure to mail: the open tab still hears of it.
+        if ($status === DeployState::STATUS_CANCELLED) {
+            $payload[ApplicationNotification::CANCELLED] = true;
+        }
 
         ClientAreaNotificationRequested::dispatch($application, $finished ? $this->finishedType : $this->failedType, extra: $payload, isError: ! $finished);
-    }
-
-    /**
-     * Record the commit the Engine actually deployed.
-     *
-     * The commit is the newest `success` or `partial` item of the Engine deploy
-     * list (`GET projects/{u}/deploys`, `Lib/Deploy/DeployLog/DeployHistory.php:109-118`,
-     * newest first). A webhook deploy moves the checkout without a new panel
-     * deploy, and the frozen `details.git_commit` would then name the old
-     * commit; the deploy list names the new one. When the list has no usable
-     * item (empty, an archive deploy, an older Engine, or the read fails and is
-     * reported), the `details.git_commit` the Engine wrote when the deploy
-     * finished is the fallback.
-     *
-     * The message and the UTC date come from `git/commits` through
-     * {@see DeployedCommit::record()}, which writes the three columns together;
-     * a hash missing from that list clears the old message and date. The mirror
-     * was just synced in `finish`, so read the fresh payload.
-     */
-    private function recordDeployedCommit(Application $application): void
-    {
-        $fresh = $application->fresh();
-        if ($fresh === null) {
-            return;
-        }
-
-        $deployed = null;
-        try {
-            $deployed = DeployedCommit::newestDeployed((new ProjectsApi($fresh->engine()))->deploys($fresh->engineProject()));
-        } catch (Throwable $e) {
-            // Best effort: the details fallback below still records a commit.
-            report($e);
-        }
-
-        if ($deployed === null) {
-            $details = Payload::object(($fresh->engine_payload ?? [])['details'] ?? null);
-            $commit = Payload::nullableString($details['git_commit'] ?? null);
-            if ($commit === null || $commit === '') {
-                return;
-            }
-
-            $deployed = ['commit' => $commit, 'branch' => null];
-        }
-
-        DeployedCommit::record($fresh, $deployed['commit'], $deployed['branch']);
     }
 
     private function retryLater(Application $application, int $startedAt, ?string $deployId, int $offset, int $hiccupAttempt): void
@@ -569,9 +484,7 @@ final class WatchDeployJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch(
             $this->applicationId,
@@ -604,24 +517,6 @@ final class WatchDeployJob implements ShouldQueue
     }
 
     /**
-     * The uploaded archive is no longer needed once the deploy task ends, on
-     * any terminal outcome. A failed delete must not
-     * fail the watcher – the deploy already ended.
-     */
-    private function deleteArchive(Application $application): void
-    {
-        if ($this->archivePath === null || $this->archivePath === '') {
-            return;
-        }
-
-        try {
-            (new FilesApi($application->engine()))->remove($application->engineProject(), $this->archivePath);
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    /**
      * @param  list<array<string, mixed>>  $lines
      * @param  array<string, mixed>|null  $page
      */
@@ -642,6 +537,32 @@ final class WatchDeployJob implements ShouldQueue
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Whether the Engine found the container project's domain answered by the
+     * webserver itself rather than by the app. Best effort: a failed read never
+     * holds the notification back.
+     *
+     * Engine: core/app/Http/Controllers/UserController.php:1172 -> show (`UserResource` details)
+     * Engine: core/app/System/Project/Dind/AppHealth.php:1164 (`health_reachable`, `not_routed` at AppReachability.php:20)
+     */
+    private function domainNotRouted(Application $application): bool
+    {
+        $fresh = $application->fresh();
+        if ($fresh === null || ! $fresh->isContainer()) {
+            return false;
+        }
+
+        try {
+            $project = (new ProjectsApi($fresh->engine()))->show($fresh->engineProject());
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+
+        return Payload::string(Payload::object($project['details'] ?? null)['health_reachable'] ?? '') === 'not_routed';
     }
 
     /**

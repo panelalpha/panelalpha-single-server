@@ -5,16 +5,12 @@ use PanelAlpha\ClientArea\Http\Controllers\Project\DeployHistoryController;
 use PanelAlpha\ClientArea\Projects\DeployHistoryService;
 
 /*
- * Deploy-log history and the live deploy view, read from
- * the Engine's deploy history (in client-area-legacy
- * before, mounted through the same
- * `ClientAreaRoutes::group()`, so the prefix and middleware stack are
- * unchanged). The CA builds the download URL by hand but sends it through axios,
- * which rewrites /instances -> /projects in single-server mode, so only the
- * /projects route exists. The privileges are the old deploy-log reads'.
+ * Deploy-log history and the live deploy view, read from the Engine. Only the
+ * /projects route exists: the CA's hand-built download URL goes through the
+ * axios /instances rewrite. The privileges are the old deploy-log reads'.
  *
  * `{logId}` is an Engine deploy id or a stored task tail
- * (`DeployHistoryService::LOG_ID_PATTERN`); it was the panel row's number.
+ * (`DeployHistoryService::LOG_ID_PATTERN`).
  */
 
 Route::get('/projects/{application}/deploy-logs', [DeployHistoryController::class, 'index'])

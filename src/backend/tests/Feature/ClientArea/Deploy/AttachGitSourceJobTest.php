@@ -11,24 +11,16 @@ use Illuminate\Support\Sleep;
 use PanelAlpha\ClientArea\Jobs\Application\AttachGitSourceJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\GitOperation;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Contract:
- *  - the onboarding domain step answers 202 while the Engine still builds the
- *    container, so `POST E/projects/{u}/source` answers a busy 409
- *    (`ProjectRebuild::whileIdle`, core/app/Lib/Project/ProjectRebuild.php:123 ->
- *    `DeployBusyException`);
- *  - AttachGitSourceJob retries that busy answer in the background, so the CA's
- *    `POST /projects/deploy` never reads it, and hands the accepted task to
- *    the controller's `WatchDeployJob` (the files-onboarding watcher, `installation_*`;
- *    the job carries its own state – no deploy row).
- *
- * The job is the second half of the `domain_id` git deploy: the route writes a
- * `deploy_logs` install row with no Engine task and dispatches this job.
+ * The second half of the `domain_id` git deploy. The Engine answers the source attach with a busy 409
+ * while it still builds the container, so the job retries in the background and hands the accepted
+ * task to `WatchDeployJob`.
  */
 class AttachGitSourceJobTest extends TestCase
 {
@@ -114,6 +106,48 @@ class AttachGitSourceJobTest extends TestCase
         $this->assertSame('ghp_secret', $application->gitToken());
         $this->assertSame('https://github.com/example/site.git', $application->git_source);
         $this->assertSame('github', $application->git_provider);
+    }
+
+    public function test_the_first_attach_records_the_clone_the_git_page_lists(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/UserController.php:1045 -> attachSource (202 + TaskResource)
+        Http::fake([
+            'engine.example.com/api/projects/site1/source' => Http::response(['data' => ['id' => 9, 'status' => 'queued']], 202),
+        ]);
+
+        Queue::fake();
+        $this->runOnce($application);
+
+        // The Engine clones inside the attach task; without a row in the panel's git log the Git page says
+        // "No Deployment Log Entries Yet" after the wizard deploy.
+        $this->assertDatabaseHas('git_operations', [
+            'application_id' => $application->id,
+            'action' => GitOperation::ACTION_CLONE,
+            'status' => GitOperation::STATUS_SUCCESS,
+        ]);
+    }
+
+    public function test_a_second_attach_of_a_connected_project_records_no_clone(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['git_source' => 'https://github.com/example/site.git'])->save();
+
+        // Engine: core/app/Http/Controllers/UserController.php:1045 -> attachSource (202 + TaskResource)
+        Http::fake([
+            'engine.example.com/api/projects/site1/source' => Http::response(['data' => ['id' => 9, 'status' => 'queued']], 202),
+        ]);
+
+        Queue::fake();
+        $this->runOnce($application);
+
+        $this->assertDatabaseMissing('git_operations', [
+            'application_id' => $application->id,
+            'action' => GitOperation::ACTION_CLONE,
+        ]);
     }
 
     public function test_it_does_not_wipe_a_saved_token_when_the_attach_sends_none(): void

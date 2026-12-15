@@ -5,14 +5,32 @@ namespace PanelAlpha\ClientArea\Projects;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * The Stack/Version label of a project on the admin lists and details (old
- * `App\Lib\Project\ProjectStack`, packages/api/app/Lib/Project/ProjectStack.php):
+ * The Stack/Version label of a project on the admin lists and details:
  * the detected stack's label when there is one, else WordPress (with its
  * version), the files source, a known recipe repository or the git repository
  * name.
+ *
+ * {@see self::displayName()} is the one map from a runtime or image name
+ * ("node") to the name people read ("Node.js").
  */
 final class ProjectStack
 {
+    /**
+     * Display names of known runtimes, keyed by the lower-case name.
+     *
+     * @var array<string, string>
+     */
+    private const DISPLAY_NAMES = [
+        'node' => 'Node.js',
+        'python' => 'Python',
+        'php' => 'PHP',
+        'golang' => 'Go',
+        'go' => 'Go',
+        'ruby' => 'Ruby',
+        'rust' => 'Rust',
+        'nginx' => 'Nginx',
+    ];
+
     /**
      * First-party source-recipe repositories; an unknown repository falls back
      * to its name.
@@ -28,6 +46,15 @@ final class ProjectStack
         'calcom/cal.diy' => 'Cal.com',
         'wordpress/wordpress' => 'WordPress',
     ];
+
+    /**
+     * The display name of a runtime or image name. The match is on the whole
+     * name and ignores case. Any other name is returned as it is.
+     */
+    public static function displayName(string $name): string
+    {
+        return self::DISPLAY_NAMES[strtolower($name)] ?? $name;
+    }
 
     /**
      * @param  array<string, mixed>|null  $detected

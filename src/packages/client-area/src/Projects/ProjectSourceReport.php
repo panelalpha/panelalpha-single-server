@@ -17,19 +17,17 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  * deploy-warnings alert show about a container project, read from the Engine:
  * the project inspect report (`GET projects/{u}/inspect`, Engine
  * `SourceInspectionController::project`) and the newest deploy of the history
- * ({@see DeployHistoryService}).
+ * ({@see DeployHistoryService}), with the archive modes "Upload new version"
+ * may offer.
  *
- * Inspect and the history are fetched independently. Inspect answering 403/404
- * (not a container project / unknown) or 422 (no `~/project` checkout yet, or a
- * deploy in the middle of replacing it) is expected and silent; any other
- * Engine failure is reported. One half failing leaves the other in the answer;
- * both failing is "not available" and the CA falls back to the project payload.
+ * Inspect and the history are fetched independently. Inspect answering
+ * 403/404/422 (not a container, unknown, no checkout yet) is expected and
+ * silent; any other Engine failure is reported. Both failing is "not
+ * available" and the CA falls back to the project payload.
  *
- * The Engine keeps deploy steps as shell: `application.commands.install` /
- * `build` are the build-stage commands joined with ` && `, an optional command
- * wrapped as `{ <cmd>; } || true` (`PlatformCommand::tolerantRun`). They are
- * split back into one entry per command here. The migrations are the
- * `upgrade` stage's `run` lines.
+ * The Engine joins build-stage commands with ` && ` and wraps optional ones as
+ * `{ <cmd>; } || true` (`PlatformCommand::tolerantRun`); they are split back
+ * into one entry per command here.
  */
 final class ProjectSourceReport
 {
@@ -120,10 +118,26 @@ final class ProjectSourceReport
             'database' => $inspect === [] ? null : $this->database($inspect, $app),
             'last_deploy' => $latest === null ? null : $this->lastDeploy($application, $latest, $inspect),
             'deploy_steps' => $this->steps($app),
+            'archive_modes' => self::archiveModes($application),
             // Inspect has no mid-deploy guard: it may read a checkout that is
             // being replaced and report a false not-deployable or drift.
             'warnings' => $running ? [] : $this->warnings($inspect, $app),
         ];
+    }
+
+    /**
+     * How "Upload new version" may write an archive into the project
+     * ({@see DeployService::redeploy()} `mode`): `overwrite` and `replace`, or
+     * only `replace` on an Engine without the choice. The Client Area offers
+     * the choice only when there is one.
+     *
+     * @return list<string>
+     */
+    private static function archiveModes(Application $application): array
+    {
+        return (new ProjectsApi($application->engine()))->choosesArchiveMode()
+            ? ProjectsApi::ARCHIVE_MODES
+            : [ProjectsApi::ARCHIVE_MODE_REPLACE];
     }
 
     /**

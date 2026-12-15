@@ -26,10 +26,10 @@ class DeployRefusalCleanupGapsTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", ['mode' => 'not-a-mode'])
-            // CA reads: src/components/modal/FilesUploadVersionModal.vue:518
+            // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
             ->assertStatus(422)
             ->assertJsonValidationErrors('mode');
 
@@ -47,10 +47,10 @@ class DeployRefusalCleanupGapsTest extends TestCase
             'engine.example.com/api/projects/site1/files/remove*' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/redeploy", ['remote_filepath' => self::ARCHIVE, 'mode' => 'not-a-mode'])
-            // CA reads: src/components/modal/FilesUploadVersionModal.vue:518
+            // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
             ->assertStatus(422)
             ->assertJsonValidationErrors('mode');
     }
@@ -60,10 +60,10 @@ class DeployRefusalCleanupGapsTest extends TestCase
         $user = User::factory()->create();
         $this->configureEngine();
 
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', ['service_id' => VirtualService::ID, 'domain_id' => 999, 'source_type' => 'files', 'remote_filepath' => self::ARCHIVE])
-            // CA reads: src/components/onboarding/OnboardingModalWrapper.vue:924
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
             ->assertStatus(422);
 
         Http::assertNothingSent();
@@ -74,10 +74,10 @@ class DeployRefusalCleanupGapsTest extends TestCase
         $user = User::factory()->create();
         $this->syncedApplication($user);
 
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', ['service_id' => VirtualService::ID, 'source_type' => 'not-a-source', 'remote_filepath' => [self::ARCHIVE]])
-            // CA reads: src/components/onboarding/OnboardingModalWrapper.vue:924
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
             ->assertStatus(422);
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/remove'));
@@ -88,10 +88,10 @@ class DeployRefusalCleanupGapsTest extends TestCase
         $user = User::factory()->create();
         $this->configureEngine();
 
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:924
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', ['service_id' => VirtualService::ID, 'domain_id' => 999, 'source_type' => 'not-a-source', 'remote_filepath' => [self::ARCHIVE]])
-            // CA reads: src/components/onboarding/OnboardingModalWrapper.vue:924
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
             ->assertStatus(422);
 
         Http::assertNothingSent();

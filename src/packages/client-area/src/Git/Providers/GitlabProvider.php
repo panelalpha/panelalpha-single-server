@@ -7,10 +7,6 @@ use PanelAlpha\ClientArea\Support\Payload;
 /**
  * GitLab repository webhooks, self-hosted instances included (old
  * `App\Lib\Apis\Gitlab`).
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller. Ported
- * from the old panel's `app/Lib/Apis/Gitlab.php`.
  */
 final class GitlabProvider extends AbstractProvider
 {

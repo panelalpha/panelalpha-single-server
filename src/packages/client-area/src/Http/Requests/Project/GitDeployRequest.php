@@ -18,7 +18,8 @@ final class GitDeployRequest extends FormRequest
     {
         return [
             'branch' => ['required', 'string', 'max:255'],
-            'env_vars' => ['nullable', 'array', 'max:200'],
+            // The Engine's own name rule, the same as the wizard's other deploy (POST /projects/deploy) holds.
+            'env_vars' => ['nullable', 'bail', new EnvVarNames, 'array', 'max:200'],
             'env_vars.*' => ['nullable', 'string', 'max:8192'],
         ];
     }

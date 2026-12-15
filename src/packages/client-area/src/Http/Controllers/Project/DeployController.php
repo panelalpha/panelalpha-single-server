@@ -6,10 +6,12 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Project\RedeployRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\RedeployUploadRequest;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\ClassicOnboardingState;
 use PanelAlpha\ClientArea\Projects\DeployService;
 use PanelAlpha\ClientArea\Support\RequestBody;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
@@ -26,6 +28,8 @@ final class DeployController extends Controller
 {
     use ResolvesAuthenticatedUser;
 
+    public const STILL_STARTING = 'The first deploy of this project is still starting. Cancel it again in a moment.';
+
     public function __construct(
         private readonly DeployService $deploys,
         private readonly ProjectPresenter $projects,
@@ -33,6 +37,12 @@ final class DeployController extends Controller
 
     public function cancel(Application $application): JsonResponse
     {
+        // The classic onboarding project is being replaced by the git one and
+        // nothing exists on the Engine to cancel yet: the Engine's "nothing
+        // runs" 409 (the CA keeps polling), not "container projects only".
+        if (ClassicOnboardingState::isReplacing($application)) {
+            throw new EngineRequestException(409, self::STILL_STARTING);
+        }
         $this->assertCustom($application);
 
         // 409 (nothing running) bubbles through to the CA, which keeps polling.
@@ -59,7 +69,7 @@ final class DeployController extends Controller
      */
     public function retryInstall(Request $request, Application $application): JsonResponse
     {
-        $this->deploys->retryInstall($application, clientAreaRetry: true);
+        $application = $this->deploys->retryInstall($application, clientAreaRetry: true);
 
         return response()->json(['data' => $this->projects->presentInstalling($application, $this->authenticatedUser($request))]);
     }
@@ -71,20 +81,12 @@ final class DeployController extends Controller
      */
     public function upload(RedeployUploadRequest $request, Application $application): JsonResponse
     {
-        // Buffer the raw body to a seekable temp stream in
-        // fixed chunks instead of handing php://input to the Engine, so a 250 MB
-        // archive never sits on the PHP heap and the multipart call carries a
-        // Content-Length. Guzzle's stream wrapper owns the resource and closes
-        // it when the response is freed, so close it only while still open.
-        $contents = RequestBody::buffer($request);
-
-        try {
-            $result = $this->deploys->uploadArchive($application, $request->validated(), $contents);
-        } finally {
-            if (is_resource($contents)) {
-                fclose($contents);
-            }
-        }
+        // Buffered, not php://input, so a 250 MB archive never sits on the PHP
+        // heap and the multipart call carries a Content-Length.
+        $result = RequestBody::using(
+            $request,
+            fn ($contents): array => $this->deploys->uploadArchive($application, $request->validated(), $contents),
+        );
 
         return response()->json($result);
     }
@@ -92,9 +94,11 @@ final class DeployController extends Controller
     private function assertCustom(Application $application): void
     {
         // Deploy-log/deploy-cancel are container (DinD) only on the Engine; a
-        // classic project is refused up front.
-        if (! $application->isContainer()) {
-            abort(422, 'Deploy logs are available for container projects only.');
+        // classic project is refused up front. A row the Engine has not
+        // described yet (created seconds ago, its first deploy running) is not
+        // known to be classic: the Engine answers for it.
+        if ($application->isMirrored() && ! $application->isContainer()) {
+            abort(422, 'Deploys can be cancelled for container projects only.');
         }
     }
 }

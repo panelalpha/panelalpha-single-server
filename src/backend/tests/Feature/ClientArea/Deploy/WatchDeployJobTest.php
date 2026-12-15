@@ -20,6 +20,7 @@ use PanelAlpha\ClientArea\Projects\ProjectSourceReport;
 use PanelAlpha\ClientArea\Http\Presenters\GitPresenter;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\GitOperation;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -27,8 +28,7 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Watching an Engine deploy. The watcher lives in the controller (`WatchDeployJob`,
- * client-area-legacy's `WatchDeployLogJob` before) without the `deploy_logs` row: the outcome is
+ * Watching an Engine deploy. The watcher (`WatchDeployJob`) keeps no `deploy_logs` row: the outcome is
  * the notification and the terminal broadcast, the history the Engine's.
  *
  * Contract:
@@ -58,7 +58,7 @@ class WatchDeployJobTest extends TestCase
         // the tests' `tasks/7*` task fakes do not answer the log read.
         // Engine: core/app/Http/Controllers/TaskController.php:222-232 -> TaskController::logs (an empty page)
         Http::fake(['engine.example.com/api/tasks/7/logs*' => Http::response(['data' => [], 'meta' => ['next_after_id' => 0, 'task_status' => 'failed']])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -190,6 +190,21 @@ class WatchDeployJobTest extends TestCase
         ]);
         $this->assertSame('Fix the checkout', $presented['last_deployed_commit_message']);
         $this->assertSame('2026-10-12T09:15:00.000000Z', $presented['last_deployed_commit_at']);
+        // No deploy operation was recorded for this deploy, so the panel has no deploy time to show.
+        $this->assertNull($presented['last_deployed_at']);
+
+        // The panel's own deploy log is the only deploy time: its newest successful deploy wins, a failed one does not count.
+        (new GitOperation)->forceFill([
+            'application_id' => $fresh->id, 'action' => GitOperation::ACTION_PULL, 'status' => GitOperation::STATUS_SUCCESS,
+            'created_at' => '2026-10-12 11:00:00', 'updated_at' => '2026-10-12 11:00:00',
+        ])->save();
+        (new GitOperation)->forceFill([
+            'application_id' => $fresh->id, 'action' => GitOperation::ACTION_BRANCH_CHANGE, 'status' => GitOperation::STATUS_FAILED,
+            'created_at' => '2026-10-12 12:00:00', 'updated_at' => '2026-10-12 12:00:00',
+        ])->save();
+
+        $presented = app(GitPresenter::class)->present($fresh->fresh(), ['connected' => true]);
+        $this->assertSame('2026-10-12T11:00:00.000000Z', $presented['last_deployed_at']);
     }
 
     public function test_a_finished_deploy_without_the_commit_in_the_git_log_clears_the_old_message(): void
@@ -404,9 +419,9 @@ class WatchDeployJobTest extends TestCase
             'id' => 'd-11', 'status' => 'success', 'stage' => 'done', 'stages' => [], 'lines' => [],
             'next_offset' => 0, 'more' => false, 'error' => null,
         ]])]);
-        // Engine: core/app/Http/Controllers/User/ContainerController.php:47 -> index
+        // Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index
         Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
-            ['Service' => 'app', 'Name' => 'site1-app-1', 'Image' => 'nginx:alpine', 'State' => 'running'],
+            ['name' => 'site1-app-1', 'service' => 'app', 'status' => 'running', 'status_text' => 'Up 2 hours', 'health' => null, 'image' => 'nginx:alpine', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0],
         ]])]);
         $this->fakeEngineDeploys('site1', [$this->engineDeploy(['id' => 'd-11', 'status' => 'success', 'source' => 'archive', 'finished_at' => now()->getTimestamp()])]);
 
@@ -454,7 +469,7 @@ class WatchDeployJobTest extends TestCase
 
         $this->runOnce($application, $watch);
 
-        // CA reads: packages/client-area/src/components/modal/GitRedeployModal.vue:558
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         // (`from` is the last deployed commit the redeploy modal diffs against).
         $payload = app(GitPresenter::class)->commits($application->fresh(), [['hash' => 'tip-1']]);
         $this->assertSame($commit, $payload['from']);
@@ -479,7 +494,9 @@ class WatchDeployJobTest extends TestCase
             $user,
             ApplicationNotification::class,
             fn (ApplicationNotification $n) => $n->broadcastType() === 'user.instance.redeploy_failed'
-                && ($n->payload['message'] ?? null) === 'image build failed',
+                && ($n->payload['message'] ?? null) === 'image build failed'
+                && ! array_key_exists(ApplicationNotification::CANCELLED, $n->payload)
+                && in_array('database', $n->via($user), true),
         );
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/deploy-log'));
     }
@@ -498,20 +515,50 @@ class WatchDeployJobTest extends TestCase
 
         $this->runOnce($application, $watch);
 
-        // Cancelled is its own terminal state, not a generic failure.
+        // Cancelled is its own terminal state, not a generic failure: the open
+        // tab hears of it (the card ends the deploy), but nothing is mailed or
+        // kept in the bell.
         $this->assertEndedAs('cancelled');
         Notification::assertSentTo(
             $user,
             ApplicationNotification::class,
             fn (ApplicationNotification $n) => $n->broadcastType() === 'user.instance.redeploy_failed'
-                && ($n->payload['message'] ?? null) === 'deploy cancelled',
+                && ($n->payload['message'] ?? null) === 'deploy cancelled'
+                && ($n->payload[ApplicationNotification::CANCELLED] ?? null) === true
+                && $n->via($user) === ['broadcast'],
         );
+    }
+
+    public function test_a_cancelled_create_the_engine_removed_sends_no_failure(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll (listed, then gone: the Engine removes a project whose create was cancelled)
+        Http::fake(['engine.example.com/api/projects/all*' => Http::sequence()
+            ->push(['data' => [$this->engineProject(10, 'site1', ['details' => ['template' => 'dind']])]])
+            ->push(['data' => []])]);
+        // Engine: core/app/Http/Controllers/TaskController.php:222-232 -> TaskController::logs (an empty page)
+        Http::fake(['engine.example.com/api/tasks/7/logs*' => Http::response(['data' => [], 'meta' => ['next_after_id' => 0, 'task_status' => 'cancelled']])]);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
+
+        Notification::fake();
+        // Engine: core/app/Http/Controllers/TaskController.php:180 -> TaskController::show
+        Http::fake(['engine.example.com/api/tasks/7*' => Http::response(['data' => [
+            'id' => 7, 'status' => 'cancelled', 'details' => ['error' => 'deploy cancelled'],
+        ]])]);
+
+        $this->runOnce($application);
+
+        $this->assertEndedAs('cancelled');
+        $this->assertNull($application->fresh());
+        Notification::assertNothingSent();
     }
 
     /**
      * The Engine closes the deploy log before its post-deploy steps, and the
-     * project answers 409 busy until the deploy task ends (Engine #1528, live
-     * API suite 2026-11-04). The watcher holds the notification while the task
+     * project answers 409 busy until the deploy task ends. The watcher holds the notification while the task
      * still runs, for at most SETTLE_WAIT_SECONDS after the log's end.
      */
     public function test_the_notification_waits_for_the_deploy_task_to_end(): void
@@ -613,7 +660,8 @@ class WatchDeployJobTest extends TestCase
         Notification::assertSentTo(
             $user,
             ApplicationNotification::class,
-            fn (ApplicationNotification $n) => $n->broadcastType() === 'user.instance.redeploy_failed',
+            fn (ApplicationNotification $n) => $n->broadcastType() === 'user.instance.redeploy_failed'
+                && $n->via($user) === ['broadcast'],
         );
     }
 
@@ -908,7 +956,7 @@ class WatchDeployJobTest extends TestCase
 
         Notification::fake();
         // The Engine sets `error` even on a `success` deploy (a warning, e.g. a
-        // self-signed certificate); a live run recorded it on every sslip.io deploy.
+        // self-signed certificate).
         // Engine: core/app/Http/Controllers/User/DeployLogController.php:71
         Http::fake(['engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => [
             'id' => 'd-11',

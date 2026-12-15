@@ -15,9 +15,6 @@ use PanelAlpha\ClientArea\Git\ProviderTarget;
  * The API host was resolved once by the HostGuard before the client was built,
  * so every request is pinned to one of those addresses and never follows a
  * redirect to an unchecked host.
- *
- * Permanent panel code: the panel registers the provider webhook itself, as
- * the old panel did, so this moved from client-area-legacy into the controller.
  */
 abstract class AbstractProvider implements GitProvider
 {

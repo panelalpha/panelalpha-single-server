@@ -16,10 +16,9 @@ use PanelAlpha\ClientArea\Support\Payload;
  * test a repository URL, list its branches and preview
  * the expected env variables.
  *
- * The old panel ran `git ls-remote` on the panel host (no git in the v1 image);
- * v1 asks the Engine. `gitBranches()` and `testGitUrl()` use POST /source/refs
- * (SourceRefsController::refs), which lists a repository's refs before any
- * project exists; `previewEnvExample()` still uses
+ * The panel image has no git, so the Engine reads the repository:
+ * `gitBranches()` and `testGitUrl()` use POST /source/refs, which lists a
+ * repository's refs before any project exists; `previewEnvExample()` uses
  * POST /source/inspect for the `.env.example` variable names.
  */
 final class OnboardingService
@@ -71,22 +70,14 @@ final class OnboardingService
      * without a token) is the not-found sentence: the address is wrong or the
      * repository is private, and the token could not be blamed.
      */
-    private static function refusalMessage(EngineValidationException $e, bool $tokenGiven): string
+    public static function refusalMessage(EngineValidationException $e, bool $tokenGiven): string
     {
-        $codes = [];
-        foreach ($e->problems as $problem) {
-            $code = Payload::nullableString($problem['code'] ?? null);
-            if ($code !== null) {
-                $codes[$code] = true;
-            }
-        }
-
         return match (true) {
-            isset($codes['authentication_failed']) => $tokenGiven
+            $e->hasProblem('authentication_failed') => $tokenGiven
                 ? GitService::TOKEN_REFUSED_MESSAGE
                 : GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE,
-            isset($codes['repository_not_found']) => GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE,
-            isset($codes['host_refused']) => HostGuard::REFUSAL,
+            $e->hasProblem('repository_not_found') => GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE,
+            $e->hasProblem('host_refused') => HostGuard::REFUSAL,
             default => self::GENERIC_ERROR,
         };
     }
@@ -202,6 +193,7 @@ final class OnboardingService
         if ($parsed === null) {
             throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
         }
+        RepositoryUrl::assertNoCredentials($repoUrl);
 
         $this->hosts->assertAllowed($parsed['host']);
 

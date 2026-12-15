@@ -6,15 +6,14 @@ namespace PanelAlpha\ClientArea\Projects;
  * Per-deploy step skipping: the panel's step categories mapped to the Engine's
  * names.
  *
- * ASSUMED ENGINE CONTRACT - to be agreed with the Engine team (see
- * context/changes/source-card-improvements/engine-handoff.md, items 1-3):
+ * Assumed Engine contract:
  *  - `skip` (list of `dependencies|assets|upgrade`) is accepted by
  *    `POST rebuild`, `POST deploy-archive`, `POST git/pull` and
  *    `PUT git/change-branch`;
  *  - `GET projects/{u}/inspect` announces the supported names in
  *    `application.skippable` (a list); an absent field means nothing is
- *    skippable, which is how the Engine behaves today.
- * Every name that depends on this agreement lives in this class only.
+ *    skippable.
+ * Every name that depends on this contract lives in this class only.
  */
 final class DeploySkip
 {

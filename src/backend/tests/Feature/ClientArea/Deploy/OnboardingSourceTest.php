@@ -82,8 +82,8 @@ class OnboardingSourceTest extends TestCase
             'truncated' => false,
         ]])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
             ->assertOk()
@@ -97,8 +97,8 @@ class OnboardingSourceTest extends TestCase
         // Engine: core/app/Http/Controllers/SourceRefsController.php:80 -> SourceRefsController::refs
         Http::fake(['engine.example.com/api/source/refs' => Http::response(['message' => 'Authentication failed'], 422)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 (result.success)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/import-simple.ts:87 (result.success)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/private'])
             ->assertOk()
@@ -115,8 +115,8 @@ class OnboardingSourceTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'not-a-url'])
             ->assertOk()
@@ -140,37 +140,37 @@ class OnboardingSourceTest extends TestCase
             ->push(['message' => 'fatal: could not resolve host'], 502)]);
 
         // A token the remote refused keeps the token's own sentence.
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site', 'token' => 'ghp_test'])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => GitService::TOKEN_REFUSED_MESSAGE]);
 
         // The remote asked for credentials and none was sent (a wrong address, or a private repository): not-found.
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => GitService::TOKEN_REPOSITORY_NOT_FOUND_MESSAGE]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => 'Could not read the repository.']);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
             ->assertOk()
@@ -188,8 +188,8 @@ class OnboardingSourceTest extends TestCase
             'truncated' => false,
         ]])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248 (POST /instances/git-branches)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:254 / :255 (branches / default_branch)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456 (POST /instances/git-branches)
+        // CA reads: src/frontend/client-area/src/views/onboarding/env-vars.ts:82 / :255 (branches / default_branch)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/projects/git-branches', ['repo_url' => 'https://github.com/acme/site'])
             ->assertOk()
@@ -206,8 +206,8 @@ class OnboardingSourceTest extends TestCase
             'environment' => ['files' => ['.env.example'], 'variables' => ['APP_KEY', 'DB_PASSWORD'], 'variables_truncated' => false],
         ]])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:268 (POST /instances/preview-env-example)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingEnvVarsModal.vue:241 (has_example / variables)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:462 (POST /instances/preview-env-example)
+        // CA reads: src/frontend/client-area/src/views/onboarding/env-vars.ts:9 (has_example / variables)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/projects/preview-env-example', [
                 'repo_url' => 'https://github.com/acme/site',
@@ -224,11 +224,11 @@ class OnboardingSourceTest extends TestCase
 
     public function test_onboarding_source_endpoints_require_authentication(): void
     {
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
         $this->postJson('/api/projects/test-git-url', ['repo_url' => 'x'])->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248 (POST /instances/git-branches)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456 (POST /instances/git-branches)
         $this->postJson('/api/projects/git-branches', ['repo_url' => 'x'])->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:268 (POST /instances/preview-env-example)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:462 (POST /instances/preview-env-example)
         $this->postJson('/api/projects/preview-env-example', ['repo_url' => 'x'])->assertUnauthorized();
     }
 
@@ -238,15 +238,15 @@ class OnboardingSourceTest extends TestCase
         $user = User::factory()->create();
 
         // The repository test carries the guard's own sentence (the fake guard's text here).
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'http://'.TestNetwork::private(5).'/repo.git'])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => 'blocked']);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248 (POST /instances/git-branches)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:254 / :255 (branches / default_branch)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456 (POST /instances/git-branches)
+        // CA reads: src/frontend/client-area/src/views/onboarding/env-vars.ts:82 / :255 (branches / default_branch)
         $this->actingAs($user)
             ->postJson('/api/projects/git-branches', ['repo_url' => 'http://'.TestNetwork::private(5).'/repo.git'])
             ->assertOk()
@@ -256,8 +256,8 @@ class OnboardingSourceTest extends TestCase
                 'branches' => [],
             ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:268 (POST /instances/preview-env-example)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingEnvVarsModal.vue:241 (has_example / variables)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:462 (POST /instances/preview-env-example)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 (has_example / variables)
         $this->actingAs($user)
             ->postJson('/api/projects/preview-env-example', ['repo_url' => 'http://'.TestNetwork::private(5).'/repo.git'])
             ->assertOk()
@@ -280,13 +280,13 @@ class OnboardingSourceTest extends TestCase
         $user = User::factory()->create();
 
         for ($attempt = 0; $attempt < 10; $attempt++) {
-            // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
             $this->actingAs($user)
                 ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
                 ->assertOk();
         }
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => 'https://github.com/acme/site'])
             ->assertStatus(429);
@@ -294,8 +294,8 @@ class OnboardingSourceTest extends TestCase
 
     public function test_onboarding_ssl_certificate_returns_top_level_keys_from_the_engine(): void
     {
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:288 (data.data.is_ssl_certificate_detected)
         // The two keys are top-level in the body (old
         // OnboardingController::detectedSslCertificate). The certificate is the
         // certificate the domain really serves, checked by the owning project's
@@ -316,12 +316,12 @@ class OnboardingSourceTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76 (Api.get(`/instances...`))
-        // CA reads: packages/client-area/src/apis/Instances.js:77 / :79 (response.data.meta / response.data.data)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (Api.get(`/instances...`))
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37 / :79 (response.data.meta / response.data.data)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:288 (data.data.is_ssl_certificate_detected)
         $this->actingAs($user)
             ->getJson('/api/projects/onboarding/ssl-certificate?domain=shop.example.com')
             ->assertOk()
@@ -334,8 +334,8 @@ class OnboardingSourceTest extends TestCase
             ->assertJsonMissingPath('data');
 
         // The CA builds the path without a leading slash; both spellings work.
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:288 (data.data.is_ssl_certificate_detected)
         $this->actingAs($user)
             ->getJson('/api/instances/onboarding/ssl-certificate?domain=shop.example.com')
             ->assertOk()
@@ -352,8 +352,8 @@ class OnboardingSourceTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76 (Api.get(`/instances...`))
-        // CA reads: packages/client-area/src/apis/Instances.js:77 / :79 (response.data.meta / response.data.data)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (Api.get(`/instances...`))
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37 / :79 (response.data.meta / response.data.data)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $probe = new class implements PinnedProbe
@@ -369,8 +369,8 @@ class OnboardingSourceTest extends TestCase
         $this->app->instance(PinnedProbe::class, $probe);
 
         // Not one of the user's domains → never reaches the network.
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+        // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81 (data.data.is_ssl_certificate_detected)
         $this->actingAs($user)
             ->getJson('/api/projects/onboarding/ssl-certificate?domain=foreign.example.com')
             ->assertStatus(422)
@@ -379,8 +379,8 @@ class OnboardingSourceTest extends TestCase
         // An IP literal is not a domain name – even when the
         // mirror carries it as one of the user's "domains".
         foreach ([TestNetwork::LOOPBACK, '[::1]', TestNetwork::private(5)] as $ip) {
-            // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-            // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+            // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81 (data.data.is_ssl_certificate_detected)
             $this->actingAs($user)
                 ->getJson('/api/projects/onboarding/ssl-certificate?domain='.rawurlencode($ip))
                 ->assertStatus(422)
@@ -414,8 +414,8 @@ class OnboardingSourceTest extends TestCase
         };
         $this->app->instance(PinnedProbe::class, $probe);
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+        // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81 (data.data.is_ssl_certificate_detected)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/onboarding/ssl-certificate?domain=shop.example.com')
             ->assertStatus(422)
@@ -426,8 +426,8 @@ class OnboardingSourceTest extends TestCase
 
     public function test_onboarding_ssl_certificate_requires_a_domain(): void
     {
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72 (GET instances/onboarding/ssl-certificate)
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:74 (data.data.is_ssl_certificate_detected)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287 (GET instances/onboarding/ssl-certificate)
+        // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81 (data.data.is_ssl_certificate_detected)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/onboarding/ssl-certificate')
             ->assertStatus(422)
@@ -444,16 +444,16 @@ class OnboardingSourceTest extends TestCase
             ['version' => '6.5.2'], // duplicate
         ]])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1003 (Api.cached().get("/instances/wordpress-versions"))
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1004 (response.data.data)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250 (Api.cached().get("/instances/wordpress-versions"))
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250 (response.data.data)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/wordpress-versions')
             ->assertOk()
             ->assertExactJson(['data' => ['6.5.2', '6.5.1']]);
 
         // The CA builds `/instances/wordpress-versions`.
-        // CA: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1003 (Api.cached().get("/instances/wordpress-versions"))
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1004 (response.data.data)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250 (Api.cached().get("/instances/wordpress-versions"))
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250 (response.data.data)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/instances/wordpress-versions')
             ->assertOk();
@@ -464,8 +464,8 @@ class OnboardingSourceTest extends TestCase
         // External: api.wordpress.org (WordPress.org core version-check API)
         Http::fake(['api.wordpress.org/*' => Http::response('nope', 503)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1003 (Api.cached().get("/instances/wordpress-versions"))
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1004 (response.data.data)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250 (Api.cached().get("/instances/wordpress-versions"))
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250 (response.data.data)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/wordpress-versions')
             ->assertOk()
@@ -483,8 +483,8 @@ class OnboardingSourceTest extends TestCase
             'info' => ['page' => 1, 'pages' => 3, 'results' => 40],
         ])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseTemplateModal.vue:465 (Api.get(`/instances/onboarding/themes?${query}`))
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingChooseTemplateModal.vue:468 (response.data.data) / :473 (response.data.meta.total)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:83 (Api.get(`/instances/onboarding/themes?${query}`))
+        // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingChooseTemplateModal.vue:174 (response.data.data) / :473 (response.data.meta.total)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/onboarding/themes?page=1&per_page=12&browse=popular')
             ->assertOk()
@@ -508,8 +508,8 @@ class OnboardingSourceTest extends TestCase
         // External: api.wordpress.org (WordPress.org themes info API)
         Http::fake(['api.wordpress.org/*' => Http::response('nope', 502)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseTemplateModal.vue:501 (Api.get(`/instances/onboarding/themes?${query}`))
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingChooseTemplateModal.vue:503 (response.data.data)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:83 (Api.get(`/instances/onboarding/themes?${query}`))
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:83 (response.data.data)
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/onboarding/themes')
             ->assertOk()

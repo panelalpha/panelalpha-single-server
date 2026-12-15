@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
@@ -10,6 +11,7 @@ use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Support\Payload;
+use Throwable;
 
 /**
  * The wizard's "Generate key" step for a private Git repository over SSH:
@@ -17,6 +19,11 @@ use PanelAlpha\ClientArea\Support\Payload;
  * reuse the one the domain step created, and hand back its deploy key so the
  * customer can add it on the forge while the create task still runs. The
  * connect and the deploy are the project's own `git/connect` and `git/deploy`.
+ *
+ * A project made here only to hold the key goes again when the key cannot be
+ * had (the Engine cannot reach or pin the host, or fails): the request answers
+ * its error and leaves nothing behind. A project the Engine is still creating
+ * is deleted once it is idle ({@see ProjectService::delete()}).
  */
 final class OnboardingSshDeployService
 {
@@ -25,6 +32,7 @@ final class OnboardingSshDeployService
         private readonly ApplicationProvisioner $provisioner,
         private readonly GitDeployKeyService $deployKeys,
         private readonly DeployState $deployState,
+        private readonly ProjectService $projects,
     ) {}
 
     /**
@@ -37,6 +45,8 @@ final class OnboardingSshDeployService
      */
     public function create(Authenticatable $user, array $params): array
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $repoUrl = Payload::string($params['repo_url'] ?? null);
 
         // Fail on the address before a project is created for it: the host is
@@ -50,7 +60,13 @@ final class OnboardingSshDeployService
                 serviceId: Payload::int($params['service_id'] ?? null),
             ));
 
-            return $this->withKey($result->application, $repoUrl);
+            try {
+                return $this->withKey($result->application, $repoUrl);
+            } catch (Throwable $e) {
+                $this->discard($result->application);
+
+                throw $e;
+            }
         }
 
         $application = $this->applications->findForUser($user, $domainId);
@@ -79,6 +95,20 @@ final class OnboardingSshDeployService
             return $this->withKey($application, $repoUrl);
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * Delete the project made for a key that could not be had. Best effort:
+     * a delete the Engine refuses is reported and the project stays, visible
+     * and deletable.
+     */
+    private function discard(Application $application): void
+    {
+        try {
+            $this->projects->delete($application, deferWhileBusy: true);
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

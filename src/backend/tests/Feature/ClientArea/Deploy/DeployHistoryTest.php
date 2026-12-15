@@ -8,6 +8,8 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Project\DeployHistoryController;
+use PanelAlpha\ClientArea\Http\Middleware\ForgetAppHealthAfterWrites;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseInactiveServiceWrites;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\DeployTaskTail;
 use PanelAlpha\ClientArea\Projects\DeployHistoryService;
@@ -16,11 +18,11 @@ use PanelAlpha\ClientArea\Support\EngineText;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The deploy history comes from the Engine (since Engine
- * `53c9a6ff4`), so a deploy Connect AI/MCP, `pae` or a deploy hook started shows
+ * The deploy history comes from the Engine, so a deploy Connect AI/MCP, `pae` or a deploy hook started shows
  * too, and one the Engine no longer keeps does not.
  *
  * Contract:
@@ -83,6 +85,26 @@ final class DeployHistoryTest extends TestCase
         return ['ts' => $ts, 'stage' => $stage, 'level' => $level, 'msg' => $msg];
     }
 
+    /**
+     * A project the Engine does not have (an install still queued, or one
+     * cancelled and being cleaned up) has no deploys rather than a "Project
+     * not found" about a project the panel lists.
+     */
+    public function test_a_project_the_engine_does_not_have_lists_no_deploys(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/User/DeployHistoryController.php:39-42 -> index, 404 for a username the Engine has no project of
+        Http::fake(['engine.example.com/api/projects/site1/deploys' => Http::response(['message' => 'Project not found'], 404)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
+            ->getJson("/api/projects/{$application->id}/deploy-logs")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:48 (`data.data`)
+            ->assertExactJson(['data' => []]);
+    }
+
     public function test_the_history_lists_the_engine_deploys_in_the_ca_vocabulary(): void
     {
         $user = User::factory()->create();
@@ -98,10 +120,10 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $list = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertOk()
-        // CA reads: packages/client-area/src/apis/Instances.js:25 (`response.data.data`, newest first – DeployLogsViewer.vue:307)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47 (`response.data.data`, newest first – DeployLogsViewer.vue:307)
             ->assertJsonCount(6, 'data')
             ->assertJsonMissingPath('data.0.log')
             ->assertJsonMissingPath('data.0.lines');
@@ -123,13 +145,33 @@ final class DeployHistoryTest extends TestCase
         // An Engine-internal path never reaches the CA.
         $this->assertSame('['.EngineText::REDACTED_PATH.'] End-of-central-directory signature not found.', $items[2]['error']);
         $this->assertNull($items[2]['warning']);
-        // CA reads: packages/client-area/src/views/instance/advanced/Logs.vue:146,517 (ISO times, `started_at || created_at`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:135,517 (ISO times, `started_at || created_at`)
         $this->assertSame('2026-10-14T11:00:00.000000Z', $items[1]['started_at']);
         $this->assertSame('2026-10-14T11:00:00.000000Z', $items[1]['created_at']);
         $this->assertSame('2026-10-14T10:16:40.000000Z', $items[1]['finished_at']);
         $this->assertNull($items[0]['finished_at']);
         $this->assertSame($application->id, $items[0]['application_id']);
         $this->assertSame([], $items[0]['stages']);
+    }
+
+    public function test_a_create_deploy_waiting_for_the_files_is_running_not_failed(): void
+    {
+        // The Engine lists the create deploy of a files project whose archive never came (the wizard was reloaded
+        // during the upload) as `waiting`.
+        $user = User::factory()->create();
+        $application = $this->application($user, ['template' => 'dind']);
+
+        $this->fakeDeploys([
+            $this->engineDeploy(['id' => '20261209-172515-a63939', 'status' => 'waiting', 'error' => null, 'finished_at' => null, 'started_at' => 1796837115, 'source' => 'template', 'kind' => 'install']),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
+            ->getJson("/api/projects/{$application->id}/deploy-logs")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:38,517 (deployLogs.status.<status>)
+            ->assertJsonPath('data.0.status', 'running')
+            ->assertJsonPath('data.0.error', null);
     }
 
     /**
@@ -161,7 +203,7 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $items = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertOk()
             ->json('data');
@@ -187,10 +229,10 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/20261014-110000-bbbbbb")
             ->assertOk()
-        // CA reads: src/views/instance/advanced/Logs.vue:518 (`status`), src/components/deploy/DeployLogsViewer.vue:11 (`error` box, beside the warning one)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:38 (`status`)
             ->assertJsonPath('data.status', 'finished')
             ->assertJsonPath('data.error', null)
             ->assertJsonPath('data.warning', "The application started but did not answer on any port it publishes.\nThe application is restarting, not running.");
@@ -208,14 +250,14 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $items = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertOk()
             ->json('data');
 
         // A rebuild of a project without a repository deploys files; a push or
         // a git deploy is git whatever the mirror says.
-        // CA reads: packages/client-area/src/views/instance/advanced/Logs.vue:144 (`deployLogs.source.git|files`)
+        // CA reads: src/frontend/client-area/src/views/projects/use-deploy-logs-modal.ts:35 (`deployLogs.source.git|files`)
         $this->assertSame(['files', 'git', 'git', 'files'], array_column($items, 'source_type'));
     }
 
@@ -223,17 +265,16 @@ final class DeployHistoryTest extends TestCase
     {
         $user = User::factory()->create();
         $application = $this->application($user);
-        // The panel's own deploy rows are gone with their table (the
-        // controller's idempotent drop migration), so nothing but the
+        // The panel keeps no deploy rows of its own, so nothing but the
         // Engine's kept deploys can show.
         $this->assertFalse(Schema::hasTable('deploy_logs'));
         $this->fakeDeploys([$this->engineDeploy()]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertOk()
-        // CA reads: packages/client-area/src/apis/Instances.js:25 (the Engine is the source)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47 (the Engine is the source)
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', self::ID);
     }
@@ -245,10 +286,10 @@ final class DeployHistoryTest extends TestCase
         $this->fakeDeploys([]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsTab.vue:5 ("No deploys recorded yet")
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47 ("No deploys recorded yet")
             ->assertExactJson(['data' => []]);
     }
 
@@ -267,12 +308,12 @@ final class DeployHistoryTest extends TestCase
         $this->fakeDeploys([$this->engineDeploy(['started_at' => 1791972900])]);
 
         $items = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertOk()
             ->json('data');
 
-        // CA reads: packages/client-area/src/views/instance/advanced/Logs.vue:114,518 (`id`, `status`), newest first
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47,518 (`id`, `status`), newest first
         $this->assertSame([self::ID, 'task-55'], array_column($items, 'id'));
         $this->assertSame('failed', $items[1]['status']);
         $this->assertSame('Cloning the repository failed.', $items[1]['error']);
@@ -328,10 +369,10 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $show = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID)
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:318-324 (`status`, `stages`, `lines`, `error`)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:38 (`status`, `stages`, `lines`, `error`)
             ->assertJsonPath('data.status', 'failed')
             ->assertJsonPath('data.error', 'npm ERR! missing script: build')
             ->assertJsonPath('data.id', self::ID)
@@ -339,7 +380,7 @@ final class DeployHistoryTest extends TestCase
             ->assertJsonPath('data.lines.4.level', 'error');
 
         $this->assertCount(5, $show->json('data.lines'));
-        // CA reads: packages/client-area/src/components/deploy/DeployStepsList.vue:57-74 (`name`, unix `started_at`/`finished_at`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:135 (`name`, unix `started_at`/`finished_at`)
         $this->assertSame([
             ['name' => 'preparing', 'started_at' => 1791972901, 'finished_at' => 1791972910],
             ['name' => 'cloning', 'started_at' => 1791972910, 'finished_at' => 1791972930],
@@ -382,10 +423,10 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $show = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID)
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployStepsList.vue:57-74 (`name`, unix `started_at`/`finished_at`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:135 (`name`, unix `started_at`/`finished_at`)
             ->assertJsonPath('data.status', DeployState::caStatus($engineStatus));
 
         $this->assertSame([
@@ -415,10 +456,10 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $show = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID)
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployStepsList.vue:57-74 (`stages[].finished_at`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:135 (`stages[].finished_at`)
             ->assertJsonPath('data.stages.2.name', 'running');
 
         $this->assertSame(1791972960, $show->json('data.stages.2.finished_at'));
@@ -446,10 +487,10 @@ final class DeployHistoryTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID)
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:323 (`lines`)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:41 (`lines`)
             ->assertJsonCount(50, 'data.lines');
         $this->assertSame(50, $calls);
     }
@@ -462,11 +503,11 @@ final class DeployHistoryTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/deploys/*' => Http::response(['message' => 'Deploy not found'], 404)]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID)
             ->assertNotFound();
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:44
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:67
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID.'/download')
             ->assertNotFound();
     }
@@ -481,24 +522,24 @@ final class DeployHistoryTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/task-55")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:318-324
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:38
             ->assertJsonPath('data.status', 'cancelled')
             ->assertJsonPath('data.lines.0.msg', 'Cloning https://github.com/example/site.git')
             ->assertJsonPath('data.stages', []);
 
         $download = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:44
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:67
             ->getJson("/api/projects/{$application->id}/deploy-logs/task-55/download")
             ->assertOk();
-        // CA reads: packages/client-area/src/apis/Instances.js:46-50 (`data`, `filename`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:67 (`data`, `filename`)
         $this->assertSame('['.date('Y-m-d H:i:s', 1791972900).'] [-] Cloning https://github.com/example/site.git', $download->json('data'));
         $this->assertSame('deploy-log-task-55.txt', $download->json('filename'));
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/task-56")
             ->assertNotFound();
         Http::assertNothingSent();
@@ -519,11 +560,11 @@ final class DeployHistoryTest extends TestCase
         ]])]);
 
         $download = $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:44
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:67
             ->getJson("/api/projects/{$application->id}/deploy-logs/".self::ID.'/download')
             ->assertOk();
 
-        // CA reads: packages/client-area/src/apis/Instances.js:46-50 (`response.data.data` is the text, `filename`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:67 (`response.data.data` is the text, `filename`)
         $this->assertSame(
             '['.date('Y-m-d H:i:s', 1791972900).'] [-] Deploy started (source: git, branch: main)'."\n"
             .'[-------------------] [running] Deploy finished successfully',
@@ -554,15 +595,15 @@ final class DeployHistoryTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:34
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57
             ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=3")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:268 (`panel.id`, the download id once it ends)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:237 (`panel.id`, the download id once it ends)
             ->assertJsonPath('data.panel.id', self::ID)
             ->assertJsonPath('data.panel.status', 'running')
             ->assertJsonPath('data.panel.source_type', 'git')
             ->assertJsonPath('data.panel.started_at', '2026-10-14T10:15:00.000000Z')
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:272-282 (`status`, `stage`, `stages`, `lines`, `next_offset`, `error`)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:43 (`status`, `stage`, `stages`, `lines`, `next_offset`, `error`)
             ->assertJsonPath('data.engine.status', 'running')
             ->assertJsonPath('data.engine.stage', 'cloning')
             ->assertJsonPath('data.engine.stages.1.name', 'cloning')
@@ -583,10 +624,10 @@ final class DeployHistoryTest extends TestCase
         $this->fakeDeploys([$this->engineDeploy(['status' => 'failed'])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:34
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57
             ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=0")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:267-272 (both null: keep polling)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:241 (both null: keep polling)
             ->assertExactJson(['data' => ['panel' => null, 'engine' => null]]);
 
         Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), '/deploy-log'));
@@ -605,13 +646,45 @@ final class DeployHistoryTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:34
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57
             ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=7")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:285-288 (a terminal status ends the live view)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:237 (a terminal status ends the live view)
             ->assertJsonPath('data.panel.id', self::ID)
             ->assertJsonPath('data.panel.status', 'finished')
             ->assertJsonPath('data.engine.status', 'success');
+    }
+
+    public function test_the_live_view_serves_the_warnings_of_a_deploy_the_engine_finished_with_warnings(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $warnings = [
+            [
+                'code' => 'placeholder_served',
+                'message' => 'The site answers, but it is serving the PanelAlpha placeholder rather than your application.',
+                'hints' => [['type' => 'rest', 'action' => 'read_deploy_log']],
+            ],
+            ['code' => 'health_check_failed', 'message' => 'Health check: http://'.TestNetwork::LOOPBACK.':8080/ answered HTTP 404.'],
+        ];
+        $this->fakeDeploys([$this->engineDeploy(['status' => 'partial', 'warnings' => $warnings])]);
+        // Engine: core/app/Http/Controllers/User/DeployLogController.php:73-104 -> show (`warnings`, the findings of a partial deploy)
+        Http::fake(['engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => [
+            'id' => self::ID, 'status' => 'partial', 'stage' => 'running', 'stages' => [],
+            'lines' => [self::line(1791973000, 'running', 'Deploy finished with warnings: placeholder_served', 'warning')],
+            'next_offset' => 8, 'more' => false, 'error' => 'Deploy finished with warnings', 'warnings' => $warnings,
+        ]])]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57 (new SPA: src/entities/project/instance-deploy-logs.api.ts getDeployLogsLive)
+            ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=7")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:237 (a terminal status ends the live view; in the
+        // new SPA `warning` is the amber box and the create wizard's "Deployed with warnings" result, `error` the red box of a failure)
+            ->assertJsonPath('data.panel.status', 'finished')
+            ->assertJsonPath('data.engine.status', 'partial')
+            ->assertJsonPath('data.engine.error', null)
+            ->assertJsonPath('data.engine.warning', "The site answers, but it is serving the PanelAlpha placeholder rather than your application.\nHealth check: http://".TestNetwork::LOOPBACK.':8080/ answered HTTP 404.');
     }
 
     public function test_the_live_view_hides_a_page_of_another_deploy(): void
@@ -628,10 +701,10 @@ final class DeployHistoryTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:34
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57
             ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=0")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/deploy/DeployLogsViewer.vue:267-272
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:237
             ->assertJsonPath('data.panel.id', self::ID)
             ->assertJsonPath('data.engine', null);
     }
@@ -643,9 +716,32 @@ final class DeployHistoryTest extends TestCase
         $application = $this->application($user, ['template' => '']);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:24
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:47
             ->getJson("/api/projects/{$application->id}/deploy-logs")
             ->assertStatus(422);
+    }
+
+    /**
+     * A project's shape arrives with the Engine's mirror, so a project
+     * being deployed over Git – or Docker, or an archive – has no `details` yet
+     * and reads as classic. The CA polls the live view for the whole deploy, so
+     * the poll answers the empty live view rather than 422 (the history stays
+     * refused for a genuinely classic project).
+     */
+    public function test_the_live_view_is_empty_for_a_project_whose_shape_is_not_synced_yet(): void
+    {
+        Http::preventStrayRequests();
+        $user = User::factory()->create();
+        // No details at all: the very first poll of a fresh Git deployment.
+        $application = $this->application($user, []);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57 (`?offset=`)
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:241 (`data.panel`, `data.engine`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=0")
+            ->assertOk()
+            ->assertJsonPath('data.panel', null)
+            ->assertJsonPath('data.engine', null);
     }
 
     /**
@@ -654,7 +750,7 @@ final class DeployHistoryTest extends TestCase
     public static function refusedLogIds(): array
     {
         return [
-            // The panel row number the routes used to take.
+            // An old panel row number.
             'an old panel row id' => ['3'],
             'not an Engine id' => ['20261014-101500'],
             'a path' => ['..%2Flatest'],
@@ -670,7 +766,7 @@ final class DeployHistoryTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:29
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:52
             ->getJson("/api/projects/{$application->id}/deploy-logs/{$logId}")
             ->assertNotFound();
         Http::assertNothingSent();
@@ -691,7 +787,7 @@ final class DeployHistoryTest extends TestCase
             $this->assertSame($uri, $route->uri());
             $this->assertSame(['GET', 'HEAD'], $route->methods());
             $this->assertSame(DeployHistoryController::class.'@'.$method, $route->getActionName());
-            $this->assertSame(['api', 'auth', 'activity', 'privilege:general.view_logs'], $route->middleware());
+            $this->assertSame(['api', 'auth', 'activity', 'user-action', RefuseInactiveServiceWrites::class, ForgetAppHealthAfterWrites::class, 'privilege:general.view_logs'], $route->middleware());
         }
         $this->assertNull(Route::getRoutes()->getByName('client-area-legacy.projects.deploy_logs.index'));
     }

@@ -97,9 +97,8 @@ final class PanelInstallationTest extends TestCase
 
     public function test_the_sync_removes_a_previously_mirrored_panel_installation(): void
     {
-        // A pre-fix install mirrored every project on its Engine; a sync after
-        // the upgrade must drop the other panels it imported, while the Engine
-        // still lists them.
+        // A row already mirrored for another panel is dropped by the sync, while
+        // the Engine still lists it.
         $this->insertPanelRow('wizardpanel');
         $this->configureEngine();
         $this->fakeProjects([
@@ -124,9 +123,9 @@ final class PanelInstallationTest extends TestCase
         $panel = $this->insertPanelRow('wizardpanel');
         $oldPanel = $this->insertPanelRow('oldpanel', ['deploy_platform' => 'panelalpha-v1'], 5);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $response = $this->actingAs($user)->getJson('/api/projects');
-        // CA reads: packages/client-area/src/apis/Instances.js:80
+        // CA reads: src/frontend/client-area/src/views/hosting/domains/DomainsView.vue:234
         $response->assertOk()->assertJsonMissing(['id' => $panel->id])->assertJsonMissing(['id' => $oldPanel->id]);
     }
 
@@ -139,9 +138,9 @@ final class PanelInstallationTest extends TestCase
         $panel = $this->insertPanelRow('wizardpanel');
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Instances.js:80
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$panel->id}")->assertNotFound();
-        // CA: packages/client-area/src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
         $this->actingAs($user)->postJson("/api/projects/{$panel->id}/staging", [])->assertNotFound();
 
         // Refused before any Engine call: nothing of that panel is read or copied.

@@ -8,8 +8,7 @@ use PanelAlpha\ClientArea\Models\Application;
 
 /**
  * Community's answer: a single user shares with nobody, so the onboarding's
- * `shared_access` stays validated by the requests and ignored, as it always was
- * in Community.
+ * `shared_access` is validated by the requests and ignored.
  */
 final class NoOnboardingSharing implements OnboardingSharing
 {
