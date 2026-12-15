@@ -1,0 +1,104 @@
+<?php
+
+namespace PanelAlpha\ApiKeys;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+
+/**
+ * Issues, finds and revokes API keys ({@see ApiKey}) of any owner, as
+ * Sanctum's `createToken()` does: the plain text `<id>|<secret>` is answered
+ * once and never stored; the key keeps the SHA-256 of the secret.
+ */
+final class ApiKeys
+{
+    /**
+     * A new key of the owner. The plain text is the answer's `plainText`.
+     *
+     * @param  list<string>|null  $allowedIps  null for any address
+     * @return array{key: ApiKey, plainText: string}
+     */
+    public function issue(Model $owner, string $name, Abilities $abilities, ?Carbon $expiresAt = null, ?array $allowedIps = null): array
+    {
+        $secret = Str::random(40);
+        $secret .= hash('crc32b', $secret);
+
+        $key = self::newModel();
+        $key->forceFill([
+            'tokenable_type' => $owner->getMorphClass(),
+            'tokenable_id' => $owner->getKey(),
+            'name' => $name,
+            'token' => hash('sha256', $secret),
+            'abilities' => $abilities->list(),
+            'allowed_ips' => $allowedIps,
+            'expires_at' => $expiresAt,
+        ])->save();
+
+        return ['key' => $key, 'plainText' => $key->id.'|'.$secret];
+    }
+
+    /**
+     * The key a bearer is, whatever its state; null for none.
+     */
+    public function find(?string $bearer): ?ApiKey
+    {
+        if ($bearer === null || $bearer === '') {
+            return null;
+        }
+
+        $class = self::modelClass();
+        $key = $class::findToken($bearer);
+
+        return $key instanceof ApiKey ? $key : null;
+    }
+
+    public function revoke(ApiKey $key): void
+    {
+        if ($key->revoked_at === null) {
+            $key->forceFill(['revoked_at' => Carbon::now()])->save();
+        }
+    }
+
+    public function changeAbilities(ApiKey $key, Abilities $abilities): void
+    {
+        $key->forceFill(['abilities' => $abilities->list()])->save();
+    }
+
+    /**
+     * @param  list<string>|null  $allowedIps  null for any address
+     */
+    public function changeAllowedIps(ApiKey $key, ?array $allowedIps): void
+    {
+        $key->forceFill(['allowed_ips' => $allowedIps === [] ? null : $allowedIps])->save();
+    }
+
+    /**
+     * Bring a key's `last_used_at` up to date, at most once a minute
+     * (`api-keys.last_used_granularity_seconds`).
+     */
+    public function touch(ApiKey $key): void
+    {
+        $granularity = config()->integer('api-keys.last_used_granularity_seconds', 60);
+        if ($key->last_used_at === null || $key->last_used_at->lt(Carbon::now()->subSeconds($granularity))) {
+            $key->forceFill(['last_used_at' => Carbon::now()])->saveQuietly();
+        }
+    }
+
+    /**
+     * @return class-string<ApiKey>
+     */
+    public static function modelClass(): string
+    {
+        $class = config()->string('api-keys.model', ApiKey::class);
+
+        return is_a($class, ApiKey::class, true) ? $class : ApiKey::class;
+    }
+
+    private static function newModel(): ApiKey
+    {
+        $class = self::modelClass();
+
+        return new $class;
+    }
+}
