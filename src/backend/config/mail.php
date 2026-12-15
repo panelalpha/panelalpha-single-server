@@ -60,8 +60,8 @@ return [
         // The mail server on the Engine's host: the hop never leaves the
         // server, so it needs no credentials and no TLS. The transport and the
         // sender on top of it - no-reply at the panel's host, as the server
-        // name - are set when the mailer is resolved (community's
-        // EngineMailRelay).
+        // name - are set when the mailer is resolved (App\Mail\EngineMailRelay,
+        // in every edition).
         'relay' => [
             'transport' => 'engine-relay',
             'scheme' => null,
@@ -95,8 +95,11 @@ return [
             'path' => env('MAIL_SENDMAIL_PATH', '/usr/sbin/sendmail -bs -i'),
         ],
 
+        // Without a mail server the panel logs who a message was for and its
+        // subject only (App\Mail\LogSummaryTransport); MAIL_LOG_BODIES=true
+        // logs whole messages, as Laravel does, for development.
         'log' => [
-            'transport' => 'log',
+            'transport' => env('MAIL_LOG_BODIES', false) ? 'log' : 'log-summary',
             'channel' => env('MAIL_LOG_CHANNEL'),
         ],
 

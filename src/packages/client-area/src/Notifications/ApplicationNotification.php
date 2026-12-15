@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Notifications;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Database\ModelIdentifier;
 use Illuminate\Contracts\Mail\Mailable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
@@ -11,7 +12,9 @@ use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Log;
 use PanelAlpha\ClientArea\Contracts\NotificationTemplates;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
+use PanelAlpha\ClientArea\Jobs\Application\NotifyAutomaticBackupsJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\DeletedApplication;
 use PanelAlpha\ClientArea\Projects\StagingService;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -33,6 +36,30 @@ use PanelAlpha\ClientArea\Support\Payload;
 final class ApplicationNotification extends Notification implements ShouldQueue
 {
     use Queueable;
+
+    /**
+     * The types nobody waits for on an open page – the Engine's schedule ran
+     * the backup – so they reach the open Client Area only while their in-app
+     * message is on, as the old panel's automatic-backup notifications did: a
+     * template switched off sends nothing.
+     */
+    public const BROADCAST_WITH_IN_APP = [
+        NotifyAutomaticBackupsJob::FINISHED_TYPE,
+        NotifyAutomaticBackupsJob::FAILED_TYPE,
+    ];
+
+    /**
+     * The payload flag of a deploy the user (or an admin, or an MCP client)
+     * cancelled: the open tab still hears of it, so the project's card ends
+     * the deploy, but it is not a failure to mail or keep in the bell.
+     */
+    public const CANCELLED = 'cancelled';
+
+    /** The serialized key of the row's snapshot ({@see self::__unserialize()}). */
+    private const SNAPSHOT = 'applicationSnapshot';
+
+    /** What a notification about a deleted row still says about its project. */
+    private const SNAPSHOT_COLUMNS = ['id', 'engine_id', 'engine_username', 'name', 'site_name', 'domain', 'type', 'status', 'staging_of_id'];
 
     /**
      * @param  array<string, mixed>  $payload  extra top-level fields (backup, plugin, theme…)
@@ -58,9 +85,37 @@ final class ApplicationNotification extends Notification implements ShouldQueue
 
         if (! $this->application->exists) {
             $values['application'] = $this->application;
+        } else {
+            $values[self::SNAPSHOT] = $this->application->only(self::SNAPSHOT_COLUMNS);
         }
 
         return Payload::object($values);
+    }
+
+    /**
+     * The row can go before the queue delivers the notification: a sync drops
+     * the row of a project the Engine no longer lists, and a failure is often
+     * about exactly such a project (a classic onboarding project whose
+     * replacement the Engine refused after the classic one was deleted). Such a
+     * notification is delivered about the project as it was queued, as a lost
+     * staging's is.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    public function __unserialize(array $values): void
+    {
+        $identifier = $values['application'] ?? null;
+        $snapshot = $values[self::SNAPSHOT] ?? null;
+        unset($values[self::SNAPSHOT]);
+
+        if ($identifier instanceof ModelIdentifier && is_array($snapshot)) {
+            $gone = DeletedApplication::fromSnapshot($identifier->id, $snapshot, self::SNAPSHOT_COLUMNS);
+            if ($gone !== null) {
+                $values['application'] = $gone;
+            }
+        }
+
+        parent::__unserialize($values);
     }
 
     /**
@@ -71,10 +126,18 @@ final class ApplicationNotification extends Notification implements ShouldQueue
         // `broadcast` reaches the open tab, `database` fills the CA bell. The
         // paid edition's templates can switch the bell copy off and add an
         // email (old panel: `broadcast` always, `mail` and `database` when
-        // their templates are on).
+        // their templates are on; an automatic backup's `broadcast` only with
+        // its in-app message).
+        if (($this->payload[self::CANCELLED] ?? false) === true) {
+            return ['broadcast'];
+        }
         $templates = app(NotificationTemplates::class);
-        $channels = ['broadcast'];
-        if ($templates->storesInApp($this)) {
+        $storesInApp = $templates->storesInApp($this);
+        $channels = [];
+        if ($storesInApp || ! in_array($this->type, self::BROADCAST_WITH_IN_APP, true)) {
+            $channels[] = 'broadcast';
+        }
+        if ($storesInApp) {
             $channels[] = 'database';
         }
         if ($templates->mails($this, $notifiable)) {
@@ -157,8 +220,8 @@ final class ApplicationNotification extends Notification implements ShouldQueue
     {
         $key = 'client-area::notifications.'.$this->type;
         // The CA renders html_text with v-html, so the project name is user
-        // input and every placeholder is escaped, as the old Blade `{{ }}` did
-        //Lang::get keeps the translation group's `array` return
+        // input and every placeholder is escaped, as the old Blade `{{ }}` did.
+        // Lang::get keeps the translation group's `array` return
         // in the type, so the non-string guard below is analyzable.
         $text = Lang::get($key, ['name' => e($this->projectName())]);
 

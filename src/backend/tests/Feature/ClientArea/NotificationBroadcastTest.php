@@ -3,6 +3,7 @@
 namespace Tests\Feature\ClientArea;
 
 use App\Models\User;
+use App\Services\Auth\LoginService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\Events\BroadcastNotificationCreated;
 use Illuminate\Support\Facades\Event;
@@ -128,8 +129,7 @@ class NotificationBroadcastTest extends TestCase
 
         Log::spy();
 
-        // No humanised string is built from the type any more:
-        // the guard test lists every type, so this is a production-only path –
+        // The guard test lists every type, so this is a production-only path:
         // log it and let the CA render the raw type key.
         $notification = new ApplicationNotification($application, 'user.instance.not_a_real_type');
         $this->assertSame('user.instance.not_a_real_type', $notification->toArray($user)['html_text']);
@@ -162,7 +162,8 @@ class NotificationBroadcastTest extends TestCase
         // entry rendered with `:name`; the CA shows `html_text` and falls back to
         // the raw type otherwise. The list is generated from the source, not
         // curated.
-        $types = $this->notificationTypesFromSource();
+        // A failed login is an activity entry the scan finds by its name, not a notification.
+        $types = array_values(array_diff($this->notificationTypesFromSource(), [LoginService::FAILED_ACTION]));
         $this->assertNotEmpty($types, 'No notification types found in the source.');
 
         $missing = [];
@@ -236,8 +237,7 @@ class NotificationBroadcastTest extends TestCase
     /**
      * A fully loaded live project plus its staging: the worst case for a
      * broadcast (the staging embeds its parent, which embeds the staging
-     * again), matching the live run that produced 31.8 KB for
-     * `create_staging_finished`.
+     * again).
      *
      * @return array{Application, Application}
      */
@@ -286,8 +286,7 @@ class NotificationBroadcastTest extends TestCase
 
     /**
      * Every notification's broadcast copy fits the ~10 KB
-     * Pusher/Reverb cap even for a fully loaded staging (in the live run broadcast
-     * jobs of 24–33 KB stayed in `failed_jobs`).
+     * Pusher/Reverb cap even for a fully loaded staging.
      */
     public function test_every_notification_broadcast_payload_stays_under_the_limit(): void
     {
@@ -323,7 +322,7 @@ class NotificationBroadcastTest extends TestCase
 
         // Every whitelisted key must survive the slim
         // presenter, so removing one from BROADCAST_KEYS cannot silently drop a
-        // CA-read field (the earlier test only checked a hand-picked subset).
+        // CA-read field.
         $broadcastKeys = (new \ReflectionClass(\PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter::class))
             ->getReflectionConstant('BROADCAST_KEYS');
         $this->assertNotFalse($broadcastKeys);
@@ -422,7 +421,7 @@ class NotificationBroadcastTest extends TestCase
         $notification = new ApplicationNotification($this->application($user), 'user.instance.redeploy_failed', ['message' => 'Disk full'], true);
 
         // The controller's `NoNotificationTemplates` (the paid Admin Area binds
-        // its template store, NTF-2): the bell copy, the own text, no email.
+        // its template store): the bell copy, the own text, no email.
         $this->assertInstanceOf(\PanelAlpha\ClientArea\Support\NoNotificationTemplates::class, app(\PanelAlpha\ClientArea\Contracts\NotificationTemplates::class));
         $this->assertSame(['broadcast', 'database'], $notification->via($user));
         $data = $notification->toArray($user);
@@ -449,7 +448,7 @@ class NotificationBroadcastTest extends TestCase
         // The CA subscribes with Echo's default `App\Events` namespace, so the
         // legacy names are kept through broadcastAs().
         $this->assertSame('App\\Events\\DeployLogUpdated', $deployLog->broadcastAs());
-        // CA reads: packages/client-area/src/apis/Auth.js:477-479 (`.listen('DeployLogUpdated', n => emit('deploy-log-updated', n))`)
+        // CA reads: src/frontend/client-area/src/shared/realtime/echo-client.ts:275 (`.listen('DeployLogUpdated', n => emit('deploy-log-updated', n))`)
         $this->assertSame(['application_id', 'status', 'base_offset', 'lines', 'next_offset', 'stage', 'stages'], array_keys($deployLog->broadcastWith()));
     }
 }

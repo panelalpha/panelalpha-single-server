@@ -3,6 +3,7 @@
 namespace App\Services\Notifications;
 
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 /**
@@ -22,16 +23,25 @@ final class NotificationService
             ->paginate($perPage);
     }
 
-    public function delete(User $user, string $id): void
+    /**
+     * Whether one of the user's own notifications had that id and was deleted.
+     */
+    public function delete(User $user, string $id): bool
     {
-        $user->notifications()->whereKey($id)->delete();
+        return $user->notifications()->whereKey($id)->delete() > 0;
     }
 
-    public function markAsRead(User $user, mixed $readAt): void
+    /**
+     * Marks the unread notifications created up to `$readAt` (the bell sends
+     * the time it showed them, so a later one stays unread). The stored read
+     * time is the server's, not the caller's.
+     */
+    public function markAsRead(User $user, CarbonInterface $readAt): void
     {
+        $now = now();
         $user->unreadNotifications()
-            ->where('created_at', '<=', $readAt)
-            ->update(['read_at' => $readAt]);
+            ->where('created_at', '<=', $readAt->lessThan($now) ? $readAt : $now)
+            ->update(['read_at' => $now]);
     }
 
     public function clear(User $user, mixed $deleteAt): void
@@ -39,6 +49,22 @@ final class NotificationService
         $user->notifications()
             ->where('created_at', '<=', $deleteAt)
             ->delete();
+    }
+
+    /**
+     * Marks those of the ids that are the user's own unread notifications.
+     * Whether any of the ids is one of the user's notifications, read or not.
+     *
+     * @param  list<string>  $ids
+     */
+    public function markIdsAsRead(User $user, array $ids): bool
+    {
+        if (! $user->notifications()->whereKey($ids)->exists()) {
+            return false;
+        }
+        $user->unreadNotifications()->whereKey($ids)->update(['read_at' => now()]);
+
+        return true;
     }
 
 }

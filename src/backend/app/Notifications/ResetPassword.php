@@ -13,19 +13,14 @@ use PanelAlpha\ClientArea\Contracts\PanelUrl;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * Password reset mail whose link points at the Client Area reset screen
- * (`/password-reset/change?token=…&email=…`), as the old panel did. Fortify's
- * default notification links to a web route the SPA does not have. The paid
- * edition renders it from its editable template (old
- * `App\Notifications\User\System\ResetPassword`, `NotificationTemplates`);
- * Community sends Laravel's own reset mail text.
+ * Password reset mail linking to the Client Area reset screen
+ * (`/password-reset/change?token=…&email=…`), as the 1.x panel did; Fortify's
+ * default links to a web route the SPA does not have. The paid edition renders
+ * its editable template, Community sends Laravel's own text.
  *
- * Its own notification rather than a subclass of Laravel's `ResetPassword`,
- * whose `toMail()` is documented to return a `MailMessage` only.
- *
- * It leaves on the queue, so the request that asks for a link does the same
- * work whether or not the address has an account, and a mailer that refuses
- * the message fails the worker's job instead of the visitor's request.
+ * Not a subclass of Laravel's `ResetPassword`, whose `toMail()` must return a
+ * `MailMessage`. Queued, so the request does the same work whether or not the
+ * address has an account.
  */
 class ResetPassword extends Notification implements ShouldQueue
 {

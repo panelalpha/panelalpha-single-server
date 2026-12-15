@@ -14,17 +14,10 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Controller jobs and services
- * request a Client Area notification through ClientAreaNotificationRequested
- * instead of calling `ApplicationNotifier::send()` directly. The listener the
- * controller provider registers delivers it, so the existing behaviour tests
- * (WatchApplicationTaskJobTest::test_a_finished_task_notifies_success_and_resyncs,
- * NotificationBroadcastTest, …) stay green unchanged.
- *
- * The old direct calls are the `ApplicationNotifier::send()` sites in
- * `src/Jobs/**` and `src/Projects/GitService.php`; each now fires the event.
- * `Event::fake` is only used here (the new firing tests), never in the
- * behaviour tests.
+ * Controller jobs and services request a Client Area notification through
+ * ClientAreaNotificationRequested instead of calling `ApplicationNotifier::send()`
+ * directly; the listener the controller provider registers delivers it.
+ * `Event::fake` is only used here, never in the behaviour tests.
  *
  * @see src/Jobs/Application/AttachGitSourceJob.php
  * @see src/Jobs/Application/WatchBackupTaskJob.php
@@ -42,9 +35,6 @@ class ClientAreaNotificationRequestedTest extends TestCase
 
         Event::fake([ClientAreaNotificationRequested::class]);
 
-        // AttachGitSourceJob::failed() used to call
-        // app(ApplicationNotifier::class)->send($application, $this->failedType,
-        // ['message' => 'The git source attach stopped.'], isError: true).
         (new AttachGitSourceJob($application->id, [], 'user.instance.installation_finished', 'user.instance.installation_failed'))->failed();
 
         Event::assertDispatched(
@@ -66,10 +56,6 @@ class ClientAreaNotificationRequestedTest extends TestCase
 
         Event::fake([ClientAreaNotificationRequested::class]);
 
-        // WatchBackupTaskJob::failed() used to call
-        // app(ApplicationNotifier::class)->send($application, $this->failedType,
-        // ['backup' => $this->snapshot, 'message' => 'The backup watcher stopped.'],
-        // isError: true, includeInstance: false).
         (new WatchBackupTaskJob($application->id, 1, 2, 'create', 'user.instance.backup.create_finished', 'user.instance.backup.create_failed', ['id' => 2]))->failed();
 
         Event::assertDispatched(
@@ -90,9 +76,6 @@ class ClientAreaNotificationRequestedTest extends TestCase
 
         Event::fake([ClientAreaNotificationRequested::class]);
 
-        // WatchStagingJob::notifyParentOfLostStaging() used to call
-        // app(ApplicationNotifier::class)->send($staging, self::FAILED_TYPE,
-        // ['message' => $message], isError: true, recipients: $parent).
         (new WatchStagingJob(999999, parentId: $parent->id, stagingUsername: 'ghost'))->handle(
             app(ApplicationSynchronizer::class),
         );

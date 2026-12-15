@@ -2,18 +2,20 @@
 
 namespace Tests\Feature\Community;
 
+use App\Mail\EngineMailRelay;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\MailManager;
 use Illuminate\Mail\Transport\ArrayTransport;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
+use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The panel's own mail through the Engine's relay (Engine #2379): the Engine
+ * The panel's own mail through the Engine's relay: the Engine
  * hands the account `PA_SMTP_HOST`/`PA_SMTP_PORT`, `config/mail.php` makes the
  * relay the mailer, and the panel sends from `no-reply@<the APP_URL host>` as
  * the server name. Without the address the host's mailer stays as it is.
@@ -133,6 +135,25 @@ final class EngineMailRelayTest extends TestCase
         $this->assertSame('Office box', $email->getFrom()[0]->getName());
     }
 
+    public function test_a_sender_an_edition_set_for_the_panel_is_kept_and_the_relay_says_whether_it_is_there(): void
+    {
+        // A paid edition sends through the relay until its Admin Area has an
+        // email provider, from the sender the admin set.
+        config()->set(EngineMailRelay::PANEL_FROM, true);
+        config()->set('mail.from', ['address' => 'billing@example.com', 'name' => 'Example Hosting']);
+        $this->mailManagerWithEnv(TestNetwork::PRIVATE_172, null);
+        config()->set(EngineMailRelay::PANEL_FROM, true);
+        config()->set('mail.from', ['address' => 'billing@example.com', 'name' => 'Example Hosting']);
+        EngineMailRelay::apply($this->app);
+
+        $this->assertSame('relay', config()->string('mail.default'));
+        $this->assertSame(['address' => 'billing@example.com', 'name' => 'Example Hosting'], config()->get('mail.from'));
+        $this->assertTrue(EngineMailRelay::available());
+
+        $this->mailManagerWithEnv(null, null);
+        $this->assertFalse(EngineMailRelay::available());
+    }
+
     public function test_the_relay_port_defaults_to_the_mail_port(): void
     {
         $this->mailManagerWithEnv(TestNetwork::PRIVATE_172, null);
@@ -169,5 +190,67 @@ final class EngineMailRelayTest extends TestCase
         $this->mailManagerWithEnv('', '25');
 
         $this->assertSame($default, config()->string('mail.default'));
+    }
+
+    public function test_the_relay_session_ends_with_quit_after_each_message(): void
+    {
+        // Symfony keeps the SMTP session open after a send, and Exim drops an
+        // idle connection after its 5-minute command timeout.
+        $dir = sys_get_temp_dir().'/relay-'.bin2hex(random_bytes(4));
+        mkdir($dir);
+        $log = $dir.'/commands.log';
+        file_put_contents($dir.'/server.php', <<<'PHP'
+            <?php
+            [$_, $host, $log] = $argv;
+            $server = stream_socket_server("tcp://{$host}:0", $errno, $errstr);
+            echo parse_url('tcp://'.stream_socket_get_name($server, false), PHP_URL_PORT), "\n";
+            $client = stream_socket_accept($server, 10);
+            stream_set_timeout($client, 5);
+            fwrite($client, "220 relay ESMTP\r\n");
+            $data = false;
+            while (($line = fgets($client)) !== false) {
+                if ($data) {
+                    if (rtrim($line, "\r\n") === '.') {
+                        $data = false;
+                        fwrite($client, "250 queued\r\n");
+                    }
+                    continue;
+                }
+                $command = strtoupper(strtok(rtrim($line, "\r\n"), ' :'));
+                file_put_contents($log, $command."\n", FILE_APPEND);
+                $reply = match ($command) {
+                    'EHLO' => "250-relay\r\n250 8BITMIME\r\n",
+                    'DATA' => "354 go on\r\n",
+                    'QUIT' => "221 bye\r\n",
+                    default => "250 ok\r\n",
+                };
+                $data = $command === 'DATA';
+                fwrite($client, $reply);
+            }
+            file_put_contents($log, stream_get_meta_data($client)['timed_out'] ? "IDLE\n" : "CLOSED\n", FILE_APPEND);
+            PHP);
+
+        $process = proc_open([PHP_BINARY, $dir.'/server.php', TestNetwork::LOOPBACK, $log], [1 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($process);
+        try {
+            $port = (int) trim((string) fgets($pipes[1]));
+            $this->assertGreaterThan(0, $port);
+
+            $transport = EngineMailRelay::transport(['host' => TestNetwork::LOOPBACK, 'port' => (string) $port]);
+            $transport->send((new Email)->from(new Address('no-reply@panel.example.test'))->to('owner@example.com')->subject('probe')->text('probe'));
+
+            // The server logs CLOSED once the client hangs up, IDLE when it gave up waiting.
+            $deadline = microtime(true) + 8;
+            while (! str_contains((string) @file_get_contents($log), "D\n") && microtime(true) < $deadline) {
+                usleep(50_000);
+            }
+            $this->assertSame(['EHLO', 'MAIL', 'RCPT', 'DATA', 'QUIT', 'CLOSED'], file($log, FILE_IGNORE_NEW_LINES));
+        } finally {
+            proc_terminate($process);
+            proc_close($process);
+            @unlink($log);
+            @unlink($dir.'/server.php');
+            @rmdir($dir);
+        }
     }
 }

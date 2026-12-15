@@ -6,13 +6,9 @@ use Illuminate\Foundation\Events\Dispatchable;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * A Client Area notification about one application was requested. Jobs and
- * services fire this instead of calling `ApplicationNotifier::send`; the
- * controller's own `SendApplicationNotification` listener delivers it through
- * the notifier.
- *
- * The event is dispatched synchronously (no queued listener): it carries plain
- * values plus the application model and is never serialized.
+ * A Client Area notification about one application was requested; the
+ * controller's `SendApplicationNotification` listener delivers it through
+ * `ApplicationNotifier`. Dispatched synchronously, never serialized.
  */
 final class ClientAreaNotificationRequested
 {

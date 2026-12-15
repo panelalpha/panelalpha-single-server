@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Hub\RecordHubAppNotifications;
 use PanelAlpha\ClientArea\Listeners\QueueProjectScreenshot;
 use PanelAlpha\ClientArea\Listeners\SendApplicationNotification;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
@@ -19,15 +20,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * The Client Area notification delivery is a Client Area
- * feature, so `ApplicationNotification`, `ApplicationNotifier`, the
- * `SendApplicationNotification` listener and the `notifications` texts moved
- * from client-area-legacy into the controller. The
- * controller registers the listener of its own `ClientAreaNotificationRequested`
- * itself, so controller and
- * legacy jobs keep firing the event and the recipients, channels, database
- * payload and broadcast stay the same (`NotificationBroadcastTest`, the job
- * tests).
+ * The Client Area notification delivery (`ApplicationNotification`,
+ * `ApplicationNotifier`, the `SendApplicationNotification` listener and the
+ * `notifications` texts) is the controller's. It registers the listener of its
+ * own `ClientAreaNotificationRequested`, so controller and legacy jobs fire the
+ * event and the recipients, channels, database payload and broadcast stay the
+ * same (`NotificationBroadcastTest`, the job tests).
  *
  * Old names: the database channel stores the CA type in `notifications.type`
  * (`databaseType()`), never the class, and the host presents it as
@@ -49,10 +47,6 @@ final class NotificationDeliveryTest extends TestCase
 
     private const LEGACY_NOTIFICATION = 'PanelAlpha\\ClientAreaLegacy\\Notifications\\ApplicationNotification';
 
-    /**
-     * The controller listens to its own event exactly once: legacy no longer
-     * registers a second listener, which would notify twice.
-     */
     public function test_the_notification_names_a_nameless_staging_copy_after_its_parent(): void
     {
         $user = User::factory()->create();
@@ -78,13 +72,14 @@ final class NotificationDeliveryTest extends TestCase
         $this->assertSame('Redeployment of twp1 failed.', $text($parent));
     }
 
+    /** A second listener of the controller's own event would notify twice. */
     public function test_the_controller_delivers_the_requested_notification_once(): void
     {
         $listeners = app('events')->getRawListeners()[ClientAreaNotificationRequested::class] ?? [];
         $this->assertCount(1, array_keys($listeners, SendApplicationNotification::class, true));
-        // The controller's own listeners; an edition may add its own (Community's Hub monitoring events).
+        // The controller's own listeners (the Hub monitoring events record only where a product binds them); an edition may add its own.
         $this->assertSame(
-            [SendApplicationNotification::class, QueueProjectScreenshot::class],
+            [SendApplicationNotification::class, QueueProjectScreenshot::class, RecordHubAppNotifications::class],
             array_values(array_filter($listeners, static fn (mixed $listener): bool => is_string($listener) && str_starts_with($listener, 'PanelAlpha\\ClientArea\\'))),
         );
 

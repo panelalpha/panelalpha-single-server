@@ -1,28 +1,25 @@
 <?php
 
-namespace PanelAlpha\Community\Mail;
+namespace App\Mail;
 
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\QueryException;
 use Illuminate\Mail\MailManager;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\ClientArea\Support\Payload;
-use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Symfony\Component\Mailer\Transport\TransportInterface;
 
 /**
- * The panel's own mail through the Engine's relay. The Engine hands every
- * account `PA_SMTP_HOST`/`PA_SMTP_PORT`, the mail server on its host;
- * `config/mail.php` makes that the panel's mailer. Here it is sent without a
- * user name and without TLS in any form - the hop never leaves the server,
- * and the relay's certificate is its own - and addressed from `no-reply@` at
- * the panel's host (`APP_URL`) as the server name in Settings > General, so a
- * relayed message does not claim to come from `hello@example.com` or from
- * "Laravel". Without the relay address the host's mailer stays as it is, so an
- * install the Engine does not hand one sends nothing.
+ * The panel's own mail through the Engine's relay (`PA_SMTP_HOST`/`PA_SMTP_PORT`).
+ * No auth and no TLS: the hop never leaves the server and the relay's
+ * certificate is its own. Sent from `no-reply@` at the panel's host, named as
+ * the server name in Settings > General. Without the relay address the
+ * mailer is left as it is.
  *
- * Both are set when the mail manager resolves a mailer, not at boot: an
- * install that sends no mail pays no settings read.
+ * Paid editions send through it until an email provider is set up; an
+ * admin-set sender wins ({@see PANEL_FROM}). Applied when the mail manager
+ * resolves a mailer, not at boot, so an install that sends no mail reads no settings.
  */
 final class EngineMailRelay
 {
@@ -31,6 +28,12 @@ final class EngineMailRelay
 
     /** The transport of that mailer. */
     public const string TRANSPORT = 'engine-relay';
+
+    /**
+     * Set to true with `mail.from` by an edition that addressed the panel's
+     * mail itself (the Admin Area's sender); the relay's own sender then stays out.
+     */
+    public const string PANEL_FROM = 'mail.from_set_by_panel';
 
     /** Settings > General's name until the owner sets one (`SettingsController`). */
     private const string DEFAULT_NAME = 'My Server';
@@ -43,9 +46,9 @@ final class EngineMailRelay
     /**
      * @param  array<array-key, mixed>  $config
      */
-    public static function transport(array $config): EsmtpTransport
+    public static function transport(array $config): EngineRelayTransport
     {
-        $transport = new EsmtpTransport(
+        $transport = new EngineRelayTransport(
             Payload::string($config['host'] ?? ''),
             (int) Payload::string($config['port'] ?? ''),
             false,
@@ -65,20 +68,41 @@ final class EngineMailRelay
     public static function apply(Application $app): void
     {
         $config = $app->make(Repository::class);
-        if ($config->get('mail.default') !== self::MAILER) {
+        if ($config->get('mail.default') !== self::MAILER || $config->get(self::PANEL_FROM) === true) {
             return;
         }
 
         $config->set('mail.from', [
             'address' => 'no-reply@'.self::panelHost(),
-            'name' => Payload::string($app->make(PanelSettings::class)->get('userapp.name')) ?: self::DEFAULT_NAME,
+            'name' => self::serverName($app),
         ]);
+    }
+
+    /**
+     * Whether the Engine handed the relay's address (`PA_SMTP_HOST`).
+     */
+    public static function available(): bool
+    {
+        return Payload::string(config('mail.mailers.'.self::MAILER.'.host')) !== '';
+    }
+
+    /**
+     * Settings > General's server name. A fresh install's first boot has no
+     * settings table yet, and the mailer must not stop the migration that creates it.
+     */
+    private static function serverName(Application $app): string
+    {
+        try {
+            return Payload::string($app->make(PanelSettings::class)->get('userapp.name')) ?: self::DEFAULT_NAME;
+        } catch (QueryException) {
+            return self::DEFAULT_NAME;
+        }
     }
 
     /**
      * The panel's own host, the one APP_URL names.
      */
-    private static function panelHost(): string
+    public static function panelHost(): string
     {
         $host = parse_url(Payload::string(config('app.url')), PHP_URL_HOST);
 

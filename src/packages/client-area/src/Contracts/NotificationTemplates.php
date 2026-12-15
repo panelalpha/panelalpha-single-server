@@ -6,13 +6,13 @@ use Illuminate\Contracts\Mail\Mailable;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 
 /**
- * Editable notification templates for the notifications the Client Area and
- * the host send to users. The old paid
- * panel rendered them from its `notification_templates`: an application
- * notification's in-app text and its email, each switchable, and the password
- * reset mail. The paid Admin Area binds its template store; Community has none – the
- * controller's default keeps every in-app copy with its own text, sends no
- * application email and leaves the host's password reset mail as it is.
+ * Editable templates for the notifications sent to users: an application
+ * notification's in-app text and email (each switchable) and the password
+ * reset mail. Without templates every in-app copy keeps its own text and no
+ * application email is sent.
+ *
+ * A user notification not about an application (e.g. a login from a new
+ * device) goes through `mailsUser()` / `userMail()`.
  */
 interface NotificationTemplates
 {
@@ -43,4 +43,18 @@ interface NotificationTemplates
      * The password reset mail from the template, or null for the host's own.
      */
     public function passwordResetMail(object $notifiable, string $url): ?Mailable;
+
+    /**
+     * Whether the user notification `$type` – one not about an application,
+     * such as `user.system.new_device_login` – is mailed to `$notifiable`.
+     */
+    public function mailsUser(string $type, object $notifiable): bool;
+
+    /**
+     * That user notification's email with its own variables; asked only when
+     * `mailsUser()` said yes.
+     *
+     * @param  array<string, mixed>  $variables
+     */
+    public function userMail(string $type, object $notifiable, array $variables): Mailable;
 }

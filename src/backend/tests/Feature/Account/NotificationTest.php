@@ -32,8 +32,8 @@ class NotificationTest extends TestCase
         $user = User::factory()->create();
         $notification = $this->notification($user, ['read_at' => now()->subHour()]);
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:48 (`Api.get('/notifications')`)
-        // CA reads: packages/client-area/src/store/NotificationsModule.js:49-50 (`response.data.data`, `response.data.meta.total`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:21
+        // CA reads: src/frontend/client-area/src/app/shell/notifications/notifications.store.ts:51 (`response.data.data`, `response.data.meta.total`)
         $response = $this->actingAs($user)
             ->getJson('/api/notifications')
             ->assertOk()
@@ -41,11 +41,11 @@ class NotificationTest extends TestCase
             ->assertJsonPath('data.0.data.type', 'user.instance.redeploy_finished')
             ->assertJsonPath('meta.total', 1);
 
-        // CA reads: packages/client-area/src/components/navbar/NotificationsManager.vue:7 (`item.id`)
+        // CA reads: src/frontend/client-area/src/app/shell/notifications/notifications.store.ts:84 (`item.id`)
         $this->assertSame($notification->id, $response->json('data.0.id'));
-        // CA reads: packages/client-area/src/store/NotificationsModule.js:26 (`notification.read_at`)
+        // CA reads: src/frontend/client-area/src/app/shell/notifications/notifications.store.ts:38 (`notification.read_at`)
         $this->assertNotNull($response->json('data.0.read_at'));
-        // CA reads: packages/client-area/src/components/navbar/NotificationsDropdown.vue:64 (`item.created_at_text = moment(item.created_at)…`)
+        // CA reads: src/frontend/client-area/src/app/shell/notifications/notifications.store.ts:15 (`item.created_at_text = moment(item.created_at)…`)
         $this->assertIsString($response->json('data.0.created_at'));
     }
 
@@ -58,7 +58,7 @@ class NotificationTest extends TestCase
         // The CA sends the cutoff as a query parameter (`?read_at=`); the
         // controller honours it, so an older notification is marked and a
         // newer one is left untouched.
-        // CA: packages/client-area/src/store/NotificationsModule.js:31 (`Api.put('/notifications/mark-as-read?read_at=' + time)`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:32
         $this->actingAs($user)
             ->putJson('/api/notifications/mark-as-read?read_at='.urlencode(now()->subHour()->toISOString()))
             ->assertOk();
@@ -67,12 +67,27 @@ class NotificationTest extends TestCase
         $this->assertNull($new->fresh()->read_at);
     }
 
+    public function test_marking_as_read_stores_the_server_time_not_the_callers(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $user = User::factory()->create();
+        $notification = $this->notification($user, ['created_at' => now()->subHour()]);
+
+        // The read time is the server's, whatever date the caller sends.
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:32
+        $this->actingAs($user)
+            ->putJson('/api/notifications/mark-as-read?read_at='.urlencode('2030-01-01T00:00:00.000Z'))
+            ->assertOk();
+
+        $this->assertSame(now()->toDateTimeString(), $notification->fresh()->read_at?->toDateTimeString());
+    }
+
     public function test_deletes_one_notification(): void
     {
         $user = User::factory()->create();
         $notification = $this->notification($user);
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:20 (`Api.delete('/notifications/{id}')`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:36
         $this->actingAs($user)->deleteJson("/api/notifications/{$notification->id}")->assertOk();
 
         $this->assertDatabaseMissing('notifications', ['id' => $notification->id]);
@@ -86,7 +101,7 @@ class NotificationTest extends TestCase
 
         // The CA sends the cutoff as a query parameter (`?delete_at=`); the
         // controller honours it, so only the older notification is deleted.
-        // CA: packages/client-area/src/store/NotificationsModule.js:42 (`Api.delete('/notifications?delete_at=' + time)`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:40
         $this->actingAs($user)
             ->deleteJson('/api/notifications?delete_at='.urlencode(now()->subHour()->toISOString()))
             ->assertOk();
@@ -101,8 +116,8 @@ class NotificationTest extends TestCase
         $other = User::factory()->create();
         $notification = $this->notification($owner);
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:20 (`Api.delete('/notifications/{id}')`)
-        $this->actingAs($other)->deleteJson("/api/notifications/{$notification->id}")->assertOk();
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:36
+        $this->actingAs($other)->deleteJson("/api/notifications/{$notification->id}")->assertNotFound();
 
         $this->assertDatabaseHas('notifications', ['id' => $notification->id]);
     }
@@ -114,12 +129,44 @@ class NotificationTest extends TestCase
         $ownersNotification = $this->notification($owner, ['created_at' => now()->subHours(2)]);
         $othersNotification = $this->notification($other, ['created_at' => now()->subHours(2)]);
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:31 (`Api.put('/notifications/mark-as-read?read_at=' + time)`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:32
         $this->actingAs($other)
             ->putJson('/api/notifications/mark-as-read?read_at='.urlencode(now()->subHour()->toISOString()))
             ->assertOk();
 
         $this->assertNotNull($othersNotification->fresh()->read_at);
+        $this->assertNull($ownersNotification->fresh()->read_at);
+    }
+
+    public function test_marking_ids_as_read_marks_only_the_callers_own_and_refuses_foreign_ids(): void
+    {
+        $owner = User::factory()->create();
+        $caller = User::factory()->create();
+        $ownersNotification = $this->notification($owner, ['created_at' => now()->subHours(2)]);
+        $picked = $this->notification($caller, ['created_at' => now()->subHours(2)]);
+        $notPicked = $this->notification($caller, ['created_at' => now()->subHours(2)]);
+
+        // An API client marks single notifications by id; the CA marks by cutoff. None of
+        // the ids being the caller's is a 404, as a delete by id.
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:32 (the CA marks by cutoff; `ids` is for API clients)
+        $this->actingAs($caller)
+            ->putJson('/api/notifications/mark-as-read', ['ids' => [$ownersNotification->id, (string) \Illuminate\Support\Str::uuid()]])
+            ->assertNotFound()
+            ->assertExactJson(['message' => 'Not found']);
+
+        $this->assertNull($ownersNotification->fresh()->read_at);
+        $this->assertNull($picked->fresh()->read_at);
+        $this->assertNull($notPicked->fresh()->read_at);
+
+        // The caller's own id among them marks that one only.
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:32 (the CA marks by cutoff; `ids` is for API clients)
+        $this->actingAs($caller)
+            ->putJson('/api/notifications/mark-as-read', ['ids' => [$picked->id, $ownersNotification->id]])
+            ->assertOk()
+            ->assertExactJson(['success' => true]);
+
+        $this->assertNotNull($picked->fresh()->read_at);
+        $this->assertNull($notPicked->fresh()->read_at);
         $this->assertNull($ownersNotification->fresh()->read_at);
     }
 
@@ -130,7 +177,7 @@ class NotificationTest extends TestCase
         $ownersNotification = $this->notification($owner, ['created_at' => now()->subHours(2)]);
         $othersNotification = $this->notification($other, ['created_at' => now()->subHours(2)]);
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:42 (`Api.delete('/notifications?delete_at=' + time)`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:40
         $this->actingAs($other)
             ->deleteJson('/api/notifications?delete_at='.urlencode(now()->subHour()->toISOString()))
             ->assertOk();
@@ -147,8 +194,8 @@ class NotificationTest extends TestCase
         }
 
         // The CA computes `page = length / 10 + 1`.
-        // CA: packages/client-area/src/store/NotificationsModule.js:48 (`Api.get('/notifications')`)
-        // CA reads: packages/client-area/src/store/NotificationsModule.js:55 (`/notifications?page=' + (length / 10 + 1)`)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:21
+        // CA reads: src/frontend/client-area/src/app/shell/notifications/notifications.store.ts:58 (`/notifications?page=' + (length / 10 + 1)`)
         $this->actingAs($user)
             ->getJson('/api/notifications')
             ->assertOk()
@@ -160,15 +207,15 @@ class NotificationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:31
-        // CA reads: packages/client-area/src/store/NotificationsModule.js:31 (no error body is read; the CA fires and forgets)
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:32
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:49 (no error body is read; the CA fires and forgets)
         $this->actingAs($user)
             ->putJson('/api/notifications/mark-as-read?read_at=not-a-date')
             ->assertStatus(422)
             ->assertJsonValidationErrors(['read_at']);
 
-        // CA: packages/client-area/src/store/NotificationsModule.js:42
-        // CA reads: packages/client-area/src/store/NotificationsModule.js:42
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:40
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:49
         $this->actingAs($user)
             ->deleteJson('/api/notifications?delete_at=not-a-date')
             ->assertStatus(422)
@@ -177,7 +224,7 @@ class NotificationTest extends TestCase
 
     public function test_notifications_require_authentication(): void
     {
-        // CA: packages/client-area/src/store/NotificationsModule.js:48
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:21
         $this->getJson('/api/notifications')->assertUnauthorized();
     }
 }
