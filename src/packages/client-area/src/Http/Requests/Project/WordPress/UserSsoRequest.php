@@ -9,10 +9,10 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * WP-admin SSO – the CA sends an integer user id (OpenModalAction.js:31). (section H)
+ * WP-admin SSO – the CA sends an integer user id (OpenModalAction.js:31).
  *
  * A panel user limited to one WordPress user ({@see WordPressSsoRestriction})
- * gets the old 403 for any other (old SsoUrlRequest.php:39-57).
+ * gets the old 403 for any other.
  */
 final class UserSsoRequest extends FormRequest
 {

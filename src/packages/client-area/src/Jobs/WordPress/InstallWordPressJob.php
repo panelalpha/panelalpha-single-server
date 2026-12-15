@@ -2,24 +2,34 @@
 
 namespace PanelAlpha\ClientArea\Jobs\WordPress;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Log;
+use PanelAlpha\ClientArea\Contracts\ServerTypes;
+use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
+use PanelAlpha\ClientArea\DiskLimits\DiskUse;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\WordPressSlugs;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PanelAlpha\EngineClient\Api\MysqlApi;
+use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\Api\WordPressApi;
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\EngineHealth;
+use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
@@ -28,40 +38,60 @@ use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
 use Throwable;
 
 /**
- * Installs WordPress on a classic project (Engine 2.2.0), the chain the Engine team verified:
+ * Installs WordPress on a classic project:
  *
  * 1. wait until the project's create task (queued by the CA's domain step) and
  *    any other task of the project ended;
  * 2. `POST wp/core/download {locale?, version?, path?}` (a 409 – core files
  *    already there – is a retry finding its earlier download);
  * 3. `POST mysql/databases` (a generated name, or the advanced form's typed
- *    one – an existing database of that name, `GET mysql/databases`, is
- *    reused), `POST mysql/users`,
+ *    one – an existing database of that name is reused), `POST mysql/users`,
  *    `PUT mysql/privileges/{user}/{db} {privileges: ALL PRIVILEGES}`;
  * 4. `GET mysql/server-info` for the database host;
  * 5. `POST wp/config {dbname, dbuser, dbpass, dbhost, dbprefix, locale?, force}`;
  * 6. `POST wp/core/install {url, title, admin_user, admin_email,
  *    admin_password, skip_email: true}`;
  * 7. `PUT wp/language {language}` for a non-default locale;
- * 8. best effort: install and activate the chosen theme.
+ * 8. best effort: install and activate the chosen theme, unless the plan
+ *    forbids it ({@see WordPressBlacklist}).
+ *
+ * A WP Cloud site comes with WordPress installed, so steps 2-6 do not run
+ * there: the form is applied to that site ({@see setUpShippedSite()}).
  *
  * Every step is synchronous and the Engine rolls nothing back, so a failure
  * after step 3 drops the database and the user this run created; the install
- * is marked failed with the Engine's message and `installation_failed` is sent
- * (old `InstallInstance::failed`), and retry-install re-runs it. On success the
- * mirror is refreshed, the type re-probed and `installation_finished` sent.
- * Carries the id only; runs on the `long` queue with no automatic retry.
+ * is marked failed with the Engine's message and `installation_failed` is
+ * sent, and retry-install re-runs it. On success the mirror is refreshed, the
+ * type re-probed, {@see WordPressSiteCreated} fired and
+ * `installation_finished` sent. Runs on the `installs` queue; a run cut off
+ * by a stopped worker runs again from the start, any exception fails it once.
  */
-final class InstallWordPressJob implements ShouldQueue
+final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
-    public int $tries = 1;
+    /** Every panel update restarts the workers, and a run they cut off must run again. */
+    public int $tries = 3;
 
-    /** The long worker allows 1800 s. */
+    public int $maxExceptions = 1;
+
+    /** The long worker allows 1800 s; the connection's retry_after (1900 s) must stay above it. */
     public int $timeout = 1750;
 
+    public bool $failOnTimeout = true;
+
+    /** Run only the steps after a finished install, which a stopped worker cut off. */
+    public bool $finishing = false;
+
+    /**
+     * The long queue: the jobs that follow an install (connector sync, plan
+     * steps, onboarding solution, staging steps) name it through this constant
+     * and stay on the one long worker.
+     */
     public const QUEUE = 'long';
+
+    /** This job's own queue, served by the install workers (`queue-worker-installs`). */
+    public const INSTALLS_QUEUE = 'installs';
 
     public const CONNECTION = 'database-long';
 
@@ -79,11 +109,51 @@ final class InstallWordPressJob implements ShouldQueue
 
     public const STILL_CREATING = 'The project is still being created. Try the installation again in a few minutes.';
 
+    /**
+     * The create task cannot be waited for while the server does not answer:
+     * the install says so at once instead of after {@see CREATE_WAIT_SECONDS}.
+     */
+    public const SERVER_NOT_ANSWERING = 'The server this project runs on does not answer, so the installation could not finish. Try it again once the server answers.';
+
+    /** How often a new WP Cloud site is asked whether its WordPress answers: five minutes in all. */
+    private const int SITE_POLLS = 60;
+
+    public const string SITE_NOT_READY = 'The new site does not answer yet. Try the installation again in a few minutes.';
+
+    /** The administrator every WP Cloud site is made with (1.x `createSite`). */
+    private const string SHIPPED_ADMIN = 'admin';
+
+    private const string DEFAULT_THEME = 'twentytwentyfive';
+
     public const GENERIC_FAILURE = 'The WordPress installation did not finish.';
+
+    /** The install's params key with the database and user the running attempt created. */
+    public const string CREATED = 'created_by_run';
+
+    /** The install's params key with the databases and users earlier runs left that the Engine has not dropped yet. */
+    public const string TO_DROP = 'left_to_drop';
+
+    /**
+     * Free space an install needs inside the project's disk limit: the archive
+     * (~35 MB), WP-CLI's temporary copy (~117 MB) and the unpacked files
+     * (~117 MB) at the same time, with some room left.
+     */
+    public const MIN_FREE_DISK_BYTES = 300 * 1024 * 1024;
+
+    public const NOT_ENOUGH_DISK = 'The project has %d MB of free disk space within its limit, and a WordPress installation needs about 300 MB. Raise the project\'s disk space limit and try the installation again.';
+
+    /**
+     * The download and unpack take well under a minute; one that runs for
+     * minutes is stuck (a full disk quota stalls the unpack on the Engine),
+     * and the install worker must not wait for it up to the job's timeout.
+     */
+    public const CORE_DOWNLOAD_TIMEOUT_SECONDS = 300;
+
+    public const CORE_DOWNLOAD_STUCK = 'Downloading and unpacking WordPress did not finish within 5 minutes. Check that the project has enough free disk space (about 300 MB) and try the installation again.';
 
     public function __construct(public readonly int $applicationId)
     {
-        $this->onQueue(self::QUEUE);
+        $this->onQueue(self::INSTALLS_QUEUE);
         $this->onConnection(self::CONNECTION);
     }
 
@@ -91,6 +161,19 @@ final class InstallWordPressJob implements ShouldQueue
     {
         $application = Application::query()->find($this->applicationId);
         $install = $application?->wordpressInstall;
+        if ($this->finishing) {
+            if ($application !== null && $install?->status === WordPressInstall::FINISHED) {
+                $this->finish($application, $synchronizer);
+            }
+
+            return;
+        }
+        if ($application !== null && $install?->status === WordPressInstall::FINISHED && $this->attempts() > 1) {
+            // An earlier run of this job installed WordPress and was cut off before the steps after it.
+            $this->finish($application, $synchronizer);
+
+            return;
+        }
         if ($application === null || $install === null || $install->status !== WordPressInstall::IN_PROGRESS) {
             return;
         }
@@ -99,26 +182,63 @@ final class InstallWordPressJob implements ShouldQueue
         $created = [];
 
         try {
-            if (! $this->waitForCreate($application)) {
-                $this->fail($application, $install, self::STILL_CREATING);
+            $waiting = $this->waitForCreate($application);
+            if ($waiting !== null) {
+                $this->fail($application, $install, $waiting);
 
                 return;
             }
-            $this->install($application, $install, $documentRoots, $created);
+            $tooSmall = self::notEnoughDisk($application);
+            if ($tooSmall !== null) {
+                $this->fail($application, $install, $tooSmall);
+
+                return;
+            }
+            if ($this->shipsWordPress($application)) {
+                $this->setUpShippedSite($application, $install);
+            } else {
+                $this->install($application, $install, $documentRoots, $created);
+            }
         } catch (EngineException|EngineValidationException|ProjectProtectedException $e) {
-            $this->rollback($application, $created);
+            $this->rollback($application, $install, $created);
             $this->fail($application, $install, EngineErrors::message($e));
+
+            return;
+        } catch (InstallStuckException $e) {
+            $this->rollback($application, $install, $created);
+            $this->fail($application, $install, $e->getMessage());
 
             return;
         }
 
         $this->installTheme($application, $install);
 
+        // The steps after WordPress itself are best effort, so check that the
+        // Engine still has the project before reporting it installed. A WP
+        // Cloud site is not an Engine project, so it is not asked.
+        $gone = $this->shipsWordPress($application) ? null : self::projectGone($application);
+        if ($gone !== null) {
+            $this->fail($application, $install, $gone);
+
+            return;
+        }
+
         // The form is not needed any more; keep no admin password at rest.
         $params = $install->params;
-        unset($params['admin_password']);
+        unset($params['admin_password'], $params[self::CREATED]);
         $install->update(['status' => WordPressInstall::FINISHED, 'error' => null, 'params' => $params]);
+        $this->finish($application, $synchronizer);
+    }
+
+    /**
+     * Everything after the install itself; each step may run again, so a job
+     * a worker stop cut off here is queued once more ({@see failed()}).
+     */
+    private function finish(Application $application, ApplicationSynchronizer $synchronizer): void
+    {
         $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        // With `installation: finished`, not after the Engine calls below.
+        $synchronizer->settleInstalled($application);
 
         // The Installation card reads the version from this cache; filled here
         // so the CA's reload after the notification already finds it.
@@ -130,22 +250,50 @@ final class InstallWordPressJob implements ShouldQueue
             report($e);
         }
 
-        ClientAreaNotificationRequested::dispatch($application->refresh(), self::FINISHED_TYPE, includeInstance: true);
+        $application->refresh();
+        $siteCreated = new WordPressSiteCreated($application, WordPressSiteCreated::INSTALL, self::FINISHED_TYPE);
+        event($siteCreated);
+        if (! $siteCreated->finishedNotificationHeld()) {
+            ClientAreaNotificationRequested::dispatch($application, self::FINISHED_TYPE, includeInstance: true);
+        }
     }
 
     /**
      * Safety net: any unexpected exception (a timeout, a worker crash) still
-     * ends the CA spinner.
+     * ends the CA spinner. An Engine failure keeps the Engine's text; anything
+     * else shows the generic text, and the real reason goes to the log.
      */
     public function failed(?Throwable $exception = null): void
     {
         $application = Application::query()->find($this->applicationId);
         $install = $application?->wordpressInstall;
+        if ($application !== null && $install?->status === WordPressInstall::FINISHED && ! $this->finishing) {
+            // WordPress is installed; the notifications and the sync still have to run.
+            Log::warning('WordPress installation: the steps after the install are queued again', [
+                'application_id' => $application->id,
+                'exception' => $exception !== null ? $exception::class : null,
+            ]);
+            $resume = new self($application->id);
+            $resume->finishing = true;
+            dispatch($resume);
+
+            return;
+        }
         if ($application === null || $install === null || $install->status !== WordPressInstall::IN_PROGRESS) {
             return;
         }
 
-        $this->fail($application, $install, self::GENERIC_FAILURE);
+        if ($exception !== null) {
+            Log::warning('WordPress installation failed', [
+                'application_id' => $application->id,
+                'exception' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
+        }
+
+        $this->fail($application, $install, $exception instanceof EngineException
+            ? EngineErrors::message($exception)
+            : self::GENERIC_FAILURE);
     }
 
     /**
@@ -160,6 +308,10 @@ final class InstallWordPressJob implements ShouldQueue
         $params = $install->params;
         $locale = Payload::nullableString($params['locale'] ?? null);
 
+        // The Engine refuses to drop what wp-config.php names, and a run cut off
+        // after writing it names its own pair, so they go once this run's config is in.
+        $leftovers = self::takeOverLeftovers($install);
+
         $dir = Payload::string($params['dir'] ?? '');
         // The Engine's `path` is the absolute WP-CLI --path (`WpCli::resolvePath`);
         // omitted, it is the main domain's document root.
@@ -168,7 +320,7 @@ final class InstallWordPressJob implements ShouldQueue
             : ['path' => '/home/'.$application->engine_username.'/'.trim($documentRoots->documentRoot($application), '/').'/'.$dir];
 
         try {
-            $wordpress->coreDownload($project, array_filter([
+            (new WordPressApi($application->engine()->withTimeout(self::CORE_DOWNLOAD_TIMEOUT_SECONDS)))->coreDownload($project, array_filter([
                 'locale' => $locale,
                 'version' => Payload::nullableString($params['version'] ?? null),
             ]) + $path);
@@ -177,6 +329,13 @@ final class InstallWordPressJob implements ShouldQueue
             if ($e->engineStatus !== 409) {
                 throw $e;
             }
+        } catch (EngineUnavailableException $e) {
+            report($e);
+            // Only a download that ran out its time is stuck; one whose
+            // connection the Engine dropped (a reboot mid-download) is not.
+            throw new InstallStuckException($e->answeredTooSlowly() || str_contains($e->getMessage(), 'cURL error 28')
+                ? self::CORE_DOWNLOAD_STUCK
+                : self::SERVER_NOT_ANSWERING, previous: $e);
         }
 
         // The Engine prefixes both names with `<username>_` (MySQL user ≤ 32).
@@ -188,12 +347,24 @@ final class InstallWordPressJob implements ShouldQueue
             $database = Payload::nullableString($mysql->createDatabase($project, $dbName)->json('data.database'))
                 ?? self::prefixed($application, $dbName);
             $created['database'] = $database;
+            self::remember($install, $created);
+        } elseif (in_array($database, array_column($leftovers, 'database'), true)) {
+            // A cut-off run created the typed database, so it is this run's now and stays.
+            foreach ($leftovers as $i => $pair) {
+                if (($pair['database'] ?? null) === $database) {
+                    unset($leftovers[$i]['database']);
+                }
+            }
+            $leftovers = self::pairs($leftovers);
+            $created['database'] = $database;
+            self::record($install, $created, $leftovers);
         }
 
         $password = Str::password(24, symbols: false);
         $user = Payload::nullableString($mysql->createUser($project, $name, $password)->json('data.user'))
             ?? $application->engine_username.'_'.$name;
         $created['user'] = $user;
+        self::remember($install, $created);
 
         $mysql->updatePrivileges($project, $user, $database, 'ALL PRIVILEGES');
         $host = Payload::nullableString($mysql->serverInfo($project)['host'] ?? null);
@@ -206,6 +377,11 @@ final class InstallWordPressJob implements ShouldQueue
             'dbprefix' => Payload::nullableString($params['db_prefix'] ?? null),
             'locale' => $locale,
         ]) + ['force' => true] + $path);
+
+        self::record($install, null, array_values(array_filter(array_map(
+            fn (array $pair): array => $this->drop($application, $pair),
+            $leftovers,
+        ))));
 
         $wordpress->coreInstall($project, [
             'url' => Payload::string($params['url'] ?? ''),
@@ -222,12 +398,236 @@ final class InstallWordPressJob implements ShouldQueue
     }
 
     /**
-     * The advanced form's typed database name when the project already has
-     * that database (old `prepareDatabase()`, packages/api/app/Lib/
-     * Integrations/HostingServers/AbstractHostingServer/Account/
-     * AbstractApplication.php:673-687: the name with the account prefix,
-     * reused when it exists). A reused database is not this
-     * run's, so the rollback never drops it. Null: create one.
+     * Keeps what this run created on the install, so a run after a worker stop
+     * can drop it.
+     *
+     * @param  array{database?: string, user?: string}  $created
+     */
+    private static function remember(WordPressInstall $install, array $created): void
+    {
+        self::record($install, $created, null);
+    }
+
+    /**
+     * One write, so a stop between the two keys never loses a name.
+     *
+     * @param  array{database?: string, user?: string}|null  $created  null: unchanged
+     * @param  list<array{database?: string, user?: string}>|null  $toDrop  null: unchanged
+     */
+    private static function record(WordPressInstall $install, ?array $created, ?array $toDrop): void
+    {
+        $params = $install->params;
+        foreach ([self::CREATED => $created, self::TO_DROP => $toDrop] as $key => $value) {
+            if ($value === null) {
+                continue;
+            }
+            if ($value === []) {
+                unset($params[$key]);
+            } else {
+                $params[$key] = $value;
+            }
+        }
+        if ($params !== $install->params) {
+            $install->update(['params' => $params]);
+        }
+    }
+
+    /**
+     * Moves what a cut-off run created to the pairs still to drop.
+     *
+     * @return list<array{database?: string, user?: string}>
+     */
+    private static function takeOverLeftovers(WordPressInstall $install): array
+    {
+        $pending = self::pairs($install->params[self::TO_DROP] ?? null);
+        if (! array_key_exists(self::CREATED, $install->params)) {
+            return $pending;
+        }
+        $created = self::pair($install->params[self::CREATED]);
+        if ($created !== []) {
+            $pending[] = $created;
+        }
+        self::record($install, [], $pending);
+
+        return $pending;
+    }
+
+    /**
+     * @return array{database?: string, user?: string}
+     */
+    private static function pair(mixed $value): array
+    {
+        $value = Payload::object($value);
+
+        return array_filter([
+            'database' => Payload::nullableString($value['database'] ?? null),
+            'user' => Payload::nullableString($value['user'] ?? null),
+        ], static fn (?string $name): bool => $name !== null && $name !== '');
+    }
+
+    /**
+     * @return list<array{database?: string, user?: string}>
+     */
+    private static function pairs(mixed $value): array
+    {
+        return array_values(array_filter(array_map(self::pair(...), is_array($value) ? $value : [])));
+    }
+
+    private function shipsWordPress(Application $application): bool
+    {
+        return app(ServerTypes::class)->ofServer($application->engine_id) === ServerTypes::WP_CLOUD;
+    }
+
+    /**
+     * The form's administrator, title, address and language on a site that
+     * already has WordPress. Every step may run again, so a retry finishes a
+     * site left half done.
+     */
+    private function setUpShippedSite(Application $application, WordPressInstall $install): void
+    {
+        // A WP Cloud site has one WordPress, at its root.
+        $install->update(['params' => ['dir' => ''] + $install->params]);
+        $params = $install->params;
+        $project = $application->engineProject();
+        $wordpress = new WordPressApi($application->engine()->withTimeout(self::ENGINE_TIMEOUT_SECONDS));
+
+        $this->waitForShippedSite($wordpress, $project);
+        $this->setAdministrator($wordpress, $project, $params, (string) $application->domain);
+
+        $url = Str::before(Payload::string($params['url'] ?? ''), '://').'://'.$application->domain;
+        foreach (['blogname' => Payload::string($params['title'] ?? ''), 'siteurl' => $url, 'home' => $url] as $option => $value) {
+            self::bestEffort(static fn () => $wordpress->setOption($project, $option, ['value' => $value]));
+        }
+        $locale = Payload::nullableString($params['locale'] ?? null);
+        if ($locale !== null) {
+            self::bestEffort(static fn () => $wordpress->setLanguage($project, ['language' => $locale]));
+        }
+    }
+
+    /** WP Cloud reports a site as made before its SSH and WP-CLI always answer. */
+    private function waitForShippedSite(WordPressApi $wordpress, EngineProject $project): void
+    {
+        for ($poll = 1; ; $poll++) {
+            $failure = null;
+            try {
+                if (($wordpress->core($project)['installed'] ?? false) === true) {
+                    return;
+                }
+            } catch (EngineException|EngineValidationException $e) {
+                $failure = $e;
+            }
+            if ($poll >= self::SITE_POLLS) {
+                throw $failure ?? new InstallStuckException(self::SITE_NOT_READY);
+            }
+            Sleep::sleep(self::POLL_SECONDS);
+        }
+    }
+
+    /**
+     * The site is made before the form is filled in, so its `admin` gets the
+     * form's password and e-mail, or gives way to the form's own login.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function setAdministrator(WordPressApi $wordpress, EngineProject $project, array $params, string $domain): void
+    {
+        $login = Payload::string($params['admin_user'] ?? '');
+        $email = Payload::string($params['admin_email'] ?? '');
+        $password = '--user_pass='.Payload::string($params['admin_password'] ?? '');
+        $logins = array_map('trim', explode("\n", self::wpCli($wordpress, $project, ['user', 'list', '--field=user_login'])));
+        $replaced = $login !== self::SHIPPED_ADMIN && in_array(self::SHIPPED_ADMIN, $logins, true);
+
+        if (in_array($login, $logins, true)) {
+            self::wpCli($wordpress, $project, ['user', 'update', $login, '--user_email='.$email, $password, '--role=administrator', '--skip-email']);
+        } else {
+            if ($replaced) {
+                // Two users cannot share an e-mail address.
+                self::wpCli($wordpress, $project, ['user', 'update', self::SHIPPED_ADMIN, '--user_email='.Str::lower(Str::random(12)).'@'.$domain, '--skip-email']);
+            }
+            self::wpCli($wordpress, $project, ['user', 'create', $login, $email, $password, '--role=administrator']);
+        }
+        if ($replaced) {
+            self::bestEffort(static function () use ($wordpress, $project, $login): void {
+                $id = trim(self::wpCli($wordpress, $project, ['user', 'get', $login, '--field=ID']));
+                self::wpCli($wordpress, $project, ['user', 'delete', self::SHIPPED_ADMIN, '--reassign='.$id, '--yes']);
+            });
+        }
+    }
+
+    /**
+     * @param  list<string>  $args
+     */
+    private static function wpCli(WordPressApi $wordpress, EngineProject $project, array $args): string
+    {
+        $answer = $wordpress->command($project, $args);
+        if (Payload::int($answer['exit_code'] ?? null) !== 0) {
+            throw new InstallStuckException(trim(Payload::string($answer['stderr'] ?? null)) ?: self::GENERIC_FAILURE);
+        }
+
+        return Payload::string($answer['stdout'] ?? null);
+    }
+
+    /**
+     * @param  callable(): mixed  $step
+     */
+    private static function bestEffort(callable $step): void
+    {
+        try {
+            $step();
+        } catch (EngineException|EngineValidationException|ProjectProtectedException|InstallStuckException $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * A WP Cloud site comes without any theme, and its front page is empty:
+     * the theme to install, null when one is active.
+     */
+    private static function missingTheme(Application $application): ?string
+    {
+        try {
+            $themes = (new WordPressApi($application->engine()->withTimeout(self::ENGINE_TIMEOUT_SECONDS)))->themes($application->engineProject());
+        } catch (EngineException|EngineValidationException $e) {
+            report($e);
+
+            return null;
+        }
+
+        return in_array('active', array_column($themes, 'status'), true) ? null : self::DEFAULT_THEME;
+    }
+
+    /**
+     * The reason to stop before anything is written when the project's disk
+     * limit leaves too little room for the install, from the Engine's figures
+     * the sync mirrors: its measured use and limit (`disk`), else the
+     * configured limit (`config.disk_space_limit`, MB) of a project not
+     * measured yet. Without a limit, or without figures, nothing is decided.
+     */
+    private static function notEnoughDisk(Application $application): ?string
+    {
+        $payload = is_array($application->engine_payload) ? $application->engine_payload : [];
+        $disk = DiskUse::of($application);
+        $limit = $disk?->limitBytes;
+        if ($disk === null) {
+            $megabytes = Payload::int(Payload::object($payload['config'] ?? null)['disk_space_limit'] ?? null);
+            $limit = $megabytes !== null && $megabytes > 0 ? $megabytes * 1024 * 1024 : null;
+        }
+        if ($limit === null) {
+            return null;
+        }
+
+        $free = max(0, $limit - ($disk === null ? 0 : $disk->usageBytes));
+
+        return $free < self::MIN_FREE_DISK_BYTES
+            ? sprintf(self::NOT_ENOUGH_DISK, intdiv($free, 1024 * 1024))
+            : null;
+    }
+
+    /**
+     * The advanced form's typed database name (with the account prefix) when
+     * the project already has that database, as the old panel reused it. A
+     * reused database is not this run's, so the rollback never drops it.
+     * Null: create one.
      */
     private function typedDatabase(MysqlApi $mysql, Application $application, ?string $typed): ?string
     {
@@ -259,12 +659,16 @@ final class InstallWordPressJob implements ShouldQueue
     /**
      * Wait until no task of the project is queued or running: the domain step
      * answered before the Engine finished creating it. An Engine hiccup only
-     * delays the next poll.
+     * delays the next poll, but a server that stops answering fails the install
+     * with that reason instead of waiting out the whole budget.
+     *
+     * @return string|null the reason the wait ended without the project, null once it is ready
      */
-    private function waitForCreate(Application $application): bool
+    private function waitForCreate(Application $application): ?string
     {
         $deadline = now()->getTimestamp() + self::CREATE_WAIT_SECONDS;
         $api = new TasksApi($application->engine());
+        $health = app(EngineHealth::class);
 
         while (true) {
             try {
@@ -275,27 +679,39 @@ final class InstallWordPressJob implements ShouldQueue
                     'per_page' => 1,
                 ]);
                 if ($active['total'] === 0) {
-                    return true;
+                    return null;
                 }
             } catch (EngineUnavailableException $e) {
                 report($e);
+                if ($health->isDown((int) $application->engine_id)) {
+                    return self::SERVER_NOT_ANSWERING;
+                }
             }
 
             if (now()->getTimestamp() >= $deadline) {
-                return false;
+                return self::STILL_CREATING;
             }
             Sleep::sleep(self::POLL_SECONDS);
         }
     }
 
     /**
-     * Best effort, as the old `InstallInstance` did after the install: a theme
-     * that fails leaves a working site with the default theme.
+     * Best effort, as in the old panel: a theme that fails leaves a working
+     * site with the default theme. A theme the plan does not allow is left out.
      */
     private function installTheme(Application $application, WordPressInstall $install): void
     {
         $theme = Payload::nullableString($install->params['theme'] ?? null);
+        if (($theme === null || $theme === '') && $this->shipsWordPress($application)) {
+            $theme = self::missingTheme($application);
+        }
         if ($theme === null || $theme === '') {
+            return;
+        }
+
+        if (WordPressSlugs::listed($theme, app(WordPressBlacklist::class)->themesNotToInstall($application))) {
+            Log::info('The plan does not let the "'.$theme.'" theme be installed.', ['application_id' => $application->id]);
+
             return;
         }
 
@@ -309,27 +725,89 @@ final class InstallWordPressJob implements ShouldQueue
     }
 
     /**
-     * Drop what this run created; a failure here is reported, never thrown.
+     * Drops what this run created; what the Engine keeps (it refuses the pair
+     * wp-config.php names) stays recorded for the next run.
      *
      * @param  array{database?: string, user?: string}  $created
      */
-    private function rollback(Application $application, array $created): void
+    private function rollback(Application $application, WordPressInstall $install, array $created): void
     {
-        $api = new MysqlApi($application->engine());
-        if (isset($created['user'])) {
+        $left = $this->drop($application, $created);
+        $pending = self::pairs($install->params[self::TO_DROP] ?? null);
+        self::record($install, [], $left === [] ? $pending : [...$pending, $left]);
+    }
+
+    /**
+     * A failure here, unreachable Engine included, is logged, never thrown, so
+     * the install's own failure reason is kept.
+     *
+     * @param  array{database?: string, user?: string}  $pair
+     * @return array{database?: string, user?: string} what the Engine still has
+     */
+    private function drop(Application $application, array $pair): array
+    {
+        if ($pair === []) {
+            return [];
+        }
+
+        try {
+            $api = new MysqlApi($application->engine());
+            $project = $application->engineProject();
+        } catch (Throwable $e) {
+            self::notDropped($application, $pair, $e);
+
+            return $pair;
+        }
+
+        foreach (['user', 'database'] as $kind) {
+            if (! isset($pair[$kind])) {
+                continue;
+            }
             try {
-                $api->deleteUser($application->engineProject(), $created['user']);
+                $kind === 'user'
+                    ? $api->deleteUser($project, $pair[$kind])
+                    : $api->deleteDatabase($project, $pair[$kind]);
+                unset($pair[$kind]);
             } catch (Throwable $e) {
-                report($e);
+                if ($e instanceof EngineRequestException && $e->engineStatus === 404) {
+                    unset($pair[$kind]);
+
+                    continue;
+                }
+                self::notDropped($application, [$kind => $pair[$kind]], $e);
             }
         }
-        if (isset($created['database'])) {
-            try {
-                $api->deleteDatabase($application->engineProject(), $created['database']);
-            } catch (Throwable $e) {
-                report($e);
-            }
+
+        return $pair;
+    }
+
+    /**
+     * @param  array{database?: string, user?: string}  $pair
+     */
+    private static function notDropped(Application $application, array $pair, Throwable $e): void
+    {
+        Log::warning('WordPress installation: the Engine did not drop a database or MySQL user, it stays recorded on the install', [
+            'application_id' => $application->id,
+            'error' => $e->getMessage(),
+        ] + $pair);
+    }
+
+    /**
+     * The Engine's refusal when it no longer has the project, else null. Only
+     * its 404 proves that; any other answer (an Engine hiccup) leaves the
+     * finished install alone.
+     */
+    private static function projectGone(Application $application): ?string
+    {
+        try {
+            (new ProjectsApi($application->engine()))->show($application->engineProject());
+        } catch (EngineRequestException $e) {
+            return $e->engineStatus === 404 ? EngineErrors::message($e) : null;
+        } catch (Throwable $e) {
+            report($e);
         }
+
+        return null;
     }
 
     private function fail(Application $application, WordPressInstall $install, string $message): void

@@ -41,7 +41,7 @@ class RunWordPressActionJobTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'wpsite', ['details' => ['template' => 'dind']]),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->where('engine_username', 'wpsite')->firstOrFail();
@@ -207,6 +207,127 @@ class RunWordPressActionJobTest extends TestCase
 
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/wp/plugins/install')
             && $request['slug'] === 'hello-dolly' && $request['force'] === true && ! isset($request['url']));
+    }
+
+    public function test_an_install_with_activate_turns_the_plugin_on_after_the_install(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Notification::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:248-298 (WpPluginInstallRequest: slug, force).
+            'engine.example.com/api/projects/wpsite/wp/plugins/install*' => Http::response(['data' => ['plugin' => 'woocommerce']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:355 → WpPluginController::activate.
+            'engine.example.com/api/projects/wpsite/wp/plugins/woocommerce/activate*' => Http::response(['data' => ['plugin' => 'woocommerce']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 -> WpPluginController::index
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => [
+                ['name' => 'woocommerce', 'status' => 'active', 'version' => '10.3.1', 'update' => 'none'],
+            ]]),
+        ]);
+
+        $this->runJob(new RunWordPressActionJob(
+            $application->id,
+            RunWordPressActionJob::PLUGIN_INSTALL,
+            'user.instance.plugin.install_finished',
+            'user.instance.plugin.install_failed',
+            ['slug' => 'woocommerce', 'activate' => true],
+            WordPressAsyncStatus::PLUGIN,
+            'woocommerce',
+            'install',
+        ));
+
+        $calls = Http::recorded()->map(fn ($pair) => $pair[0])->filter(fn ($r) => $r->method() === 'POST')
+            ->map(fn ($r) => parse_url($r->url(), PHP_URL_PATH))->values()->all();
+        $this->assertSame(['/api/projects/wpsite/wp/plugins/install', '/api/projects/wpsite/wp/plugins/woocommerce/activate'], $calls);
+        // The Engine refuses fields it does not take, so `activate` is not sent with the install.
+        Http::assertNotSent(fn ($r) => str_ends_with(parse_url($r->url(), PHP_URL_PATH), '/wp/plugins/install') && isset($r['activate']));
+        $this->assertSame(WordPressAsyncStatus::FINISHED, WordPressAsyncStatus::query()->where('name', 'woocommerce')->value('status'));
+    }
+
+    public function test_an_install_without_activate_leaves_the_plugin_as_installed(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Notification::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:248-298
+            'engine.example.com/api/projects/wpsite/wp/plugins/install*' => Http::response(['data' => ['plugin' => 'akismet']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 -> WpPluginController::index
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => []]),
+        ]);
+
+        $this->runJob($this->job($application));
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/activate'));
+    }
+
+    /**
+     * WordPress bundles Hello Dolly as `hello`; wordpress.org calls it `hello-dolly`, so a
+     * catalogue install would add a second copy. It is refused with the way out.
+     */
+    public function test_a_plugin_installed_under_another_name_is_not_installed_again(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Notification::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 -> WpPluginController::index (fields incl. title)
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => [
+                ['name' => 'hello', 'title' => 'Hello Dolly', 'status' => 'inactive', 'version' => '1.7.2', 'update' => 'none'],
+            ]]),
+        ]);
+
+        $this->runJob(new RunWordPressActionJob(
+            $application->id,
+            RunWordPressActionJob::PLUGIN_INSTALL,
+            'user.instance.plugin.install_finished',
+            'user.instance.plugin.install_failed',
+            ['slug' => 'hello-dolly'],
+            WordPressAsyncStatus::PLUGIN,
+            'hello-dolly',
+            'install',
+        ));
+
+        Http::assertNotSent(fn ($r) => str_ends_with(parse_url($r->url(), PHP_URL_PATH), '/wp/plugins/install'));
+        $this->assertSame(WordPressAsyncStatus::FAILED, WordPressAsyncStatus::query()->where('name', 'hello-dolly')->value('status'));
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->broadcastType() === 'user.instance.plugin.install_failed'
+            && ($n->payload['message'] ?? '') === sprintf(RunWordPressActionJob::ALREADY_INSTALLED, 'Hello Dolly', 'hello'));
+    }
+
+    public function test_a_forced_install_and_a_plugin_of_its_own_name_are_not_refused(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Notification::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:248-298 (WpPluginInstallRequest: slug, force)
+            'engine.example.com/api/projects/wpsite/wp/plugins/install*' => Http::response(['data' => ['plugin' => 'hello-dolly']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 -> WpPluginController::index
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => [
+                ['name' => 'hello', 'title' => 'Hello Dolly', 'status' => 'inactive', 'version' => '1.7.2', 'update' => 'none'],
+                ['name' => 'akismet', 'title' => 'Akismet Anti-spam: Spam Protection', 'status' => 'inactive', 'version' => '5.3', 'update' => 'none'],
+            ]]),
+        ]);
+
+        foreach ([['slug' => 'hello-dolly', 'force' => true], ['slug' => 'akismet']] as $payload) {
+            $this->runJob(new RunWordPressActionJob(
+                $application->id,
+                RunWordPressActionJob::PLUGIN_INSTALL,
+                'user.instance.plugin.install_finished',
+                'user.instance.plugin.install_failed',
+                $payload,
+                WordPressAsyncStatus::PLUGIN,
+                $payload['slug'],
+                'install',
+            ));
+        }
+
+        $installs = Http::recorded()->filter(fn ($pair) => str_ends_with(parse_url($pair[0]->url(), PHP_URL_PATH), '/wp/plugins/install'))->count();
+        $this->assertSame(2, $installs);
     }
 
     public function test_a_theme_update_runs_the_engine_and_notifies_the_final_row(): void

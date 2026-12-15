@@ -5,13 +5,14 @@ namespace PanelAlpha\ClientArea\Http\Requests\Project;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use PanelAlpha\ClientArea\Onboarding\WordPressOrg;
+use PanelAlpha\ClientArea\Projects\WordPressInstallService;
 
 /**
- * POST /projects/install – the old `InstanceInstallRequest` rules
- * (packages/api/app/Http/Requests/User/InstanceInstallRequest.php:17-51) for
+ * POST /projects/install – the old `InstanceInstallRequest` rules for
  * the body the CA sends (`OnboardingModalWrapper.vue:1605-1614`, the standard
- * form `OnboardingStandardFormModal.vue:713-730`). Templates and clones have no
- * Engine counterpart (`instance_template_id` stays a plain integer); `dir`,
+ * form `OnboardingStandardFormModal.vue:713-730`). The template and the clone
+ * are checked where they are used (`WordPressInstallService`, the edition's
+ * `OnboardingTemplate`), so `instance_template_id` stays a plain integer; `dir`,
  * `db_prefix` and the admin password are checked where the Engine would refuse
  * them (a relative subdirectory, `WpConfigCreateRequest` `dbprefix`,
  * `WpCoreInstallRequest` `admin_password` min 8).
@@ -22,6 +23,31 @@ final class InstallWordPressRequest extends FormRequest
     public const VERSION_NOT_OFFERED = 'This WordPress version is not available. Choose one of the versions the panel offers.';
 
     /**
+     * This route installs WordPress and nothing else, so another project type
+     * (`custom`, `compose`, ...) is refused.
+     */
+    public const TYPE_NOT_WORDPRESS = 'This request installs WordPress only. Other project types are created on the domain step or with a deploy.';
+
+    public const LANGUAGE_NOT_OFFERED = 'This language is not available. Choose one of the languages the panel offers.';
+
+    /**
+     * The languages the install form offers (the CA's `STANDARD_LANGUAGES`,
+     * frontend/client-area src/views/onboarding/standard-form.ts:15-19; the
+     * paid plan's `user_locale` map gives the same codes), plus the other
+     * names of English that `WordPressInstallService::locale()` reads as the
+     * default (`en_US`, the old default `english`). Any other code would reach
+     * `wp core download --locale` and leave a project with no WordPress.
+     *
+     * @var list<string>
+     */
+    public const OFFERED_LANGUAGES = [
+        'en', 'ar', 'sq', 'bg_BG', 'ca', 'zh_CN', 'zh_TW', 'hr', 'cs_CZ', 'da_DK', 'nl_NL', 'fi', 'fr_FR', 'de_DE', 'el', 'he_IL', 'hu_HU',
+        'id_ID', 'it_IT', 'ja', 'ko_KR', 'nb_NO', 'fa_IR', 'pl_PL', 'pt_PT', 'pt_BR', 'ro_RO', 'ru_RU', 'sl_SI', 'sk_SK', 'es_ES', 'sv_SE',
+        'th', 'tr_TR', 'uk', 'vi', 'zh_HK',
+        'en_US', 'english',
+    ];
+
+    /**
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -29,6 +55,7 @@ final class InstallWordPressRequest extends FormRequest
         return [
             'service_id' => ['required', 'integer'],
             'domain_id' => ['required', 'integer'],
+            'type' => ['nullable', 'string', 'in:wordpress'],
             'install_method' => ['nullable', 'string', 'in:quick,standard,super_quick,simple,advanced'],
             'install_type' => ['nullable', 'string', 'in:clean,template,clone'],
             'instance_template_id' => ['nullable', 'integer'],
@@ -54,16 +81,38 @@ final class InstallWordPressRequest extends FormRequest
             'name' => ['nullable', 'string', 'max:255'],
             'protocol' => ['nullable', 'string', 'in:https://,http://'],
             'dir' => ['nullable', 'string', 'max:255', 'regex:/^(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/'],
-            'language' => ['nullable', 'string', 'max:32'],
+            'language' => ['nullable', 'string', 'max:32', function (string $attribute, mixed $value, Closure $fail): void {
+                if (is_string($value) && $value !== '' && ! in_array($value, self::OFFERED_LANGUAGES, true)) {
+                    $fail(self::LANGUAGE_NOT_OFFERED);
+                }
+            }],
             'db_name' => ['nullable', 'string'],
             'db_prefix' => ['nullable', 'string', 'max:32', 'regex:/^[A-Za-z0-9_]+$/'],
-            'admin_username' => ['nullable', 'string', 'max:60'],
-            'admin_email' => ['nullable', 'string', 'email'],
+            'admin_username' => ['nullable', 'string', 'max:60', function (string $attribute, mixed $value, Closure $fail): void {
+                // WordPress strips every other character from a login
+                // (`sanitize_user()` strict), which can leave no administrator
+                // at all. The rule the Engine applies to a template's
+                // administrator, for every install.
+                if (is_string($value) && preg_match(WordPressInstallService::TEMPLATE_ADMIN_USER, $value) !== 1) {
+                    $fail(WordPressInstallService::TEMPLATE_ADMIN_USER_REFUSED);
+                }
+            }],
+            'admin_email' => ['nullable', 'string', 'email', 'max:255'],
             'admin_password' => ['nullable', 'string', 'min:8'],
             'theme' => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9._-]+$/'],
             'shared_access' => ['array'],
             'shared_access.*' => ['string', 'email'],
             'site_description' => ['nullable', 'string'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'type.in' => self::TYPE_NOT_WORDPRESS,
         ];
     }
 }

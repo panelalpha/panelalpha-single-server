@@ -6,12 +6,16 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
+use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Http\Requests\Project\InstallWordPressRequest;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
@@ -21,6 +25,9 @@ use PanelAlpha\ClientArea\Projects\WordPressInstallService;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PanelAlpha\ClientArea\UserApi\UserApiKind;
+use PanelAlpha\ClientArea\UserApi\UserApiTokens;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -58,6 +65,9 @@ final class InstallWordPressTest extends TestCase
     /** @var list<string> Engine calls by "METHOD /path" */
     private array $calls = [];
 
+    /** The project's row status when the install's sync listed the Engine's projects (`$taskAfterInstall` runs). */
+    private ?string $statusAtSync = null;
+
     /**
      * The Engine of a classic project `site1` that answers the whole install
      * chain; `$fail` makes one step answer `[status, body]`, `$activeTasks` is
@@ -66,13 +76,14 @@ final class InstallWordPressTest extends TestCase
      * @param  array<string, array{int, array<string, mixed>}>  $fail  "METHOD path-suffix" => [status, body]
      * @param  list<array<string, mixed>>  $offers  what the WordPress.org version check offers (empty: the call never answers)
      */
-    private function fakeEngine(array $fail = [], int $activeTasks = 0, array $offers = []): void
+    private function fakeEngine(array $fail = [], int $activeTasks = 0, array $offers = [], bool $taskAfterInstall = false): void
     {
         $this->configureEngine();
+        $installed = false;
         Http::fake([
             // External: https://codex.wordpress.org/WordPress.org_API (api.wordpress.org/core/version-check/1.7/; the panel's version list)
             'api.wordpress.org/*' => Http::response(['offers' => $offers]),
-            '*' => function (Request $request) use ($fail, &$activeTasks) {
+            '*' => function (Request $request) use ($fail, &$activeTasks, $taskAfterInstall, &$installed) {
                 $path = (string) parse_url($request->url(), PHP_URL_PATH);
                 $key = $request->method().' '.$path;
                 $this->calls[] = $key;
@@ -84,8 +95,12 @@ final class InstallWordPressTest extends TestCase
                     }
                 }
 
+                if (str_ends_with($path, '/wp/core/install')) {
+                    $installed = true;
+                }
                 if ($path === '/api/tasks') {
-                    $running = $activeTasks-- > 0;
+                    // `$taskAfterInstall`: a task of the project the Engine runs after the install (a follow-up, or another queued job).
+                    $running = $activeTasks-- > 0 || ($taskAfterInstall && $installed);
 
                     // Engine: core/app/Http/Controllers/TaskController.php:91 -> index (status=active, the project's create task)
                     return Http::response(['data' => $running ? [['id' => 41, 'status' => 'running', 'username' => 'site1']] : [], 'meta' => ['last_page' => 1, 'total' => $running ? 1 : 0]]);
@@ -119,6 +134,9 @@ final class InstallWordPressTest extends TestCase
                     return Http::response(['data' => ['language' => $request['language'], 'message' => 'Language activated.']]);
                 }
                 if (str_contains($path, '/projects/all')) {
+                    if ($taskAfterInstall && $installed) {
+                        $this->statusAtSync = Application::query()->where('engine_username', 'site1')->value('status');
+                    }
                     // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
                     return Http::response(['data' => [$this->engineProject(10, 'site1')]]);
                 }
@@ -187,11 +205,11 @@ final class InstallWordPressTest extends TestCase
         ]);
         $user = User::factory()->create(['email' => 'owner@example.com']);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $domainId = $this->actingAs($user)->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com'])
             ->assertStatus(202)->json('data.id');
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614 (+ OnboardingStandardFormModal.vue:713-730)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730)
         $response = $this->actingAs($user)->postJson('/api/projects/install', [
             'service_id' => VirtualService::ID,
             'domain_id' => $domainId,
@@ -210,7 +228,7 @@ final class InstallWordPressTest extends TestCase
             'shared_access' => [],
         ]);
 
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1616-1621 (response.data.data)
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153 (response.data.data)
         $response->assertCreated()->assertJsonPath('data.id', $domainId)->assertJsonPath('data.async_status.installation', 'in_progress');
         Queue::assertPushed(InstallWordPressJob::class, fn (InstallWordPressJob $job): bool => $job->applicationId === $domainId);
 
@@ -247,15 +265,15 @@ final class InstallWordPressTest extends TestCase
             'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1'), $this->engineProject(11, 'site2')]]),
         ]);
         $user = User::factory()->create(['email' => 'owner@example.com']);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         // Both are classic projects the domain step created (the install's only targets).
         Application::query()->update(['onboarding_at' => now()]);
 
         foreach (['site1' => 'clone', 'site2' => 'template'] as $username => $type) {
             $id = (int) Application::query()->where('engine_username', $username)->value('id');
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757-1766 (+ OnboardingStandardFormModal.vue:713-730)
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1766-1767 (response.data.data)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730)
+            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153 (response.data.data)
             $this->actingAs($user)->postJson('/api/projects/install', [
                 'service_id' => VirtualService::ID, 'domain_id' => $id, 'install_method' => 'advanced',
                 'install_type' => $type, 'clone_instance_id' => 1, 'instance_template_id' => 2, 'shared_access' => [],
@@ -279,7 +297,7 @@ final class InstallWordPressTest extends TestCase
             'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1'), $this->engineProject(11, 'site2')]]),
         ]);
         $user = User::factory()->create(['email' => 'owner@example.com']);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $site1 = Application::query()->where('engine_username', 'site1')->firstOrFail();
         $site2 = Application::query()->where('engine_username', 'site2')->firstOrFail();
@@ -287,8 +305,8 @@ final class InstallWordPressTest extends TestCase
         Application::query()->whereKey([$site1->id, $site2->id])->update(['onboarding_at' => now()]);
 
         foreach ([[$site1, 'Mine'], [$site2, null]] as [$application, $name]) {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1756-1765 (+ OnboardingStandardFormModal.vue:496-505)
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1767-1768 (response.data.data)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
+            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153 (response.data.data)
             $this->actingAs($user)->postJson('/api/projects/install', [
                 'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'install_method' => 'simple',
                 'name' => $name, 'db_name' => '1 not a name', 'shared_access' => ['friend@example.com'],
@@ -303,10 +321,74 @@ final class InstallWordPressTest extends TestCase
         Queue::assertPushed(InstallWordPressJob::class, 2);
     }
 
+    /**
+     * `name` is the site's title: `wp_install` is an account tool, its project is `domain_id`.
+     */
+    public function test_wp_install_over_mcp_keeps_the_site_title(): void
+    {
+        Queue::fake();
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]]),
+        ]);
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        $site1 = Application::query()->where('engine_username', 'site1')->firstOrFail();
+        $site1->forceFill(['onboarding_at' => now()])->save();
+        config(['sanctum.stateful' => []]);
+        $this->app['auth']->forgetGuards();
+        $key = (string) app(UserApiTokens::class)->create($user, UserApiKind::MCP, 'Claude', null, null)['plain_text_token'];
+
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31 (new: an AI client calls the panel's MCP server with its key)
+        $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'wp_install', 'arguments' => [
+            'service_id' => VirtualService::ID, 'domain_id' => $site1->id, 'install_type' => 'clean', 'name' => 'ZZ Top Title',
+        ]]], ['Authorization' => 'Bearer '.$key, 'Accept' => 'application/json, text/event-stream'])->assertOk();
+        $body = $response->baseResponse instanceof StreamedResponse ? $response->streamedContent() : (string) $response->getContent();
+        $this->assertStringNotContainsString('"isError":true', $body);
+
+        $this->assertSame('ZZ Top Title', $site1->refresh()->site_name);
+        $this->assertSame('ZZ Top Title', $site1->wordpressInstall?->params['title']);
+        Queue::assertPushed(InstallWordPressJob::class, 1);
+    }
+
+    /**
+     * The server stops answering right after the domain step. The Engine's breaker knows the server is down, so the
+     * install fails at once with that reason and runs no installation step.
+     */
+    public function test_a_server_that_stops_answering_fails_the_install_with_its_reason(): void
+    {
+        Sleep::fake(syncWithCarbon: true);
+        Event::fake([ClientAreaNotificationRequested::class]);
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> index. The server stops answering: the call
+        // never connects (cURL 7), which is what opens the Engine's breaker.
+        Http::fake([
+            'engine.example.com/api/tasks*' => static fn ($request) => throw new ConnectException(
+                'cURL error 7: Failed to connect',
+                $request->toPsrRequest(),
+                null,
+                ['errno' => 7, 'connect_time' => 0],
+            ),
+            '*' => Http::response(['data' => []]),
+        ]);
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $install = $application->fresh()?->wordpressInstall;
+        $this->assertSame(WordPressInstall::FAILED, $install?->status);
+        $this->assertSame(InstallWordPressJob::SERVER_NOT_ANSWERING, $install?->error);
+        $this->assertSame([], array_values(array_filter($this->calls, fn (string $c): bool => $c !== 'GET /api/tasks' && ! str_contains($c, '/projects/all'))), implode(', ', $this->calls));
+        Carbon::setTestNow();
+    }
+
     public function test_the_job_runs_download_database_config_install_and_language(): void
     {
         Sleep::fake();
-        Event::fake([ClientAreaNotificationRequested::class]);
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
         $user = User::factory()->create();
         $this->fakeEngine();
         $application = $this->application($user);
@@ -350,7 +432,109 @@ final class InstallWordPressTest extends TestCase
         $this->assertArrayNotHasKey('admin_password', $install->params);
         $this->assertSame(Application::TYPE_WORDPRESS, $application->fresh()?->type);
         Event::assertDispatched(ClientAreaNotificationRequested::class, fn ($e): bool => $e->type === 'user.instance.installation_finished' && $e->includeInstance);
+        // The new site is announced for the paid edition's plan steps.
+        Event::assertDispatched(WordPressSiteCreated::class, fn (WordPressSiteCreated $e): bool => $e->application->is($application) && $e->origin === WordPressSiteCreated::INSTALL);
         Http::assertNotSent(fn (Request $r): bool => $r->method() === 'DELETE');
+    }
+
+    /**
+     * The install's sync keeps a panel-created row `pending` while the Engine lists
+     * any task of the project; once the install has finished the account is up, so the row takes the Engine's status at once.
+     */
+    public function test_a_finished_install_leaves_pending_even_while_the_engine_still_runs_a_task_of_the_project(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
+        $user = User::factory()->create();
+        $this->fakeEngine(taskAfterInstall: true);
+        $application = $this->application($user);
+        // The domain step's new row: `pending` until the panel sees the create through.
+        $application->forceFill(['status' => 'pending'])->save();
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $this->assertSame(WordPressInstall::FINISHED, $application->fresh()?->wordpressInstall?->status);
+        // Already when the job's own sync lists the projects (its Engine calls take seconds): the row left `pending` with the
+        // install's `finished`, so the follow-up task does not hold it and the sync does not ask about it.
+        $this->assertSame('active', $this->statusAtSync);
+        $this->assertSame('active', $application->fresh()?->status);
+        $this->assertSame(1, count(array_filter($this->calls, fn (string $c): bool => $c === 'GET /api/tasks')), implode(', ', $this->calls));
+    }
+
+    public function test_an_install_that_failed_leaves_the_row_pending_to_the_sync(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
+        $user = User::factory()->create();
+        $this->fakeEngine(fail: ['POST /wp/core/install' => [422, ['message' => 'Installation failed.']]]);
+        $application = $this->application($user);
+        $application->forceFill(['status' => 'pending'])->save();
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
+        $this->assertSame('pending', $application->fresh()?->status);
+    }
+
+    /**
+     * A listener that still sets the new site up (the paid edition's
+     * onboarding solution; the old install job applied it before it told the
+     * user) holds the job's `installation_finished` and sends it itself.
+     */
+    public function test_a_held_finished_notification_is_left_to_the_listener(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class]);
+        $seen = [];
+        Event::listen(WordPressSiteCreated::class, function (WordPressSiteCreated $event) use (&$seen): void {
+            $seen[] = $event->finishedNotification;
+            $this->assertTrue($event->holdFinishedNotification());
+        });
+        $user = User::factory()->create();
+        $this->fakeEngine();
+        $application = $this->application($user);
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $this->assertSame(['user.instance.installation_finished'], $seen);
+        $this->assertSame(WordPressInstall::FINISHED, $application->fresh()?->wordpressInstall?->status);
+        Event::assertNotDispatched(ClientAreaNotificationRequested::class);
+    }
+
+    /**
+     * The description the user typed for the AI site builders (old
+     * `InstanceInstallRequest` `site_description`, kept in
+     * `install_details`) stays with the install for the paid edition.
+     */
+    public function test_the_site_description_is_kept_with_the_install(): void
+    {
+        Queue::fake();
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1'), $this->engineProject(11, 'site2')]]),
+        ]);
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        Application::query()->update(['onboarding_at' => now()]);
+        $site1 = Application::query()->where('engine_username', 'site1')->firstOrFail();
+        $site2 = Application::query()->where('engine_username', 'site2')->firstOrFail();
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID, 'domain_id' => $site1->id, 'install_method' => 'simple', 'site_description' => 'A bakery in Gdansk',
+        ])->assertCreated();
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID, 'domain_id' => $site2->id, 'install_method' => 'simple',
+        ])->assertCreated();
+
+        $this->assertSame('A bakery in Gdansk', $site1->refresh()->wordpressInstall?->params['site_description']);
+        $this->assertSame('', $site2->refresh()->wordpressInstall?->params['site_description']);
     }
 
     public function test_the_default_locale_sends_no_language_and_a_subdirectory_its_path(): void
@@ -391,7 +575,7 @@ final class InstallWordPressTest extends TestCase
     public function test_a_failed_step_drops_what_the_run_created_and_notifies(string $step, int $status, bool $rolledBack): void
     {
         Sleep::fake();
-        Event::fake([ClientAreaNotificationRequested::class]);
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
         $user = User::factory()->create();
         $this->fakeEngine([$step => [$status, ['message' => 'Error: the step failed.', 'errors' => ['wp' => ['Error: the step failed.']]]]]);
         $application = $this->application($user);
@@ -412,6 +596,7 @@ final class InstallWordPressTest extends TestCase
         $this->assertSame(WordPressInstall::FAILED, $install?->status);
         $this->assertNotNull($install->error);
         Event::assertDispatched(ClientAreaNotificationRequested::class, fn ($e): bool => $e->type === 'user.instance.installation_failed' && $e->isError && $e->includeInstance);
+        Event::assertNotDispatched(WordPressSiteCreated::class);
     }
 
     public function test_a_retry_finds_its_earlier_download_and_carries_on(): void
@@ -490,23 +675,65 @@ final class InstallWordPressTest extends TestCase
         $user = User::factory()->create();
         $container = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind']]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $refused = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $container->id]);
-        // CA reads: packages/client-area/src/apis/Api.js:80 (key 0 shows the message alone)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (key 0 shows the message alone)
         $refused->assertStatus(422)->assertJsonPath('errors.0.0', WordPressInstallService::NOT_CLASSIC);
 
         $classic = Application::query()->create(['engine_id' => $container->engine_id, 'engine_username' => 'site2', 'domain' => 'site2.example.com', 'status' => 'active', 'onboarding_at' => now()]);
         $this->startInstall($classic);
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $again = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $classic->id]);
-        // CA reads: packages/client-area/src/apis/Api.js:80 (key 0 shows the message alone)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (key 0 shows the message alone)
         $again->assertStatus(422)->assertJsonPath('errors.0.0', WordPressInstallService::ALREADY_INSTALLING);
 
         Queue::assertNotPushed(InstallWordPressJob::class);
     }
 
     /**
-     * FX-55: the CA's create sends `domain_id` of the project the domain step
+     * While another start holds the project's start lock, a
+     * second one is refused like a later one; once it is released, the
+     * install starts.
+     */
+    public function test_a_concurrent_second_install_is_refused_while_the_first_starts(): void
+    {
+        Queue::fake();
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]]),
+        ]);
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        Application::query()->update(['onboarding_at' => now()]);
+        $site = Application::query()->where('engine_username', 'site1')->firstOrFail();
+
+        $first = Cache::lock(WordPressInstallService::START_LOCK.$site->id, 60);
+        $this->assertTrue($first->get());
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
+        $second = $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID, 'domain_id' => $site->id, 'install_method' => 'simple',
+        ]);
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (key 0 shows the message alone)
+        $second->assertStatus(422)->assertJsonPath('errors.0.0', WordPressInstallService::ALREADY_INSTALLING);
+        $this->assertNull($site->fresh()?->wordpressInstall);
+        Queue::assertNotPushed(InstallWordPressJob::class);
+
+        $first->release();
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID, 'domain_id' => $site->id, 'install_method' => 'simple',
+        ])->assertCreated();
+        Queue::assertPushed(InstallWordPressJob::class, 1);
+        // The start released its lock: the next start is refused by the row it wrote, not by the lock.
+        $this->assertTrue(Cache::lock(WordPressInstallService::START_LOCK.$site->id, 60)->get());
+        Cache::lock(WordPressInstallService::START_LOCK.$site->id)->forceRelease();
+    }
+
+    /**
+     * The CA's create sends `domain_id` of the project the domain step
      * made. A client that names any other project - its domain is another site
      * the user already runs, here a synced classic project - must not get
      * WordPress installed into it, whatever it sends.
@@ -517,9 +744,9 @@ final class InstallWordPressTest extends TestCase
         $user = User::factory()->create();
         $other = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $refused = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $other->id]);
-        // CA reads: packages/client-area/src/apis/Api.js:80 (key 0 shows the message alone)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (key 0 shows the message alone)
         $refused->assertStatus(422)->assertJsonPath('errors.0.0', WordPressInstallService::NOT_NEW_SITE);
 
         $this->assertNull($other->fresh()?->wordpressInstall);
@@ -527,21 +754,24 @@ final class InstallWordPressTest extends TestCase
         Queue::assertNotPushed(InstallWordPressJob::class);
     }
 
-    public function test_install_answers_404_for_an_unknown_project_or_service_and_validates(): void
+    public function test_install_refuses_an_unknown_project_or_service_and_validates(): void
     {
         Queue::fake();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $this->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => 1])->assertUnauthorized();
         $user = User::factory()->create();
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
-        $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => 999])->assertNotFound();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        // A project the domain step no longer finds is said in words, not a bare 404.
+        $gone = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => 999]);
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
+        $gone->assertStatus(422)->assertJsonPath('errors.domain_id.0', WordPressInstallService::NO_PROJECT);
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => 999, 'domain_id' => $application->id])->assertNotFound();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $invalid = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $application->id, 'dir' => '../etc', 'admin_password' => 'short']);
-        // CA reads: packages/client-area/src/apis/Api.js:80 (field errors)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
         $invalid->assertStatus(422)->assertJsonValidationErrors(['dir', 'admin_password']);
 
         Queue::assertNotPushed(InstallWordPressJob::class);
@@ -554,21 +784,21 @@ final class InstallWordPressTest extends TestCase
         $application = $this->application($user);
         $this->fakeEngine(offers: [['version' => '6.8.1'], ['version' => '6.7.2']]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $refused = $this->actingAs($user)->postJson('/api/projects/install', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
             'install_method' => 'simple',
             'version' => '9.9.9',
         ]);
-        // CA reads: packages/client-area/src/apis/Api.js:80 (field errors)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
         $refused->assertStatus(422)->assertJsonValidationErrors(['version' => InstallWordPressRequest::VERSION_NOT_OFFERED]);
 
         $this->assertNull($application->fresh()?->wordpressInstall);
         Queue::assertNotPushed(InstallWordPressJob::class);
 
         // An offered version still starts the install.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605-1614
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
         $this->actingAs($user)->postJson('/api/projects/install', [
             'service_id' => VirtualService::ID,
             'domain_id' => $application->id,
@@ -578,6 +808,43 @@ final class InstallWordPressTest extends TestCase
         $this->assertSame('6.8.1', $application->fresh()?->wordpressInstall?->params['version']);
     }
 
+    /**
+     * A language the form does not offer is refused before anything is recorded or queued:
+     * `wp core download --locale` would leave a project with no WordPress that no retry fixes.
+     */
+    public function test_install_refuses_a_language_the_panel_does_not_offer(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        $application = $this->application($user);
+        $this->fakeEngine();
+
+        foreach (['xx_YY', 'Polski!', 'pl'] as $language) {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+            $refused = $this->actingAs($user)->postJson('/api/projects/install', [
+                'service_id' => VirtualService::ID,
+                'domain_id' => $application->id,
+                'install_method' => 'advanced',
+                'language' => $language,
+            ]);
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
+            $refused->assertStatus(422)->assertJsonValidationErrors(['language' => InstallWordPressRequest::LANGUAGE_NOT_OFFERED]);
+        }
+
+        $this->assertNull($application->fresh()?->wordpressInstall);
+        Queue::assertNotPushed(InstallWordPressJob::class);
+
+        // An offered language still starts the install.
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'install_method' => 'advanced',
+            'language' => 'pl_PL',
+        ])->assertCreated();
+        $this->assertSame('pl_PL', $application->fresh()?->wordpressInstall?->params['locale']);
+    }
+
     public function test_retry_install_reruns_a_failed_install_only(): void
     {
         Queue::fake();
@@ -585,18 +852,20 @@ final class InstallWordPressTest extends TestCase
         $application = $this->syncedApplication($user);
         $this->startInstall($application);
         $application->wordpressInstall?->update(['status' => WordPressInstall::FAILED, 'error' => 'boom']);
+        // Engine: core/app/Http/Controllers/UserController.php:1034 -> show() (no failed deploy to run again)
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1')])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1643-1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
         $retry = $this->actingAs($user)->putJson("/api/projects/{$application->id}/retry-install", []);
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1650 (the instance, installing again)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:571 (the instance, installing again)
         $retry->assertOk()->assertJsonPath('data.async_status.installation', 'in_progress');
         Queue::assertPushed(InstallWordPressJob::class, 1);
         $this->assertSame(WordPressInstall::IN_PROGRESS, $application->fresh()?->wordpressInstall?->status);
         $this->assertNull($application->fresh()?->wordpressInstall?->error);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1643-1654
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
         $again = $this->actingAs($user)->putJson("/api/projects/{$application->id}/retry-install", []);
-        // CA reads: packages/client-area/src/apis/Api.js:80 (key 0 shows the message alone)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (key 0 shows the message alone)
         $again->assertStatus(422)->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
         Queue::assertPushed(InstallWordPressJob::class, 1);
     }
@@ -620,5 +889,132 @@ final class InstallWordPressTest extends TestCase
     public function test_the_language_maps_to_a_wordpress_locale(?string $language, ?string $locale): void
     {
         $this->assertSame($locale, WordPressInstallService::locale($language));
+    }
+
+    /**
+     * A WP Cloud site that already has WordPress and its `admin`, but no
+     * theme. WordPress answers from the third question on.
+     *
+     * @param  list<string>  $logins  its users
+     * @param  list<list<string>>  $commands  the WP-CLI commands run
+     */
+    private function fakeWpCloudSite(array $logins, array &$commands, int $answersFrom = 3, int $exitCode = 0): void
+    {
+        $types = $this->createMock(ServerTypes::class);
+        $types->method('ofServer')->willReturn(ServerTypes::WP_CLOUD);
+        $this->app->instance(ServerTypes::class, $types);
+
+        $asked = 0;
+        Http::fake(function (Request $request) use ($logins, &$commands, &$asked, $answersFrom, $exitCode) {
+            $path = (string) parse_url($request->url(), PHP_URL_PATH);
+            if ($request->method() === 'GET' && str_ends_with($path, '/wp/core')) {
+                // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 (its SSH does not answer at first)
+                return ++$asked < $answersFrom ? Http::response(['message' => 'Connection refused.'], 422) : Http::response(['data' => ['installed' => true, 'version' => '6.8.1', 'state' => 'installed']]);
+            }
+            if (str_ends_with($path, '/wp/command')) {
+                $args = $request['args'];
+                $commands[] = $args;
+                $stdout = match (implode(' ', array_slice($args, 0, 2))) {
+                    'user list' => implode("\n", $logins)."\n",
+                    'user get' => "7\n",
+                    default => '',
+                };
+
+                // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run
+                return Http::response(['exit_code' => $exitCode, 'stdout' => $stdout, 'stderr' => $exitCode === 0 ? '' : 'Error: no database.']);
+            }
+            if ($request->method() === 'GET' && str_ends_with($path, '/wp/themes')) {
+                // Engine: core/app/Http/Controllers/User/Wp/WpThemeController.php:74 -> index
+                return Http::response(['data' => []]);
+            }
+
+            return null;
+        });
+        $this->fakeEngine();
+    }
+
+    public function test_a_wp_cloud_site_takes_the_form_instead_of_a_second_wordpress(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
+        $commands = [];
+        $this->fakeWpCloudSite(['admin'], $commands);
+        $application = $this->application(User::factory()->create());
+        $this->startInstall($application, ['admin_user' => 'maria', 'locale' => 'pl_PL', 'dir' => 'blog']);
+
+        $this->runJob($application);
+
+        $this->assertSame([], array_values(array_filter($this->calls, fn (string $c): bool => ! str_starts_with($c, 'GET ') && (str_contains($c, '/wp/core/') || str_contains($c, '/mysql/') || str_contains($c, '/wp/config')))));
+        $this->assertCount(5, $commands);
+        $this->assertSame(['user', 'list', '--field=user_login'], $commands[0]);
+        $this->assertSame(['user', 'update', 'admin'], array_slice($commands[1], 0, 3));
+        $this->assertSame(['user', 'create', 'maria', 'owner@example.com', '--user_pass=Secret-pass-1', '--role=administrator'], $commands[2]);
+        $this->assertSame(['user', 'get', 'maria', '--field=ID'], $commands[3]);
+        $this->assertSame(['user', 'delete', 'admin', '--reassign=7', '--yes'], $commands[4]);
+        foreach (['blogname' => 'My blog', 'siteurl' => 'https://site1.example.com', 'home' => 'https://site1.example.com'] as $option => $value) {
+            Http::assertSent(fn (Request $r): bool => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/options/'.$option) && $r['value'] === $value);
+        }
+        Http::assertSent(fn (Request $r): bool => str_ends_with($r->url(), '/wp/language') && $r->data() === ['language' => 'pl_PL']);
+        // Without a theme the front page is empty.
+        $this->assertContains('POST /api/projects/site1/wp/themes/install', $this->calls);
+        $this->assertContains('POST /api/projects/site1/wp/themes/twentytwentyfive/activate', $this->calls);
+
+        $install = $application->fresh()?->wordpressInstall;
+        $this->assertSame(WordPressInstall::FINISHED, $install?->status);
+        $this->assertSame('', $install->params['dir']);
+        $this->assertArrayNotHasKey('admin_password', $install->params);
+        $this->assertSame(Application::TYPE_WORDPRESS, $application->fresh()?->type);
+    }
+
+    public function test_a_retry_on_a_wp_cloud_site_updates_the_administrator_it_already_has(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
+        $commands = [];
+        $this->fakeWpCloudSite(['maria', 'admin'], $commands, answersFrom: 1);
+        $application = $this->application(User::factory()->create());
+        $this->startInstall($application, ['admin_user' => 'maria', 'theme' => 'astra']);
+
+        $this->runJob($application);
+
+        $this->assertSame([
+            ['user', 'list', '--field=user_login'],
+            ['user', 'update', 'maria', '--user_email=owner@example.com', '--user_pass=Secret-pass-1', '--role=administrator', '--skip-email'],
+            ['user', 'get', 'maria', '--field=ID'],
+            ['user', 'delete', 'admin', '--reassign=7', '--yes'],
+        ], $commands);
+        $this->assertContains('POST /api/projects/site1/wp/themes/astra/activate', $this->calls);
+        $this->assertSame(WordPressInstall::FINISHED, $application->fresh()?->wordpressInstall?->status);
+    }
+
+    public function test_a_wp_cloud_site_whose_administrator_cannot_be_set_fails_with_wp_clis_reason(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class]);
+        $commands = [];
+        $this->fakeWpCloudSite(['admin'], $commands, answersFrom: 1, exitCode: 1);
+        $application = $this->application(User::factory()->create());
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
+        $this->assertSame('Error: no database.', $application->fresh()?->wordpressInstall?->error);
+    }
+
+    public function test_a_wp_cloud_site_that_never_answers_fails_the_install_with_its_reason(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class]);
+        $commands = [];
+        $this->fakeWpCloudSite(['admin'], $commands, answersFrom: 1000);
+        $application = $this->application(User::factory()->create());
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $this->assertSame([], $commands);
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
+        $this->assertSame('Connection refused.', $application->fresh()?->wordpressInstall?->error);
     }
 }

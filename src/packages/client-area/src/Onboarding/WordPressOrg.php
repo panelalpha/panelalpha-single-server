@@ -15,11 +15,6 @@ use RuntimeException;
  * Ported from the old `App\Lib\Apis\WordpressOrg::availableVersions()`: the
  * version-check offers, newest first, without anything below 4.0 (too old for
  * wp-cli) and without duplicates.
- *
- * Permanent panel code: the Engine does not need to serve this (checked
- * 2026-10-14; wordpress.org is a fixed public catalog, not Engine data), so the
- * port moved from client-area-legacy (old-api …/WordpressOrg.php) into the
- * controller.
  */
 final class WordPressOrg
 {

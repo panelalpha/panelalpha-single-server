@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Http\Requests\WordPress\WordPressConfigSetRequest;
 use PanelAlpha\ClientArea\Models\ActivityLog;
 use PanelAlpha\ClientArea\Projects\ProjectSecrets;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -58,7 +59,7 @@ class ProjectSecretsTest extends TestCase
 
     private function confirmPassword(User $user): void
     {
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63 (`Api.post('/user/confirm-password', {password})`)
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'password'])
             ->assertOk();
@@ -70,8 +71,8 @@ class ProjectSecretsTest extends TestCase
         $application = $this->application($user);
         $this->fakeConfig();
 
-        // CA: packages/client-area/src/router/fetchData.js:224 (`fetchActiveInstanceConfig`)
-        // CA reads: packages/client-area/src/components/dataIterator/tables/ConfigsTable.vue:110 (`item.value`, `item.type`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:20 (`fetchActiveInstanceConfig`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/ConfigsTable.vue:104 (`item.value`, `item.type`)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/config")
             ->assertOk();
@@ -115,8 +116,8 @@ class ProjectSecretsTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => self::WP_CONFIG]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89 (`Api.get(.../installation-details)`)
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42 (`database_password`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/installation-details.ts:6 (`database_password`)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/installation-details")
             ->assertOk()
@@ -136,8 +137,8 @@ class ProjectSecretsTest extends TestCase
         $this->fakeConfig();
 
         // The CA posts the name of the secret the user asked to see.
-        // CA: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/SecretValue.vue:82
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_PASSWORD'])
             ->assertStatus(423)
@@ -154,13 +155,13 @@ class ProjectSecretsTest extends TestCase
         $this->assertSame('DB_PASSWORD', $refused->payload['secret']);
         $this->assertSame(423, $refused->payload['status']);
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:63 (`Api.post('/user/confirm-password', {password})`)
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:21
         $this->actingAs($user)
             ->postJson('/api/user/confirm-password', ['password' => 'password'])
             ->assertOk();
 
-        // CA: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_PASSWORD'])
             ->assertOk()
@@ -168,15 +169,15 @@ class ProjectSecretsTest extends TestCase
             ->assertJsonPath('data.value', 'db-secret-1');
 
         // The database login answers through the same reveal.
-        // CA: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:69
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_USER'])
             ->assertOk()
             ->assertJsonPath('data.value', 'db-user-4');
 
-        // CA: packages/client-area/src/components/dataIterator/tables/ConfigsTable.vue:110
-        // CA reads: packages/client-area/src/components/dataIterator/tables/ConfigsTable.vue:110
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:69
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'AUTH_KEY'])
             ->assertOk()
@@ -194,6 +195,143 @@ class ProjectSecretsTest extends TestCase
         $this->assertStringNotContainsString('auth-secret-2', (string) $granted->getRawOriginal('payload'));
     }
 
+    public function test_reveal_reads_a_secret_the_engine_lists_masked(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $sent = [];
+        Http::fake([
+            // Engine: core/app/System/Project/PhpHosting/WordPress/Config.php:52-87 (listMasked: DB_PASSWORD, *_KEY, *_SALT read as value null, masked true)
+            'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => [
+                ['name' => 'DB_USER', 'value' => 'db-user-4', 'type' => 'constant'],
+                ['name' => 'DB_PASSWORD', 'value' => null, 'type' => 'constant', 'masked' => true],
+                ['name' => 'NONCE_SALT', 'value' => null, 'type' => 'constant', 'masked' => true],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run(), the bare {exit_code, stdout, stderr}
+            'engine.example.com/api/projects/wpsite/wp/command*' => static function ($request) use (&$sent) {
+                $sent[] = $request->data()['args'] ?? null;
+
+                // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> WP-CLI `config get` prints the value and a newline
+                return Http::response(['exit_code' => 0, 'stdout' => "db-secret-1\n", 'stderr' => '']);
+            },
+        ]);
+        $this->confirmPassword($user);
+
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:69
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_PASSWORD'])
+            ->assertOk()
+            ->assertJsonPath('data.value', 'db-secret-1');
+        $this->assertSame([['config', 'get', 'DB_PASSWORD', '--type=constant']], $sent);
+
+        // A value the list carries is answered from the list, with no WP-CLI run.
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:69
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_USER'])
+            ->assertOk()
+            ->assertJsonPath('data.value', 'db-user-4');
+        $this->assertCount(1, $sent);
+    }
+
+    public function test_reveal_answers_null_for_a_masked_secret_wp_config_does_not_define(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/System/Project/PhpHosting/WordPress/Config.php:52-87 (a masked row)
+            'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => [
+                ['name' => 'NONCE_SALT', 'value' => null, 'type' => 'constant', 'masked' => true],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run(); WP-CLI exits 1 for an undefined constant
+            'engine.example.com/api/projects/wpsite/wp/command*' => Http::response(['exit_code' => 1, 'stdout' => '', 'stderr' => "Error: The constant 'NONCE_SALT' is not defined in the 'wp-config.php' file."]),
+        ]);
+        $this->confirmPassword($user);
+
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:69
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'NONCE_SALT'])
+            ->assertOk()
+            ->assertJsonPath('data.value', null);
+    }
+
+    public function test_a_constant_the_engine_masks_is_listed_masked_and_can_be_revealed(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $sent = [];
+        Http::fake([
+            // Engine: core/app/System/Project/PhpHosting/WordPress/Config.php:73-76 (isSecret: DB_PASSWORD, any *_KEY or *_SALT, a constant the user added included)
+            'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => [
+                ['name' => 'WP_DEBUG', 'value' => 'false', 'type' => 'constant'],
+                ['name' => 'FOO_KEY', 'value' => null, 'type' => 'constant', 'masked' => true],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run(), WP-CLI `config get` prints the value and a newline
+            'engine.example.com/api/projects/wpsite/wp/command*' => static function ($request) use (&$sent) {
+                $sent[] = $request->data()['args'] ?? null;
+
+                // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> the bare {exit_code, stdout, stderr}
+                return Http::response(['exit_code' => 0, 'stdout' => "secretvalue123\n", 'stderr' => '']);
+            },
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:20 (`fetchActiveInstanceConfig`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/ConfigsTable.vue:48 (`item.value`, `item.secret`)
+        $rows = array_column((array) $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/config")
+            ->assertOk()
+            ->json('data'), null, 'name');
+        $this->assertSame(ProjectSecrets::MASK, $rows['FOO_KEY']['value']);
+        $this->assertTrue($rows['FOO_KEY']['secret']);
+        $this->assertArrayNotHasKey('secret', $rows['WP_DEBUG']);
+
+        $this->confirmPassword($user);
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/PasswordConfirmModal.vue:69
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'FOO_KEY'])
+            ->assertOk()
+            ->assertJsonPath('data.value', 'secretvalue123');
+        $this->assertSame([['config', 'get', 'FOO_KEY', '--type=constant']], $sent);
+    }
+
+    public function test_the_mask_sent_back_as_a_secrets_value_is_refused(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config?*' => Http::response(['data' => self::WP_CONFIG]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:318 (a PUT of one constant)
+            'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['message' => 'ok']]),
+        ]);
+
+        // A REST client that reads the list and writes a row back unchanged sends the mask.
+        foreach (['DB_PASSWORD', 'DB_USER', 'AUTH_KEY', 'FOO_KEY'] as $name) {
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`Api.put(.../wordpress/config/{name}`, {value, type})`)
+            $this->actingAs($user)
+                ->putJson("/api/projects/{$application->id}/wordpress/config/{$name}", ['value' => ProjectSecrets::MASK, 'type' => 'constant'])
+                ->assertStatus(422)
+                // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (the error under the value field)
+                ->assertJsonValidationErrors(['value' => WordPressConfigSetRequest::MASK_REFUSAL]);
+        }
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT');
+
+        // A real value is written; so is the same text for a constant that is no secret.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/config/DB_PASSWORD", ['value' => 'n3w-Secret', 'type' => 'constant'])
+            ->assertOk();
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/config/MY_LABEL", ['value' => ProjectSecrets::MASK, 'type' => 'constant'])
+            ->assertOk();
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/config/DB_PASSWORD') && $r['value'] === 'n3w-Secret');
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/config/MY_LABEL') && $r['value'] === ProjectSecrets::MASK);
+    }
+
     public function test_reveal_refuses_a_name_that_is_not_a_secret(): void
     {
         $user = User::factory()->create();
@@ -201,8 +339,8 @@ class ProjectSecretsTest extends TestCase
         $this->fakeConfig();
         $this->confirmPassword($user);
 
-        // CA: packages/client-area/src/components/dataIterator/tables/ConfigsTable.vue:110
-        // CA reads: packages/client-area/src/components/dataIterator/tables/ConfigsTable.vue:110
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        // CA reads: src/frontend/client-area/src/entities/project/ui/secrets/SecretValue.vue:82
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_NAME'])
             ->assertStatus(422)
@@ -222,13 +360,13 @@ class ProjectSecretsTest extends TestCase
         $this->confirmPassword($user);
 
         for ($i = 0; $i < 10; $i++) {
-            // CA: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
+            // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
             $this->actingAs($user)
                 ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_PASSWORD'])
                 ->assertOk();
         }
 
-        // CA: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_PASSWORD'])
             ->assertStatus(429);
@@ -247,7 +385,7 @@ class ProjectSecretsTest extends TestCase
 
     public function test_reveal_requires_authentication(): void
     {
-        // CA: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:42
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
         $this->postJson('/api/projects/1/secrets/reveal', ['secret' => 'DB_PASSWORD'])->assertUnauthorized();
     }
 }

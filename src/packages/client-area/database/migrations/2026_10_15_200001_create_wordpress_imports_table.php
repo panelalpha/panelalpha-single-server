@@ -5,13 +5,9 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Since Engine 2.2.0: a WordPress site imported into a classic project the
- * import's domain step created. The Engine runs the import (`POST
- * /wordpress/migrations`); the panel keeps which Engine migration belongs to
- * which project and its last status, for `import_details`,
- * `async_status.installation`, quick-retry and the project delete. `source`
- * holds the start request until the Engine accepted it (the wp-admin password
- * or the plugin token), encrypted, and is cleared then.
+ * Which Engine WordPress migration belongs to which project, and its last
+ * status. `source` holds the start request (wp-admin password or plugin
+ * token), encrypted, until the Engine accepted it.
  */
 return new class extends Migration
 {

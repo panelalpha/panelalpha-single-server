@@ -4,8 +4,11 @@ namespace Tests\Feature\ClientArea\WordPress;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressController;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\WordPressService;
 use PanelAlpha\ClientArea\Support\PhpIdentifier;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -32,7 +35,7 @@ class WordPressUsersConfigTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'wpsite'),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->where('engine_username', 'wpsite')->firstOrFail();
@@ -57,8 +60,8 @@ class WordPressUsersConfigTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:224 (`fetchActiveInstanceConfig`)
-        // CA reads: packages/client-area/src/router/fetchData.js:225 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:20 (`fetchActiveInstanceConfig`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/ConfigsTable.vue:50 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/config")
             ->assertOk()
@@ -67,7 +70,7 @@ class WordPressUsersConfigTest extends TestCase
             ->assertJsonPath('data.0.type', 'constant');
 
         // The CA's edit form sends {name,value,type} (ConfigActionsMixin.js:150-201).
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:199 (`{name, value, type}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG", [
                 'name' => 'WP_DEBUG',
@@ -88,8 +91,8 @@ class WordPressUsersConfigTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:121 (`{name, value, type}`)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212 (a 422's field error is the message)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (a 422's field error is the message)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/config", [
                 'name' => 'A'.str_repeat('B', 255),
@@ -110,9 +113,13 @@ class WordPressUsersConfigTest extends TestCase
         // Adding a constant is a PUT of that constant, never Engine `POST wp/config`
         // (which creates wp-config.php).
         // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
-        Http::fake(['engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'true']])]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67 (no WP_DEBUG yet)
+            'engine.example.com/api/projects/wpsite/wp/config?*' => Http::response(['data' => []]),
+            'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'true']]),
+        ]);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:121 (`{name, value, type}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/config", [
                 'name' => 'WP_DEBUG',
@@ -134,10 +141,10 @@ class WordPressUsersConfigTest extends TestCase
         $application = $this->application($user);
 
         // The Engine's route carries a PHP constant or variable name only; any
-        // other name made `PUT wp/config/{name}` answer a routing 405.
+        // other name makes `PUT wp/config/{name}` answer a routing 405.
         foreach (['BAD NAME!', '1BAD', 'BAD-NAME', 'BAD.NAME'] as $name) {
-            // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:121 (`{name, value, type}`)
-            // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212 (a 422's field error is the alert text)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (a 422's field error is the alert text)
             $this->actingAs($user)
                 ->postJson("/api/projects/{$application->id}/wordpress/config", [
                     'name' => $name,
@@ -148,7 +155,7 @@ class WordPressUsersConfigTest extends TestCase
                 ->assertJsonValidationErrors('name');
         }
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:121 (`{name, value, type}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/config", [
                 'name' => '1BAD',
@@ -166,6 +173,8 @@ class WordPressUsersConfigTest extends TestCase
         $application = $this->application($user);
 
         Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config?*' => Http::response(['data' => []]),
             // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
             // (the route's PUT; a `{name}` its constraint does not match answers a Laravel routing 405 first)
             'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response([
@@ -173,8 +182,8 @@ class WordPressUsersConfigTest extends TestCase
             ], 405),
         ]);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:121 (`{name, value, type}`)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212 (a 422's field error is the alert text)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (a 422's field error is the alert text)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/config", [
                 'name' => 'WP_DEBUG',
@@ -184,15 +193,15 @@ class WordPressUsersConfigTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['name' => PhpIdentifier::REFUSAL]);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:199 (`{name, value, type}`)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/config/1BAD", ['value' => 'true', 'type' => 'constant'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['name' => PhpIdentifier::REFUSAL]);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:41 (`{type}` in the DELETE body)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:58 (`Api.getErrorMessage(error)` on 422)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:46 (`{type}` in the DELETE body)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (`Api.getErrorMessage(error)` on 422)
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/config/1BAD", ['type' => 'constant'])
             ->assertStatus(422)
@@ -207,15 +216,15 @@ class WordPressUsersConfigTest extends TestCase
 // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:318
         Http::fake(['engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:199 (`{name, value, type}`)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212 (the CA shows `Api.getErrorMessage(error)` on 422)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (the CA shows `Api.getErrorMessage(error)` on 422)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG", ['value' => 'true'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('type');
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:199 (`{name, value, type}`)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG", ['value' => 'true', 'type' => 'boolean'])
             ->assertStatus(422)
@@ -223,20 +232,88 @@ class WordPressUsersConfigTest extends TestCase
 
         // Old ConfigController::destroy: `type` required in the DELETE body
         // (the CA sends it, ConfigActionsMixin.js:41-45).
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:41 (`{type}` in the DELETE body)
-        // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:58 (`Api.getErrorMessage(error)` on 422)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:46 (`{type}` in the DELETE body)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (`Api.getErrorMessage(error)` on 422)
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG")
             ->assertStatus(422)
             ->assertJsonValidationErrors('type');
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:41 (`{type}` in the DELETE body)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:46 (`{type}` in the DELETE body)
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG", ['type' => 'constant'])
             ->assertOk();
 
         Http::assertSent(fn ($r) => $r->method() === 'DELETE' && $r['type'] === 'constant');
         Http::assertNotSent(fn ($r) => $r->method() === 'DELETE' && ! array_key_exists('type', $r->data()));
+    }
+
+    /**
+     * The add is a PUT of the constant, which also replaces an entry of the name: adding DB_NAME would rewrite
+     * the database the site runs on.
+     */
+    public function test_config_create_refuses_a_name_wp_config_already_has(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config?*' => Http::response(['data' => [
+                ['name' => 'DB_NAME', 'value' => 'wpsite_wp', 'type' => 'constant'],
+                ['name' => 'table_prefix', 'value' => 'wp_', 'type' => 'variable'],
+            ]]),
+        ]);
+
+        foreach ([['DB_NAME', 'constant'], ['DB_NAME', 'variable'], ['table_prefix', 'constant']] as [$name, $type]) {
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (a 422's field error is the alert text)
+            $this->actingAs($user)
+                ->postJson("/api/projects/{$application->id}/wordpress/config", ['name' => $name, 'value' => 'other', 'type' => $type])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['name' => sprintf(WordPressService::CONFIG_EXISTS_REFUSAL, $name)]);
+        }
+
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT');
+    }
+
+    /**
+     * WP-CLI adds a `$WP_DEBUG` beside the `WP_DEBUG` constant instead of converting it; the list would then show a
+     * value WordPress never reads.
+     */
+    public function test_config_update_refuses_a_change_of_the_entry_type(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config?*' => Http::response(['data' => [
+                ['name' => 'WP_DEBUG', 'value' => 'false', 'type' => 'constant'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
+            'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'true']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG", ['value' => 'true', 'type' => 'variable'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['type' => sprintf(WordPressService::CONFIG_TYPE_REFUSAL, 'WP_DEBUG', 'constant')]);
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT');
+
+        // The same type, and a name wp-config.php does not have yet, are written.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/config/WP_DEBUG", ['value' => 'true', 'type' => 'constant'])
+            ->assertOk();
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/config/WP_MEMORY_LIMIT", ['value' => '256M', 'type' => 'variable'])
+            ->assertOk();
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/config/WP_DEBUG') && $r['type'] === 'constant');
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/config/WP_MEMORY_LIMIT'));
     }
 
     public function test_config_value_is_capped_at_the_bytes_the_engine_reads_back(): void
@@ -254,8 +331,8 @@ class WordPressUsersConfigTest extends TestCase
         $tooLong = [str_repeat('v', 4095), str_repeat('ą', 2048), str_repeat('€', 1365)];
 
         foreach ($tooLong as $value) {
-            // CA: packages/client-area/src/views/instance/advanced/WordpressConfig.vue:1-27 (the Create form stops at the same byte length)
-            // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212 (a 422's field error is the message)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (the Create form stops at the same byte length)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (a 422's field error is the message)
             $this->actingAs($user)
                 ->postJson("/api/projects/{$application->id}/wordpress/config", [
                     'name' => 'FX_BIG',
@@ -265,8 +342,8 @@ class WordPressUsersConfigTest extends TestCase
                 ->assertStatus(422)
                 ->assertJsonValidationErrors(['value' => $refusal]);
 
-            // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:199 (`{name, value, type}`)
-            // CA reads: packages/client-area/src/mixins/ConfigActionsMixin.js:212 (a 422's field error is the message)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/WordpressConfigView.vue:192 (a 422's field error is the message)
             $this->actingAs($user)
                 ->putJson("/api/projects/{$application->id}/wordpress/config/FX_BIG", [
                     'value' => $value,
@@ -281,7 +358,7 @@ class WordPressUsersConfigTest extends TestCase
         $accepted = [str_repeat('v', 4094), str_repeat('ą', 2047), str_repeat('€', 1364)];
 
         foreach ($accepted as $value) {
-            // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:121 (`{name, value, type}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29 (`{name, value, type}`)
             $this->actingAs($user)
                 ->postJson("/api/projects/{$application->id}/wordpress/config", [
                     'name' => 'FX_BIG',
@@ -290,7 +367,7 @@ class WordPressUsersConfigTest extends TestCase
                 ])
                 ->assertOk();
 
-            // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:199 (`{name, value, type}`)
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:41 (`{name, value, type}`)
             $this->actingAs($user)
                 ->putJson("/api/projects/{$application->id}/wordpress/config/FX_BIG", [
                     'value' => $value,
@@ -321,12 +398,12 @@ class WordPressUsersConfigTest extends TestCase
         ]);
 
         // The broken read: the page has no row to delete.
-        // CA: packages/client-area/src/router/fetchData.js:224 (`fetchActiveInstanceConfig`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:20 (`fetchActiveInstanceConfig`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/config")
             ->assertStatus(422);
 
-        // CA: packages/client-area/src/mixins/ConfigActionsMixin.js:41 (`{type}` in the DELETE body; the name is the path)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:46 (`{type}` in the DELETE body; the name is the path)
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/config/FX_BIG", ['type' => 'constant'])
             ->assertOk();
@@ -349,8 +426,8 @@ class WordPressUsersConfigTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
-        // CA reads: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:129,135,141,147,153
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
+        // CA reads: src/frontend/client-area/src/entities/project/wp-admin-sso.ts:22,135,141,147,153
         // (`username`, `display_name`, `email`, `role`, `user_registered`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/users")
@@ -363,7 +440,7 @@ class WordPressUsersConfigTest extends TestCase
             ->assertJsonPath('data.0.user_registered', '2026-01-01 00:00:00');
 
         // The CA sends `username`; the service maps it to the Engine's `login`.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:163 (`{username,email,display_name,password,role,send_email}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27 (`{username,email,display_name,password,role,send_email}`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/users", [
                 'username' => 'editor',
@@ -386,6 +463,26 @@ class WordPressUsersConfigTest extends TestCase
             && $r['send_email'] === false);
     }
 
+    public function test_users_of_a_site_whose_database_is_down_answer_the_cause_not_the_wp_cli_line(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/Wp/WordPressController.php:37 (the WP-CLI failure is a WordPress Exception: `{message}`, 422)
+            'engine.example.com/api/projects/wpsite/wp/users*' => Http::response([
+                'message' => 'Error: Error establishing a database connection.',
+            ], 422),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:18
+        $response = $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/users");
+
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/WordpressUsersView.vue:205 (the CA shows the refusal's `message`)
+        $response->assertStatus(422)->assertJsonPath('message', \PanelAlpha\ClientArea\Support\EngineText::DATABASE_UNREACHABLE);
+        $this->assertStringNotContainsString('Error establishing', (string) $response->getContent());
+    }
+
     public function test_users_role_is_validated_against_the_old_list(): void
     {
         $user = User::factory()->create();
@@ -393,8 +490,8 @@ class WordPressUsersConfigTest extends TestCase
 
         // Old UserStoreRequest/UserUpdateRequest: role in:administrator,editor,
         // author,contributor,subscriber.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:163 (`{role}`)
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:175 (`Api.getErrorMessage(error)` on 422)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27 (`{role}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/AppPasswordsModal.vue:230 (`Api.getErrorMessage(error)` on 422)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/users", [
                 'username' => 'super',
@@ -406,8 +503,8 @@ class WordPressUsersConfigTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors('role');
 
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:274 (`{role}`)
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:288 (`Api.getErrorMessage(error)` on 422)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36 (`{role}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/AppPasswordsModal.vue:230 (`Api.getErrorMessage(error)` on 422)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/2", [
                 'email' => 'super@example.com',
@@ -427,8 +524,8 @@ class WordPressUsersConfigTest extends TestCase
         // store request (packages/api/.../UserStoreRequest.php:33); the CA
         // form checks 8 chars only (UsersActionsMixin.js:118-131), the panel
         // policy is the stronger rule.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:163 (`{password}`)
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:121-125 (the CA's 8-char rule)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27 (`{password}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/AppPasswordsModal.vue:230 (the CA's 8-char rule)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/users", [
                 'username' => 'editor',
@@ -454,7 +551,7 @@ class WordPressUsersConfigTest extends TestCase
         // The old UserUpdateRequest was only `nullable|string|max:255` – no
         // strength rule (packages/api/.../UserUpdateRequest.php:26-30); the
         // update must accept a weak password and send it.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:274 (`{password}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36 (`{password}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/2", [
                 'email' => 'editor@example.com',
@@ -469,8 +566,8 @@ class WordPressUsersConfigTest extends TestCase
             && $request['password'] === 'weakpass');
 
         // The old `max:255` still applies to an update.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:274 (`{password}`)
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:288 (`Api.getErrorMessage(error)` on 422)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36 (`{password}`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/AppPasswordsModal.vue:230 (`Api.getErrorMessage(error)` on 422)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/2", [
                 'email' => 'editor@example.com',
@@ -494,7 +591,7 @@ class WordPressUsersConfigTest extends TestCase
         // (`field.passwordLeaveEmpty`); the old panel skipped an empty password
         // (`!empty($params['password'])`), so it must neither validate nor reach
         // the Engine.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:274 (`{password: ''}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36 (`{password: ''}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/2", [
                 'email' => 'editor@example.com',
@@ -519,7 +616,7 @@ class WordPressUsersConfigTest extends TestCase
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users/admin%40example.com' => Http::response(['data' => ['user' => 'admin@example.com', 'message' => "Success: Deleted user 'admin'."]])]);
 
         // The CA deletes by the row's `email`, not its id (UsersActionsMixin.js:41).
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:41
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:56
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/users/admin@example.com")
             ->assertOk();
@@ -537,7 +634,7 @@ class WordPressUsersConfigTest extends TestCase
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users/2/password' => Http::response(['data' => ['user' => 'editor']])]);
 
         // The CA sends the whole user row as the body (UsersActionsMixin.js:326-329).
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:326 (`item` as the body)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:47 (`item` as the body)
         $response = $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/2/reset-password", [
                 'id' => 1,
@@ -554,6 +651,55 @@ class WordPressUsersConfigTest extends TestCase
         Http::assertSent(fn ($r) => str_contains($r->url(), '/wp/users/2/password') && $r['password'] === $response['new_password']);
     }
 
+    /** One password reset per user at a time; only the last Engine call's password would work. */
+    public function test_a_reset_while_another_reset_of_the_user_runs_is_refused_and_sets_nothing(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:307
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/users/2/password' => Http::response(['data' => ['user' => 'editor']])]);
+
+        $running = Cache::lock(WordPressController::PASSWORD_RESET_LOCK.$application->id.':'.sha1('2'), 120);
+        $this->assertTrue($running->get());
+
+        try {
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:47 (`item` as the body)
+            $refused = $this->actingAs($user)->putJson("/api/projects/{$application->id}/wordpress/users/2/reset-password", ['id' => 2]);
+
+            $refused->assertStatus(409);
+            $this->assertSame(WordPressController::PASSWORD_RESET_RUNNING, $refused->json('message'));
+            $this->assertNull($refused->json('new_password'));
+            Http::assertNotSent(fn ($r) => str_contains($r->url(), '/wp/users/2/password'));
+        } finally {
+            $running->release();
+        }
+
+        // Once it has finished, the next reset goes ahead.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:47 (`item` as the body)
+        $this->actingAs($user)->putJson("/api/projects/{$application->id}/wordpress/users/2/reset-password", ['id' => 2])->assertOk();
+    }
+
+    /**
+     * The Engine sets a random password, so a chosen `password` is refused and
+     * nothing reaches the Engine.
+     */
+    public function test_reset_password_refuses_a_chosen_password_instead_of_setting_a_random_one(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:47 (`item` as the body)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/users/2/reset-password", ['password' => 'Chosen1Passw0rd'])
+            ->assertUnprocessable()
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/WordpressUsersView.vue:406 (`Api.getErrorMessage(error)`, the alert)
+            ->assertJsonPath('errors.password.0', 'A password reset sets a new random password; to choose the password, update the user with it instead.');
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/wp/users/2/password'));
+    }
+
     public function test_sso_url_uses_the_user_from_the_body(): void
     {
         $user = User::factory()->create();
@@ -563,8 +709,8 @@ class WordPressUsersConfigTest extends TestCase
 // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:358
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users/2/sso' => Http::response(['data' => ['url' => 'https://wp.example.com/sso/tok']])]);
 
-        // CA: packages/client-area/src/components/modal/WpAdminSsoModal.vue:272 (`{user}`)
-        // CA reads: packages/client-area/src/components/modal/WpAdminSsoModal.vue:275 (`response.data.data.sso_url`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:113 (`{user}`)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/WpAdminSsoModal.vue:328 (`response.data.data.sso_url`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/sso-url", ['user' => '2'])
             ->assertOk()
@@ -601,10 +747,8 @@ class WordPressUsersConfigTest extends TestCase
     }
 
     /**
-     * The Engine has no `for_sso` (v1 sent it and the Engine dropped it): the
-     * SSO picker of a user limited to one WordPress user lists only that user,
-     * panel-side (old UserController.php:71-81); the parameter is no longer
-     * forwarded.
+     * The Engine has no `for_sso`: the SSO picker of a user limited to one
+     * WordPress user lists only that user, panel-side (old UserController.php:71-81).
      */
     public function test_the_sso_picker_lists_only_the_restricted_wordpress_user(): void
     {
@@ -613,14 +757,14 @@ class WordPressUsersConfigTest extends TestCase
         $this->fakeTwoUsers();
         $this->restrictSsoToUser(2);
 
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:26
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
         $sso = $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/users?role=administrator&for_sso=1")->assertOk();
-        // CA reads: packages/client-area/src/mixins/OpenModalAction.js:27-31 (the users to pick from)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105 (the users to pick from)
         $sso->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', 2);
 
-        // CA: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
         $all = $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/users")->assertOk();
-        // CA reads: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:129 (every user outside the SSO picker)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105 (every user outside the SSO picker)
         $all->assertJsonCount(2, 'data');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), 'for_sso'));
@@ -632,9 +776,9 @@ class WordPressUsersConfigTest extends TestCase
         $application = $this->application($user);
         $this->fakeTwoUsers();
 
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:26
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
         $sso = $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/users?role=administrator&for_sso=1")->assertOk();
-        // CA reads: packages/client-area/src/mixins/OpenModalAction.js:27-31 (the users to pick from)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105 (the users to pick from)
         $sso->assertJsonCount(2, 'data');
     }
 
@@ -645,16 +789,16 @@ class WordPressUsersConfigTest extends TestCase
         $this->restrictSsoToUser(2);
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/WpAdminSsoModal.vue:272 (`{user}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:113 (`{user}`)
         $refused = $this->actingAs($user)->postJson("/api/projects/{$application->id}/sso-url", ['user' => '1']);
-        // CA reads: packages/client-area/src/components/modal/WpAdminSsoModal.vue:290 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:113
         $refused->assertForbidden()->assertJsonPath('message', 'WordPress SSO is restricted to your assigned account.');
         Http::assertNothingSent();
     }
 
     public function test_wordpress_users_require_authentication(): void
     {
-        // CA: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
         $this->getJson('/api/projects/1/wordpress/users')->assertUnauthorized();
     }
 }

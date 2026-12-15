@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\ClientArea\Support;
 
+use Closure;
+
 /**
  * The value of a `wp-config.php` constant or variable. The Engine's read of the
  * file (`Config::list`, what every WordPress page of the project loads) fails
@@ -19,5 +21,19 @@ final class WpConfigValue
     public static function isTooLong(mixed $value): bool
     {
         return is_string($value) && strlen($value) > self::MAX_BYTES;
+    }
+
+    /**
+     * The validation rule of the value field.
+     *
+     * @return Closure(string, mixed, Closure): void
+     */
+    public static function rule(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if (self::isTooLong($value)) {
+                $fail(self::REFUSAL);
+            }
+        };
     }
 }

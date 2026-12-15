@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Events\EngineProjectsSynced;
 use PanelAlpha\ClientArea\Jobs\Application\RefreshProjectWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -69,10 +70,10 @@ final class ProjectWordPressDetailsTest extends TestCase
         $application = $this->wordpressApplication($user);
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
 
-        // CA reads: packages/client-area/src/components/cards/InstallationInfoCard.vue:160 (status.wordpress, the card's default until the refresh ran)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:17 (status.wordpress, the card's default until the refresh ran)
         $project->assertJsonPath('data.version', null);
         Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/wp/'));
         $this->assertSame(1, $this->queuedRefreshes());
@@ -87,18 +88,18 @@ final class ProjectWordPressDetailsTest extends TestCase
         ]);
 
         RefreshProjectWordPressJob::dispatchSync($application->id);
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
 
-        // CA reads: packages/client-area/src/components/cards/InstallationInfoCard.vue:160 (status.wordpress)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:17 (status.wordpress)
         $project->assertJsonPath('data.version', '6.5');
-        // CA reads: packages/client-area/src/apis/Instances.js:498 (update_details.available_updates -> status.wordpress_available)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:26 (update_details.available_updates -> status.wordpress_available)
         $project->assertJsonPath('data.update_details.available_updates', ['6.6', '6.5.1']);
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (setPluginsData: the `woocommerce` row)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:38 (setPluginsData: the `woocommerce` row)
         $project->assertJsonPath('data.plugin_details.0.name', 'woocommerce');
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (status.woocommerce)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:176 (status.woocommerce)
         $project->assertJsonPath('data.plugin_details.0.version', '9.0');
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (status.woocommerce_available)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:177 (status.woocommerce_available)
         $project->assertJsonPath('data.plugin_details.0.update_version', '9.1');
         $this->assertSame(0, $this->queuedRefreshes());
     }
@@ -111,10 +112,10 @@ final class ProjectWordPressDetailsTest extends TestCase
         RefreshProjectWordPressJob::dispatchSync($application->id);
 
         $this->travel(ProjectWordPressDetails::FRESH_SECONDS + 1)->seconds();
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
 
-        // CA reads: packages/client-area/src/components/cards/InstallationInfoCard.vue:160 (status.wordpress)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:17 (status.wordpress)
         $project->assertJsonPath('data.version', '6.5');
         $this->assertSame(1, $this->queuedRefreshes());
     }
@@ -130,10 +131,10 @@ final class ProjectWordPressDetailsTest extends TestCase
         Http::fake(['engine.example.com/api/projects/wpsite/wp/*' => Http::response(['message' => 'boom'], 500)]);
         $this->travel(ProjectWordPressDetails::FRESH_SECONDS + 1)->seconds();
         RefreshProjectWordPressJob::dispatchSync($application->id);
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
 
-        // CA reads: packages/client-area/src/components/cards/InstallationInfoCard.vue:160 (status.wordpress)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:17 (status.wordpress)
         $project->assertJsonPath('data.version', '6.5');
         $this->assertSame(0, $this->queuedRefreshes(), 'the failed refresh still moved the timestamp, so the view does not queue another');
     }
@@ -145,10 +146,10 @@ final class ProjectWordPressDetailsTest extends TestCase
         $application->update(['type' => Application::TYPE_CUSTOM]);
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
 
-        // CA reads: packages/client-area/src/components/cards/InstallationInfoCard.vue:160 (status.wordpress, not a WordPress project)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:17 (status.wordpress, not a WordPress project)
         $project->assertJsonPath('data.version', null);
         $this->assertSame(0, $this->queuedRefreshes());
         $this->assertFalse(Cache::has(ProjectWordPressDetails::cacheKey($application)));
@@ -161,10 +162,10 @@ final class ProjectWordPressDetailsTest extends TestCase
         $this->fakeWordPress('6.5');
         RefreshProjectWordPressJob::dispatchSync($application->id);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $list = $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA reads: packages/client-area/src/apis/Instances.js:496 (app.version of a listed project)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:768 (app.version of a listed project)
         $list->assertJsonPath('data.0.version', null);
         $this->assertSame(0, $this->queuedRefreshes());
     }
@@ -229,23 +230,23 @@ final class ProjectWordPressDetailsTest extends TestCase
         ]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:516 (the answer is the refreshed list)
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:523 (the plugin table)
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91 (the answer is the refreshed list)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91 (the plugin table)
         $response = $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/woocommerce")
             ->assertOk();
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:523 (setPluginsData: the refreshed rows)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91 (setPluginsData: the refreshed rows)
         $response->assertJsonCount(1, 'data');
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:523 (the row's name)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91 (the row's name)
         $response->assertJsonPath('data.0.name', 'akismet');
 
-        // CA: packages/client-area/src/apis/Instances.js:17 (the project answer the CA reloads after an action)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the project answer the CA reloads after an action)
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (setPluginsData -> status.woocommerce)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:176 (setPluginsData -> status.woocommerce)
         $project->assertJsonCount(1, 'data.plugin_details');
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (status.woocommerce, the plugin's name)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:176 (status.woocommerce, the plugin's name)
         $project->assertJsonPath('data.plugin_details.0.name', 'akismet');
-        // CA reads: packages/client-area/src/components/cards/InstallationInfoCard.vue:160 (status.wordpress, unchanged by the removal)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:17 (status.wordpress, unchanged by the removal)
         $project->assertJsonPath('data.version', '6.5');
         $this->assertSame(0, $this->queuedRefreshes());
     }
@@ -278,12 +279,76 @@ final class ProjectWordPressDetailsTest extends TestCase
 
         app(ProjectWordPressDetails::class)->refresh($application);
 
-        // CA: packages/client-area/src/apis/Instances.js:17 (the project answer the CA reloads after an action)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the project answer the CA reloads after an action)
         $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (setPluginsData -> status.woocommerce)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:176 (setPluginsData -> status.woocommerce)
         $project->assertJsonCount(1, 'data.plugin_details');
-        // CA reads: packages/client-area/src/apis/Instances.js:332 (status.woocommerce, the plugin's name)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:176 (status.woocommerce, the plugin's name)
         $project->assertJsonPath('data.plugin_details.0.name', 'woocommerce');
         $this->assertSame(0, $this->queuedRefreshes());
+    }
+
+    public function test_the_refresh_stores_that_the_update_check_ran(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->wordpressApplication($user);
+        $this->fakeWordPress('6.5', []);
+
+        app(ProjectWordPressDetails::class)->refresh($application);
+
+        $this->assertTrue(app(ProjectWordPressDetails::class)->updatesChecked($application));
+        $this->assertTrue(Cache::get(ProjectWordPressDetails::cacheKey($application))['facts']['updates_checked']);
+    }
+
+    public function test_a_refresh_that_reads_wordpress_installed_clears_a_failed_install(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->wordpressApplication($user);
+        WordPressInstall::query()->create([
+            'application_id' => $application->id,
+            'status' => WordPressInstall::FAILED,
+            'error' => 'The Engine rejected the request.',
+            'params' => ['admin_password' => 'x'],
+        ]);
+        $this->fakeWordPress('6.5', []);
+
+        app(ProjectWordPressDetails::class)->refresh($application);
+
+        $install = WordPressInstall::query()->where('application_id', $application->id)->firstOrFail();
+        $this->assertSame('finished', $install->status);
+        $this->assertNull($install->error);
+    }
+
+    public function test_the_refresh_stores_that_a_core_that_cannot_be_checked_was_not_checked(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->wordpressApplication($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 (the database is down)
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => false, 'version' => '6.5', 'state' => 'db_unreachable']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => []]),
+        ]);
+
+        app(ProjectWordPressDetails::class)->refresh($application);
+
+        $this->assertFalse(app(ProjectWordPressDetails::class)->updatesChecked($application));
+        $this->assertSame([], Cache::get(ProjectWordPressDetails::cacheKey($application))['facts']['available_updates']);
+    }
+
+    public function test_updates_checked_is_null_without_a_cache_or_for_old_facts(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->wordpressApplication($user);
+        $details = app(ProjectWordPressDetails::class);
+
+        $this->assertNull($details->updatesChecked($application));
+
+        Cache::put(ProjectWordPressDetails::cacheKey($application), [
+            'facts' => ['version' => '6.5', 'available_updates' => [], 'plugins' => []],
+            'refreshed_at' => now()->getTimestamp(),
+        ], ProjectWordPressDetails::KEEP_SECONDS);
+
+        $this->assertNull($details->updatesChecked($application));
     }
 }

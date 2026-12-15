@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Jobs\WordPress;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -17,15 +18,14 @@ use Throwable;
 /**
  * Finishes a WordPress database rename the request could not wait for
  * (`ServerAccountService::renameDatabase()`): it follows the Engine rename task
- * and, once it completed, sets the install's `DB_NAME` to the new name
- * (`PUT wp/config/DB_NAME`, Engine 2.2.0). A failed or cancelled rename left
- * the database where `DB_NAME` points, so nothing changes.
+ * and, once it completed, sets the install's `DB_NAME` to the new name. A
+ * failed or cancelled rename left the database where `DB_NAME` points, so
+ * nothing changes.
  *
- * Carries ids, not models; one poll per dispatch, re-dispatched every
- * POLL_SECONDS (an Engine hiccup too) until the task ends or the wall-clock cap
- * passes. No CA notification: the old rename had none.
+ * One poll per dispatch, re-dispatched every POLL_SECONDS (an Engine hiccup
+ * too) until the task ends or the wall-clock cap passes. No CA notification.
  */
-final class PointWordPressAtRenamedDatabaseJob implements ShouldQueue
+final class PointWordPressAtRenamedDatabaseJob implements ShouldQueue, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 

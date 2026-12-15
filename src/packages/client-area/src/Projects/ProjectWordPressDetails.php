@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Projects;
 use Illuminate\Support\Facades\Cache;
 use PanelAlpha\ClientArea\Jobs\Application\RefreshProjectWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Support\Payload;
 use Throwable;
 
@@ -14,18 +15,12 @@ use Throwable;
  * be updated to (`update_details.available_updates`) and the installed
  * plugins (`plugin_details`, from which the CA reads WooCommerce's version).
  * The CA builds `status.wordpress`, `status.wordpress_available` and
- * `status.woocommerce` from those three keys (`instanceResource`); without
- * them the card says "Not Installed" for a site that is installed.
+ * `status.woocommerce` from those three keys (`instanceResource`).
  *
  * Like {@see ProjectSourceDetails}: only the single project answer carries
- * it, and the answer never calls the Engine. It reads the
- * facts from the cache and, when they are missing or older than
- * FRESH_SECONDS, queues {@see RefreshProjectWordPressJob}. Stale facts are
- * still shown while the refresh runs, so the card never falls back to empty;
- * a WordPress install, every finished WordPress action and a plugin removal
- * refresh the cache themselves ({@see self::refresh()},
- * {@see self::pluginsChanged()}), so the card is right when the CA reloads the
- * project after them.
+ * it, it never calls the Engine, and stale facts queue
+ * {@see RefreshProjectWordPressJob}. WordPress installs and actions, backup
+ * restores and plugin removals refresh the cache themselves.
  */
 final class ProjectWordPressDetails
 {
@@ -72,9 +67,8 @@ final class ProjectWordPressDetails
      * Read the facts from the Engine and keep them (the queued refresh, and
      * the install and action jobs). A part the Engine fails to answer keeps its
      * previous value; the timestamp moves on either way, so a failing site is
-     * retried every FRESH_SECONDS, not on every view. Best effort: it runs at
-     * the end of an install or a WordPress action, which must never fail
-     * because this cache could not be refreshed, so no failure leaves it.
+     * retried every FRESH_SECONDS, not on every view. No failure leaves it: an
+     * install or WordPress action must never fail on this cache.
      */
     public function refresh(Application $application): void
     {
@@ -87,6 +81,10 @@ final class ProjectWordPressDetails
             $updates = $this->wordpress->updates($application);
             $facts['version'] = Payload::nullableString($updates['wp_version'] ?? null);
             $facts['available_updates'] = Payload::strings($updates['available_updates'] ?? null);
+            $facts['updates_checked'] = ($updates['checked'] ?? false) === true;
+            if ($facts['updates_checked']) {
+                self::settleFailedInstall($application);
+            }
         } catch (Throwable $e) {
             report($e);
         }
@@ -107,6 +105,23 @@ final class ProjectWordPressDetails
             ['facts' => $facts, 'refreshed_at' => now()->getTimestamp(), 'revision' => $revision + 1],
             self::KEEP_SECONDS,
         );
+    }
+
+    /**
+     * A failed install whose WordPress the Engine now reads as installed does
+     * not show the failure for a site that serves.
+     */
+    private static function settleFailedInstall(Application $application): void
+    {
+        $install = $application->wordpressInstall()->first();
+        if ($install === null || $install->status !== WordPressInstall::FAILED) {
+            return;
+        }
+
+        $params = $install->params;
+        unset($params['admin_password']);
+        $install->update(['status' => WordPressInstall::FINISHED, 'error' => null, 'params' => $params]);
+        $application->unsetRelation('wordpressInstall');
     }
 
     /**
@@ -133,6 +148,16 @@ final class ProjectWordPressDetails
             ],
             self::KEEP_SECONDS,
         );
+    }
+
+    /**
+     * Whether the cached update list comes from a real update check: null
+     * without a cache entry or for facts cached before the key existed.
+     */
+    public function updatesChecked(Application $application): ?bool
+    {
+        $facts = Payload::object($this->cached($application)['facts'] ?? null);
+        return Payload::bool($facts['updates_checked'] ?? null);
     }
 
     public function hasEntry(Application $application): bool

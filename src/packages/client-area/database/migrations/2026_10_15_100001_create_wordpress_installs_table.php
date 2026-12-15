@@ -5,11 +5,9 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Since Engine 2.2.0, "Install WordPress" on a classic project is a panel job
- * composing the Engine's `wp/*` and `mysql/*` calls, so the panel keeps its
- * state: the CA's `async_status.installation` and retry-install read it (the
- * Engine has no install task for it). `params` holds the install form,
- * encrypted (it carries the admin password), so a retry needs no new input.
+ * State of the panel's "Install WordPress" job on a classic project (the
+ * Engine has no install task for it). `params` keeps the install form,
+ * encrypted (admin password), so a retry needs no new input.
  */
 return new class extends Migration
 {

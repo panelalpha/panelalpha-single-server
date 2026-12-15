@@ -157,4 +157,24 @@ class RunWordPressActionJobFailuresTest extends TestCase
 
         $this->assertNotified('user.instance.wp.failed', true, ProtectedProject::REFUSAL);
     }
+
+    public function test_a_wp_cli_refusal_that_names_a_path_reaches_the_user_with_the_path_cut(): void
+    {
+        Exceptions::fake();
+        $application = $this->wordpress();
+        $wpCli = "Installing Yoast SEO (29.0)\nUsing cached file '/home/site1/.wp-cli/cache/plugin/wordpress-seo-29.0.zip'...\n"
+            ."Warning: The package could not be installed. \"Your WordPress version is 6.6.12, however the uploaded plugin requires 7.0.\"\nError: Plugin installation failed.";
+        // Engine: core/app/Http/Controllers/User/Wp/WordPressController.php:41 (a WP-CLI failure is a 422 carrying WP-CLI's output)
+        Http::fake(['engine.example.com/api/projects/site1/wp/core/update' => Http::response(['message' => $wpCli], 422)]);
+
+        $this->runJob($this->job($application, RunWordPressActionJob::CORE_UPDATE));
+
+        Event::assertDispatched(ClientAreaNotificationRequested::class, function (ClientAreaNotificationRequested $event): bool {
+            $message = (string) ($event->payload()['message'] ?? '');
+
+            return $event->type === 'user.instance.wp.failed'
+                && str_contains($message, 'the uploaded plugin requires 7.0')
+                && ! str_contains($message, '/home/');
+        });
+    }
 }

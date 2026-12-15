@@ -5,15 +5,22 @@ namespace Tests\Feature\ClientArea\Jobs;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
+use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
+use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -24,7 +31,8 @@ use Tests\TestCase;
  *
  * Contract: a failed install drops what the run created, marks the install
  * `failed` with the Engine message and sends `installation_failed`; a theme or
- * sync failure after a good install never turns it into a failure.
+ * sync failure after a good install never turns it into a failure, and a
+ * theme the plan forbids (`WordPressBlacklist`) is not installed.
  */
 class InstallWordPressJobFailuresTest extends TestCase
 {
@@ -155,7 +163,6 @@ class InstallWordPressJobFailuresTest extends TestCase
         $this->runJob($plain);
         $this->runJob($finished);
         (new InstallWordPressJob($plain->id))->failed();
-        (new InstallWordPressJob($finished->id))->failed();
 
         $this->assertSame([], $this->calls);
         $this->assertSame(WordPressInstall::FINISHED, $this->install($finished)->status);
@@ -174,6 +181,81 @@ class InstallWordPressJobFailuresTest extends TestCase
         $this->assertSame('The disk quota is used up.', $this->install($application)->error);
         $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) .*/mysql/#'));
         $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'The disk quota is used up.');
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, int}>
+     */
+    public static function tooSmallDiskProvider(): array
+    {
+        return [
+            // A new project the Engine has not measured yet: its configured limit (MB).
+            'configured 260 MB limit' => [['config' => ['disk_space_limit' => 260]], 260],
+            // Measured: 450 MB limit with 200 MB used leaves 250 MB.
+            'measured, 250 MB free' => [['disk' => ['total_bytes' => 200 * 1024 * 1024, 'limit_bytes' => 450 * 1024 * 1024]], 250],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    #[DataProvider('tooSmallDiskProvider')]
+    public function test_a_disk_limit_too_small_for_wordpress_fails_the_install_before_any_engine_write(array $payload, int $freeMegabytes): void
+    {
+        $application = $this->application();
+        $application->forceFill(['engine_payload' => $payload])->save();
+        $this->fakeEngine();
+
+        $this->runJob($application);
+
+        $message = sprintf(InstallWordPressJob::NOT_ENOUGH_DISK, $freeMegabytes);
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame($message, $this->install($application)->error);
+        $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) #'));
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, $message);
+    }
+
+    public function test_a_disk_limit_with_room_for_wordpress_installs(): void
+    {
+        $application = $this->application();
+        $application->forceFill(['engine_payload' => ['disk' => ['total_bytes' => 10 * 1024 * 1024, 'limit_bytes' => 450 * 1024 * 1024]]])->save();
+        $this->fakeEngine();
+
+        $this->runJob($application);
+
+        $this->assertSame(WordPressInstall::FINISHED, $this->install($application)->status);
+    }
+
+    public function test_a_core_download_that_does_not_end_in_time_fails_the_install_with_the_reason(): void
+    {
+        $application = $this->application();
+        $this->fakeEngine(['POST /wp/core/download' => function () {
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:187 -> download (no answer: the unpack stalls on a full quota until the panel's HTTP timeout)
+            throw new ConnectionException('cURL error 28: Operation timed out after 300000 milliseconds');
+        }]);
+
+        $this->runJob($application);
+
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame(InstallWordPressJob::CORE_DOWNLOAD_STUCK, $this->install($application)->error);
+        $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) .*/mysql/#'));
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, InstallWordPressJob::CORE_DOWNLOAD_STUCK);
+    }
+
+    public function test_a_core_download_cut_off_by_a_restart_is_not_told_as_a_five_minute_stall(): void
+    {
+        // A reboot 33 s into the download.
+        $application = $this->application();
+        $this->fakeEngine(['POST /wp/core/download' => function () {
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:187 -> download (the host restarted: the connection is dropped without an answer)
+            throw new ConnectionException('cURL error 52: Empty reply from server');
+        }]);
+
+        $this->runJob($application);
+
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame(InstallWordPressJob::SERVER_NOT_ANSWERING, $this->install($application)->error);
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, InstallWordPressJob::SERVER_NOT_ANSWERING);
     }
 
     public function test_the_engine_answering_the_database_and_user_without_names_falls_back_to_the_prefixed_names(): void
@@ -223,6 +305,36 @@ class InstallWordPressJobFailuresTest extends TestCase
         $this->assertNotified(InstallWordPressJob::FINISHED_TYPE, false);
     }
 
+    public function test_a_theme_the_plan_forbids_is_left_out_of_a_good_install(): void
+    {
+        // The paid edition binds the plan's lists; Community forbids nothing.
+        $this->app->instance(WordPressBlacklist::class, new class implements WordPressBlacklist
+        {
+            public function pluginsNotToActivate(Application $application): array
+            {
+                return [];
+            }
+
+            public function pluginsNotToInstall(Application $application): array
+            {
+                return [];
+            }
+
+            public function themesNotToInstall(Application $application): array
+            {
+                return ['astra'];
+            }
+        });
+        $application = $this->application(['theme' => 'Astra']);
+        $this->fakeEngine();
+
+        $this->runJob($application);
+
+        $this->assertSame([], $this->callsMatching('#/wp/themes#'));
+        $this->assertSame(WordPressInstall::FINISHED, $this->install($application)->status);
+        $this->assertNotified(InstallWordPressJob::FINISHED_TYPE, false);
+    }
+
     public function test_a_failing_project_listing_does_not_fail_a_good_install(): void
     {
         $application = $this->application();
@@ -252,6 +364,51 @@ class InstallWordPressJobFailuresTest extends TestCase
         $this->assertSame('Could not write wp-config.php.', $this->install($application)->error);
         $this->assertCount(2, $this->callsMatching('#^DELETE /api/projects/site1/mysql/(users|databases)/site1_wp#'), 'both deletes were tried');
         $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'Could not write wp-config.php.');
+    }
+
+    /**
+     * A project whose Engine the panel cannot reach (here Engine 2 on a one-Engine panel, as a worker with
+     * a stale resolver sees it) also fails in the rollback; that must not hide the reason.
+     */
+    public function test_an_engine_the_panel_cannot_reach_fails_the_install_with_its_reason(): void
+    {
+        $application = $this->application();
+        $application->forceFill(['engine_id' => 2])->save();
+        $this->fakeEngine();
+
+        $this->runJob($application);
+
+        $install = $this->install($application);
+        $this->assertSame(WordPressInstall::FAILED, $install->status);
+        $this->assertStringContainsString('Engine #2 is not configured', (string) $install->error);
+        $this->assertNotSame(InstallWordPressJob::GENERIC_FAILURE, $install->error);
+        $this->assertSame([], $this->calls);
+    }
+
+    public function test_an_engine_failure_that_ends_the_job_keeps_the_engine_text(): void
+    {
+        $application = $this->application();
+        $this->fakeEngine();
+
+        (new InstallWordPressJob($application->id))->failed(new EngineNotConfiguredException('No Engine is configured.'));
+
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame('No Engine is configured.', $this->install($application)->error);
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'No Engine is configured.');
+    }
+
+    public function test_any_other_failure_that_ends_the_job_shows_the_generic_text_and_logs_the_reason(): void
+    {
+        $application = $this->application();
+        $this->fakeEngine();
+        Log::spy();
+
+        (new InstallWordPressJob($application->id))->failed(new \RuntimeException('Internal detail /var/x'));
+
+        $this->assertSame(InstallWordPressJob::GENERIC_FAILURE, $this->install($application)->error);
+        Log::shouldHaveReceived('warning')->withArgs(static fn (string $message, array $context): bool => $message === 'WordPress installation failed'
+            && $context['application_id'] === $application->id
+            && $context['error'] === 'Internal detail /var/x')->once();
     }
 
     public function test_a_typed_database_the_project_already_has_is_reused_and_kept_on_a_failure(): void
@@ -286,5 +443,54 @@ class InstallWordPressJobFailuresTest extends TestCase
         Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
             && str_ends_with($request->url(), '/mysql/databases')
             && $request['name'] === 'blog');
+    }
+
+    /**
+     * The container restarted after WordPress was installed but before the
+     * notifications went out, on its last try: the restarted worker fails the job,
+     * and the steps after the install run again without installing anything.
+     */
+    public function test_a_job_cut_off_after_the_install_finished_queues_the_remaining_steps_once(): void
+    {
+        $application = $this->application(status: WordPressInstall::FINISHED);
+        $this->fakeEngine();
+        Queue::fake();
+        $created = 0;
+        Event::listen(WordPressSiteCreated::class, static function () use (&$created): void {
+            $created++;
+        });
+
+        (new InstallWordPressJob($application->id))->failed(new MaxAttemptsExceededException('InstallWordPressJob has been attempted too many times.'));
+
+        Queue::assertPushedOn(InstallWordPressJob::INSTALLS_QUEUE, InstallWordPressJob::class, static fn (InstallWordPressJob $job): bool => $job->applicationId === $application->id);
+        $this->assertNotNotified();
+
+        $resumed = Queue::pushed(InstallWordPressJob::class)->first();
+        $this->assertInstanceOf(InstallWordPressJob::class, $resumed);
+        $resumed->handle(app(ApplicationSynchronizer::class), app(DocumentRootResolver::class));
+
+        $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) #'), 'WordPress is not installed again');
+        $this->assertSame(WordPressInstall::FINISHED, $this->install($application)->status);
+        $this->assertSame(1, $created);
+        $this->assertNotified(InstallWordPressJob::FINISHED_TYPE, false);
+        $this->assertCount(1, Event::dispatched(ClientAreaNotificationRequested::class));
+
+        // A resumed run that is cut off too is not queued again.
+        $resumed->failed(new MaxAttemptsExceededException('InstallWordPressJob has been attempted too many times.'));
+        Queue::assertPushed(InstallWordPressJob::class, 1);
+        $this->assertSame(WordPressInstall::FINISHED, $this->install($application)->status);
+    }
+
+    public function test_a_job_cut_off_before_the_install_finished_fails_it_visibly(): void
+    {
+        $application = $this->application();
+        $this->fakeEngine();
+        Queue::fake();
+
+        (new InstallWordPressJob($application->id))->failed(new MaxAttemptsExceededException('InstallWordPressJob has been attempted too many times.'));
+
+        Queue::assertNothingPushed();
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, InstallWordPressJob::GENERIC_FAILURE);
     }
 }

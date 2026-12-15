@@ -2,13 +2,19 @@
 
 /*
 | WordPress management for a project, backed by the Engine
-| `[wp]` endpoints. Writes keep the old `wordpress.*` privileges; the old reads
-| were unprivileged and stay that way.
+| `[wp]` endpoints. Writes keep the old `wordpress.*` privileges. Most reads
+| stay open to every collaborator; the lists of wp-config.php, the plugins,
+| the themes and the users need a privilege of a page that shows them, as a
+| view-only share sees none of those pages. The writes that change the site refuse
+| with the busy 409 while a restore or a push replaces the project
+| (RefuseWhileProjectReplaced).
 */
 
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Project\BackupController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressController;
+use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressMcpController;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseWhileProjectReplaced;
 
 Route::prefix('projects/{application}')
     ->whereNumber('application')
@@ -19,30 +25,48 @@ Route::prefix('projects/{application}')
         Route::get('/wordpress/maintenance-mode', [WordPressController::class, 'maintenanceMode'])
             ->name('client-area.projects.wordpress.maintenance.show');
         Route::put('/wordpress/maintenance-mode', [WordPressController::class, 'setMaintenanceMode'])
-            ->middleware('privilege:wordpress.manage_maintenance_mode')
+            ->middleware(['privilege:wordpress.manage_maintenance_mode', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.maintenance.update');
+
+        // The WordPress MCP page (old `McpController`): the read stays
+        // unprivileged, the enable and disable need `wordpress.manage_mcp`.
+        Route::get('/wordpress/mcp', [WordPressMcpController::class, 'show'])
+            ->name('client-area.projects.wordpress.mcp.show');
+        Route::post('/wordpress/mcp', [WordPressMcpController::class, 'store'])
+            ->middleware('privilege:wordpress.manage_mcp')
+            ->name('client-area.projects.wordpress.mcp.enable');
+        Route::delete('/wordpress/mcp', [WordPressMcpController::class, 'destroy'])
+            ->middleware('privilege:wordpress.manage_mcp')
+            ->name('client-area.projects.wordpress.mcp.disable');
 
         Route::get('/wordpress/debug-mode', [WordPressController::class, 'debugMode'])
             ->name('client-area.projects.wordpress.debug.show');
         Route::put('/wordpress/debug-mode', [WordPressController::class, 'setDebugMode'])
-            ->middleware('privilege:wordpress.manage_debug_mode')
+            ->middleware(['privilege:wordpress.manage_debug_mode', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.debug.update');
 
         Route::get('/wordpress/search-engine-indexing', [WordPressController::class, 'searchEngineIndexing'])
             ->name('client-area.projects.wordpress.indexing.show');
+        // Also `wordpress.manage_security`: a write of the Security page, which
+        // a plan can switch off (Privileges::SEARCH_ENGINE_INDEXING; the old API
+        // took it anyway).
         Route::put('/wordpress/search-engine-indexing', [WordPressController::class, 'setSearchEngineIndexing'])
-            ->middleware('privilege:wordpress.manage_search_engine_indexing')
+            ->middleware(['privilege:wordpress.manage_search_engine_indexing', 'privilege:wordpress.manage_security', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.indexing.update');
 
         Route::get('/wordpress/auto-update', [WordPressController::class, 'autoUpdate'])
             ->name('client-area.projects.wordpress.auto_update.show');
         Route::put('/wordpress/auto-update', [WordPressController::class, 'setAutoUpdate'])
-            ->middleware('privilege:wordpress.manage_auto_update')
+            ->middleware(['privilege:wordpress.manage_auto_update', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.auto_update.update');
 
         Route::get('/wordpress/plugins', [WordPressController::class, 'plugins'])
+            ->middleware('privilege:wordpress.manage_plugins')
             ->name('client-area.projects.wordpress.plugins.index');
+        // A term may hold a `/` (the CA sends it encoded, but routing sees it
+        // decoded), so the parameter takes the rest of the path.
         Route::get('/wordpress/plugins/new/search/{term}', [WordPressController::class, 'searchPlugins'])
+            ->where('term', '.+')
             ->name('client-area.projects.wordpress.plugins.search');
         // The admin's packages (old showFromPackagesList, no privilege): an
         // empty list in Community, the plan's in the paid product.
@@ -50,23 +74,23 @@ Route::prefix('projects/{application}')
             ->name('client-area.projects.wordpress.plugins.featured');
         Route::put('/wordpress/plugins/{plugin}/activate', [WordPressController::class, 'activatePlugin'])
             ->where('plugin', '[^/]+')
-            ->middleware('privilege:wordpress.manage_plugins')
+            ->middleware(['privilege:wordpress.manage_plugins', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.plugins.activate');
         Route::put('/wordpress/plugins/{plugin}/deactivate', [WordPressController::class, 'deactivatePlugin'])
             ->where('plugin', '[^/]+')
-            ->middleware('privilege:wordpress.manage_plugins')
+            ->middleware(['privilege:wordpress.manage_plugins', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.plugins.deactivate');
         Route::put('/wordpress/plugins/{plugin}/update', [WordPressController::class, 'updatePlugin'])
             ->where('plugin', '[^/]+')
-            ->middleware('privilege:wordpress.manage_plugins')
+            ->middleware(['privilege:wordpress.manage_plugins', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.plugins.update');
         Route::delete('/wordpress/plugins/{plugin}', [WordPressController::class, 'deletePlugin'])
             ->where('plugin', '[^/]+')
-            ->middleware('privilege:wordpress.manage_plugins')
+            ->middleware(['privilege:wordpress.manage_plugins', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.plugins.destroy');
         Route::post('/wordpress/plugins/new/{name}/install', [WordPressController::class, 'installPlugin'])
             ->where('name', '[^/]+')
-            ->middleware('privilege:wordpress.manage_plugins')
+            ->middleware(['privilege:wordpress.manage_plugins', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.plugins.install');
 
         // The CA builds this one by hand for an `<img>`, so it gets an
@@ -75,45 +99,48 @@ Route::prefix('projects/{application}')
             ->where('theme', '[A-Za-z0-9._-]+')
             ->name('client-area.projects.wordpress.themes.screenshot');
         Route::get('/wordpress/themes', [WordPressController::class, 'themes'])
+            ->middleware('privilege:wordpress.manage_themes')
             ->name('client-area.projects.wordpress.themes.index');
         Route::get('/wordpress/themes/new/search/{term}', [WordPressController::class, 'searchThemes'])
+            ->where('term', '.+')
             ->name('client-area.projects.wordpress.themes.search');
         Route::get('/wordpress/themes/new/featured', [WordPressController::class, 'featuredThemes'])
             ->name('client-area.projects.wordpress.themes.featured');
         Route::put('/wordpress/themes/{theme}/activate', [WordPressController::class, 'activateTheme'])
             ->where('theme', '[^/]+')
-            ->middleware('privilege:wordpress.manage_themes')
+            ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.activate');
         Route::put('/wordpress/themes/{theme}/update', [WordPressController::class, 'updateTheme'])
             ->where('theme', '[^/]+')
-            ->middleware('privilege:wordpress.manage_themes')
+            ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.update');
         Route::delete('/wordpress/themes/{theme}', [WordPressController::class, 'deleteTheme'])
             ->where('theme', '[^/]+')
-            ->middleware('privilege:wordpress.manage_themes')
+            ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.destroy');
         Route::post('/wordpress/themes/new/{name}/install', [WordPressController::class, 'installTheme'])
             ->where('name', '[^/]+')
-            ->middleware('privilege:wordpress.manage_themes')
+            ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.install');
 
         Route::put('/wordpress/update', [WordPressController::class, 'updateCore'])
-            ->middleware('privilege:wordpress.update')
+            ->middleware(['privilege:wordpress.update', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.core.update');
 
         // Config.
         Route::get('/wordpress/config', [WordPressController::class, 'config'])
+            ->middleware('privilege:wordpress.manage_config')
             ->name('client-area.projects.wordpress.config.index');
         Route::post('/wordpress/config', [WordPressController::class, 'createConfig'])
-            ->middleware('privilege:wordpress.manage_config')
+            ->middleware(['privilege:wordpress.manage_config', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.config.store');
         Route::put('/wordpress/config/{name}', [WordPressController::class, 'setConfig'])
             ->where('name', '[A-Za-z0-9_]+')
-            ->middleware('privilege:wordpress.manage_config')
+            ->middleware(['privilege:wordpress.manage_config', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.config.update');
         Route::delete('/wordpress/config/{name}', [WordPressController::class, 'deleteConfig'])
             ->where('name', '[A-Za-z0-9_]+')
-            ->middleware('privilege:wordpress.manage_config')
+            ->middleware(['privilege:wordpress.manage_config', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.config.destroy');
 
         // The value of one masked secret (the database password and the
@@ -121,34 +148,40 @@ Route::prefix('projects/{application}')
         // Installation Details card, a recent password confirmation and a
         // logged request; every attempt is recorded by `log-secret-reveal`.
         Route::post('/secrets/reveal', [WordPressController::class, 'revealSecret'])
-            ->middleware(['log-secret-reveal', 'privilege:wordpress.view_installation_details', 'password.confirm', 'throttle:secrets-reveal'])
+            ->middleware(['refuse-in-demo', 'log-secret-reveal', 'privilege:wordpress.view_installation_details', 'password.confirm', 'throttle:secrets-reveal'])
             ->name('client-area.projects.wordpress.secrets_reveal');
 
         // Users.
+        // Also the SSO picker's list and the share dialog's WordPress-user choice.
         Route::get('/wordpress/users', [WordPressController::class, 'users'])
+            ->middleware('privilege:wordpress.manage_users,wordpress.create_sso_link,general.manage_shared_access')
             ->name('client-area.projects.wordpress.users.index');
         Route::post('/wordpress/users', [WordPressController::class, 'createUser'])
-            ->middleware('privilege:wordpress.manage_users')
+            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.store');
+        // A WordPress user id is a positive integer: WP-CLI casts `3.9` to user
+        // 3 and the Engine's router refuses ` 6`, so anything else is the
+        // route's 404. The CA deletes by the user's e-mail address, which the
+        // delete also takes.
         Route::put('/wordpress/users/{userId}', [WordPressController::class, 'updateUser'])
-            ->where('userId', '[^/]+')
-            ->middleware('privilege:wordpress.manage_users')
+            ->where('userId', '[1-9][0-9]*')
+            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.update');
         Route::delete('/wordpress/users/{userId}', [WordPressController::class, 'deleteUser'])
-            ->where('userId', '[^/]+')
-            ->middleware('privilege:wordpress.manage_users')
+            ->where('userId', '[1-9][0-9]*|[^/\\s@]+@[^/\\s@]+')
+            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.destroy');
         Route::put('/wordpress/users/{userId}/reset-password', [WordPressController::class, 'resetUserPassword'])
-            ->where('userId', '[^/]+')
-            ->middleware('privilege:wordpress.manage_users')
+            ->where('userId', '[1-9][0-9]*')
+            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.reset_password');
         // The CA posts the WP user in the body: {user: <id|login>}.
         Route::post('/sso-url', [WordPressController::class, 'userSsoUrl'])
-            ->middleware('privilege:wordpress.create_sso_link')
+            ->middleware(['refuse-in-demo', 'privilege:wordpress.create_sso_link'])
             ->name('client-area.projects.wordpress.sso_url');
 
         Route::put('/wordpress/site-name', [WordPressController::class, 'setSiteName'])
-            ->middleware('privilege:wordpress.update_site_name')
+            ->middleware(['privilege:wordpress.update_site_name', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.site_name');
         Route::put('/clear-cache', [WordPressController::class, 'clearCache'])
             ->middleware('privilege:wordpress.clear_cache')
@@ -169,6 +202,13 @@ Route::prefix('projects/{application}')
             ->whereNumber('backupId')->whereNumber('itemId')
             ->middleware('privilege:wordpress.manage_backups')
             ->name('client-area.projects.wordpress.backups.download');
+        // "Restore Latest Backup": the backup it picks is a read like the
+        // list; the restore keeps the restore route's privilege.
+        Route::get('/wordpress/backups/latest', [BackupController::class, 'latest'])
+            ->name('client-area.projects.wordpress.backups.latest');
+        Route::put('/wordpress/backups/latest/restore', [BackupController::class, 'restoreLatest'])
+            ->middleware('privilege:wordpress.manage_backups')
+            ->name('client-area.projects.wordpress.backups.restore_latest');
         Route::put('/wordpress/backups/{backupId}/restore', [BackupController::class, 'restore'])
             ->whereNumber('backupId')
             ->middleware('privilege:wordpress.manage_backups')

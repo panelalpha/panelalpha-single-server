@@ -7,8 +7,7 @@ use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * A WordPress import (Engine 2.2.0) in the old `InstanceResource`
- * `import_details` shape (packages/api/app/Http/Resources/InstanceResource.php:226-243):
+ * A WordPress import in the old `InstanceResource` `import_details` shape:
  * `{status, steps: {name: status}, current_step: {name, status, percent,
  * current_item, current_step_number, steps_count} | null, message}`.
  *
@@ -58,9 +57,12 @@ final class ImportDetailsPresenter
     public const string WAITING_FOR_PROJECT = 'Waiting for the new project to be ready.';
 
     /**
+     * `$operator` keeps a failure in the Engine's own words, for the Admin Area: the
+     * client reads the friendly sentence of a known refusal.
+     *
      * @return array{status: string, steps: array<string, string>, current_step: array<string, mixed>|null, message: string|null}
      */
-    public function present(WordPressImport $import): array
+    public function present(WordPressImport $import, bool $operator = false): array
     {
         $engine = Payload::object($import->engine_status);
         $running = in_array($import->status, [WordPressImport::PENDING, WordPressImport::RUNNING], true) && ! $import->isStale();
@@ -99,7 +101,7 @@ final class ImportDetailsPresenter
             // The old resource listed the steps newest first (`collect()->reverse()`).
             'steps' => array_reverse($steps, true),
             'current_step' => $current,
-            'message' => $this->message($import, $engine, $progress, $running),
+            'message' => $this->message($import, $engine, $progress, $running, $operator),
         ];
     }
 
@@ -147,7 +149,7 @@ final class ImportDetailsPresenter
      * @param  array<string, mixed>  $engine
      * @param  array<string, mixed>  $progress
      */
-    private function message(WordPressImport $import, array $engine, array $progress, bool $running): ?string
+    private function message(WordPressImport $import, array $engine, array $progress, bool $running, bool $operator): ?string
     {
         if ($import->status === WordPressImport::STARTING) {
             return self::WAITING_FOR_PROJECT;
@@ -164,7 +166,11 @@ final class ImportDetailsPresenter
             return $notices === [] ? null : implode(' ', $notices);
         }
 
-        return $import->error ?? self::failure($engine);
+        if ($operator) {
+            return $import->error ?? self::rawFailure($engine);
+        }
+
+        return $import->error === null ? self::failure($engine) : (EngineText::friendly($import->error) ?? $import->error);
     }
 
     /**

@@ -15,13 +15,26 @@ final class ThemePresenter
 {
     /**
      * @param  list<array<string, mixed>>  $themes
+     * @param  bool  $withFailedInstalls  also the rows of recent installs that failed and left nothing listed
      * @return list<array<string, mixed>>
      */
-    public function presentList(Application $application, array $themes): array
+    public function presentList(Application $application, array $themes, bool $withFailedInstalls = false): array
     {
         $statuses = $this->asyncStatus($application, WordPressAsyncStatus::THEME);
 
-        return array_map(fn (array $theme) => $this->present($application, $theme, $statuses[Payload::string($theme['name'] ?? '')] ?? []), $themes);
+        $rows = array_map(fn (array $theme) => $this->present($application, $theme, $statuses[Payload::string($theme['name'] ?? '')] ?? []), $themes);
+        if (! $withFailedInstalls || $statuses === []) {
+            return $rows;
+        }
+
+        $listed = array_flip(array_map(static fn (array $theme): string => Payload::string($theme['name'] ?? ''), $themes));
+        foreach (array_keys(WordPressAsyncStatus::recentFailedInstalls($application->id, WordPressAsyncStatus::THEME)) as $name) {
+            if (! isset($listed[$name])) {
+                $rows[] = $this->present($application, ['name' => $name], $statuses[$name] ?? []);
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -35,7 +48,7 @@ final class ThemePresenter
             'type' => 'marketplace',
             'name' => $theme['name'] ?? null,
             'status' => $theme['status'] ?? null,
-            'update' => $theme['update'] ?? null,
+            'update' => self::update($theme['update'] ?? null),
             'version' => $theme['version'] ?? null,
             'title' => $theme['title'] ?? null,
             'description' => $theme['description'] ?? null,
@@ -44,6 +57,16 @@ final class ThemePresenter
             'application_id' => $application->id,
             'async_status' => $asyncStatus,
         ];
+    }
+
+    /**
+     * The CA reads `available` or `none`. WP-CLI also answers other words for
+     * a theme it cannot update, e.g. `version higher than expected` for a
+     * bundled theme newer than wordpress.org's; those are not an update.
+     */
+    private static function update(mixed $update): mixed
+    {
+        return $update === null || $update === 'available' ? $update : 'none';
     }
 
     /**

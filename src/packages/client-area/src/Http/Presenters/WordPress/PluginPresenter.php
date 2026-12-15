@@ -2,9 +2,11 @@
 
 namespace PanelAlpha\ClientArea\Http\Presenters\WordPress;
 
+use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\WordPressSlugs;
 
 /**
  * Shapes a WordPress plugin row the way the CA reads it (old
@@ -15,38 +17,62 @@ use PanelAlpha\ClientArea\Support\Payload;
 final class PluginPresenter
 {
     /**
+     * An install the queue never finished (a lost or killed job) longer ago
+     * than the job may run (RunWordPressActionJob::$timeout, 1700 s) plus a
+     * queue wait is not shown as "Installing".
+     */
+    public const int STUCK_STATUS_SECONDS = 7200;
+
+    public function __construct(private readonly WordPressBlacklist $blacklist) {}
+
+    /**
      * @param  list<array<string, mixed>>  $plugins
+     * @param  bool  $withFailedInstalls  also the rows of recent installs that failed and left nothing listed
      * @return list<array<string, mixed>>
      */
-    public function presentList(Application $application, array $plugins): array
+    public function presentList(Application $application, array $plugins, bool $withFailedInstalls = false): array
     {
         $statuses = $this->asyncStatus($application, WordPressAsyncStatus::PLUGIN);
+        $notToActivate = $this->blacklist->pluginsNotToActivate($application);
 
-        $rows = array_map(fn (array $plugin) => $this->present($application, $plugin, $statuses[Payload::string($plugin['name'] ?? '')] ?? []), $plugins);
+        $rows = array_map(fn (array $plugin) => $this->present($application, $plugin, $statuses[Payload::string($plugin['name'] ?? '')] ?? [], $notToActivate), $plugins);
 
         // Old `PluginCollection::fromRemoteApp:56-64`: a pending
         // or running operation on a plugin WordPress does not list yet (an
         // install) is shown as its own row; the panel keeps no plugin details,
         // so the row carries the name and the placeholders.
         $listed = array_flip(array_map(static fn (array $plugin): string => Payload::string($plugin['name'] ?? ''), $plugins));
+        $stuck = $statuses === [] ? [] : $this->stuckNames($application);
+        $failed = $statuses === [] || ! $withFailedInstalls ? [] : WordPressAsyncStatus::recentFailedInstalls($application->id, WordPressAsyncStatus::PLUGIN);
         foreach ($statuses as $name => $status) {
-            if (isset($listed[$name]) || array_intersect([WordPressAsyncStatus::PENDING, WordPressAsyncStatus::IN_PROGRESS], $status) === []) {
+            if (isset($listed[$name]) || isset($stuck[$name])) {
+                continue;
+            }
+            if (array_intersect([WordPressAsyncStatus::PENDING, WordPressAsyncStatus::IN_PROGRESS], $status) === [] && ! isset($failed[$name])) {
                 continue;
             }
 
-            $rows[] = $this->present($application, ['name' => $name], $status);
+            $rows[] = $this->present($application, ['name' => $name], $status, $notToActivate);
         }
 
         return $rows;
     }
 
     /**
+     * `activation_disabled`: the plan does not let the plugin be activated (old
+     * `PluginCollection::fromRemoteApp` :25-50, the plugin's name in
+     * `Plan::getPluginsToDeactivation()`); the CA then greys out its
+     * activation toggle.
+     *
      * @param  array<string, mixed>  $plugin
      * @param  array<string, string>  $asyncStatus
+     * @param  list<string>|null  $notToActivate  the plan's list, read once per list (null: read it here)
      * @return array<string, mixed>
      */
-    public function present(Application $application, array $plugin, array $asyncStatus = []): array
+    public function present(Application $application, array $plugin, array $asyncStatus = [], ?array $notToActivate = null): array
     {
+        $notToActivate ??= $this->blacklist->pluginsNotToActivate($application);
+
         return [
             'name' => $plugin['name'] ?? null,
             'status' => $plugin['status'] ?? null,
@@ -59,7 +85,7 @@ final class PluginPresenter
             'application_id' => $application->id,
             'async_status' => $asyncStatus,
             'featured' => false,
-            'activation_disabled' => false,
+            'activation_disabled' => WordPressSlugs::pluginListed(Payload::string($plugin['name'] ?? null), $notToActivate),
         ];
     }
 
@@ -94,6 +120,25 @@ final class PluginPresenter
             'tested' => $plugin['tested'] ?? null,
             'id' => $plugin['id'] ?? null,
         ], $plugin);
+    }
+
+    /**
+     * The unlisted rows still pending or running after
+     * {@see self::STUCK_STATUS_SECONDS}.
+     *
+     * @return array<string, true>
+     */
+    private function stuckNames(Application $application): array
+    {
+        $names = WordPressAsyncStatus::query()
+            ->where('application_id', $application->id)
+            ->where('type', WordPressAsyncStatus::PLUGIN)
+            ->whereIn('status', [WordPressAsyncStatus::PENDING, WordPressAsyncStatus::IN_PROGRESS])
+            ->where('updated_at', '<', now()->subSeconds(self::STUCK_STATUS_SECONDS))
+            ->pluck('name')
+            ->all();
+
+        return array_fill_keys(array_map(Payload::string(...), $names), true);
     }
 
     /**

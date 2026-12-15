@@ -6,9 +6,13 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
+use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressController;
+use PanelAlpha\ClientArea\Http\Presenters\WordPress\PluginPresenter;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -75,9 +79,11 @@ class PluginStatusCleanupTest extends TestCase
         $application = $this->application($user);
         // A listed plugin keeps its row whatever its status.
         $this->createStatus($application, 'akismet', 'update', WordPressAsyncStatus::FAILED);
-        // Unlisted: finished and failed rows are ghosts, a running install is shown.
+        // Unlisted: finished rows and installs that failed long ago are ghosts, a running install is shown.
         $this->createStatus($application, 'ghost-finished', 'install', WordPressAsyncStatus::FINISHED);
         $this->createStatus($application, 'ghost-failed', 'install', WordPressAsyncStatus::FAILED);
+        WordPressAsyncStatus::query()->where('name', 'ghost-failed')
+            ->update(['updated_at' => now()->subSeconds(WordPressAsyncStatus::FAILED_INSTALL_SHOWN_SECONDS + 60)]);
         $this->createStatus($application, 'new-running', 'install', WordPressAsyncStatus::IN_PROGRESS);
 
         // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
@@ -86,11 +92,11 @@ class PluginStatusCleanupTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/router/fetchData.js:145
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
         $response = $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/plugins");
 
         $response->assertOk()
-            // CA reads: packages/client-area/src/views/instance/Plugins.vue:688
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
             ->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.name', 'akismet')
             ->assertJsonPath('data.0.async_status', ['update' => 'failed'])
@@ -115,10 +121,10 @@ class PluginStatusCleanupTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:278
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/akismet/deactivate")
             ->assertOk()
-            // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:278
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
             ->assertJson(['success' => true]);
 
         Http::assertSent(fn ($request): bool => $request->method() === 'GET'
@@ -146,8 +152,8 @@ class PluginStatusCleanupTest extends TestCase
         ]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:516
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:523
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/akismet")
             ->assertOk()
@@ -156,6 +162,89 @@ class PluginStatusCleanupTest extends TestCase
         Http::assertSent(fn ($request): bool => $request->method() === 'DELETE'
             && str_ends_with($request->url(), '/wp/plugins/akismet'));
         // Old destroy:231 deleted the row after the delete, a pending one too.
+        $this->assertSame([], $this->statusNames($application));
+    }
+
+    /**
+     * A delete sent before the queued install put the plugin in place would delete nothing while the install
+     * still brings it back.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function runningInstalls(): array
+    {
+        return ['queued' => [WordPressAsyncStatus::PENDING], 'running' => [WordPressAsyncStatus::IN_PROGRESS]];
+    }
+
+    #[DataProvider('runningInstalls')]
+    public function test_deleting_a_plugin_whose_install_is_still_running_is_refused(string $status): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->createStatus($application, 'wordpress-seo', 'install', $status);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/wordpress-seo/installed*' => Http::response(['data' => ['plugin' => 'wordpress-seo', 'installed' => false]]),
+        ]);
+
+        $this->actingAs($user)
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+            ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/wordpress-seo")
+            ->assertStatus(409)
+            // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugin-actions.ts:79
+            ->assertJsonPath('message', "The plugin 'wordpress-seo' is still being installed. Delete it when the install has finished.");
+
+        Http::assertNotSent(fn ($request): bool => $request->method() === 'DELETE');
+        $this->assertSame(['wordpress-seo'], $this->statusNames($application));
+    }
+
+    public function test_deleting_a_plugin_that_was_never_there_is_a_404_like_its_update(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/no-such-plugin/installed*' => Http::response(['data' => ['plugin' => 'no-such-plugin', 'installed' => false]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['data' => []]),
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        // Not in WordPress and no row of a failed install to clear: 404, as an update of the same slug.
+        $this->actingAs($user)
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+            ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/no-such-plugin")
+            ->assertNotFound()
+            // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugin-actions.ts:90 (the alert shows the refusal's `message`)
+            ->assertJsonPath('message', "The plugin 'no-such-plugin' is not installed.");
+
+        Http::assertNotSent(fn ($request): bool => $request->method() === 'DELETE');
+    }
+
+    public function test_a_missing_plugin_whose_install_failed_or_went_stale_is_cleaned_up(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->createStatus($application, 'failed-one', 'install', WordPressAsyncStatus::FAILED);
+        $this->createStatus($application, 'stale-one', 'install', WordPressAsyncStatus::PENDING);
+        WordPressAsyncStatus::query()->where('name', 'stale-one')->toBase()
+            ->update(['updated_at' => now()->subSeconds(RunWordPressActionJob::TIMEOUT_SECONDS + 60)]);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/*/installed*' => Http::response(['data' => ['installed' => false]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['data' => []]),
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        foreach (['failed-one', 'stale-one'] as $plugin) {
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+            $this->actingAs($user)->deleteJson("/api/projects/{$application->id}/wordpress/plugins/{$plugin}")->assertOk();
+        }
+
         $this->assertSame([], $this->statusNames($application));
     }
 
@@ -174,7 +263,7 @@ class PluginStatusCleanupTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:278
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/akismet/deactivate")
             ->assertOk();
 
@@ -211,10 +300,106 @@ class PluginStatusCleanupTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:278
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/akismet/deactivate")
             ->assertStatus($status);
 
         $this->assertSame(['akismet'], $this->statusNames($application));
+    }
+
+    /**
+     * A pending install whose job never ended (lost, killed) is not listed
+     * after STUCK_STATUS_SECONDS.
+     */
+    public function test_a_pending_install_row_older_than_any_job_is_not_listed(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->createStatus($application, 'fresh-pending', 'install', WordPressAsyncStatus::PENDING);
+        $this->createStatus($application, 'stuck-pending', 'install', WordPressAsyncStatus::PENDING);
+        WordPressAsyncStatus::query()->where('name', 'stuck-pending')
+            ->update(['updated_at' => now()->subSeconds(PluginPresenter::STUCK_STATUS_SECONDS + 60)]);
+
+        // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => []])]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/plugins")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'fresh-pending');
+    }
+
+    /** A must-use plugin (the panel's own connector) cannot be removed or disabled; nothing is sent. */
+    public function test_a_must_use_plugin_is_neither_removed_nor_disabled(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['data' => [
+                ['name' => 'controlpanel-connector', 'status' => 'must-use', 'update' => 'none', 'version' => '1.0'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/controlpanel-connector/installed*' => Http::response(['data' => ['plugin' => 'controlpanel-connector', 'installed' => true]]),
+        ]);
+
+        $message = sprintf(WordPressController::MUST_USE_REFUSAL, 'controlpanel-connector');
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugin-actions.ts:79
+        $this->actingAs($user)
+            ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/controlpanel-connector")
+            ->assertStatus(422)
+            ->assertJsonPath('errors.plugin.0', $message);
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
+        // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugin-actions.ts:79
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/plugins/controlpanel-connector/deactivate")
+            ->assertStatus(422)
+            ->assertJsonPath('errors.plugin.0', $message);
+
+        Http::assertNotSent(fn ($request): bool => in_array($request->method(), ['DELETE', 'POST'], true));
+    }
+
+    /**
+     * WP-CLI's `plugin activate` and `plugin is-installed` do not see a
+     * must-use plugin, so Activate and Update say what it is and no update is queued.
+     */
+    public function test_a_must_use_plugin_is_neither_activated_nor_updated(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $notFound = "Warning: The 'controlpanel-connector' plugin could not be found.\nError: No plugins activated.";
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['data' => [
+                ['name' => 'controlpanel-connector', 'status' => 'must-use', 'update' => 'none', 'version' => '1.0'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244 -> WpPluginController::installed (`wp plugin is-installed` misses a must-use plugin)
+            'engine.example.com/api/projects/wpsite/wp/plugins/controlpanel-connector/installed*' => Http::response(['data' => ['plugin' => 'controlpanel-connector', 'installed' => false]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WordPressController.php:41 -> WordPressController::respond (WP-CLI's failure under `plugin`)
+            'engine.example.com/api/projects/wpsite/wp/plugins/controlpanel-connector/activate' => Http::response(['message' => $notFound, 'errors' => ['plugin' => [$notFound]]], 422),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:76
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:49-53 (the CA shows the refusal from the `errors` bag)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/plugins/controlpanel-connector/activate")
+            ->assertStatus(422)
+            ->assertJsonPath('errors.plugin.0', 'Plugin "controlpanel-connector" is a must-use plugin: WordPress always loads it, so it is always active.');
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:86
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:49-53 (the CA shows the refusal from the `errors` bag)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/plugins/controlpanel-connector/update")
+            ->assertStatus(422)
+            ->assertJsonPath('errors.plugin.0', 'Plugin "controlpanel-connector" is a must-use plugin: WordPress does not update it, it is updated with whatever put it in place, such as your hosting panel.');
+
+        Queue::assertNothingPushed();
+        $this->assertSame([], $this->statusNames($application));
     }
 }

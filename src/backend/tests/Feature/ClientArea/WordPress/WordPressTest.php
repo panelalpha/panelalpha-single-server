@@ -14,6 +14,7 @@ use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
+use PanelAlpha\ClientArea\Projects\WordPressService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
@@ -34,6 +35,9 @@ class WordPressTest extends TestCase
         Http::preventStrayRequests();
     }
 
+    /** The owner of {@see self::debugModeSite()}'s project. */
+    private ?User $debugUser = null;
+
     private function application(User $user): Application
     {
         $this->configureEngine();
@@ -41,7 +45,7 @@ class WordPressTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'wpsite'),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->where('engine_username', 'wpsite')->firstOrFail();
@@ -51,26 +55,45 @@ class WordPressTest extends TestCase
         return $application;
     }
 
+    /**
+     * The Engine of `wpsite` for the theme screenshots: its main domain and
+     * the files `files/download` finds (path => bytes); any other path is
+     * the Engine's `Invalid path` 404.
+     *
+     * @param  array<string, string>  $files
+     * @param  array<string, mixed>  $mainDetails
+     */
+    private function fakeScreenshotEngine(array $files, array $mainDetails = ['document_root' => '/wpsite.example.com/public_html']): void
+    {
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use ($files, $mainDetails) {
+            $path = (string) parse_url($request->url(), PHP_URL_PATH);
+            if (str_ends_with($path, '/projects/wpsite/domains')) {
+                // Engine: core/app/Http/Controllers/User/DomainController.php:46
+                return Http::response(['data' => [['id' => 1, 'domain' => 'wpsite.example.com', 'type' => 'main', 'details' => $mainDetails]]]);
+            }
+            if (str_ends_with($path, '/projects/wpsite/files/download')) {
+                $file = $files[(string) $request['path']] ?? null;
+                if ($file === null) {
+                    // Engine: core/app/Http/Controllers/User/FileController.php:531-536 (a missing file: 404 `Invalid path`)
+                    return Http::response(['message' => 'Invalid path'], 404);
+                }
+                $type = str_ends_with((string) $request['path'], '.jpg') ? 'image/jpeg' : 'image/png';
+
+                // Engine: core/app/Http/Controllers/User/FileController.php:514-560 (the file's bytes)
+                return Http::response($file, 200, ['Content-Type' => $type]);
+            }
+
+            throw new \RuntimeException('Unexpected Engine call: '.$path);
+        });
+    }
+
     public function test_theme_screenshot_serves_the_engine_image(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
+        $this->fakeScreenshotEngine(['wpsite.example.com/public_html/wp-content/themes/twentytwentyfour/screenshot.png' => 'png-bytes']);
 
-        Http::fake([
-            // The document root comes from the main domain.
-// Engine: core/app/Http/Controllers/User/DomainController.php:46
-            'engine.example.com/api/projects/wpsite/domains' => Http::response(['data' => [
-                ['id' => 1, 'domain' => 'wpsite.example.com', 'type' => 'main', 'details' => [
-                    'document_root' => '/wpsite.example.com/public_html',
-                ]],
-            ]]),
-// Engine: core/app/Http/Controllers/User/FileController.php:54
-            'engine.example.com/api/projects/wpsite/files/exists*' => Http::response(['exists' => true]),
-// Engine: core/app/Http/Controllers/User/FileController.php:709
-            'engine.example.com/api/projects/wpsite/files/download*' => Http::response('png-bytes', 200, ['Content-Type' => 'image/png']),
-        ]);
-
-        // CA: packages/client-area/src/router/fetchData.js:185 (the CA builds the theme `<img>` src by hand)
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:93 (the CA builds the theme `<img>` src by hand)
         $this->actingAs($user)
             ->get("/api/projects/{$application->id}/wordpress/themes/twentytwentyfour/screenshot")
             ->assertOk()
@@ -81,48 +104,87 @@ class WordPressTest extends TestCase
             && $r['path'] === 'wpsite.example.com/public_html/wp-content/themes/twentytwentyfour/screenshot.png');
     }
 
+    /**
+     * A Themes page asks for one screenshot per card. Each is
+     * the download alone – no `files/exists`, a `docker compose exec` on the
+     * Engine – and the page's cards share one document root lookup.
+     */
+    public function test_theme_screenshots_ask_no_existence_check_and_share_the_document_root(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $root = 'wpsite.example.com/public_html/wp-content/themes/';
+        $this->fakeScreenshotEngine([
+            $root.'twentytwentyfive/screenshot.png' => 'png-1',
+            $root.'twentytwentyfour/screenshot.png' => 'png-2',
+            $root.'twentytwentythree/screenshot.png' => 'png-3',
+        ]);
+
+        foreach (['twentytwentyfive' => 'png-1', 'twentytwentyfour' => 'png-2', 'twentytwentythree' => 'png-3'] as $theme => $bytes) {
+            // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:93 (the CA builds the theme `<img>` src by hand)
+            $this->actingAs($user)
+                ->get("/api/projects/{$application->id}/wordpress/themes/{$theme}/screenshot")
+                ->assertOk()
+                ->assertContent($bytes);
+        }
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), 'files/exists'));
+        $this->assertCount(1, Http::recorded(fn ($r) => str_ends_with((string) parse_url($r->url(), PHP_URL_PATH), '/domains')));
+        $this->assertCount(3, Http::recorded(fn ($r) => str_contains($r->url(), 'files/download')));
+    }
+
+    public function test_theme_screenshot_falls_back_to_the_jpg(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeScreenshotEngine(['wpsite.example.com/public_html/wp-content/themes/astra/screenshot.jpg' => 'jpg-bytes']);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:93 (the CA builds the theme `<img>` src by hand)
+        $this->actingAs($user)
+            ->get("/api/projects/{$application->id}/wordpress/themes/astra/screenshot")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/jpeg')
+            ->assertContent('jpg-bytes');
+    }
+
     public function test_theme_screenshot_falls_back_to_a_placeholder(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
+        $this->fakeScreenshotEngine([], []);
 
-        Http::fake([
-// Engine: core/app/Http/Controllers/User/DomainController.php:46
-            'engine.example.com/api/projects/wpsite/domains' => Http::response(['data' => [
-                ['id' => 1, 'domain' => 'wpsite.example.com', 'type' => 'main', 'details' => []],
-            ]]),
-// Engine: core/app/Http/Controllers/User/FileController.php:54
-            'engine.example.com/api/projects/wpsite/files/exists*' => Http::response(['exists' => false]),
-        ]);
-
-        // CA: packages/client-area/src/router/fetchData.js:185 (the CA builds the theme `<img>` src by hand)
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:93 (the CA builds the theme `<img>` src by hand)
         $this->actingAs($user)
             ->get("/api/projects/{$application->id}/wordpress/themes/twentytwentyfour/screenshot")
             ->assertOk()
             ->assertHeader('Content-Type', 'image/gif');
+
+        // No document root on the main domain: the domain's public_html.
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'files/download')
+            && $r['path'] === 'wpsite.example.com/public_html/wp-content/themes/twentytwentyfour/screenshot.jpg');
     }
 
-    public function test_theme_screenshot_reports_an_engine_error_when_the_exists_body_is_malformed(): void
+    public function test_theme_screenshot_answers_the_placeholder_when_the_engine_fails(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
-
         Http::fake([
             // Engine: core/app/Http/Controllers/User/DomainController.php:46
             'engine.example.com/api/projects/wpsite/domains' => Http::response(['data' => [
                 ['id' => 1, 'domain' => 'wpsite.example.com', 'type' => 'main', 'details' => []],
             ]]),
-            // Engine: core/app/Http/Controllers/User/FileController.php:54
-            'engine.example.com/api/projects/wpsite/files/exists*' => Http::response([]),
+            // Engine: core/app/Http/Controllers/User/FileController.php:514
+            'engine.example.com/api/projects/wpsite/files/download*' => Http::response(['message' => 'Server Error'], 500),
         ]);
 
-        // A malformed existence body is an Engine failure: the screenshot read
-        // reports it and answers the placeholder, never a 500.
-        // CA: packages/client-area/src/router/fetchData.js:185 (the CA builds the theme `<img>` src by hand)
+        // An Engine failure is reported and answers the placeholder, never a 500;
+        // the jpg is not tried after a failure that is not a missing file.
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:93 (the CA builds the theme `<img>` src by hand)
         $this->actingAs($user)
             ->get("/api/projects/{$application->id}/wordpress/themes/twentytwentyfour/screenshot")
             ->assertOk()
             ->assertHeader('Content-Type', 'image/gif');
+        $this->assertCount(1, Http::recorded(fn ($r) => str_contains($r->url(), 'files/download')));
     }
 
     public function test_updates_reads_core_and_core_updates_only(): void
@@ -141,8 +203,8 @@ class WordPressTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => '6.5', 'state' => 'installed']]),
         ]);
 
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:95 (`Api.get(.../wordpress/updates)`)
-        // CA reads: packages/client-area/src/mixins/OpenModalAction.js:97 (`{wp_version, available_updates}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:175 (`{wp_version, available_updates}`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/updates")
             ->assertOk()
@@ -171,8 +233,8 @@ class WordPressTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => false, 'version' => '6.7.1', 'state' => 'no_config']]),
         ]);
 
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:95 (`Api.get(.../wordpress/updates)`)
-        // CA reads: packages/client-area/src/mixins/OpenModalAction.js:97 (`{wp_version, available_updates}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:175 (`{wp_version, available_updates}`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/updates")
             ->assertOk()
@@ -194,8 +256,8 @@ class WordPressTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => false, 'version' => '6.5', 'state' => 'db_unreachable']]),
         ]);
 
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:95 (`Api.get(.../wordpress/updates)`)
-        // CA reads: packages/client-area/src/mixins/OpenModalAction.js:97 (`{wp_version, available_updates}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:175 (`{wp_version, available_updates}`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/updates")
             ->assertOk()
@@ -217,8 +279,8 @@ class WordPressTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => false, 'version' => '6.5']]),
         ]);
 
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:95 (`Api.get(.../wordpress/updates)`)
-        // CA reads: packages/client-area/src/mixins/OpenModalAction.js:97 (`{wp_version, available_updates}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:175 (`{wp_version, available_updates}`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/updates")
             ->assertOk()
@@ -298,14 +360,14 @@ class WordPressTest extends TestCase
         ]);
 
         // The CA reads the top-level `{status: bool}` (DeveloperSettings.vue).
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:339
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:341
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/maintenance-mode")
             ->assertOk()
             ->assertJsonPath('status', false);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:414 (`{status}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:42 (`{status}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/maintenance-mode", ['status' => true])
             ->assertOk();
@@ -325,8 +387,8 @@ class WordPressTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/maintenance*' => Http::response(['data' => ['enabled' => true]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:339
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:341
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/maintenance-mode")
             ->assertOk()
@@ -354,8 +416,8 @@ class WordPressTest extends TestCase
             ], 422),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:339
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:341
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/maintenance-mode")
             ->assertOk()
@@ -391,8 +453,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:355
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:357
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/debug-mode")
             ->assertOk()
@@ -416,8 +478,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:355
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:357
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/debug-mode")
             ->assertOk()
@@ -441,8 +503,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:355
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:357
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/debug-mode")
             ->assertOk()
@@ -463,8 +525,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:355
-        // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:357
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:18
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/DeveloperSettingsView.vue:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/debug-mode")
             ->assertOk()
@@ -481,8 +543,8 @@ class WordPressTest extends TestCase
 // Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:104
         Http::fake(['engine.example.com/api/projects/wpsite/wp/options/blog_public*' => Http::response(['data' => ['value' => '0']])]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:414
-        // CA reads: packages/client-area/src/views/instance/advanced/Security.vue:416 (`response.data.disabled`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33 (`response.data.disabled`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/search-engine-indexing")
             ->assertOk()
@@ -496,11 +558,11 @@ class WordPressTest extends TestCase
 
         // The Engine answers `{option, value}`; a 200 without the value is a
         // malformed answer and must not read as "indexing disabled".
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:414-425 (reads response.data.disabled; .catch shows the error alert)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33 (reads response.data.disabled; .catch shows the error alert)
         // Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:106 -> {data:{option,value}}
         Http::fake(['engine.example.com/api/projects/wpsite/wp/options/blog_public*' => Http::response(['data' => ['option' => 'blog_public']])]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:414
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/search-engine-indexing")
             ->assertStatus(502);
@@ -513,11 +575,11 @@ class WordPressTest extends TestCase
 
         // The Engine's `value` is a string; a non-string is malformed and must
         // not be compared against '1'.
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:414-425 (reads response.data.disabled)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33 (reads response.data.disabled)
         // Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:106 -> {data:{option,value}}
         Http::fake(['engine.example.com/api/projects/wpsite/wp/options/blog_public*' => Http::response(['data' => ['option' => 'blog_public', 'value' => 1]])]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:414
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/search-engine-indexing")
             ->assertStatus(502);
@@ -532,12 +594,12 @@ class WordPressTest extends TestCase
         // `{data:{option,value}}`.
         Http::fake(['engine.example.com/api/projects/wpsite/wp/options/blog_public*' => Http::response(['data' => ['option' => 'blog_public', 'value' => '1']])]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:430 (`{status}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:39 (`{status}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/search-engine-indexing", ['status' => true])
             ->assertOk();
 
-        // CA: packages/client-area/src/views/instance/advanced/Security.vue:430 (`{status:false}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:39 (`{status:false}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/search-engine-indexing", ['status' => false])
             ->assertOk();
@@ -549,6 +611,47 @@ class WordPressTest extends TestCase
         Http::assertSent(fn ($r) => $r->method() === 'PUT'
             && str_contains($r->url(), '/wp/options/blog_public')
             && ($r['value'] ?? null) === '0');
+    }
+
+    /**
+     * `disabled` is the inverse of `status`: the read names both and the write takes both, so a value read and sent
+     * back never flips indexing.
+     */
+    public function test_search_engine_indexing_reads_and_writes_the_same_fields(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:104 (read) and :158 (update), `{data:{option,value}}`
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/options/blog_public*' => Http::response(['data' => ['option' => 'blog_public', 'value' => '0']])]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:33
+        $read = $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/search-engine-indexing")
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:34 (`disabled`)
+            ->assertExactJson(['disabled' => true, 'status' => false]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:39 (the read's own body sent back; the CA sends `{status}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/search-engine-indexing", ['disabled' => $read->json('disabled')])
+            ->assertOk();
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:39 (`{disabled:false}` turns indexing on; the CA sends `{status}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/search-engine-indexing", ['disabled' => false])
+            ->assertOk();
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:39 (neither field)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/search-engine-indexing", [])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:50 (errors group loop)
+            ->assertJsonValidationErrors(['status', 'disabled']);
+
+        $values = Http::recorded(fn ($r): bool => $r->method() === 'PUT' && str_contains($r->url(), '/wp/options/blog_public'))
+            ->map(fn (array $pair) => $pair[0]['value'] ?? null)
+            ->values()
+            ->all();
+        $this->assertSame(['0', '1'], $values, 'disabled: true keeps indexing off, disabled: false turns it on');
     }
 
     public function test_set_site_name_and_clear_cache(): void
@@ -563,19 +666,98 @@ class WordPressTest extends TestCase
             'engine.example.com/api/projects/wpsite/wp/cache/flush*' => Http::response(null, 204),
         ]);
 
-        // CA: packages/client-area/src/apis/Instances.js:279 (`{name}`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:12 (`{name}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/site-name", ['name' => 'My Shop'])
             ->assertOk();
 
         $this->assertSame('My Shop', $application->fresh()->name);
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:183 (`Api.put(.../clear-cache)`)
+        // CA: src/frontend/client-area/src/views/projects/instances.api.ts:88
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/clear-cache")
             ->assertOk();
 
         Http::assertSent(fn ($r) => str_contains($r->url(), '/wp/options/blogname') && $r['value'] === 'My Shop');
+    }
+
+    public function test_a_site_name_with_markup_is_refused_and_a_lone_angle_bracket_is_kept(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $before = $application->name;
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:158
+            'engine.example.com/api/projects/wpsite/wp/options/blogname*' => Http::response(['data' => ['value' => 'A < B']]),
+        ]);
+
+        // `<script>alert(1)</script>` became the project name and WordPress's blogname: pages
+        // escape it, but the browser tab and the project heading showed the raw markup.
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:12 (`{name}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/site-name", ['name' => '<script>alert(1)</script>'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/projects/project/instance.store.ts:255 (the alert shows the field's message)
+            ->assertJsonValidationErrors(['name' => 'The site name cannot contain HTML tags.']);
+
+        $this->assertSame($before, $application->fresh()->name);
+        Http::assertNothingSent();
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:12 (`{name}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/site-name", ['name' => 'A < B'])
+            ->assertOk();
+
+        $this->assertSame('A < B', $application->fresh()->name);
+    }
+
+    /**
+     * The rename works for a project that is not WordPress: only the panel
+     * `name` changes, no Engine request is made and `site_name` is untouched.
+     */
+    public function test_set_site_name_on_a_custom_project_changes_only_the_name(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->update(['type' => Application::TYPE_CUSTOM, 'site_name' => 'Old Site']);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:12 (`{name}`)
+        $response = $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/site-name", ['name' => 'My Shop'])
+            ->assertOk();
+        $this->assertTrue($response->json('success'));
+
+        $fresh = $application->fresh();
+        $this->assertSame('My Shop', $fresh->name);
+        $this->assertSame('Old Site', $fresh->site_name);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/wp/options/blogname'));
+
+        // Another WordPress-only route still refuses a project that is not WordPress.
+        // CA: src/frontend/client-area/src/views/projects/instances.api.ts:88
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/clear-cache")
+            ->assertStatus(422);
+    }
+
+    public function test_set_site_name_on_an_untyped_project_changes_only_the_name(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->update(['type' => null, 'site_name' => 'Old Site']);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:12 (`{name}`)
+        $response = $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/site-name", ['name' => 'My Shop'])
+            ->assertOk();
+        $this->assertTrue($response->json('success'));
+
+        $fresh = $application->fresh();
+        $this->assertSame('My Shop', $fresh->name);
+        $this->assertSame('Old Site', $fresh->site_name);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/wp/options/blogname'));
     }
 
     public function test_installation_details_collects_db_config_and_version(): void
@@ -607,8 +789,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89 (`Api.get(.../installation-details)`)
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:18,24,30,36,42
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/installation-details.ts:3,24,30,36,42
         // (`directory`, `database_name`, `database_user`, `database_password`, `database_host`)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/installation-details")
@@ -642,6 +824,34 @@ class WordPressTest extends TestCase
         $this->assertSame(1, $coreCalls);
     }
 
+    public function test_installation_details_without_the_engines_domain_list(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list (a WP Cloud server refuses it)
+            'engine.example.com/api/projects/wpsite/domains' => Http::response(['message' => 'Not available on WP Cloud servers.'], 422),
+// Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => '7.1.4', 'state' => 'installed']]),
+// Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:104
+            'engine.example.com/api/projects/wpsite/wp/options/blogname*' => Http::response(['data' => ['value' => 'My Shop']]),
+// Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => [
+                ['name' => 'DB_NAME', 'value' => 'wpsite_wp', 'type' => 'constant'],
+            ]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/installation-details.ts:3,24,30,36,42
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/installation-details")
+            ->assertOk()
+            ->assertJsonPath('data.directory', null)
+            ->assertJsonPath('data.version', '7.1.4')
+            ->assertJsonPath('data.database_name', 'wpsite_wp');
+    }
+
     public function test_installation_details_without_a_wp_config_answers_no_failed_read(): void
     {
         $user = User::factory()->create();
@@ -664,8 +874,8 @@ class WordPressTest extends TestCase
             ], 422),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:18,24,30,36,42
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:17,24,30,36,42
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/installation-details")
             ->assertOk()
@@ -715,8 +925,8 @@ class WordPressTest extends TestCase
             ], 422),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89
-        // CA reads: packages/client-area/src/components/cards/details/InstallationDetailsCard.vue:18,24,30,36,42
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:17,24,30,36,42
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/installation-details")
             ->assertOk()
@@ -734,16 +944,162 @@ class WordPressTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-// Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
-        Http::fake(['engine.example.com/api/projects/wpsite/wp/config/WP_DEBUG' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'true']])]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
+            'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'true']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => [['name' => 'DB_NAME', 'value' => 'wpsite_wp', 'type' => 'constant']]]),
+        ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings.vue:388 (`{status}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:42 (`{status}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/debug-mode", ['status' => true])
             ->assertOk();
 
         // Engine `type` is constant|variable|all (not `boolean`).
-        Http::assertSent(fn ($r) => $r->method() === 'PUT' && $r['type'] === 'constant');
+        Http::assertSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/config/WP_DEBUG') && $r['value'] === 'true' && $r['type'] === 'constant');
+    }
+
+    /**
+     * WP_DEBUG alone shows errors to visitors (a Site Health critical) and logs
+     * nothing. Debug Mode on hides them and logs them to wp-content/debug.log.
+     */
+    public function test_debug_mode_on_hides_errors_and_logs_them_and_off_removes_what_it_added(): void
+    {
+        $application = $this->debugModeSite([['name' => 'DB_NAME', 'value' => 'wpsite_wp', 'type' => 'constant']]);
+
+        $this->switchDebugMode($application, true);
+        $this->assertSame([['PUT', 'WP_DEBUG_DISPLAY', 'false'], ['PUT', 'WP_DEBUG_LOG', 'true'], ['PUT', 'WP_DEBUG', 'true']], $this->configWrites());
+        $this->assertSame(['WP_DEBUG_DISPLAY' => null, 'WP_DEBUG_LOG' => null], $application->fresh()?->debug_mode_restore);
+
+        $this->switchDebugMode($application, false);
+        $this->assertSame([['PUT', 'WP_DEBUG', 'false'], ['DELETE', 'WP_DEBUG_DISPLAY', 'constant'], ['DELETE', 'WP_DEBUG_LOG', 'constant']], array_slice($this->configWrites(), 3));
+        $this->assertNull($application->fresh()?->debug_mode_restore);
+    }
+
+    /**
+     * A site's own WP_DEBUG_LOG (a path of its own) is never touched, and its
+     * own WP_DEBUG_DISPLAY gets its value back when Debug Mode goes off.
+     */
+    public function test_debug_mode_keeps_the_sites_own_log_and_restores_its_display_setting(): void
+    {
+        $application = $this->debugModeSite([
+            ['name' => 'WP_DEBUG_DISPLAY', 'value' => 'true', 'type' => 'constant'],
+            ['name' => 'WP_DEBUG_LOG', 'value' => '/home/wpsite/logs/wp-debug.log', 'type' => 'constant'],
+        ]);
+
+        $this->switchDebugMode($application, true);
+        // On twice: the first switch's earlier values are the ones kept.
+        $this->switchDebugMode($application, true);
+        $this->assertSame([['PUT', 'WP_DEBUG_DISPLAY', 'false'], ['PUT', 'WP_DEBUG', 'true'], ['PUT', 'WP_DEBUG_DISPLAY', 'false'], ['PUT', 'WP_DEBUG', 'true']], $this->configWrites());
+
+        $this->switchDebugMode($application, false);
+        $this->assertSame([['PUT', 'WP_DEBUG', 'false'], ['PUT', 'WP_DEBUG_DISPLAY', 'true']], array_slice($this->configWrites(), 4));
+        $display = collect(Http::recorded())->map(fn ($pair) => $pair[0])->last(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/wp/config/WP_DEBUG_DISPLAY'));
+        $this->assertTrue($display['raw']);
+    }
+
+    /**
+     * A project switched on before the panel remembered its changes: the pair
+     * the panel wrote (WP_DEBUG_LOG true, WP_DEBUG_DISPLAY false) gives it away,
+     * and its WP_DEBUG_LOG is removed.
+     */
+    public function test_debug_mode_off_removes_the_log_an_earlier_switch_on_added(): void
+    {
+        $application = $this->debugModeSite([
+            ['name' => 'WP_DEBUG', 'value' => 'true', 'type' => 'constant'],
+            ['name' => 'WP_DEBUG_DISPLAY', 'value' => 'false', 'type' => 'constant'],
+            ['name' => 'WP_DEBUG_LOG', 'value' => 'true', 'type' => 'constant'],
+        ]);
+
+        $this->switchDebugMode($application, false);
+
+        $this->assertSame([['PUT', 'WP_DEBUG', 'false'], ['DELETE', 'WP_DEBUG_LOG', 'constant']], $this->configWrites());
+    }
+
+    /**
+     * A second removal of WP_DEBUG_LOG is WP-CLI's 422, so only the switch off
+     * that takes the remembered changes puts them back; a parallel one only
+     * sets WP_DEBUG false.
+     */
+    public function test_a_parallel_switch_off_does_not_remove_the_constants_a_second_time(): void
+    {
+        $application = $this->debugModeSite([['name' => 'DB_NAME', 'value' => 'wpsite_wp', 'type' => 'constant']]);
+        $this->switchDebugMode($application, true);
+
+        // Both requests loaded the project before either had put the changes back.
+        $first = Application::query()->findOrFail($application->id);
+        $second = Application::query()->findOrFail($application->id);
+        $service = app(\PanelAlpha\ClientArea\Projects\WordPressService::class);
+        $service->setDebugMode($first, false);
+        $service->setDebugMode($second, false);
+
+        $this->assertSame([
+            ['PUT', 'WP_DEBUG', 'false'], ['DELETE', 'WP_DEBUG_DISPLAY', 'constant'], ['DELETE', 'WP_DEBUG_LOG', 'constant'],
+            ['PUT', 'WP_DEBUG', 'false'],
+        ], array_slice($this->configWrites(), 3));
+        $this->assertNull($application->fresh()?->debug_mode_restore);
+    }
+
+    /**
+     * A switch off the Engine fails half way keeps what it did not put back,
+     * so the next switch off finishes it.
+     */
+    public function test_a_failed_switch_off_remembers_what_it_did_not_put_back(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['debug_mode_restore' => ['WP_DEBUG_DISPLAY' => null, 'WP_DEBUG_LOG' => null]])->save();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:309 (the wp-cli answer)
+            'engine.example.com/api/projects/wpsite/wp/config/WP_DEBUG_LOG*' => Http::response(['message' => 'Error: busy.', 'errors' => ['engine' => ['Error: busy.']]], 422),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
+            'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'false']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:42 (`{status}`)
+        $response = $this->actingAs($user)->putJson("/api/projects/{$application->id}/wordpress/debug-mode", ['status' => false]);
+
+        $this->assertGreaterThanOrEqual(400, $response->status());
+        $this->assertSame(['WP_DEBUG_LOG' => null], $application->fresh()?->debug_mode_restore);
+    }
+
+    /**
+     * @param  list<array{name: string, value: string, type: string}>  $config  the wp-config list the Engine answers
+     */
+    private function debugModeSite(array $config): Application
+    {
+        $this->debugUser = User::factory()->create();
+        $application = $this->application($this->debugUser);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
+            'engine.example.com/api/projects/wpsite/wp/config/*' => Http::response(['data' => ['constant' => 'WP_DEBUG', 'value' => 'true']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/wpsite/wp/config*' => Http::response(['data' => $config]),
+        ]);
+
+        return $application;
+    }
+
+    private function switchDebugMode(Application $application, bool $status): void
+    {
+        $this->assertInstanceOf(User::class, $this->debugUser);
+        // CA: src/frontend/client-area/src/entities/project/instance-modes.api.ts:42 (`{status}`)
+        $this->actingAs($this->debugUser)->putJson("/api/projects/{$application->id}/wordpress/debug-mode", ['status' => $status])->assertOk();
+    }
+
+    /**
+     * The wp-config writes sent so far: `[PUT, constant, value]` or `[DELETE, constant, type]`.
+     *
+     * @return list<array{string, string, mixed}>
+     */
+    private function configWrites(): array
+    {
+        return collect(Http::recorded())
+            ->map(fn ($pair) => $pair[0])
+            ->filter(fn ($request) => in_array($request->method(), ['PUT', 'DELETE'], true))
+            ->map(fn ($request) => [$request->method(), basename(parse_url($request->url(), PHP_URL_PATH)), $request->method() === 'PUT' ? $request['value'] : $request['type']])
+            ->values()->all();
     }
 
     public function test_auto_update_writes_only_the_changed_field(): void
@@ -764,7 +1120,7 @@ class WordPressTest extends TestCase
         ]);
 
         // CA AutoUpdates.vue sends all three; only core changed (off -> on).
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:156-158 (`{auto_update, auto_update_plugins, auto_update_themes}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:40 (`{auto_update, auto_update_plugins, auto_update_themes}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/auto-update", [
                 'auto_update' => 1,
@@ -779,13 +1135,48 @@ class WordPressTest extends TestCase
             && ! array_key_exists('themes', $r->data()));
     }
 
+    /**
+     * A boolean would pass `integer` and `in:0,1,2` and read as 0 (updates off),
+     * so it is refused on its field.
+     */
+    public function test_auto_update_refuses_a_boolean_and_writes_nothing(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            'engine.example.com/api/projects/wpsite/wp/auto-update*' => function ($request) {
+                if ($request->method() === 'GET') {
+// Engine: core/app/Http/Controllers/User/Wp/WpAutoUpdateController.php:83
+                    return Http::response(['data' => ['core' => 'on', 'plugins' => 'on', 'themes' => 'on']]);
+                }
+
+// Engine: core/app/Http/Controllers/User/Wp/WpAutoUpdateController.php:134
+                return Http::response(['data' => ['core' => 'off']]);
+            },
+        ]);
+
+        foreach ([['auto_update' => true, 'auto_update_plugins' => 1, 'auto_update_themes' => 1, 'field' => 'auto_update'], ['auto_update' => 2, 'auto_update_plugins' => true, 'auto_update_themes' => 1, 'field' => 'auto_update_plugins'], ['auto_update' => 2, 'auto_update_plugins' => 1, 'auto_update_themes' => false, 'field' => 'auto_update_themes']] as $body) {
+            $field = $body['field'];
+            unset($body['field']);
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:40 (`{auto_update, auto_update_plugins, auto_update_themes}`)
+            $this->actingAs($user)
+                ->putJson("/api/projects/{$application->id}/wordpress/auto-update", $body)
+                ->assertUnprocessable()
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/AutoUpdatesView.vue:176
+                ->assertJsonValidationErrors([$field]);
+        }
+
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT');
+    }
+
     public function test_auto_update_show_maps_the_engine_settings_to_the_ca_values(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
         // Engine: core/routes/api.php:265-297 (wp/*), GET {data:{core,plugins,themes}}.
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue reads
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/AutoUpdatesView.vue:32-45 reads
         // auto_update 0/1/2 and the two 0/1 flags.
         Http::fake([
 // Engine: core/app/Http/Controllers/User/Wp/WpAutoUpdateController.php:83
@@ -796,8 +1187,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:237
-        // CA reads: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:239 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/AutoUpdatesView.vue:32 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
             ->assertOk()
@@ -826,8 +1217,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:237
-        // CA reads: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:239 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/AutoUpdatesView.vue:32 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
             ->assertOk()
@@ -850,8 +1241,8 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:237
-        // CA reads: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:239 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates-settings.ts:46 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
             ->assertOk()
@@ -873,12 +1264,130 @@ class WordPressTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:237
-        // CA reads: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:239 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates-settings.ts:46 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
             ->assertOk()
             ->assertJsonPath('data.updater_blocked_by', ['DISALLOW_FILE_MODS']);
+    }
+
+    public function test_auto_update_show_reports_plugins_and_themes_with_only_some_enabled(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/System/Project/PhpHosting/WordPress/AutoUpdate.php:44 (`plugins`/`themes` are `on` only when every item is enabled)
+            'engine.example.com/api/projects/wpsite/wp/auto-update*' => Http::response(['data' => [
+                'core' => 'minor',
+                'plugins' => 'off',
+                'themes' => 'on',
+                'plugin_items' => ['akismet' => 'enabled', 'hello' => 'disabled'],
+                'theme_items' => ['twentytwentyfour' => 'enabled', 'twentytwentyfive' => 'enabled'],
+                'blocked_by' => [],
+            ]]),
+        ]);
+
+        // The switch reads off while only some plugins are enabled, and the CA shows the partial text next to it.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/AutoUpdatesView.vue:75 (`response.data.data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
+            ->assertOk()
+            ->assertJsonPath('data.auto_update_plugins', 0)
+            ->assertJsonPath('data.plugins', 'partial')
+            ->assertJsonPath('data.auto_update_themes', 1)
+            ->assertJsonPath('data.themes', 'all');
+    }
+
+    public function test_auto_update_show_reports_none_when_no_item_is_enabled(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/System/Project/PhpHosting/WordPress/AutoUpdate.php:44 (an empty item map aggregates to `on`)
+            'engine.example.com/api/projects/wpsite/wp/auto-update*' => Http::response(['data' => [
+                'core' => 'off',
+                'plugins' => 'off',
+                'themes' => 'on',
+                'plugin_items' => ['akismet' => 'disabled', 'hello' => 'disabled'],
+                'theme_items' => [],
+                'blocked_by' => [],
+            ]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates-settings.ts:51 (`response.data.data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
+            ->assertOk()
+            ->assertJsonPath('data.plugins', 'none')
+            ->assertJsonPath('data.themes', 'all');
+    }
+
+    public function test_auto_update_show_reads_the_engine_switch_without_an_item_map(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Defensive (not an Engine shape): the Engine always sends `plugin_items`/`theme_items`; without them `on`/`off` decides.
+            'engine.example.com/api/projects/wpsite/wp/auto-update*' => Http::response(['data' => [
+                'core' => 'on',
+                'plugins' => 'on',
+                'themes' => 'off',
+            ]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:34
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates-settings.ts:51 (`response.data.data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/auto-update")
+            ->assertOk()
+            ->assertJsonPath('data.plugins', 'all')
+            ->assertJsonPath('data.themes', 'none');
+    }
+
+    public function test_auto_update_switch_on_with_some_themes_enabled_enables_every_theme(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            'engine.example.com/api/projects/wpsite/wp/auto-update*' => function ($request) {
+                if ($request->method() === 'GET') {
+// Engine: core/app/System/Project/PhpHosting/WordPress/AutoUpdate.php:44
+                    return Http::response(['data' => [
+                        'core' => 'off',
+                        'plugins' => 'on',
+                        'themes' => 'off',
+                        'plugin_items' => ['akismet' => 'enabled'],
+                        'theme_items' => ['twentytwentyfour' => 'enabled', 'twentytwentyfive' => 'disabled'],
+                        'blocked_by' => [],
+                    ]]);
+                }
+
+// Engine: core/app/Http/Controllers/User/Wp/WpAutoUpdateController.php:134
+                return Http::response(['data' => ['themes' => 'on']]);
+            },
+        ]);
+
+        // The themes switch reads off (`auto_update_themes` 0) while some are enabled; turning it on sends 1.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:40 (`{auto_update, auto_update_plugins, auto_update_themes}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/auto-update", [
+                'auto_update' => 0,
+                'auto_update_plugins' => 1,
+                'auto_update_themes' => 1,
+            ])
+            ->assertOk();
+
+        Http::assertSent(fn ($r) => $r->method() === 'PUT'
+            && ($r['themes'] ?? null) === 'on'
+            && ! array_key_exists('plugins', $r->data())
+            && ! array_key_exists('core', $r->data()));
     }
 
     public function test_sso_requires_an_integer_user(): void
@@ -886,12 +1395,49 @@ class WordPressTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/components/modal/WpAdminSsoModal.vue:272 (`{user}`)
-        // CA reads: packages/client-area/src/components/modal/WpAdminSsoModal.vue:290 (field errors shown via `Api.getErrorMessage`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:113 (`{user}`)
+        // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingInstallationInProgressModal.vue:579 (field errors shown via `Api.getErrorMessage`)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/sso-url", ['user' => 'not-an-int'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('user');
+    }
+
+    public function test_a_plugin_or_theme_list_that_answers_is_one_engine_call(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 -> WpPluginController::index
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => [['name' => 'akismet', 'status' => 'active', 'version' => '5.3', 'update' => 'none']]]),
+// Engine: core/app/Http/Controllers/User/Wp/WpThemeController.php:74 -> WpThemeController::index
+            'engine.example.com/api/projects/wpsite/wp/themes*' => Http::response(['data' => [['name' => 'twentytwentyfour', 'status' => 'active', 'version' => '1.2', 'update' => 'none']]]),
+        ]);
+
+        foreach (['plugins' => 'akismet', 'themes' => 'twentytwentyfour'] as $list => $name) {
+            // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20 (plugins), :183 (themes)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:245 (plugins `response.data.data`), :184 (themes)
+            $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/{$list}")->assertOk()->assertJsonPath('data.0.name', $name);
+        }
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/wp/core'));
+    }
+
+    public function test_a_list_that_fails_on_an_installed_core_keeps_its_error(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 (a wp-cli failure)
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['message' => 'Error: a plugin broke the list.'], 422),
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+        // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugins-page.ts:104
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/plugins")->assertStatus(422);
     }
 
     public function test_themes_list_presents_the_keys_the_ca_reads(): void
@@ -908,8 +1454,8 @@ class WordPressTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/router/fetchData.js:183 (the CA maps `response.data.data`)
-        // CA reads: packages/client-area/src/components/themes/ThemeTable.vue:86,88,104,108,115
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:43 (the CA maps `response.data.data`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/themes/NewThemeCard.vue:62,88,104,108,115
         // (`title`/`name`, `description`, `update`, `version`, `status`),
         // packages/client-area/src/mixins/ThemesActionsMixin.js:172,197,205 (`update_version`)
         $this->actingAs($user)
@@ -937,7 +1483,7 @@ class WordPressTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // (core/app/System/Project/PhpHosting/WordPress/Themes.php:136), WP-CLI `theme search --format=json`
+        // (core/app/System/Project/PhpHosting/WordPress/Themes.php:106), WP-CLI `theme search --format=json`
         // with the panel's `fields=` list (AbstractThemes::search:82).
         // Engine: core/app/Http/Controllers/User/Wp/WpThemeController.php:136 → Themes::search
         Http::fake(['engine.example.com/api/projects/wpsite/wp/themes/search*' => Http::response(['data' => [
@@ -945,8 +1491,8 @@ class WordPressTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/router/fetchData.js:200
-        // CA reads: packages/client-area/src/components/themes/NewThemeCard.vue:67,75,79,94,109,126-128
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:65
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/themes/NewThemeCard.vue:55,75,79,94,109,126-128
         // (`slug`, `name`, `description`, `rating`, `preview_url`/`screenshot_url`; the install action uses `item.slug`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/themes/new/search/astra")
@@ -981,8 +1527,8 @@ class WordPressTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/router/fetchData.js:159
-        // CA reads: packages/client-area/src/components/plugins/NewPluginCard.vue:16,34,52,58,84
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:65
+        // CA reads: src/frontend/client-area/src/views/projects/project/plugins/NewPluginCard.vue:69,34,52,58,84
         // (`name`, `short_description`/`description`, `rating`, `active_installs`),
         // packages/client-area/src/mixins/PluginsActionsMixin.js:38 (`slug` for the install action)
         $this->actingAs($user)
@@ -1026,8 +1572,8 @@ class WordPressTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // CA: packages/client-area/src/router/fetchData.js:145
-        // CA reads: packages/client-area/src/views/instance/Plugins.vue:687-689 (`async_status.install`),
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:18 (`async_status.install`),
         // packages/client-area/src/components/plugins/PluginTable.vue:60,101,104,132,138
         // (`status`, `version`, `update`, `activation_disabled`),
         // packages/client-area/src/mixins/PluginsActionsMixin.js:308,327,335 (`update_version`)
@@ -1054,7 +1600,9 @@ class WordPressTest extends TestCase
      * `wp plugin list` and `wp theme list` read the database, so a core that
      * cannot be queried lists nothing instead of answering the Engine's wp-cli
      * text as a 422, the rule the maintenance read follows. Both pages then
-     * show their empty state.
+     * show their empty state. The list is asked first (one Engine call when it
+     * answers); the core is read only after it failed. A site
+     * whose database is down is not one of these: see the test after it.
      */
     #[DataProvider('unqueryableCores')]
     public function test_a_list_answers_nothing_when_the_core_cannot_be_queried(string $read, array $core): void
@@ -1062,17 +1610,23 @@ class WordPressTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 (the wp-cli failure)
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['message' => 'Error: Error establishing a database connection.'], 422),
+// Engine: core/app/Http/Controllers/User/Wp/WpThemeController.php:74 (the wp-cli failure)
+            'engine.example.com/api/projects/wpsite/wp/themes?*' => Http::response(['message' => 'Error: Error establishing a database connection.'], 422),
+        ]);
         $this->fakeEngineWordPressCore('wpsite', $core);
 
-        // CA: packages/client-area/src/router/fetchData.js:145,183 (the list `data.data`)
-        // CA reads: packages/client-area/src/views/instance/Plugins.vue:11 (an empty list shows the empty state)
-        // CA reads: packages/client-area/src/views/instance/advanced/Themes.vue:15
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20,183 (the list `data.data`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20 (an empty list shows the empty state)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/{$read}")
             ->assertOk()
             ->assertJsonCount(0, 'data');
 
-        Http::assertNotSent(fn ($r) => str_contains($r->url(), "/wp/{$read}"));
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/wp/core'));
     }
 
     /**
@@ -1083,7 +1637,53 @@ class WordPressTest extends TestCase
         $cases = [];
         foreach (['plugins', 'themes'] as $read) {
             foreach (self::unqueryableCoreBodies() as $name => $core) {
-                $cases["{$read} {$name}"] = [$read, $core];
+                if (! str_contains($name, 'database down')) {
+                    $cases["{$read} {$name}"] = [$read, $core];
+                }
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * WordPress is there but its database is not (the site answers 500): an
+     * empty list would say nothing is installed, so the lists answer why they
+     * cannot be read.
+     */
+    #[DataProvider('databaseDownCores')]
+    public function test_a_list_of_a_site_whose_database_is_down_says_so(string $read, array $core): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 (the wp-cli failure)
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['message' => 'Error: Error establishing a database connection.'], 422),
+// Engine: core/app/Http/Controllers/User/Wp/WpThemeController.php:74 (the wp-cli failure)
+            'engine.example.com/api/projects/wpsite/wp/themes?*' => Http::response(['message' => 'Error: Error establishing a database connection.'], 422),
+        ]);
+        $this->fakeEngineWordPressCore('wpsite', $core);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48 (the list `data.data`; themes: entities/project/instance-themes.api.ts:43)
+        // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugins-page.ts:104 (the CA shows the refusal's `message`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/{$read}")
+            ->assertStatus(422)
+            ->assertJsonPath('message', \PanelAlpha\ClientArea\Support\EngineText::DATABASE_UNREACHABLE);
+    }
+
+    /**
+     * @return array<string, array{string, array<string, mixed>}>
+     */
+    public static function databaseDownCores(): array
+    {
+        $cases = [];
+        foreach (['plugins', 'themes'] as $read) {
+            foreach (self::unqueryableCoreBodies() as $name => $core) {
+                if (str_contains($name, 'database down')) {
+                    $cases["{$read} {$name}"] = [$read, $core];
+                }
             }
         }
 
@@ -1099,9 +1699,9 @@ class WordPressTest extends TestCase
 
         $this->fakeEngineWordPressCore('wpsite', $core);
 
-        // CA: packages/client-area/src/router/fetchData.js:159 (plugins), :200 (themes)
-        // CA reads: packages/client-area/src/views/instance/Plugins.vue:165-200 (an empty list keeps the "Start Searching" card)
-        // CA reads: packages/client-area/src/views/instance/advanced/Themes.vue:208
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:65 (plugins), :200 (themes)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:65 (an empty list keeps the "Start Searching" card)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:65
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/{$kind}/new/search/akismet")
             ->assertOk()
@@ -1141,7 +1741,7 @@ class WordPressTest extends TestCase
 
     public function test_wordpress_routes_require_authentication(): void
     {
-        // CA: packages/client-area/src/mixins/OpenModalAction.js:95
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:20
         $this->getJson('/api/projects/1/wordpress/updates')->assertUnauthorized();
     }
 
@@ -1152,8 +1752,8 @@ class WordPressTest extends TestCase
 
         // Old ToggleAutoUpdateRequest required each field; the CA sends all
         // three every time (AutoUpdates.vue:156-158, 177-179, 197-199).
-        // CA: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:156-158 (all three fields)
-        // CA reads: packages/client-area/src/views/instance/advanced/AutoUpdates.vue:157-158
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:40 (all three fields)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/AutoUpdatesView.vue:176
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/auto-update", ['auto_update' => 1])
             ->assertStatus(422)
@@ -1171,7 +1771,7 @@ class WordPressTest extends TestCase
         // The dialog's "Create Backup" box starts unticked, which the CA sends as
         // `null`; the request reads that as `false` instead of refusing the update.
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:139
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26
             ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6', 'create_backup' => null])
             ->assertStatus(202);
 
@@ -1187,7 +1787,7 @@ class WordPressTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:139 (`{version}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (`{version}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6'])
             ->assertStatus(202);
@@ -1224,7 +1824,7 @@ class WordPressTest extends TestCase
         ]);
 
         // The update dialog's backup box: "tick the backup box if you want a backup first".
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:139 (`{version, create_backup}`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (`{version, create_backup}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6', 'create_backup' => true])
             ->assertStatus(202);
@@ -1247,7 +1847,7 @@ class WordPressTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:139 (an untouched box sends no `create_backup`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (an untouched box sends no `create_backup`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6'])
             ->assertStatus(202);
@@ -1266,16 +1866,206 @@ class WordPressTest extends TestCase
         Http::fake(['engine.example.com/api/backup-containers' => Http::response(['data' => []])]);
 
         // The update is not queued without the backup it was asked to make; the CA gets the backups refusal.
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:139
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6', 'create_backup' => true])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/mixins/InstanceActionsMixin.js:147 (the key-0 message on the dialog)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the key-0 message on the dialog)
             ->assertJsonValidationErrors('0')
             ->assertJsonPath('errors.0.0', BackupService::NO_CONTAINER_REFUSAL);
 
         Queue::assertNothingPushed();
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/wp/core/update'));
         $this->assertSame(0, WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', WordPressAsyncStatus::CORE)->count());
+    }
+
+    /**
+     * The Engine refuses an older release (`Core::refuseOlderThanInstalled`) only inside the queued job, so the panel
+     * refuses it before anything is queued or backed up.
+     */
+    public function test_core_update_to_an_older_release_is_refused_before_anything_is_queued(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 -> WpCoreController::status
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => '7.2', 'state' => 'installed']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (`{version, create_backup}`; the API takes any version)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '7.1.5', 'create_backup' => true])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the refusal message on the dialog)
+            ->assertJsonPath('errors.version.0', sprintf(WordPressService::CORE_DOWNGRADE_REFUSAL, '7.2', '7.1.5'));
+
+        Queue::assertNothingPushed();
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/backups') || str_contains($r->url(), '/wp/core/update'));
+        $this->assertSame(0, WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', WordPressAsyncStatus::CORE)->count());
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function coreUpdatesThatAreNotDowngrades(): array
+    {
+        return [
+            'a newer release' => ['7.1.5', '7.2'],
+        ];
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function coreUpdatesToTheInstalledRelease(): array
+    {
+        return [
+            'the installed release' => ['7.2', '7.2'],
+            'the installed release written x.y.0' => ['7.2', '7.2.0'],
+            'an installed x.y.0 asked as x.y' => ['7.2.0', '7.2'],
+        ];
+    }
+
+    /**
+     * An "update" to the release already installed changes nothing (WP-CLI answers "up to date"), so it is refused
+     * before anything is queued and no "Successfully Updated" e-mail goes out.
+     */
+    #[DataProvider('coreUpdatesToTheInstalledRelease')]
+    public function test_core_update_to_the_installed_release_is_refused_before_anything_is_queued(string $installed, string $version): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 -> WpCoreController::status
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => $installed, 'state' => 'installed']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (`{version}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => $version])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:203 (the refusal message in the dialog's alert)
+            ->assertJsonPath('errors.version.0', sprintf(WordPressService::CORE_ALREADY_INSTALLED, $installed));
+
+        Queue::assertNothingPushed();
+        $this->assertSame(0, WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', WordPressAsyncStatus::CORE)->count());
+    }
+
+    #[DataProvider('coreUpdatesThatAreNotDowngrades')]
+    public function test_core_update_that_is_not_a_downgrade_is_queued(string $installed, string $version): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 -> WpCoreController::status
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => $installed, 'state' => 'installed']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (`{version}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => $version])
+            ->assertStatus(202);
+
+        Queue::assertPushed(RunWordPressActionJob::class, fn (RunWordPressActionJob $job): bool => $job->action === RunWordPressActionJob::CORE_UPDATE
+            && ($job->payload['version'] ?? null) === $version);
+    }
+
+    /**
+     * `latest` on a site offered no newer release would run a bare `wp core update` that changes nothing, so it is
+     * refused before anything is queued.
+     */
+    public function test_core_update_to_latest_on_an_up_to_date_site_is_refused_before_anything_is_queued(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:134 -> WpCoreController::updates (no offers)
+            'engine.example.com/api/projects/wpsite/wp/core/updates*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 -> WpCoreController::status
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => '7.2', 'state' => 'installed']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (the dialog values; the API takes `latest`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => 'latest'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:203 (the refusal message; the dialog stays open)
+            ->assertJsonPath('errors.version.0', sprintf(WordPressService::CORE_UP_TO_DATE, '7.2'));
+
+        Queue::assertNothingPushed();
+        $this->assertSame(0, WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', WordPressAsyncStatus::CORE)->count());
+    }
+
+    /**
+     * `latest` names the newest release the site is offered, so the queued update installs a known version and the
+     * job's success means that version is installed.
+     */
+    public function test_core_update_to_latest_queues_the_newest_offered_release(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:134 -> WpCoreController::updates (`wp core check-update`)
+            'engine.example.com/api/projects/wpsite/wp/core/updates*' => Http::response(['data' => [
+                ['version' => '7.2', 'update_type' => 'major', 'package_url' => 'https://x'],
+                ['version' => '7.1.10', 'update_type' => 'minor', 'package_url' => 'https://y'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 -> WpCoreController::status
+            'engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => '7.1.5', 'state' => 'installed']]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (the dialog values; the API takes `latest`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => 'latest'])
+            ->assertStatus(202);
+
+        Queue::assertPushed(RunWordPressActionJob::class, fn (RunWordPressActionJob $job): bool => $job->action === RunWordPressActionJob::CORE_UPDATE
+            && ($job->payload['version'] ?? null) === '7.2');
+    }
+
+    public function test_core_update_to_latest_is_queued_as_latest_when_the_offers_cannot_be_read(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63, a site that cannot load answers 422
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['message' => 'Error establishing a database connection.'], 422)]);
+
+        // The panel does not block an update it cannot judge; the Engine runs `latest` itself.
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (the dialog values; the API takes `latest`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => 'latest'])
+            ->assertStatus(202);
+
+        Queue::assertPushed(RunWordPressActionJob::class, fn (RunWordPressActionJob $job): bool => ($job->payload['version'] ?? null) === 'latest');
+    }
+
+    public function test_core_update_is_queued_when_the_installed_version_cannot_be_read(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63, a site that cannot load answers 422
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/core*' => Http::response(['message' => 'Error establishing a database connection.'], 422)]);
+
+        // The Engine still refuses a downgrade itself; the panel does not block an update it cannot judge.
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (`{version}`)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '7.1.5'])
+            ->assertStatus(202);
+
+        Queue::assertPushed(RunWordPressActionJob::class);
     }
 }

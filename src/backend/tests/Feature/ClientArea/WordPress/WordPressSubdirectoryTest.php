@@ -35,7 +35,7 @@ final class WordPressSubdirectoryTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'wpsite'),
         ]])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA lists `/instances`, rewritten to `/projects`)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->where('engine_username', 'wpsite')->firstOrFail();
@@ -83,18 +83,18 @@ final class WordPressSubdirectoryTest extends TestCase
         $application = $this->application($user, 'blog');
         $this->fakeWordPressReads();
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
         $details = $this->actingAs($user)->getJson("/api/projects/{$application->id}/installation-details");
-        // CA reads: packages/client-area/src/views/instance/advanced/Details.vue:22,30,38,46,54
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:542,30,38,46,54
         $details->assertOk()
             ->assertJsonPath('data.url', 'https://wpsite.example.com/blog')
             ->assertJsonPath('data.directory', '/wpsite.example.com/public_html/blog')
             ->assertJsonPath('data.version', '7.1.4')
             ->assertJsonPath('data.database_name', 'wpsite_blog');
 
-        // CA: packages/client-area/src/router/fetchData.js:145
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/plugins")->assertOk();
-        // CA: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/users")->assertOk();
 
         foreach (['/wp/core', '/wp/config', '/wp/plugins', '/wp/users'] as $read) {
@@ -109,9 +109,9 @@ final class WordPressSubdirectoryTest extends TestCase
         $application = $this->application($user, '');
         $this->fakeWordPressReads();
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
         $details = $this->actingAs($user)->getJson("/api/projects/{$application->id}/installation-details");
-        // CA reads: packages/client-area/src/views/instance/advanced/Details.vue:21-22
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:542
         $details->assertOk()
             ->assertJsonPath('data.url', 'https://wpsite.example.com')
             ->assertJsonPath('data.directory', '/wpsite.example.com/public_html');
@@ -146,15 +146,15 @@ final class WordPressSubdirectoryTest extends TestCase
             'created_at' => '2026-10-10T00:00:00.000000Z',
         ], 'task_id' => 7], 202)]);
 
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
         $created = $this->actingAs($user)
             ->postJson("/api/projects/{$live->id}/staging", ['domain' => 'staging.wpsite.example.com'])
             ->assertCreated();
 
-        // CA reads: packages/client-area/src/apis/Instances.js:145
+        // CA reads: src/frontend/client-area/src/entities/project/create-staging.ts:33
         $created->assertJsonPath('data.type', Application::TYPE_WORDPRESS)
             ->assertJsonPath('data.app_type', Application::TYPE_WORDPRESS);
-        // CA reads: packages/client-area/src/apis/Instances.js:267
+        // CA reads: src/frontend/client-area/src/views/projects/InstanceItemMenu.vue:361
         $created->assertJsonPath('data.supports_admin_sso', true);
         $staging = Application::query()->where('engine_username', 'wpsitestg')->firstOrFail();
         $this->assertSame(Application::TYPE_WORDPRESS, $staging->type);
@@ -179,9 +179,9 @@ final class WordPressSubdirectoryTest extends TestCase
             'engine.example.com/api/projects/wpsitestg/wp/options/*' => Http::response(['data' => ['value' => 'Wpsite']]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Details.vue:89
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:17
         $details = $this->actingAs($user)->getJson("/api/projects/{$staging->id}/installation-details");
-        // CA reads: packages/client-area/src/views/instance/advanced/Details.vue:22,30,38
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:542,30,38
         $details->assertOk()
             ->assertJsonPath('data.url', 'https://staging.wpsite.example.com/blog')
             ->assertJsonPath('data.directory', '/staging.wpsite.example.com/public_html/blog')

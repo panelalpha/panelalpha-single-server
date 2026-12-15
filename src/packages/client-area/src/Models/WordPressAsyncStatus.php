@@ -4,11 +4,12 @@ namespace PanelAlpha\ClientArea\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * Panel-owned async state of one WordPress operation: plugin/
- * theme install & update, plus the core update the Engine keeps no status for
- *The Engine `wp/*` calls are synchronous and keep no per-item
+ * theme install & update, plus the core update the Engine keeps no status for.
+ * The Engine `wp/*` calls are synchronous and keep no per-item
  * status, but the CA shows `async_status` on every plugin/theme row while a job
  * runs and gates the core update on `async_status.update`.
  *
@@ -32,6 +33,12 @@ class WordPressAsyncStatus extends Model
     public const string FINISHED = 'finished';
     public const string FAILED = 'failed';
 
+    /**
+     * How long the list still shows an install that failed and left nothing WordPress lists: an API caller learns
+     * the outcome there, as the browser learns it from the notification.
+     */
+    public const int FAILED_INSTALL_SHOWN_SECONDS = 900;
+
     protected $table = 'wordpress_async_status';
 
     protected $fillable = [
@@ -41,6 +48,25 @@ class WordPressAsyncStatus extends Model
         'action',
         'status',
     ];
+
+    /**
+     * The names whose install failed within {@see FAILED_INSTALL_SHOWN_SECONDS}.
+     *
+     * @return array<string, true>
+     */
+    public static function recentFailedInstalls(int $applicationId, string $type): array
+    {
+        $names = self::query()
+            ->where('application_id', $applicationId)
+            ->where('type', $type)
+            ->where('action', 'install')
+            ->where('status', self::FAILED)
+            ->where('updated_at', '>=', now()->subSeconds(self::FAILED_INSTALL_SHOWN_SECONDS))
+            ->pluck('name')
+            ->all();
+
+        return array_fill_keys(array_map(Payload::string(...), $names), true);
+    }
 
     /**
      * @return BelongsTo<Application, $this>

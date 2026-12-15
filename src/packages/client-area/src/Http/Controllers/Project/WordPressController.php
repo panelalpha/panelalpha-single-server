@@ -3,17 +3,22 @@
 namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\AutoUpdateRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\CoreUpdateRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\InstallAssetRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\SiteNameRequest;
+use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\SearchEngineIndexingRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\ToggleStatusRequest;
 use PanelAlpha\ClientArea\Contracts\WordPressSsoRestriction;
 use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\UserSsoRequest;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Http\Concerns\RequiresWordPressProject;
 use PanelAlpha\ClientArea\Http\Middleware\LogSecretReveal;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Requests\WordPress\SecretRevealRequest;
 use PanelAlpha\ClientArea\Http\Requests\WordPress\WordPressConfigCreateRequest;
 use PanelAlpha\ClientArea\Http\Requests\WordPress\WordPressConfigDeleteRequest;
@@ -25,6 +30,8 @@ use PanelAlpha\ClientArea\Projects\ProjectSecrets;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Projects\WordPressService;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
+use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
 /**
  * WordPress management for a project, backed by the
@@ -33,23 +40,38 @@ use PanelAlpha\ClientArea\Support\Payload;
  */
 final class WordPressController extends Controller
 {
+    use RequiresWordPressProject;
+
+    public const string WORDPRESS_USER_NOT_FOUND = 'WordPress has no user with this ID.';
+
+    public const string PASSWORD_RESET_RUNNING = 'A password reset of this WordPress user is already running; try again when it has finished.';
+
+    /** One reset of a WordPress user's password at a time; longer than the Engine call can take. */
+    public const string PASSWORD_RESET_LOCK = 'wordpress-user-password-reset:';
+
+    private const int PASSWORD_RESET_LOCK_SECONDS = 120;
+
+    public const string PASSWORD_RESET_BODY_REFUSED = 'A password reset sets a new random password; to choose the password, update the user with it instead.';
+
+    /** WordPress loads a must-use plugin itself: WP-CLI can neither deactivate nor delete it. */
+    public const string MUST_USE_REFUSAL = 'Plugin "%s" is a must-use plugin: WordPress always loads it, so it cannot be disabled or removed.';
+
+    /** WP-CLI's `plugin activate` does not see a must-use plugin and says it "could not be found". */
+    public const string MUST_USE_ACTIVATE = 'Plugin "%s" is a must-use plugin: WordPress always loads it, so it is always active.';
+
+    /** WP-CLI's `plugin is-installed` does not see a must-use plugin, so its update says "not installed". */
+    public const string MUST_USE_UPDATE = 'Plugin "%s" is a must-use plugin: WordPress does not update it, it is updated with whatever put it in place, such as your hosting panel.';
+
     public function __construct(
         private readonly WordPressService $wordpress,
         private readonly WordPressSsoRestriction $ssoRestriction,
         private readonly ProjectSecrets $secrets,
         private readonly ProjectWordPressDetails $wordpressDetails,
-    )
-    {
-        // WordPress endpoints require a detected WordPress project
-        //The CA hides them otherwise.
-        $this->middleware(function (Request $request, \Closure $next) {
-            $application = $request->route('application');
-            if ($application instanceof Application && $application->type !== Application::TYPE_WORDPRESS) {
-                abort(422, 'This project is not a WordPress installation.');
-            }
-
-            return $next($request);
-        });
+    ) {
+        // `setSiteName` serves every project: the panel name belongs to any
+        // project type, and only the `blogname` write is WordPress-specific
+        // (the service branches).
+        $this->requireWordPressProject(['setSiteName']);
     }
 
     public function updates(Application $application): JsonResponse
@@ -88,10 +110,9 @@ final class WordPressController extends Controller
         return response()->json($this->wordpress->searchEngineIndexing($application));
     }
 
-    public function setSearchEngineIndexing(ToggleStatusRequest $request, Application $application): JsonResponse
+    public function setSearchEngineIndexing(SearchEngineIndexingRequest $request, Application $application): JsonResponse
     {
-        $params = $request->validated();
-        $this->wordpress->setSearchEngineIndexing($application, (bool) $params['status']);
+        $this->wordpress->setSearchEngineIndexing($application, $request->indexing());
 
         return response()->json(['success' => true]);
     }
@@ -109,9 +130,10 @@ final class WordPressController extends Controller
         return response()->json(['success' => true]);
     }
 
+    /** The status channel of an install: one that failed and left nothing stays listed a while with `install: failed`. */
     public function plugins(Application $application): JsonResponse
     {
-        return response()->json(['data' => $this->wordpress->plugins($application)]);
+        return response()->json(['data' => $this->wordpress->plugins($application, withFailedInstalls: true)]);
     }
 
     public function searchPlugins(Application $application, string $term): JsonResponse
@@ -121,7 +143,7 @@ final class WordPressController extends Controller
 
     public function themes(Application $application): JsonResponse
     {
-        return response()->json(['data' => $this->wordpress->themes($application)]);
+        return response()->json(['data' => $this->wordpress->themes($application, withFailedInstalls: true)]);
     }
 
     public function searchThemes(Application $application, string $term): JsonResponse
@@ -159,9 +181,8 @@ final class WordPressController extends Controller
         $secret = Payload::string($request->validated()['secret'] ?? '');
 
         // The granted entry of the project's log; a refusal is recorded by the
-        // route's `log-secret-reveal` middleware. A FormRequest copies the
-        // attribute bag, so the payload goes on the canonical request.
-        request()->attributes->set('activity', LogSecretReveal::grantedPayload(request()));
+        // route's `log-secret-reveal` middleware.
+        RequestActivity::attach(LogSecretReveal::grantedPayload(request()));
 
         return response()->json(['data' => [
             'secret' => $secret,
@@ -169,17 +190,22 @@ final class WordPressController extends Controller
         ]]);
     }
 
-    // Plugins -------------------------------------------------------------
-
     public function activatePlugin(Application $application, string $plugin): JsonResponse
     {
-        $this->wordpress->activatePlugin($application, $plugin);
+        try {
+            $this->wordpress->activatePlugin($application, $plugin);
+        } catch (EngineValidationException|EngineRequestException $e) {
+            // Only on a failure: the plugin list is read once WP-CLI refused.
+            $this->refuseMustUse($application, $plugin, self::MUST_USE_ACTIVATE);
+            throw $e;
+        }
 
         return response()->json(['success' => true]);
     }
 
     public function deactivatePlugin(Application $application, string $plugin): JsonResponse
     {
+        $this->refuseMustUse($application, $plugin, self::MUST_USE_REFUSAL);
         $this->wordpress->deactivatePlugin($application, $plugin);
 
         return response()->json(['success' => true]);
@@ -187,20 +213,58 @@ final class WordPressController extends Controller
 
     public function deletePlugin(Application $application, string $plugin): JsonResponse
     {
-        $this->wordpress->deletePlugin($application, $plugin);
+        $this->refuseMustUse($application, $plugin, self::MUST_USE_REFUSAL);
+        $warning = $this->wordpress->deletePlugin($application, $plugin);
 
-        // The old `PluginController::destroy` returned the refreshed plugin
-        // list; the CA feeds `response.data.data` straight into its table
-        // (PluginsActionsMixin.js:516-524).
+        // The refreshed plugin list, as the old `PluginController::destroy`
+        // answered; the CA feeds `response.data.data` straight into its table.
         $plugins = $this->wordpress->plugins($application);
         $this->wordpressDetails->pluginsChanged($application, $plugins);
 
-        return response()->json(['data' => $plugins]);
+        if ($warning === null) {
+            return response()->json(['data' => $plugins]);
+        }
+
+        // The files are gone but the uninstall did not run: a refusal-shaped
+        // answer shows the warning, with the refreshed list beside it.
+        return response()->json(['message' => $warning, 'errors' => ['plugin' => [$warning]], 'data' => $plugins], 422);
+    }
+
+    /**
+     * WordPress loads a must-use plugin itself (`status: must-use`, e.g. the
+     * panel's own connector), and WP-CLI cannot manage it. A list the Engine
+     * cannot give does not stop the call.
+     *
+     * @throws ValidationException
+     */
+    private function refuseMustUse(Application $application, string $plugin, string $refusal): void
+    {
+        try {
+            // The rows of failed installs stay: the delete that may follow clears them.
+            $rows = $this->wordpress->plugins($application, dropStaleStatuses: false);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return;
+        }
+
+        foreach ($rows as $row) {
+            if (($row['name'] ?? null) === $plugin && ($row['status'] ?? null) === 'must-use') {
+                throw ValidationException::withMessages(['plugin' => [sprintf($refusal, $plugin)]]);
+            }
+        }
     }
 
     public function updatePlugin(Application $application, string $plugin): JsonResponse
     {
-        $this->wordpress->updatePlugin($application, $plugin);
+        try {
+            $this->wordpress->updatePlugin($application, $plugin);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus === 404) {
+                $this->refuseMustUse($application, $plugin, self::MUST_USE_UPDATE);
+            }
+            throw $e;
+        }
 
         return response()->json(['success' => true], 202);
     }
@@ -243,8 +307,6 @@ final class WordPressController extends Controller
         ]));
     }
 
-    // Themes --------------------------------------------------------------
-
     public function activateTheme(Application $application, string $theme): JsonResponse
     {
         $this->wordpress->activateTheme($application, $theme);
@@ -275,8 +337,6 @@ final class WordPressController extends Controller
         return response()->json(['success' => true], 202);
     }
 
-    // Core ----------------------------------------------------------------
-
     public function updateCore(CoreUpdateRequest $request, Application $application): JsonResponse
     {
         $params = $request->validated();
@@ -285,8 +345,6 @@ final class WordPressController extends Controller
 
         return response()->json(['success' => true], 202);
     }
-
-    // Config --------------------------------------------------------------
 
     public function config(Application $application): JsonResponse
     {
@@ -338,14 +396,10 @@ final class WordPressController extends Controller
         return response()->json(['data' => $this->wordpress->featuredThemes($application)]);
     }
 
-    // Users ---------------------------------------------------------------
-
     public function users(Request $request, Application $application): JsonResponse
     {
-        // The old UserController::index accepts `role`/`for_sso` filters. The
-        // Engine has no `for_sso`: the SSO picker of a user limited to one
-        // WordPress user lists only that user, panel-side (old
-        // UserController.php:71-81).
+        // The old `role`/`for_sso` filters. The Engine has no `for_sso`: the SSO
+        // picker of a user limited to one WordPress user lists only that user.
         $role = $request->query('role');
         $forSso = filter_var($request->query('for_sso', false), FILTER_VALIDATE_BOOLEAN);
         $user = $request->user();
@@ -379,9 +433,25 @@ final class WordPressController extends Controller
         return response()->json(['success' => true]);
     }
 
-    public function resetUserPassword(Application $application, string $userId): JsonResponse
+    /**
+     * One password reset per user at a time; only the last Engine call's password would work. Others get 409.
+     */
+    public function resetUserPassword(Request $request, Application $application, string $userId): JsonResponse
     {
-        $password = $this->wordpress->resetUserPassword($application, $userId);
+        // A reset sets a random password, so a `password` in the body (even an
+        // empty one) is refused rather than silently ignored.
+        $request->validate(['password' => ['prohibited']], ['password.prohibited' => self::PASSWORD_RESET_BODY_REFUSED]);
+
+        $lock = Cache::lock(self::PASSWORD_RESET_LOCK.$application->id.':'.sha1($userId), self::PASSWORD_RESET_LOCK_SECONDS);
+        if (! $lock->get()) {
+            return response()->json(['message' => self::PASSWORD_RESET_RUNNING], 409);
+        }
+
+        try {
+            $password = $this->wordpress->resetUserPassword($application, $userId);
+        } finally {
+            $lock->release();
+        }
 
         return response()->json(['success' => true, 'new_password' => $password]);
     }
@@ -389,8 +459,34 @@ final class WordPressController extends Controller
     public function userSsoUrl(UserSsoRequest $request, Application $application): JsonResponse
     {
         $params = $request->validated();
-        $result = $this->wordpress->userSsoUrl($application, Payload::string($params['user'] ?? ''));
+        $user = Payload::string($params['user'] ?? '');
+        try {
+            $result = $this->wordpress->userSsoUrl($application, $user);
+        } catch (EngineValidationException|EngineRequestException $e) {
+            // WP-CLI's answer for an unknown user starts with PHP notices, so a
+            // user WordPress does not list gets a plain refusal; any other
+            // failure stands.
+            if ($this->wordPressUserMissing($application, $user)) {
+                throw ValidationException::withMessages(['user' => [self::WORDPRESS_USER_NOT_FOUND]]);
+            }
+            throw $e;
+        }
 
         return response()->json(['data' => ['sso_url' => $result['url'] ?? $result['sso_url'] ?? null]]);
+    }
+
+    /**
+     * Whether WordPress's user list (`wp user list`) lacks the id; false when
+     * the list cannot be read.
+     */
+    private function wordPressUserMissing(Application $application, string $user): bool
+    {
+        try {
+            return $this->wordpress->users($application, null, Payload::int($user) ?? 0) === [];
+        } catch (\Throwable $e) {
+            report($e);
+
+            return false;
+        }
     }
 }

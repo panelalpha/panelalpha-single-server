@@ -16,12 +16,11 @@ final class WordPressUserUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'email'],
-            'display_name' => ['required', 'string'],
-            'role' => ['required', 'in:administrator,editor,author,contributor,subscriber'],
-            // The old UserUpdateRequest had only `nullable|string|max:255` – no
-            // strength rule; Password::defaults() applies to **create** only
-            //An empty value keeps the current password: the CA
+            'email' => ['required', 'email', 'max:'.WordPressUserRequest::EMAIL_MAX],
+            'display_name' => ['required', 'string', 'max:'.WordPressUserRequest::DISPLAY_NAME_MAX, WordPressUserRequest::displayNameText()],
+            'role' => ['required', 'in:'.WordPressUserRequest::ROLES],
+            // No strength rule, as in the old panel: Password::defaults() applies to
+            // create only. An empty value keeps the current password: the CA
             // sends `''` (tooltip `field.passwordLeaveEmpty`), which Laravel
             // turns into null, and the service then omits the field.
             'password' => ['nullable', 'string', 'max:255'],
