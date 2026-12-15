@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Community;
 
+use App\Http\Middleware\AddPanelUrlToStatefulDomains;
 use App\Models\User;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
@@ -44,7 +45,7 @@ class SetupTest extends TestCase
 
     public function test_it_creates_the_user_names_the_server_and_logs_in(): void
     {
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:136 (the status only; the Hub step follows at :146)
+        // CA reads: src/frontend/client-area/src/views/wizard/wizard.api.ts:27 (the status only; the Hub step follows at :146)
         $this->submit()->assertCreated()->assertExactJson([]);
 
         $this->assertDatabaseCount('users', 1);
@@ -52,25 +53,92 @@ class SetupTest extends TestCase
         $this->assertAuthenticatedAs(User::query()->firstOrFail());
 
         $this->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
-            // CA: packages/client-area/src/apis/Setup.js:4
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
             ->getJson('/api/home')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/Setup/SetupSummary.vue:79 (user.email)
+            // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540 (user.email)
             ->assertJsonPath('user.email', 'ada@example.com');
     }
 
     public function test_without_a_stateful_origin_it_answers_400_and_creates_no_user(): void
     {
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:155 (the error message)
+        // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the error message)
         $this->submit(stateful: false)->assertStatus(400)->assertJsonStructure(['message']);
 
         $this->assertDatabaseCount('users', 0);
     }
 
+    public function test_the_400_says_the_request_named_no_page(): void
+    {
+        config(['app.url' => 'https://outbound.example.com']);
+
+        // CA: src/frontend/client-area/src/views/wizard/wizard.api.ts:27 (the setup call)
+        $response = $this->postJson('https://panel.example.net/api/community/setup', $this->body());
+
+        // CA reads: src/frontend/client-area/src/views/wizard/wizard.api.ts:27 (the error message; app_url, opened_at and origin are for scripts)
+        $response->assertStatus(400)
+            ->assertJsonPath('app_url', 'https://outbound.example.com')
+            ->assertJsonPath('opened_at', 'https://panel.example.net')
+            ->assertJsonPath('origin', null)
+            ->assertJsonPath('message', 'The request did not say which page sent it (no Origin or Referer header), so the panel cannot start a login session for it.'
+                .' Finish the setup in a browser at https://outbound.example.com.');
+    }
+
+    public function test_the_400_names_the_page_when_a_browser_got_no_session(): void
+    {
+        // Not reachable through the panel's own middleware (the reached host is stateful for a same-origin page), so drop it.
+        $this->withoutMiddleware(AddPanelUrlToStatefulDomains::class);
+        config(['app.url' => 'https://outbound.example.com', 'sanctum.stateful' => ['localhost']]);
+
+        // CA: src/frontend/client-area/src/views/wizard/wizard.api.ts:27 (the setup call)
+        $response = $this->withHeader('Referer', 'https://panel.example.net/wizard/general-config')
+            ->postJson('https://panel.example.net/api/community/setup', $this->body());
+
+        // CA reads: src/frontend/client-area/src/views/wizard/steps/PanelAlphaConnectStep.vue:189 (the error message; origin is for scripts)
+        $response->assertStatus(400)
+            ->assertJsonPath('origin', 'https://panel.example.net')
+            ->assertJsonPath('message', 'The panel could not start a login session for the page at https://panel.example.net (the request reached the panel as https://panel.example.net).'
+                .' Open the panel at https://outbound.example.com and try again.');
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_it_finishes_on_a_private_address_with_the_images_stateful_list(): void
+    {
+        // The installer sets no SANCTUM_STATEFUL_DOMAINS, so backend/.env keeps
+        // .env.example's localhost-only list; APP_URL is the host's private address, opened in a browser there.
+        config([
+            'sanctum.stateful' => ['localhost', 'localhost:9080', 'localhost:9081', TestNetwork::LOOPBACK, TestNetwork::LOOPBACK.':9080', TestNetwork::LOOPBACK.':9081'],
+            'app.url' => 'https://'.TestNetwork::PRIVATE_10,
+        ]);
+
+        // CA: src/frontend/client-area/src/views/wizard/wizard.api.ts:27 (the setup call, from the private address the browser opened)
+        $this->withHeader('Origin', 'https://'.TestNetwork::PRIVATE_10)
+            ->postJson('https://'.TestNetwork::PRIVATE_10.'/api/community/setup', $this->body())
+            ->assertCreated();
+
+        $this->assertDatabaseCount('users', 1);
+        $this->assertAuthenticatedAs(User::query()->firstOrFail());
+    }
+
+    public function test_it_finishes_on_the_address_the_panel_was_reached_at(): void
+    {
+        // APP_URL is the NAT'd host's outbound address; the browser opened the panel on its own address.
+        config(['app.url' => 'https://outbound.example.com']);
+
+        // CA: src/frontend/client-area/src/views/wizard/wizard.api.ts:27 (the setup call, from the address the browser opened)
+        $this->withHeader('Origin', 'https://panel.example.net')
+            ->postJson('https://panel.example.net/api/community/setup', $this->body())
+            ->assertCreated();
+
+        $this->assertDatabaseCount('users', 1);
+        $this->assertAuthenticatedAs(User::query()->firstOrFail());
+    }
+
     public function test_a_second_call_answers_409(): void
     {
         $this->submit()->assertCreated();
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:148 (the 409 status)
+        // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the 409 status)
         $this->submit(['email' => 'other@example.com'])->assertStatus(409)->assertJsonStructure(['message']);
 
         $this->assertDatabaseCount('users', 1);
@@ -93,13 +161,13 @@ class SetupTest extends TestCase
     public function test_invalid_input_answers_422(): void
     {
         $this->submit(['password' => 'weak', 'password_confirmation' => 'weak'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:155 (the validation errors)
+            // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the validation errors)
             ->assertStatus(422)->assertJsonValidationErrors('password');
         $this->submit(['password_confirmation' => 'Different-Password1!'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:155 (the validation errors)
+            // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the validation errors)
             ->assertStatus(422)->assertJsonValidationErrors('password');
         $this->submit(['email' => 'not-an-email'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:155 (the validation errors)
+            // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the validation errors)
             ->assertStatus(422)->assertJsonValidationErrors('email');
 
         $this->assertDatabaseCount('users', 0);
@@ -109,7 +177,7 @@ class SetupTest extends TestCase
     {
         $this->markFirstUserCreationFailed();
 
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:155 (the error message)
+        // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the error message)
         $this->submit()->assertStatus(409)->assertJsonPath(
             'message',
             'The first account could not be created from PANELALPHA_USER_EMAIL and PANELALPHA_USER_PASSWORD. '
@@ -126,7 +194,7 @@ class SetupTest extends TestCase
         $this->markFirstUserCreationFailed();
         User::factory()->create();
 
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:148 (the 409 status)
+        // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the 409 status)
         $this->submit()->assertStatus(409)->assertJsonPath('message', 'The setup is already done.');
 
         $this->assertDatabaseCount('users', 1);
