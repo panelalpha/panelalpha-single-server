@@ -8,8 +8,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Verification of a Hub login ticket (PANEL-LOGIN-CONTRACT.md 2.2 and 2.3):
- * every failed check gives null and a reason for the log, never the ticket.
+ * Verification of a Hub login ticket: every failed check gives null and a
+ * reason for the log, never the ticket.
  */
 final class HubLoginTicketTest extends TestCase
 {

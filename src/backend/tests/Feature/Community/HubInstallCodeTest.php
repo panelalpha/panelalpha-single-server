@@ -122,6 +122,7 @@ class HubInstallCodeTest extends TestCase
             && $r['code'] === self::CODE
             && $r['email'] === 'ada@example.com'
             && $r['product'] === 'single-server-community'
+            && $r['app_id'] === app(PanelSettings::class)->get('app_id')
             && $r['panel']['admin_url'] === self::ORIGIN
             && $r['panel']['hostname'] === 'box.example.com'
             && $r['panel']['ip'] === TestNetwork::public(7));

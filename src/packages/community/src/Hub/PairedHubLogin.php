@@ -9,8 +9,7 @@ use PanelAlpha\ClientArea\Contracts\HubLogin;
 
 /**
  * The Community panel offers "Sign in with PanelAlpha" while it is paired with
- * PanelAlpha Connect, in single-user mode (old `HubLoginController::isAvailable()`:
- * single-server and paired), and the pairing names the Hub user who approved
+ * PanelAlpha Connect, in single-user mode, and the pairing names the Hub user who approved
  * it: a ticket signs in the panel's only user, so only that Hub user's may.
  * A pairing stored before the id was kept offers no Hub sign-in until it is
  * connected again.

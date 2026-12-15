@@ -2,12 +2,16 @@
 
 namespace Tests\Unit\Packages\Hub;
 
+use PanelAlpha\Hub\Contracts\HubInstallation;
+use PanelAlpha\Hub\Contracts\HubLicensedInstall;
 use PanelAlpha\Hub\Contracts\HubPanel;
 
 /**
- * What a product tells the Hub, with every answer settable by the test.
+ * What a product tells the Hub, with every answer settable by the test; no
+ * `app_id` until the test names one, and no paid licence bound to it until the
+ * test says so.
  */
-final class StubHubPanel implements HubPanel
+final class StubHubPanel implements HubInstallation, HubLicensedInstall, HubPanel
 {
     /**
      * @param  list<array{name: string, type: string, status: string, public_url?: string}>  $apps
@@ -23,7 +27,19 @@ final class StubHubPanel implements HubPanel
         public array $apps = [],
         public ?array $resourceUsage = null,
         public ?string $engineVersion = null,
+        public ?string $appId = null,
+        public bool $paidLicence = false,
     ) {}
+
+    public function hasPaidLicence(): bool
+    {
+        return $this->paidLicence;
+    }
+
+    public function appId(): ?string
+    {
+        return $this->appId;
+    }
 
     public function product(): string
     {

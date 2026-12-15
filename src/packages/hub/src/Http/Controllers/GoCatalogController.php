@@ -1,6 +1,6 @@
 <?php
 
-namespace PanelAlpha\Community\Http\Controllers;
+namespace PanelAlpha\Hub\Http\Controllers;
 
 use Closure;
 use Illuminate\Http\JsonResponse;
@@ -11,30 +11,30 @@ use Illuminate\Validation\Rule;
 use PanelAlpha\Hub\Go\GoCatalog;
 use PanelAlpha\Hub\Go\GoNotConnected;
 use PanelAlpha\Hub\Go\GoUnavailable;
-use PanelAlpha\Hub\HubPairing;
 
 /**
- * The Client Area's PanelAlpha Go source: PanelAlpha Go's
- * verified apps, read with the Hub token on the server. The browser never sees
- * the token; it installs an app through the usual git onboarding
+ * The Client Area's PanelAlpha Go source (`/api/go/*`, every edition):
+ * PanelAlpha Go's verified apps, read on the server with the token the Hub
+ * gives for the pairing or for the licence key (`GoToken`). The browser never
+ * sees the token; it installs an app through the usual git onboarding
  * (`POST /projects/deploy`) with the `install` of `apps/{slug}`.
  *
- * A panel that is not paired answers 409 `hub_not_connected`; Go or the Hub
- * being down answers `go_unavailable` (503, or Go's 404 / 429).
+ * A panel the Hub gives no token (not paired and no licence it accepts)
+ * answers 409 `hub_not_connected`; Go or the Hub being down answers
+ * `go_unavailable` (503, or Go's 404 / 429).
  */
-class GoCatalogController extends Controller
+final class GoCatalogController extends Controller
 {
     public function __construct(private readonly GoCatalog $catalog) {}
 
     /**
-     * `GET /api/community/go`: whether the catalog can be read, and the plan.
+     * `GET /api/go`: whether the panel gets a Hub token (`connected`), whether
+     * Go answers with it (`available`), and the plan. The token step decides
+     * `connected`: no pairing and no licence the Hub accepts is false without
+     * a call to Go, the Hub or Go down is true but not available.
      */
-    public function status(HubPairing $pairing): JsonResponse
+    public function status(): JsonResponse
     {
-        if (! $pairing->isPaired()) {
-            return response()->json(['connected' => false, 'available' => false]);
-        }
-
         try {
             $me = $this->catalog->me();
         } catch (GoNotConnected) {

@@ -47,6 +47,15 @@ final class HubEvents
     /** How many wait while the Hub cannot be reached; beyond it the oldest go. */
     public const int KEEP = 1000;
 
+    /**
+     * How old an event may be when it is sent: the Hub dates an older one at
+     * its arrival, which would show it as new.
+     */
+    public const int MAX_AGE_DAYS = 30;
+
+    /** The Hub's pattern for an app id (`apps.*.id`, `events.*.app_id`). */
+    private const string APP_ID = '/^[A-Za-z0-9._:-]{1,64}$/';
+
     private const string TABLE = 'hub_events';
 
     public function __construct(private readonly HubPairing $pairing) {}
@@ -69,7 +78,8 @@ final class HubEvents
             DB::table(self::TABLE)->insert([
                 'server_id' => $serverId,
                 'event_type' => $type,
-                'app_id' => self::text($appId, 64),
+                // An id the Hub would refuse, refusing the whole batch, is left out.
+                'app_id' => $appId !== null && preg_match(self::APP_ID, $appId) === 1 ? $appId : null,
                 'app_name' => self::text($appName, 255),
                 'reason' => self::text($reason !== null ? Str::squish($reason) : null, 1024),
                 'occurred_at' => Carbon::instance($at ?? now())->utc()->format('Y-m-d H:i:s'),
@@ -82,7 +92,7 @@ final class HubEvents
 
     /**
      * The oldest events of the current pairing, as the Hub takes them. Events
-     * of an earlier pairing are dropped here.
+     * of an earlier pairing, and those older than MAX_AGE_DAYS, are dropped here.
      *
      * @return array<int, array{event_type: string, app_id: string|null, app_name: string|null, reason: string|null, occurred_at: string}> by row id
      */
@@ -90,6 +100,7 @@ final class HubEvents
     {
         $serverId = $this->pairing->serverId();
         DB::table(self::TABLE)->where('server_id', '!=', (string) $serverId)->delete();
+        DB::table(self::TABLE)->where('occurred_at', '<', now()->utc()->subDays(self::MAX_AGE_DAYS)->format('Y-m-d H:i:s'))->delete();
         if ($serverId === null) {
             return [];
         }

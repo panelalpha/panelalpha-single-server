@@ -18,6 +18,7 @@ use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\Community\Hub\Sleeper;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
+use PanelAlpha\Community\CommunityServiceProvider;
 use Tests\TestCase;
 
 /**
@@ -92,7 +93,7 @@ class HubConnectTest extends TestCase
      */
     private function start(): string
     {
-        // CA: packages/client-area/src/apis/Setup.js:16
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:42
         $link = $this->postJson('/api/community/hub/start', ['admin_url' => self::ORIGIN.'/some/path'])
             ->assertOk()->json('link');
         parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
@@ -104,15 +105,14 @@ class HubConnectTest extends TestCase
     {
         // Once the setup is done a guest has no access (while it is required, see the Connect setup tests).
         User::factory()->create();
-        // CA: packages/client-area/src/apis/Setup.js:13
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:31
         $this->withHeader('Origin', self::ORIGIN)->getJson('/api/community/hub')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/Setup.js:16
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:42
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/community/hub/start')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/community/hub/complete')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/Setup.js:24
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/community/hub/cancel')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/Setup.js:27
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:55
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/community/hub/disconnect')->assertUnauthorized();
     }
 
@@ -120,8 +120,8 @@ class HubConnectTest extends TestCase
     {
         $this->signedIn()->getJson('/api/community/hub')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
-            ->assertExactJson(['paired' => false, 'hub_url' => self::HUB, 'account_name' => null, 'connected_at' => null]);
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
+            ->assertExactJson(['paired' => false, 'hub_url' => self::HUB, 'account_name' => null, 'connected_at' => null, 'clock_skew_seconds' => null]);
     }
 
     public function test_every_hub_route_is_a_404_outside_single_user_mode(): void
@@ -138,14 +138,34 @@ class HubConnectTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_the_hub_routes_are_throttled(): void
+    public function test_the_pairing_actions_are_throttled(): void
     {
         $client = $this->signedIn();
         for ($i = 0; $i < 30; $i++) {
-            $client->getJson('/api/community/hub')->assertOk();
+            $client->postJson('/api/community/hub/cancel')->assertOk();
         }
 
+        $client->postJson('/api/community/hub/cancel')->assertStatus(429);
+        $client->postJson('/api/community/hub/disconnect')->assertStatus(429);
+        // The status read is counted on its own.
+        $client->getJson('/api/community/hub')->assertOk();
+    }
+
+    public function test_the_status_has_its_own_wider_limit(): void
+    {
+        // Every page load of every open tab reads it for the header's Hub pill, so it is not held to the pairing
+        // actions' 30 a minute.
+        $client = $this->signedIn();
+        for ($i = 0; $i < CommunityServiceProvider::HUB_STATUS_PER_MINUTE; $i++) {
+            $client->getJson('/api/community/hub')->assertOk();
+        }
         $client->getJson('/api/community/hub')->assertStatus(429);
+        // The pairing actions keep their own budget.
+        $client->postJson('/api/community/hub/cancel')->assertOk();
+
+        // A minute later the reads answer again.
+        $this->travel(61)->seconds();
+        $client->getJson('/api/community/hub')->assertOk();
     }
 
     public function test_a_401_on_the_first_report_is_not_a_connection(): void
@@ -165,11 +185,11 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'expired');
 
         $this->assertNull(app(PanelSettings::class)->get('hub.server_id'));
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+        // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
         $client->getJson('/api/community/hub')->assertJsonPath('paired', false);
     }
 
@@ -188,21 +208,25 @@ class HubConnectTest extends TestCase
 
         $response = $this->signedIn()->postJson('/api/community/hub/start', ['admin_url' => self::ORIGIN.'/some/path'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonStructure(['user_code', 'link', 'expires_in']);
 
         $this->assertStringNotContainsString('DEVICE-SECRET-CODE', $response->getContent());
         $this->assertStringContainsString('state=', $response->json('link'));
+        // The install id the host's migration made, so the Hub picks the free GO! plan by it.
+        $appId = (string) app(PanelSettings::class)->get('app_id');
+        $this->assertNotSame('', $appId);
         Http::assertSent(fn (Request $r) => $r->url() === self::HUB.'/api/panel/v1/connect-requests'
             && $r->data() === [
                 'product' => 'single-server-community',
                 'panel' => [
-                    'version' => '2.0.0-beta',
+                    'version' => '2.0.0',
                     'admin_url' => self::ORIGIN,
                     'hostname' => 'box.example.com',
                     'ip' => TestNetwork::public(7),
                 ],
                 'license_key' => null,
+                'app_id' => $appId,
             ]);
     }
 
@@ -260,7 +284,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'denied'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'denied');
 
         Http::assertSent(fn (Request $r) => $r->url() === self::HUB.'/api/panel/v1/connect-requests/cancel'
@@ -340,13 +364,13 @@ class HubConnectTest extends TestCase
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('status', 'connected')
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('reported', true)
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('paired', true)
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('account_name', 'Acme');
 
         $settings = app(PanelSettings::class);
@@ -376,7 +400,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'connected');
 
         $this->assertSame([1.0, 3.0], $this->pauses);
@@ -395,7 +419,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'expired');
 
         $this->assertSame([1.0], $this->pauses);
@@ -410,7 +434,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'denied');
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])->assertStatus(422);
     }
@@ -424,7 +448,7 @@ class HubConnectTest extends TestCase
         $this->travel(2000)->seconds();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'expired');
         Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/connect-requests/poll'));
     }
@@ -437,7 +461,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'expired');
 
         $this->assertNull(app(PanelSettings::class)->get('hub.server_id'));
@@ -468,7 +492,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'connected');
 
         $this->assertSame('srv_1', app(PanelSettings::class)->get('hub.server_id'));
@@ -482,7 +506,6 @@ class HubConnectTest extends TestCase
         $client = $this->signedIn();
         $state = $client->start();
 
-        // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
         $client->postJson('/api/community/hub/cancel')->assertOk()->assertJsonPath('status', 'cancelled');
 
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/connect-requests/cancel'));
@@ -503,11 +526,11 @@ class HubConnectTest extends TestCase
         ]);
 
         $this->signedIn()
-        // CA: packages/client-area/src/apis/Setup.js:27
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:55
             ->postJson('/api/community/hub/disconnect')
             ->assertOk()
-        // CA reads: packages/client-area/src/views/free/HubConnection.vue:199-200 (paired, account_name)
-            ->assertExactJson(['status' => 'disconnected', 'paired' => false, 'hub_url' => self::HUB, 'account_name' => null, 'connected_at' => null]);
+        // CA reads: src/frontend/client-area/src/app/shell/navbar/hub-status-rules.ts:50 (paired, account_name)
+            ->assertExactJson(['status' => 'disconnected', 'paired' => false, 'hub_url' => self::HUB, 'account_name' => null, 'connected_at' => null, 'clock_skew_seconds' => null]);
 
         Http::assertSent(fn (Request $r) => $r->method() === 'POST'
             && $r->url() === self::HUB.'/api/panel/v1/disconnect'
@@ -525,10 +548,10 @@ class HubConnectTest extends TestCase
         ]);
 
         $this->signedIn()
-        // CA: packages/client-area/src/apis/Setup.js:27
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:55
             ->postJson('/api/community/hub/disconnect')
             ->assertOk()
-        // CA reads: packages/client-area/src/views/free/HubConnection.vue:199-200 (paired)
+        // CA reads: src/frontend/client-area/src/app/shell/navbar/hub-status-rules.ts:29 (paired)
             ->assertJsonPath('paired', false);
 
         $this->assertFalse(app(\PanelAlpha\Hub\HubPairing::class)->isPaired());
@@ -539,10 +562,10 @@ class HubConnectTest extends TestCase
         Http::fake();
 
         $this->signedIn()
-        // CA: packages/client-area/src/apis/Setup.js:27
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:55
             ->postJson('/api/community/hub/disconnect')
             ->assertOk()
-        // CA reads: packages/client-area/src/views/free/HubConnection.vue:199-200 (paired)
+        // CA reads: src/frontend/client-area/src/app/shell/navbar/hub-status-rules.ts:20 (paired)
             ->assertJsonPath('status', 'disconnected');
 
         Http::assertNothingSent();
@@ -621,7 +644,7 @@ class HubConnectTest extends TestCase
 
     private function guestStart(): string
     {
-        // CA: packages/client-area/src/apis/Setup.js:16
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:42
         $link = $this->guest()->postJson('/api/community/hub/start', ['admin_url' => self::ORIGIN, 'server_name' => 'My panel'])
             ->assertOk()->json('link');
         parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
@@ -641,9 +664,9 @@ class HubConnectTest extends TestCase
     {
         $this->fakeHub();
 
-        // CA: packages/client-area/src/apis/Setup.js:16
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:42
         $this->guest()->postJson('/api/community/hub/start', ['admin_url' => self::ORIGIN])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:236 (the validation errors)
+            // CA reads: src/frontend/client-area/src/entities/hub/use-upgrade-order.ts:49 (the validation errors)
             ->assertStatus(422)->assertJsonValidationErrors('server_name');
         Http::assertNothingSent();
     }
@@ -654,18 +677,18 @@ class HubConnectTest extends TestCase
         $this->fakeHub([self::HUB.'/api/panel/v1/connect-requests/poll' => Http::response($this->approved())]);
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('status', 'connected')
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('setup_completed', true)
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('reported', true)
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('paired', true)
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('account_name', 'Acme');
 
         $user = User::query()->firstOrFail();
@@ -713,9 +736,9 @@ class HubConnectTest extends TestCase
         $this->fakeHub([self::HUB.'/api/panel/v1/connect-requests/poll' => Http::response($body)]);
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'unsupported');
 
         $this->assertNothingPersisted();
@@ -741,7 +764,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'unsupported');
 
         $this->assertNull(app(PanelSettings::class)->get('hub.server_id'));
@@ -761,9 +784,9 @@ class HubConnectTest extends TestCase
         ]);
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'expired');
 
         $this->assertNothingPersisted();
@@ -780,14 +803,14 @@ class HubConnectTest extends TestCase
         ]);
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('status', 'connected')
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('reported', false)
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertJsonPath('paired', true);
 
         $this->assertDatabaseCount('users', 1);
@@ -805,7 +828,7 @@ class HubConnectTest extends TestCase
         }]);
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
             ->assertStatus(409);
 
@@ -833,7 +856,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'connected');
 
         $this->assertSame('srv_1', app(PanelSettings::class)->get('hub.server_id'));
@@ -877,7 +900,7 @@ class HubConnectTest extends TestCase
         $this->fakeHub();
         User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Setup.js:16
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:42
         $this->guest()->postJson('/api/community/hub/start', ['admin_url' => self::ORIGIN, 'server_name' => 'My panel'])->assertUnauthorized();
         Http::assertNothingSent();
     }
@@ -890,7 +913,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'connected')->assertJsonMissingPath('setup_completed');
 
         $this->assertDatabaseCount('users', 1);
@@ -903,9 +926,9 @@ class HubConnectTest extends TestCase
         $this->fakeHub([self::HUB.'/api/panel/v1/connect-requests/poll' => Http::response($this->approved(['user' => ['id' => 128, 'email' => ' Jane.Doe@Acme.test ', 'name' => '']]))]);
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:21
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('setup_completed', true);
 
         $user = User::query()->firstOrFail();
@@ -930,7 +953,7 @@ class HubConnectTest extends TestCase
         $state = $client->start();
 
         $client->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:244 (status, setup_completed)
+            // CA reads: src/frontend/client-area/src/entities/hub/hub.api.ts:25 (status, setup_completed)
             ->assertOk()->assertJsonPath('status', 'connected');
 
         $this->assertDatabaseCount('users', 1);
@@ -940,7 +963,7 @@ class HubConnectTest extends TestCase
 
     public function test_a_guest_cannot_disconnect_even_while_the_setup_is_required(): void
     {
-        // CA: packages/client-area/src/apis/Setup.js:27
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:55
         $this->guest()->postJson('/api/community/hub/disconnect')->assertUnauthorized();
     }
 
@@ -953,9 +976,9 @@ class HubConnectTest extends TestCase
         $user->save();
 
         $this->actingAs($user)->withHeader('Origin', self::ORIGIN)
-            // CA: packages/client-area/src/apis/Setup.js:27
+            // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:55
             ->postJson('/api/community/hub/disconnect')
-            // CA reads: packages/client-area/src/views/free/HubConnection.vue:129-131 (the error message)
+            // CA reads: src/frontend/client-area/src/views/account/settings/hub/HubConnection.vue:298 (the error message)
             ->assertStatus(409)->assertJsonPath('message', 'Set a password in My account before disconnecting.');
 
         $this->assertTrue(app(\PanelAlpha\Hub\HubPairing::class)->isPaired());
@@ -991,9 +1014,9 @@ class HubConnectTest extends TestCase
         });
         $state = $this->guestStart();
 
-        // CA: packages/client-area/src/apis/Setup.js:22
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:260-270 (`data.status`: anything but connected is shown as the failure)
+            // CA reads: src/frontend/client-area/src/app/shell/navbar/hub-status-rules.ts:20 (`data.status`: anything but connected is shown as the failure)
             ->assertOk()->assertJsonPath('status', 'expired');
 
         $this->assertNothingPersisted();
@@ -1015,9 +1038,9 @@ class HubConnectTest extends TestCase
         Cache::partialMock()->shouldReceive('lock')
             ->with(\Mockery::pattern('/^community:hub-complete:/'), \Mockery::any())->andReturn($held);
 
-        // CA: packages/client-area/src/apis/Setup.js:22
+        // CA: src/frontend/client-area/src/entities/hub/hub.api.ts:48
         $this->guest()->postJson('/api/community/hub/complete', ['state' => $state, 'result' => 'approved'])
-            // CA reads: packages/client-area/src/views/Setup/SetupData.vue:273 (a 409 with `code === "confirming"` keeps the state for a retry)
+            // CA reads: src/frontend/client-area/src/views/wizard/hub-complete-outcome.ts:33 (a 409 with `code === "confirming"` keeps the state for a retry)
             ->assertStatus(409)->assertJsonPath('code', 'confirming');
 
         Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/connect-requests/poll'));

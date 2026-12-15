@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\Community\Http\Controllers;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -19,16 +20,15 @@ use PanelAlpha\Hub\HubPairing;
 use PanelAlpha\EngineClient\Support\Payload;
 
 /**
- * "Sign in with PanelAlpha" for the Community panel (PANEL-LOGIN-CONTRACT.md 2.1-2.3;
- * old `HubLoginController`, packages/api/app/Http/Controllers/HubLoginController.php;
- * Kept for Free and Pro, not Multi). The CA's login page calls
- * `GET /api/hub-login/start` (`Auth.js:235-240`) and goes to the returned Hub
- * URL; the Hub sends the browser to `<admin_url>/hub-login#ticket=…` and the
- * CA posts it to `POST /api/hub-login` (`Auth.js:223-231`, `HubLogin.vue`).
+ * "Sign in with PanelAlpha" for the Community panel (PANEL-LOGIN-CONTRACT.md 2.1-2.3).
+ * The Client Area's login page calls `GET /api/hub-login/start` and goes to
+ * the returned Hub URL; the Hub sends the browser to
+ * `<admin_url>/hub-login#ticket=…` and the Client Area posts it to
+ * `POST /api/hub-login`.
  *
  * A valid ticket signs in the panel's only user. The Hub already applied its
- * own sign-in and 2FA policy, so the panel's 2FA is skipped (contract P7, as
- * the old panel did). Every failure gets the same 422; tickets are never
+ * own sign-in and 2FA policy, so the panel's 2FA is skipped (contract P7).
+ * Every failure gets the same 422; tickets are never
  * logged. A ticket for "Open in panel" on one app names it (`target.app`,
  * contract §8): the answer's `redirect` is that project's page.
  */
@@ -53,7 +53,7 @@ final class HubLoginController extends Controller
 
     /**
      * GET /api/hub-login/start: keep a state in this visitor's session and
-     * answer the Hub URL (old `start()`).
+     * answer the Hub URL.
      */
     public function start(Request $request): JsonResponse
     {
@@ -73,7 +73,7 @@ final class HubLoginController extends Controller
     }
 
     /**
-     * POST /api/hub-login {ticket}: sign in the panel's only user (old `login()`).
+     * POST /api/hub-login {ticket}: sign in the panel's only user.
      */
     public function login(Request $request, AuthFactory $auth): JsonResponse
     {
@@ -105,7 +105,7 @@ final class HubLoginController extends Controller
         }
 
         // The activity log shows "Logged In From PanelAlpha" with the Hub user the
-        // ticket names (old payload `PanelAlpha => {email, name}`).
+        // ticket names.
         $request->attributes->set('activity', ['PanelAlpha' => [
             'email' => Payload::string($claims['email'] ?? ''),
             'name' => Payload::string($claims['name'] ?? ''),
@@ -124,7 +124,7 @@ final class HubLoginController extends Controller
      *
      * @param  array<string, mixed>  $claims
      */
-    private function target(array $claims, \Illuminate\Contracts\Auth\Authenticatable $user): ?string
+    private function target(array $claims, Authenticatable $user): ?string
     {
         $appId = Payload::nullableString(Payload::object($claims['target'] ?? null)['app'] ?? null);
         if ($appId === null || preg_match('/^[1-9][0-9]{0,17}$/', $appId) !== 1) {
@@ -137,15 +137,14 @@ final class HubLoginController extends Controller
     }
 
     /**
-     * The Community panel's one user (single-user mode; the old single-server
-     * default user).
+     * The Community panel's one user (single-user mode).
      */
-    private function onlyUser(): ?\Illuminate\Contracts\Auth\Authenticatable
+    private function onlyUser(): ?Authenticatable
     {
         /** @var class-string<Model> $model */
         $model = $this->container->make('config')->get('auth.providers.users.model');
         $user = $model::query()->orderBy($model::query()->getModel()->getKeyName())->first();
 
-        return $user instanceof \Illuminate\Contracts\Auth\Authenticatable ? $user : null;
+        return $user instanceof Authenticatable ? $user : null;
     }
 }

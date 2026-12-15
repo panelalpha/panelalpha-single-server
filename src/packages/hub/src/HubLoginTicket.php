@@ -6,10 +6,8 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Verifies a PanelAlpha Connect (Hub) login ticket, PANEL-LOGIN-CONTRACT.md
- * 2.2-2.3 (old
- * `packages/api/app/Lib/Hub/HubLoginTicket.php`). Shared by the Community Client Area's ticket login and the
- * paid Admin Area's; each product decides whom a valid ticket signs
- * in.
+ * 2.2-2.3. Shared by the Community Client Area's ticket login and the paid
+ * Admin Area's; each product decides whom a valid ticket signs in.
  *
  * The ticket is a compact JWT signed HS256 with the panel's server_secret over
  * `{iss, aud: server_id, sub: <Hub user id>, email, name, jti, iat, exp, state?}`.
@@ -74,8 +72,7 @@ final class HubLoginTicket
         if (self::text($claims['aud'] ?? null) !== (string) $this->pairing->serverId()) {
             return $this->fail('aud');
         }
-        // The Hub names the signed-in Hub user (2026-10-28): `sub` is their Hub
-        // id and `email` their full address (the old `sub: main_admin` + `by` ticket is gone).
+        // `sub` is the signed-in Hub user's id and `email` their full address.
         $sub = $claims['sub'] ?? null;
         if (! is_string($sub) || $sub === '') {
             return $this->fail('sub');

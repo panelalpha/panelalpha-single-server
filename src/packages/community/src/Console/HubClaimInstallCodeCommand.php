@@ -75,9 +75,7 @@ final class HubClaimInstallCodeCommand extends Command
             return self::FAILURE;
         }
         if (! $state->required()) {
-            $this->line('This panel is set up already; the PanelAlpha code was not used.');
-
-            return self::SETUP_DONE;
+            return $this->setupDone();
         }
 
         ['code' => $code, 'password' => $password] = $input->read();
@@ -131,9 +129,7 @@ final class HubClaimInstallCodeCommand extends Command
                 },
             );
         } catch (SetupAlreadyDone) {
-            $this->line('This panel is set up already; the PanelAlpha code was not used.');
-
-            return self::SETUP_DONE;
+            return $this->setupDone();
         } catch (PairingRejected) {
             // The rollback undid the report's own forget; this drops the cached settings.
             $pairing->forget();
@@ -158,6 +154,13 @@ final class HubClaimInstallCodeCommand extends Command
             : 'Connected to PanelAlpha; the first report will be sent again by the schedule.');
 
         return self::CONNECTED;
+    }
+
+    private function setupDone(): int
+    {
+        $this->line('This panel is set up already; the PanelAlpha code was not used.');
+
+        return self::SETUP_DONE;
     }
 
     private function refused(string $reason): int

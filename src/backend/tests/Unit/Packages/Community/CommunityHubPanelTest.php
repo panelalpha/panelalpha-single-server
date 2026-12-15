@@ -9,9 +9,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use LogicException;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
+use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\ClientArea\Contracts\PanelUrl;
+use PanelAlpha\ClientArea\Hub\HubServer;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\Community\Hub\CommunityHubPanel;
+use PanelAlpha\Community\Hub\PanelAppId;
+use PanelAlpha\Hub\Contracts\HubInstallation;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\Hub\Contracts\HubPanel;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -75,7 +79,7 @@ final class CommunityHubPanelTest extends TestCase
             }
         };
 
-        return new CommunityHubPanel(app(EngineResolver::class), $repository, $url);
+        return new CommunityHubPanel(new HubServer(app(EngineResolver::class)), $repository, $url, app(PanelAppId::class));
     }
 
     private function application(string $name, string $username = 'user1', string $domain = 'a.example.com', string $type = 'wordpress', string $status = 'active'): Application
@@ -90,6 +94,41 @@ final class CommunityHubPanelTest extends TestCase
         $this->assertSame(HubPanel::COMMUNITY, $panel->product());
         $this->assertSame('v1.9.4', $panel->version());
         $this->assertNull($panel->licenseKey());
+    }
+
+    public function test_the_app_id_is_the_panels_install_id_and_one_is_made_when_missing(): void
+    {
+        $settings = app(PanelSettings::class);
+        $stored = (string) $settings->get('app_id');
+        $panel = $this->panel();
+
+        $this->assertInstanceOf(HubInstallation::class, $panel);
+        $this->assertNotSame('', $stored);
+        $this->assertSame($stored, $panel->appId());
+
+        // A settings table restored from before the migration: one id is made and kept.
+        $settings->forget('app_id');
+        $made = $panel->appId();
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', (string) $made);
+        $this->assertSame($made, $settings->get('app_id'));
+        $this->assertSame($made, $this->panel()->appId());
+    }
+
+    public function test_an_app_id_stored_with_white_space_is_sent_trimmed_and_stored_trimmed(): void
+    {
+        $settings = app(PanelSettings::class);
+        $id = '0b5c3a52-6a51-4f43-9d0e-3f1c2b7d9e10';
+        // `settings:set app_id --from-file <file>` keeps the file's trailing newline.
+        $settings->set('app_id', $id."\n");
+
+        $this->assertSame($id, $this->panel()->appId());
+        $this->assertSame($id, $settings->get('app_id'));
+
+        // Only white space is no id: one is made, as for a missing row.
+        $settings->set('app_id', " \n");
+        $made = (string) $this->panel()->appId();
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $made);
+        $this->assertSame($made, $settings->get('app_id'));
     }
 
     public function test_the_admin_url_is_the_origin_of_the_panel_address(): void

@@ -76,15 +76,15 @@ final class HubLoginTest extends TestCase
     {
         User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $unpaired = $this->getJson('/api/home')->assertOk();
-        // CA reads: packages/client-area/src/views/Login.vue:548 (app.hub_login)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:420 (app.hub_login)
         $unpaired->assertJsonPath('app.hub_login', false);
 
         $this->pair();
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $paired = $this->getJson('/api/home')->assertOk();
-        // CA reads: packages/client-area/src/views/Login.vue:548 (app.hub_login)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:420 (app.hub_login)
         $paired->assertJsonPath('app.hub_login', true);
     }
 
@@ -93,21 +93,21 @@ final class HubLoginTest extends TestCase
         // The reminder is a signed-in menu's, so a guest never gets the flag.
         $this->actingAs(User::factory()->create());
 
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $unpaired = $this->getJson('/api/home')->assertOk();
-        // CA reads: packages/client-area/src/components/navbar/UserInfoDropdown.vue:208 (app.hub_paired)
+        // CA reads: src/frontend/client-area/src/shared/session/home-access.ts:86 (app.hub_paired)
         $unpaired->assertJsonPath('app.hub_paired', false);
 
         $this->pair();
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $paired = $this->getJson('/api/home')->assertOk();
-        // CA reads: packages/client-area/src/components/navbar/UserInfoDropdown.vue:208 (app.hub_paired)
+        // CA reads: src/frontend/client-area/src/shared/session/home-access.ts:86 (app.hub_paired)
         $paired->assertJsonPath('app.hub_paired', true);
 
         app(HubPairing::class)->forget();
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $forgotten = $this->getJson('/api/home')->assertOk();
-        // CA reads: packages/client-area/src/components/navbar/UserInfoDropdown.vue:208 (app.hub_paired)
+        // CA reads: src/frontend/client-area/src/shared/session/home-access.ts:86 (app.hub_paired)
         $forgotten->assertJsonPath('app.hub_paired', false);
     }
 
@@ -115,13 +115,13 @@ final class HubLoginTest extends TestCase
     {
         User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Auth.js:238 (Api.get('/hub-login/start'))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:396 (Api.get('/hub-login/start'))
         $this->withHeader('Origin', self::ORIGIN)->getJson('/api/hub-login/start')->assertNotFound();
 
         $this->pair();
-        // CA: packages/client-area/src/apis/Auth.js:238 (Api.get('/hub-login/start'))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:396 (Api.get('/hub-login/start'))
         $response = $this->withHeader('Origin', self::ORIGIN)->getJson('/api/hub-login/start?provider=google')->assertOk();
-        // CA reads: packages/client-area/src/apis/Auth.js:239 (response.data.url)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:396 (response.data.url)
         $url = (string) $response->json('url');
 
         $this->assertStringStartsWith(self::HUB.'/panel-login?', $url);
@@ -137,9 +137,9 @@ final class HubLoginTest extends TestCase
         $this->pair();
         $ticket = $this->ticket();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $response = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $ticket]);
-        // CA reads: packages/client-area/src/apis/Auth.js:229-231 (any 2xx: signed in)
+        // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:613 (any 2xx: signed in)
         $response->assertOk()->assertExactJson(['success' => true]);
         $this->assertAuthenticatedAs($user);
 
@@ -150,9 +150,9 @@ final class HubLoginTest extends TestCase
 
         auth()->guard()->logout();
         // The ticket is single use.
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $again = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $ticket]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the invalid-link page)
         $again->assertStatus(422)->assertJsonPath('message', 'This login link is not valid any more. Log in again from PanelAlpha.');
     }
 
@@ -176,9 +176,9 @@ final class HubLoginTest extends TestCase
         $answers = [];
         foreach ([(string) $app->id, (string) ($app->id + 1), '../settings', $app->id, '0'.$app->id] as $target) {
             auth()->guard()->logout();
-            // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
             $response = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket(['target' => ['app' => $target]])]);
-            // CA reads: packages/client-area/src/apis/Auth.js:229-231 (any 2xx: signed in; `redirect` is new, read by the v1 Client Area's HubLoginView)
+            // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (any 2xx: signed in; `redirect` is new, read by the v1 Client Area's HubLoginView)
             $response->assertOk();
             $answers[] = $response->json();
         }
@@ -202,9 +202,9 @@ final class HubLoginTest extends TestCase
         $user->forceFill(['two_factor_secret' => encrypt('secret'), 'two_factor_confirmed_at' => now()])->save();
         $this->pair();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $response = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket()]);
-        // CA reads: packages/client-area/src/apis/Auth.js:229-231 (any 2xx: signed in)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (any 2xx: signed in)
         $response->assertOk()->assertJsonMissingPath('two_factor');
         $this->assertAuthenticatedAs($user);
     }
@@ -219,13 +219,13 @@ final class HubLoginTest extends TestCase
         $user = User::factory()->create();
         $this->pair();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $other = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket(['sub' => '129'])]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the invalid-link page)
         $other->assertStatus(422)->assertJsonPath('message', 'This login link is not valid any more. Log in again from PanelAlpha.');
         $this->assertGuest();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket(['sub' => '128'])])->assertOk();
         $this->assertAuthenticatedAs($user);
     }
@@ -235,12 +235,12 @@ final class HubLoginTest extends TestCase
         User::factory()->create();
         app(HubPairing::class)->store('srv_1', self::SECRET, self::HUB, 'Acme', 'https://panel.example.com');
 
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
-        // CA reads: packages/client-area/src/views/Login.vue:548 (app.hub_login)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:420 (app.hub_login)
         $this->getJson('/api/home')->assertOk()->assertJsonPath('app.hub_login', false);
-        // CA: packages/client-area/src/apis/Auth.js:238 (Api.get('/hub-login/start'))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:396 (Api.get('/hub-login/start'))
         $this->withHeader('Origin', self::ORIGIN)->getJson('/api/hub-login/start')->assertNotFound();
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket()])->assertStatus(422);
         $this->assertGuest();
     }
@@ -256,12 +256,12 @@ final class HubLoginTest extends TestCase
         $user->forceFill(['two_factor_secret' => encrypt('secret'), 'two_factor_confirmed_at' => now()])->save();
         $this->pair();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket()])->assertOk();
 
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthModal.vue:218 (`Api.get('/user/two-factor-secret-key')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:27
         $this->withHeader('Origin', self::ORIGIN)->getJson('/api/user/two-factor-secret-key')->assertStatus(423);
-        // CA: packages/client-area/src/components/modal/TwoFactorAuthDisableConfirmation.vue:46 (`Api.delete('/user/two-factor-authentication')`)
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:61
         $this->withHeader('Origin', self::ORIGIN)->deleteJson('/api/user/two-factor-authentication')->assertStatus(423);
         $this->assertNotNull($user->fresh()->two_factor_confirmed_at);
     }
@@ -270,23 +270,23 @@ final class HubLoginTest extends TestCase
     {
         $user = User::factory()->create();
         $this->pair();
-        // CA: packages/client-area/src/apis/Auth.js:238 (Api.get('/hub-login/start'))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:396 (Api.get('/hub-login/start'))
         $url = (string) $this->withHeader('Origin', self::ORIGIN)->getJson('/api/hub-login/start')->json('url');
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $wrong = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket(['state' => 'another-state-value-123'])]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (the invalid-link page)
         $wrong->assertStatus(422);
         $this->assertGuest();
 
         // The state is single use: a new start, then the matching ticket.
-        // CA: packages/client-area/src/apis/Auth.js:238 (Api.get('/hub-login/start'))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:396 (Api.get('/hub-login/start'))
         $url = (string) $this->withHeader('Origin', self::ORIGIN)->getJson('/api/hub-login/start')->json('url');
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $right = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket(['state' => (string) $query['state']])]);
-        // CA reads: packages/client-area/src/apis/Auth.js:229-231 (any 2xx: signed in)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (any 2xx: signed in)
         $right->assertOk();
         $this->assertAuthenticatedAs($user);
     }
@@ -307,7 +307,7 @@ final class HubLoginTest extends TestCase
             'a number as subject' => [fn (self $t): string => $t->ticket(['sub' => 128])],
             'no email' => [fn (self $t): string => $t->ticket(['email' => null])],
             'not an email' => [fn (self $t): string => $t->ticket(['email' => 'owner'])],
-            // The Hub's ticket before 2026-10-28.
+            // An older Hub's ticket.
             'the old main_admin ticket' => [fn (self $t): string => $t->ticket(['sub' => 'main_admin', 'email' => null, 'by' => ['email' => 'owner@acme.test']])],
             'state without a session state' => [fn (self $t): string => $t->ticket(['state' => 'abc'])],
             'short jti' => [fn (self $t): string => $t->ticket(['jti' => 'short'])],
@@ -323,9 +323,9 @@ final class HubLoginTest extends TestCase
         User::factory()->create();
         $this->pair();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $response = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $ticket($this)]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:456 (the invalid-link page)
         $response->assertStatus(422)->assertExactJson(['message' => 'This login link is not valid any more. Log in again from PanelAlpha.']);
         $this->assertGuest();
     }
@@ -335,16 +335,16 @@ final class HubLoginTest extends TestCase
         User::factory()->create();
         $ticket = $this->ticket();
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $unpaired = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $ticket]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (the invalid-link page)
         $unpaired->assertStatus(422);
 
         $this->pair();
         $this->bindMultiUserEdition([]);
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $multi = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket()]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (the invalid-link page)
         $multi->assertStatus(422);
         $this->assertGuest();
     }
@@ -353,10 +353,10 @@ final class HubLoginTest extends TestCase
     {
         User::factory()->create();
         foreach (range(1, 30) as $ignored) {
-            // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
             $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => 'x'])->assertStatus(422);
         }
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => 'x'])->assertStatus(429);
         $this->assertSame(300, HubLoginTicket::JTI_TTL);
         $this->assertSame(30, HubLoginTicket::CLOCK_TOLERANCE);
@@ -384,9 +384,9 @@ final class HubLoginTest extends TestCase
         });
         $this->assertFalse(app(HubPairing::class)->isPaired());
 
-        // CA: packages/client-area/src/apis/Auth.js:229 (Api.post('/hub-login', { ticket }))
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:389 (Api.post('/hub-login', { ticket }))
         $refused = $this->withHeader('Origin', self::ORIGIN)->postJson('/api/hub-login', ['ticket' => $this->ticket()]);
-        // CA reads: packages/client-area/src/views/HubLogin.vue:30 (the invalid-link page)
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:389 (the invalid-link page)
         $refused->assertStatus(422);
 
         $this->artisan('hub:disconnect')->expectsOutput('Not connected to PanelAlpha.')->assertSuccessful();

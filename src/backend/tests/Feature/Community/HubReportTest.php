@@ -100,15 +100,18 @@ class HubReportTest extends TestCase
         $this->artisan('hub:report')->assertSuccessful();
 
         [$blog, $shop] = Application::query()->orderBy('id')->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $appId = (string) app(PanelSettings::class)->get('app_id');
+        $this->assertNotSame('', $appId);
         Http::assertSent(fn (Request $r) => $r->url() === self::REPORT && $r->data() === [
             'apps' => [
                 ['id' => $blog, 'name' => 'blog', 'type' => 'wordpress', 'status' => 'active', 'public_url' => 'https://blog.example.com', 'domain' => 'blog.example.com', 'created_at' => null],
-                ['id' => $shop, 'name' => 'shop', 'type' => '', 'status' => 'suspended', 'public_url' => 'https://shop.example.com', 'domain' => 'shop.example.com', 'created_at' => null],
+                ['id' => $shop, 'name' => 'shop', 'type' => 'other', 'status' => 'suspended', 'public_url' => 'https://shop.example.com', 'domain' => 'shop.example.com', 'created_at' => null],
             ],
-            'panel_version' => '2.0.0-beta',
+            'panel_version' => '2.0.0',
             'admin_sso_supported' => true,
             'admin_url' => 'https://panel.example.com',
             'product' => 'single-server-community',
+            'app_id' => $appId,
         ]);
         // The app list comes from the local mirror: no project read on the Engine.
         Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), '/projects'));
@@ -243,6 +246,23 @@ class HubReportTest extends TestCase
             $this->assertNull($settings->get('hub.'.$key), $key);
         }
         $this->assertFalse(app(HubPairing::class)->isPaired());
+    }
+
+    public function test_a_401_for_a_server_clock_days_ahead_keeps_the_pairing_and_says_why(): void
+    {
+        $this->pair();
+        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see hub/docs/hub-connect-contract.md (a refused X-Timestamp is a bare 401)
+        Http::fake([self::REPORT => Http::response(['message' => 'Unauthenticated.'], 401, ['Date' => gmdate('D, d M Y H:i:s \\G\\M\\T', time() - 3 * 86400)])]);
+
+        $this->artisan('hub:report')
+            ->expectsOutputToContain('clock is 3 days ahead. The connection is kept')
+            ->assertFailed();
+
+        $pairing = app(HubPairing::class);
+        $this->assertTrue($pairing->isPaired());
+        $this->assertSame('srv_1', $pairing->serverId());
+        $this->assertSame('Acme', $pairing->summary()['account_name']);
+        $this->assertEqualsWithDelta(3 * 86400, $pairing->summary()['clock_skew_seconds'], 5);
     }
 
     public function test_nothing_is_sent_when_the_panel_is_not_paired(): void

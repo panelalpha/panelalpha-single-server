@@ -8,13 +8,31 @@ namespace PanelAlpha\Hub\Contracts;
  */
 interface HubPanel
 {
+    /** Single Server Community, the free edition. */
     public const string COMMUNITY = 'single-server-community';
 
+    /** Single Server Pro, as the licence server names it (`license.edition`). */
+    public const string PRO = 'single-server-pro';
+
+    /** Single Server Business, as the licence server names it. */
+    public const string BUSINESS = 'single-server-business';
+
+    /** Multi Server Business, as the licence server names it. */
+    public const string MULTI_SERVER_BUSINESS = 'multi-server-business';
+
+    /**
+     * Legacy: the paid single-server panel before it named its edition. The
+     * Hub still takes it, as Single Server Business.
+     */
     public const string SINGLE_SERVER = 'single';
 
+    /**
+     * Legacy: the paid multi-server panel before it named its edition. The Hub
+     * still takes it, as Multi Server Business.
+     */
     public const string MULTI_SERVER = 'multi';
 
-    /** One of the constants above. */
+    /** One of the edition constants above; the legacy ones only from an older panel. */
     public function product(): string;
 
     public function version(): string;

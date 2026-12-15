@@ -1,40 +1,39 @@
 <?php
 
-namespace PanelAlpha\Community\Hub;
+namespace PanelAlpha\ClientArea\Hub;
 
 use Illuminate\Contracts\Cache\Repository as Cache;
+use PanelAlpha\ClientArea\Contracts\HubMonitoring;
 use PanelAlpha\ClientArea\Events\EngineProjectsSynced;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\Support\Payload;
-use PanelAlpha\Hub\HubEvents;
-use PanelAlpha\Hub\HubPairing;
 
 /**
- * After every sync of the panel's Engine (each minute) the apps are compared
- * with the previous sync, and what changed becomes a Hub monitoring event
- * (contract §6a): `app_down` / `app_up` when an app goes down or comes back
- * (`HubAppFacts::isUp`), `app_removed` when it left the panel, deleted here
- * or on the Engine. The first sync after pairing only sets the baseline; a
- * project still being created is not an app yet.
+ * After every sync of the panel's own Engine (each minute) the apps the Hub
+ * lists are compared with the previous sync, and what changed becomes a Hub
+ * monitoring event (hub-connect-contract.md §6a): `app_down` / `app_up` when
+ * an app goes down or comes back (`HubAppFacts::isUp`), `app_removed` when it
+ * left the panel, deleted here or on the Engine. The first sync while
+ * recording only sets the baseline; a project still being created is not an
+ * app yet.
  */
 final class RecordHubAppChanges
 {
     /** id => {name, up}: what the previous sync saw. */
-    public const string KEY = 'community:hub-app-states';
+    public const string KEY = 'hub:app-states';
 
     public function __construct(
-        private readonly HubPairing $pairing,
-        private readonly HubEvents $events,
-        private readonly CommunityHubPanel $panel,
+        private readonly HubMonitoring $monitoring,
         private readonly Cache $cache,
     ) {}
 
     public function handle(EngineProjectsSynced $event): void
     {
+        // The Hub's apps are the single-server panel's, on its own Engine.
         if ($event->engineId !== EngineConnection::DEFAULT_ID) {
             return;
         }
-        if (! $this->pairing->isPaired()) {
+        if (! $this->monitoring->recording()) {
             $this->cache->forget(self::KEY);
 
             return;
@@ -43,12 +42,12 @@ final class RecordHubAppChanges
         $before = self::states($this->cache->get(self::KEY));
 
         $now = [];
-        foreach ($this->panel->mirrored() as $app) {
+        foreach ($this->monitoring->applications() as $app) {
             if ($app->status === 'pending') {
                 continue;
             }
             $id = (string) $app->id;
-            $name = CommunityHubPanel::appName($app);
+            $name = HubApps::name($app);
             $project = is_array($app->engine_payload) ? $app->engine_payload : [];
             $was = $before[$id]['up'] ?? null;
             $up = HubAppFacts::isUp($project);
@@ -58,14 +57,14 @@ final class RecordHubAppChanges
                 $up = $was;
             } elseif ($was !== null && $was !== $up) {
                 $up
-                    ? $this->events->record(HubEvents::APP_UP, $id, $name)
-                    : $this->events->record(HubEvents::APP_DOWN, $id, $name, HubAppFacts::downReason($project));
+                    ? $this->monitoring->record(HubMonitoring::APP_UP, $id, $name)
+                    : $this->monitoring->record(HubMonitoring::APP_DOWN, $id, $name, HubAppFacts::downReason($project));
             }
             $now[$id] = ['name' => $name, 'up' => $up];
         }
 
         foreach (array_diff_key($before ?? [], $now) as $id => $gone) {
-            $this->events->record(HubEvents::APP_REMOVED, (string) $id, $gone['name']);
+            $this->monitoring->record(HubMonitoring::APP_REMOVED, (string) $id, (string) $gone['name']);
         }
 
         $this->cache->forever(self::KEY, $now);

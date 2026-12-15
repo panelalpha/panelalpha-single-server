@@ -35,6 +35,9 @@ final class GoCatalog
 
     private const array DETAIL_FIELDS = ['headline', 'description', 'highlights', 'screenshots', 'install', 'release'];
 
+    /** The fields that hold one link the browser opens or loads. */
+    private const array LINK_FIELDS = ['page_url', 'icon_url', 'cover_url'];
+
     /** The orders `/apps` knows (`sort=`); without one, the site's order. */
     public const array SORTS = ['tried', 'name', 'verified', 'stars'];
 
@@ -120,7 +123,7 @@ final class GoCatalog
             throw new GoUnavailable('PanelAlpha Go answered no app.', 502);
         }
 
-        return self::only($data, [...self::APP_FIELDS, ...self::DETAIL_FIELDS]);
+        return $this->presented($data, [...self::APP_FIELDS, ...self::DETAIL_FIELDS]);
     }
 
     /**
@@ -178,7 +181,7 @@ final class GoCatalog
     {
         $apps = [];
         foreach (self::objects($body['data'] ?? null) as $app) {
-            $apps[] = self::only($app, self::APP_FIELDS);
+            $apps[] = $this->presented($app, self::APP_FIELDS);
         }
 
         return ['data' => $apps, 'meta' => self::object($body['meta'] ?? null)];
@@ -198,6 +201,47 @@ final class GoCatalog
 
         /** @var T */
         return Cache::remember($key, self::LIST_CACHE_SECONDS, $fetch);
+    }
+
+    /**
+     * One app's documented fields, its links on Go's own host in https when
+     * the panel reaches Go over https: Go may name its own pages and pictures
+     * with `http://`, which an https panel loads as mixed content.
+     *
+     * @param  array<string, mixed>  $app
+     * @param  list<string>  $fields
+     * @return array<string, mixed>
+     */
+    private function presented(array $app, array $fields): array
+    {
+        $app = self::only($app, $fields);
+        foreach (self::LINK_FIELDS as $field) {
+            if (isset($app[$field]) && is_string($app[$field])) {
+                $app[$field] = $this->secured($app[$field]);
+            }
+        }
+        if (isset($app['screenshots']) && is_array($app['screenshots'])) {
+            $app['screenshots'] = array_map(fn (mixed $url): mixed => is_string($url) ? $this->secured($url) : $url, $app['screenshots']);
+        }
+
+        return $app;
+    }
+
+    /**
+     * An `http://` link to Go's own host as `https://`; any other link as it is.
+     */
+    private function secured(string $url): string
+    {
+        $go = parse_url($this->baseUrl());
+        $link = parse_url($url);
+        if (! is_array($go) || ! is_array($link) || ($go['scheme'] ?? null) !== 'https' || ($link['scheme'] ?? null) !== 'http' || isset($link['port'])) {
+            return $url;
+        }
+        if (strcasecmp($link['host'] ?? '', $go['host'] ?? '') !== 0) {
+            return $url;
+        }
+
+        return 'https'.substr($url, strlen('http'));
     }
 
     /**

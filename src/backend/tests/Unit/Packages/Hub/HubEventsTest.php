@@ -135,6 +135,66 @@ final class HubEventsTest extends TestCase
         $this->assertSame(0, DB::table('hub_events')->count());
     }
 
+    public function test_a_refused_batch_drops_only_the_events_the_hub_names_and_sends_the_rest_without_them(): void
+    {
+        $this->pair();
+        $this->events()->record(HubEvents::APP_UP, '1', 'Shop');
+        $this->events()->record(HubEvents::APP_DOWN, '2', 'Blog');
+        $this->events()->record(HubEvents::APP_UP, '3', 'Wiki');
+        // Defensive (not an Engine shape): PanelAlpha Hub refusing a batch (422), then taking the rest (204)
+        Http::fake([self::EVENTS => Http::sequence()
+            // Defensive (not an Engine shape): PanelAlpha Hub refusing the batch whole for its second event (Laravel's 422 errors)
+            ->push(['message' => 'The events.1.app_name field is invalid.', 'errors' => ['events.1.app_name' => ['The events.1.app_name field is invalid.']]], 422)
+            // Defensive (not an Engine shape): PanelAlpha Hub, POST /api/panel/v1/events answers 204
+            ->push(null, 204)]);
+
+        $this->artisan('hub:events')->expectsOutput('2 event(s) sent.')->assertSuccessful();
+
+        Http::assertSentCount(2);
+        $sent = Http::recorded()->map(fn (array $pair): array => array_column($pair[0]['events'], 'app_id'))->all();
+        $this->assertSame([['1', '2', '3'], ['1', '3']], $sent);
+        $this->assertSame(0, DB::table('hub_events')->count());
+        $this->assertContains(['warning', 'PanelAlpha Hub refused a batch of events', ['count' => 3, 'dropped' => 1, 'fields' => ['events.1.app_name']]], $this->logs);
+    }
+
+    public function test_a_batch_refused_without_naming_an_event_is_dropped_and_never_sent_again(): void
+    {
+        $this->pair();
+        $this->events()->record(HubEvents::APP_UP, '1', 'Shop');
+        // Defensive (not an Engine shape): PanelAlpha Hub refusing the batch as a whole (Laravel's 422 errors)
+        Http::fake([self::EVENTS => Http::response(['message' => 'invalid', 'errors' => ['events' => ['The events field is required.']]], 422)]);
+
+        $this->artisan('hub:events')->assertSuccessful();
+
+        Http::assertSentCount(1);
+        $this->assertSame(0, DB::table('hub_events')->count());
+    }
+
+    public function test_an_app_id_the_hub_would_refuse_is_left_out(): void
+    {
+        $this->pair();
+
+        $this->events()->record(HubEvents::APP_UP, 'shop/1', 'Shop');
+        $this->events()->record(HubEvents::APP_UP, str_repeat('7', 65), 'Shop');
+
+        $this->assertSame([null, null], DB::table('hub_events')->orderBy('id')->pluck('app_id')->all());
+    }
+
+    public function test_an_event_older_than_thirty_days_is_deleted_instead_of_sent(): void
+    {
+        $this->pair();
+        Carbon::setTestNow('2026-10-01 08:00:00');
+        $this->events()->record(HubEvents::APP_DOWN, '7', 'Shop');
+        Carbon::setTestNow('2026-11-01 08:00:01');
+        $this->events()->record(HubEvents::APP_UP, '7', 'Shop');
+        // Defensive (not an Engine shape): PanelAlpha Hub, POST /api/panel/v1/events answers 204
+        Http::fake([self::EVENTS => Http::response(null, 204)]);
+
+        $this->artisan('hub:events')->expectsOutput('1 event(s) sent.')->assertSuccessful();
+
+        Http::assertSent(fn (Request $r): bool => array_column($r['events'], 'event_type') === ['app_up']);
+    }
+
     public function test_a_401_forgets_the_pairing_and_its_events(): void
     {
         $this->pair();

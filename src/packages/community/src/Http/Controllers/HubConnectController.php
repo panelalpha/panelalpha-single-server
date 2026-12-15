@@ -10,10 +10,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
-use PanelAlpha\ClientArea\Access\SingleUserMode;
 use PanelAlpha\ClientArea\Contracts\FirstUserCreator;
 use PanelAlpha\ClientArea\Contracts\PanelUrl;
 use PanelAlpha\ClientArea\Contracts\SetupState;
@@ -21,8 +19,10 @@ use PanelAlpha\Hub\HubClient;
 use PanelAlpha\Hub\HubConnectedUser;
 use PanelAlpha\Hub\HubDisconnection;
 use PanelAlpha\Hub\HubPairing;
+use PanelAlpha\Community\Http\Controllers\Concerns\AnswersHubCalls;
 use PanelAlpha\Community\Hub\HubActivation;
 use PanelAlpha\Community\Hub\PairingRejected;
+use PanelAlpha\Community\Hub\PendingHubConnect;
 use PanelAlpha\Community\Hub\Sleeper;
 use PanelAlpha\Community\Http\Requests\SetupRequest;
 use PanelAlpha\Community\Setup\FirstRunSetup;
@@ -34,23 +34,23 @@ use Throwable;
  * Connect the panel to PanelAlpha Hub from the setup wizard or Settings, and
  * disconnect it from Settings.
  *
- * The wizard creates a connect request and keeps device_code + a random state
- * (and, while the setup is required, the server name) in the visitor's own
- * session: a guest during the setup, the signed-in user otherwise. The Hub
- * sends the browser back to /hub-connected with that state; only a matching
- * return activates the pairing. While the setup is required, the approval also
- * creates the admin from the Hub user who approved (`user`, contract 1.4),
- * saves the server name, stores the pairing and sends the first report in one
- * transaction, then signs the admin in. Once the setup is done, `user` only
- * names who connected the panel: Community holds one user and never adds a second.
- * Either way the pairing keeps that Hub user's id, the only `sub` a login
- * ticket may then name, so an approval without a `user` pairs nothing.
- * device_code is never sent to the browser or logged, and of `user` only the
- * id is stored apart from the user row.
+ * device_code and a random state are kept in the visitor's own session; only a
+ * return to /hub-connected with that state activates the pairing. While the
+ * setup is required, the approval also creates the admin from the approving Hub
+ * user (`user`, contract 1.4), in one transaction with the pairing and the
+ * first report. The pairing keeps that Hub user's id, the only `sub` a login
+ * ticket may name, so an approval without a `user` pairs nothing. device_code
+ * is never sent to the browser or logged.
  */
 class HubConnectController extends Controller
 {
-    private const string SESSION_KEY = 'community.hub_connect';
+    use AnswersHubCalls;
+
+    private const string DENIED = 'Not connected. The request was denied on PanelAlpha Hub.';
+
+    private const string LINK_EXPIRED = 'The link expired. Start again.';
+
+    private const string ALREADY_DONE = 'The setup is already done.';
 
     private const int RETURN_POLL_SECONDS = 10;
 
@@ -67,14 +67,11 @@ class HubConnectController extends Controller
 
     public function status(): JsonResponse
     {
-        $this->singleUserOnly();
-
         return new JsonResponse($this->pairing->summary());
     }
 
     public function start(Request $request): JsonResponse
     {
-        $this->singleUserOnly();
         if (! $request->hasSession()) {
             return $this->error('Connecting needs a signed-in browser session. Reload the page and try again.', 409);
         }
@@ -82,10 +79,10 @@ class HubConnectController extends Controller
         $request->validate(['admin_url' => ['nullable', 'string', 'max:2048']]
             + ($setupRequired ? ['server_name' => (new SetupRequest)->rules()['server_name']] : []));
         // A new request replaces a pending one: close it on the Hub, or an approval there is left behind.
-        $previous = $this->getPending($request);
-        $this->forgetPending($request);
-        if ($previous !== null && $previous['device_code'] !== '') {
-            $this->cancelOnHub($previous['device_code']);
+        $previous = PendingHubConnect::of($request);
+        PendingHubConnect::forget($request);
+        if ($previous !== null && $previous->deviceCode !== '') {
+            $this->cancelOnHub($previous->deviceCode);
         }
 
         // The Hub returns the browser to admin_url, so use the address the user is on.
@@ -102,20 +99,13 @@ class HubConnectController extends Controller
             // The class only: a transport message may carry the request URL.
             Log::warning('PanelAlpha Hub connect request failed', ['exception' => $e::class]);
 
-            return $this->error('PanelAlpha could not be reached. Try again.', 502);
+            return $this->error(self::HUB_UNREACHABLE, 502);
         }
 
-        if ($response->status() === 429) {
-            return $this->error('Too many attempts. Try again in a minute.', 429);
-        }
         if ($response->status() !== 201) {
-            $message = Payload::string($response->json('message'));
-
-            return $this->error(match (true) {
-                $response->json('error') === 'invalid_address' => 'PanelAlpha needs a public IP address and an https:// URL for this panel.',
-                $message !== '' => $message,
-                default => 'PanelAlpha refused the request.',
-            }, 422);
+            return $this->hubRefusal($response, $response->json('error') === 'invalid_address'
+                ? 'PanelAlpha needs a public IP address and an https:// URL for this panel.'
+                : null);
         }
 
         $expiresIn = min(max(Payload::int($response->json('expires_in')) ?? 900, 60), 1800);
@@ -127,19 +117,19 @@ class HubConnectController extends Controller
                 $this->cancelOnHub($deviceCode);
             }
 
-            return $this->error('PanelAlpha sent an unexpected address. Try again.', 502);
+            return $this->error(self::HUB_UNEXPECTED_ADDRESS, 502);
         }
 
         $state = Str::random(32);
-        $request->session()->put(self::SESSION_KEY, Crypt::encryptString(json_encode([
-            'device_code' => $deviceCode,
-            'state' => $state,
-            'admin_url' => $adminUrl,
-            'server_name' => $setupRequired ? $request->string('server_name')->toString() : null,
-            'expires_at' => now()->getTimestamp() + $expiresIn,
-        ], JSON_THROW_ON_ERROR)));
+        (new PendingHubConnect(
+            $deviceCode,
+            $state,
+            $adminUrl,
+            $setupRequired ? $request->string('server_name')->toString() : null,
+            now()->getTimestamp() + $expiresIn,
+        ))->keep($request);
 
-        $link .=(str_contains($link, '?') ? '&' : '?').'state='.$state;
+        $link .= (str_contains($link, '?') ? '&' : '?').'state='.$state;
 
         return new JsonResponse([
             'user_code' => Payload::string($response->json('user_code')),
@@ -153,28 +143,26 @@ class HubConnectController extends Controller
      */
     public function complete(Request $request): JsonResponse
     {
-        $this->singleUserOnly();
-
         $request->validate([
             'state' => ['required', 'string', 'max:128'],
             'result' => ['nullable', 'string', 'max:32'],
         ]);
-        $pending = $this->getPending($request);
+        $pending = PendingHubConnect::of($request);
         $state = $request->string('state')->toString();
 
-        if (! $pending || ! hash_equals($pending['state'], $state)) {
+        if ($pending === null || ! hash_equals($pending->state, $state)) {
             return $this->error('This connection was not started here.', 422);
         }
-        if ($pending['expires_at'] < now()->getTimestamp()) {
-            $this->forgetPending($request);
+        if ($pending->expired()) {
+            PendingHubConnect::forget($request);
 
-            return $this->result('expired', 'The link expired. Start again.');
+            return $this->result('expired', self::LINK_EXPIRED);
         }
         if ($request->string('result')->toString() !== 'approved') {
-            $this->forgetPending($request);
-            $this->cancelOnHub($pending['device_code']);
+            PendingHubConnect::forget($request);
+            $this->cancelOnHub($pending->deviceCode);
 
-            return $this->result('denied', 'Not connected. The request was denied on PanelAlpha.');
+            return $this->result('denied', self::DENIED);
         }
 
         // One poll loop per session: a second tab or a double click must not poll in parallel.
@@ -194,39 +182,37 @@ class HubConnectController extends Controller
     /**
      * The pending record is kept until the Hub gives a final answer, so a Hub
      * hiccup or a timeout can be retried with the same state.
-     *
-     * @param  array{device_code: string, state: string, admin_url: ?string, server_name: ?string, expires_at: int}  $pending
      */
-    private function poll(Request $request, array $pending): JsonResponse
+    private function poll(Request $request, PendingHubConnect $pending): JsonResponse
     {
         $deadline = microtime(true) + (float) self::RETURN_POLL_SECONDS;
         do {
             try {
                 // A poll never runs past the deadline by more than the 1 s floor.
-                $response = $this->hub->pollConnectRequest($pending['device_code'], $deadline - microtime(true));
+                $response = $this->hub->pollConnectRequest($pending->deviceCode, $deadline - microtime(true));
             } catch (Throwable $e) {
                 Log::warning('PanelAlpha Hub poll failed', ['exception' => $e::class]);
                 $response = null;
             }
 
             if ($response && $response->status() === 200) {
-                $this->forgetPending($request);
+                PendingHubConnect::forget($request);
 
                 return $this->activate($request, Payload::object($response->json()), $pending);
             }
 
             $error = $response === null ? '' : Payload::string($response->json('error'));
             if ($error === 'access_denied') {
-                $this->forgetPending($request);
+                PendingHubConnect::forget($request);
 
-                return $this->result('denied', 'Not connected. The request was denied on PanelAlpha.');
+                return $this->result('denied', self::DENIED);
             }
             // A definite 4xx answer from the Hub (expired_token, unknown code) is final;
             // pending, slow_down, 429, 5xx and transport errors are retried until the deadline.
             if ($response && $this->isFinalError($response->status(), $error)) {
-                $this->forgetPending($request);
+                PendingHubConnect::forget($request);
 
-                return $this->result('expired', 'The link expired. Start again.');
+                return $this->result('expired', self::LINK_EXPIRED);
             }
 
             $remaining = $deadline - microtime(true);
@@ -250,12 +236,10 @@ class HubConnectController extends Controller
 
     public function cancel(Request $request): JsonResponse
     {
-        $this->singleUserOnly();
-
-        $pending = $this->getPending($request);
-        $this->forgetPending($request);
-        if ($pending) {
-            $this->cancelOnHub($pending['device_code']);
+        $pending = PendingHubConnect::of($request);
+        PendingHubConnect::forget($request);
+        if ($pending !== null) {
+            $this->cancelOnHub($pending->deviceCode);
         }
 
         return new JsonResponse(['status' => 'cancelled']);
@@ -269,7 +253,6 @@ class HubConnectController extends Controller
      */
     public function disconnect(Request $request, HubDisconnection $disconnection): JsonResponse
     {
-        $this->singleUserOnly();
         // The Hub login needs the pairing, and a generated password is unknown to the user.
         $user = $request->user();
         if ($user instanceof Model && (bool) $user->getAttribute('password_generated')) {
@@ -281,20 +264,11 @@ class HubConnectController extends Controller
     }
 
     /**
-     * Per request, not at route registration: the edition can change.
-     */
-    private function singleUserOnly(): void
-    {
-        abort_unless(SingleUserMode::active($this->container), 404);
-    }
-
-    /**
      * @param  array<string, mixed>  $answer  the approved poll answer
-     * @param  array{device_code: string, state: string, admin_url: ?string, server_name: ?string, expires_at: int}  $pending
      */
-    private function activate(Request $request, array $answer, array $pending): JsonResponse
+    private function activate(Request $request, array $answer, PendingHubConnect $pending): JsonResponse
     {
-        $store = $this->activation->storer($answer, $pending['admin_url']);
+        $store = $this->activation->storer($answer, $pending->adminUrl);
         if ($store === null) {
             return $this->result('expired', 'PanelAlpha sent an incomplete answer. Start again.');
         }
@@ -302,16 +276,16 @@ class HubConnectController extends Controller
         $setupRequired = $this->setupState->required();
         // A guest whose setup was finished by someone else while the Hub was polled.
         if (! $setupRequired && $request->user() === null) {
-            $this->cancelOnHub($pending['device_code']);
+            $this->cancelOnHub($pending->deviceCode);
 
-            return $this->error('The setup is already done.', 409);
+            return $this->error(self::ALREADY_DONE, 409);
         }
 
         // Hub sign-in takes only the approver's tickets, so the pairing must name them: no `user` (an
         // impersonated Hub session, a deleted account) pairs nothing, and the Hub's approval is closed.
         $approver = HubConnectedUser::fromAnswer($answer);
         if ($approver === null || $approver->id === null) {
-            $this->cancelOnHub($pending['device_code']);
+            $this->cancelOnHub($pending->deviceCode);
 
             return $this->result('unsupported', $setupRequired
                 ? 'PanelAlpha did not say which account approved the connection, so the panel cannot be set up this way. Use the form instead.'
@@ -339,16 +313,15 @@ class HubConnectController extends Controller
      * account that approved. The user, the server name, the pairing and the
      * first report share one transaction.
      *
-     * @param  array{device_code: string, state: string, admin_url: ?string, server_name: ?string, expires_at: int}  $pending
      * @param  Closure(): void  $store
      */
-    private function activateWithSetup(HubConnectedUser $user, array $pending, Closure $store): JsonResponse
+    private function activateWithSetup(HubConnectedUser $user, PendingHubConnect $pending, Closure $store): JsonResponse
     {
         $reported = false;
         try {
             $this->setup->run(
                 fn (): Authenticatable => $this->users->createWithGeneratedPassword($user->email, $user->name),
-                (string) $pending['server_name'],
+                (string) $pending->serverName,
                 function () use ($store, &$reported): void {
                     // A 401 on the first report throws PairingRejected: no admin may be left on an unpaired panel.
                     $reported = $this->activation->storeAndReport($store);
@@ -356,9 +329,9 @@ class HubConnectController extends Controller
             );
         } catch (SetupAlreadyDone) {
             // A local submit won the race: the Hub must not keep an unconfirmed pairing.
-            $this->cancelOnHub($pending['device_code']);
+            $this->cancelOnHub($pending->deviceCode);
 
-            return $this->error('The setup is already done.', 409);
+            return $this->error(self::ALREADY_DONE, 409);
         } catch (PairingRejected) {
             // The rollback undid the report's own forget; this drops the cached settings.
             $this->pairing->forget();
@@ -368,7 +341,7 @@ class HubConnectController extends Controller
             // The rollback left nothing behind, but the Hub holds an approval nobody can finish.
             Log::warning('PanelAlpha Hub setup failed', ['exception' => $e::class]);
             $this->pairing->forget();
-            $this->cancelOnHub($pending['device_code']);
+            $this->cancelOnHub($pending->deviceCode);
 
             return $this->result('expired', 'The setup could not be finished. Start again.');
         }
@@ -390,41 +363,5 @@ class HubConnectController extends Controller
     private function result(string $status, string $message): JsonResponse
     {
         return new JsonResponse(['status' => $status, 'message' => $message]);
-    }
-
-    private function error(string $message, int $status): JsonResponse
-    {
-        return new JsonResponse(['message' => $message], $status);
-    }
-
-    /**
-     * @return array{device_code: string, state: string, admin_url: ?string, server_name: ?string, expires_at: int}|null
-     */
-    private function getPending(Request $request): ?array
-    {
-        $value = $request->hasSession() ? $request->session()->get(self::SESSION_KEY) : null;
-        if (! is_string($value) || $value === '') {
-            return null;
-        }
-        try {
-            $data = Payload::object(json_decode(Crypt::decryptString($value), true));
-        } catch (Throwable) {
-            return null;
-        }
-
-        return [
-            'device_code' => Payload::string($data['device_code'] ?? null),
-            'state' => Payload::string($data['state'] ?? null),
-            'admin_url' => Payload::nullableString($data['admin_url'] ?? null),
-            'server_name' => Payload::nullableString($data['server_name'] ?? null),
-            'expires_at' => Payload::int($data['expires_at'] ?? null) ?? 0,
-        ];
-    }
-
-    private function forgetPending(Request $request): void
-    {
-        if ($request->hasSession()) {
-            $request->session()->forget(self::SESSION_KEY);
-        }
     }
 }

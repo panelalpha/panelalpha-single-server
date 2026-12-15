@@ -12,8 +12,9 @@ use Throwable;
 /**
  * Delivers the recorded monitoring events to PanelAlpha Hub (contract §6a),
  * every minute while the panel is paired, oldest first in batches of 200. An
- * event stays until the Hub took it; a batch the Hub refuses as invalid (422)
- * is dropped so it cannot hold back the ones after it.
+ * event stays until the Hub took it. The Hub refuses a batch whole when one
+ * event fails (422): the events it names are dropped so they cannot hold back
+ * the ones after them, and the rest go again without them.
  */
 final class HubEventsCommand extends Command
 {
@@ -49,6 +50,14 @@ final class HubEventsCommand extends Command
                 return self::FAILURE;
             }
 
+            $skew = $pairing->clockSkew();
+            if ($response->status() === 401 && $skew !== null) {
+                // The events wait for a corrected clock, as for a Hub that cannot be reached.
+                Log::warning('PanelAlpha Hub refused the events for the server clock', ['clock_skew_seconds' => $skew]);
+                $this->warn(HubClient::clockMessage($skew));
+
+                return self::FAILURE;
+            }
             if ($response->status() === 401) {
                 $events->pending();
                 $this->warn('PanelAlpha no longer knows this panel, the connection was removed.');
@@ -65,7 +74,19 @@ final class HubEventsCommand extends Command
                 return self::FAILURE;
             }
             if ($response->status() === 422) {
-                Log::warning('PanelAlpha Hub refused a batch of events, dropped', ['count' => count($batch)]);
+                // The Hub took none of the batch. The events it names are
+                // dropped and the rest go again in the next pass, a body
+                // without them; a batch it refuses as a whole is dropped.
+                $fields = HubClient::refusedFields($response);
+                $refused = self::refusedRows(array_keys($batch), $fields);
+                Log::warning('PanelAlpha Hub refused a batch of events', [
+                    'count' => count($batch),
+                    'dropped' => count($refused),
+                    'fields' => $fields,
+                ]);
+                $events->forget($refused);
+
+                continue;
             }
 
             $events->forget(array_keys($batch));
@@ -75,5 +96,26 @@ final class HubEventsCommand extends Command
         $this->info("{$sent} event(s) sent.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The rows of the events a 422 names (`events.3.event_type` is the batch's
+     * fourth); every row when it names none of them, so the same body is never
+     * sent again.
+     *
+     * @param  list<int>  $rows  the batch's row ids, in the order sent
+     * @param  list<string>  $fields
+     * @return list<int>
+     */
+    private static function refusedRows(array $rows, array $fields): array
+    {
+        $refused = [];
+        foreach ($fields as $field) {
+            if (preg_match('/^events\.(\d+)\./', $field, $m) === 1 && isset($rows[(int) $m[1]])) {
+                $refused[$rows[(int) $m[1]]] = $rows[(int) $m[1]];
+            }
+        }
+
+        return $refused === [] ? $rows : array_values($refused);
     }
 }

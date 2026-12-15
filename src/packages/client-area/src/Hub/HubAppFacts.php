@@ -1,6 +1,6 @@
 <?php
 
-namespace PanelAlpha\Community\Hub;
+namespace PanelAlpha\ClientArea\Hub;
 
 use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Models\Application;
@@ -16,17 +16,23 @@ use Throwable;
  */
 final class HubAppFacts
 {
+    /** The Hub's limits (contract §6): containers per app, and the length of a domain. */
+    private const int MAX_CONTAINERS = 50;
+
+    private const int MAX_DOMAIN = 253;
+
     /**
      * @param  array<string, mixed>|null  $project  the app in `projects/all`, null when the Engine did not answer
      * @param  list<array<string, mixed>>|null  $containers  the app's `containers/metrics`, null when not read
-     * @return array{domain: string|null, created_at: string|null, framework?: string|null, healthy?: bool|null, allocation?: array{cpu_cores: float|null, memory_bytes: int|null, disk_bytes: int|null}, usage?: array{cpu_percent: float|null, memory_bytes: int|null, memory_limit_bytes: int|null}|null, disk?: array{bytes: int, files_bytes: int|null, docker_bytes: int|null, measured_at: string}|null, containers?: list<array{name: string, service: string|null, cpu_percent: float|null, memory_bytes: int|null, memory_limit_bytes: int|null}>}
+     * @return array{domain: string|null, created_at: string|null, framework?: string|null, healthy?: bool|null, allocation?: array{cpu_cores: float|null, memory_bytes: int|null, disk_bytes: int|null}, usage?: array{cpu_percent: float|null, memory_bytes: int|null, memory_limit_bytes: int|null}|null, disk?: array{bytes: int, files_bytes: int|null, measured_at: string}|null, containers?: list<array{name: string, service: string|null, cpu_percent: float|null, memory_bytes: int|null, memory_limit_bytes: int|null}>}
      */
     public static function of(Application $app, ?array $project, ?array $containers = null): array
     {
         $created = $app->engine_created_at ?? $app->panel_created_at;
         $domain = $app->presentedDomain();
         $facts = [
-            'domain' => $domain !== null && $domain !== '' ? $domain : null,
+            // A longer name is not a domain: left out, never cut.
+            'domain' => $domain !== null && $domain !== '' && mb_strlen($domain) <= self::MAX_DOMAIN ? $domain : null,
             'created_at' => $created !== null ? $created->copy()->utc()->format('Y-m-d\TH:i:s\Z') : null,
         ];
         if ($project === null) {
@@ -51,7 +57,7 @@ final class HubAppFacts
             'disk' => self::disk(Payload::object($project['disk'] ?? null)),
         ];
         if ($containers !== null) {
-            $facts['containers'] = array_values(array_filter(array_map(self::container(...), $containers)));
+            $facts['containers'] = self::containers($containers);
         }
 
         return $facts;
@@ -105,23 +111,42 @@ final class HubAppFacts
     }
 
     /**
-     * The Engine measures a project's disk every 15 minutes: its files and its
-     * own Docker data (`docker_bytes`, null without any).
+     * The Engine measures a project's disk every 15 minutes: its total and its
+     * files.
      *
      * @param  array<string, mixed>  $disk
-     * @return array{bytes: int, files_bytes: int|null, docker_bytes: int|null, measured_at: string}|null
+     * @return array{bytes: int, files_bytes: int|null, measured_at: string}|null
      */
     private static function disk(array $disk): ?array
     {
         $bytes = self::bytes($disk['total_bytes'] ?? null);
         $measuredAt = self::time($disk['measured_at'] ?? null);
 
+        // The Engine's `docker_bytes` (the project's own Docker: images,
+        // volumes, its databases' data) is not the Hub's `database_bytes`,
+        // and a key the Hub does not know is not stored: not sent.
         return $bytes === null || $measuredAt === null ? null : [
             'bytes' => $bytes,
             'files_bytes' => self::bytes($disk['files_bytes'] ?? null),
-            'docker_bytes' => self::bytes($disk['docker_bytes'] ?? null),
             'measured_at' => $measuredAt,
         ];
+    }
+
+    /**
+     * The Hub's 50 at most, in a fixed order (by service, then name), so the
+     * same ones are reported, and kept when the item is cut to size
+     * (`HubClient::fitApp`), from one report to the next whatever order the
+     * Engine lists them in.
+     *
+     * @param  list<array<string, mixed>>  $containers
+     * @return list<array{name: string, service: string|null, cpu_percent: float|null, memory_bytes: int|null, memory_limit_bytes: int|null}>
+     */
+    private static function containers(array $containers): array
+    {
+        $rows = array_values(array_filter(array_map(self::container(...), $containers)));
+        usort($rows, static fn (array $a, array $b): int => [(string) $a['service'], $a['name']] <=> [(string) $b['service'], $b['name']]);
+
+        return array_slice($rows, 0, self::MAX_CONTAINERS);
     }
 
     /**
@@ -134,7 +159,7 @@ final class HubAppFacts
 
         return $name === null ? null : [
             'name' => $name,
-            'service' => self::text($container['service'] ?? null, 64),
+            'service' => self::text($container['service'] ?? null, 128),
             'cpu_percent' => self::percent($container['cpu_percent'] ?? null),
             'memory_bytes' => self::bytes($container['memory_bytes'] ?? null),
             'memory_limit_bytes' => self::bytes($container['memory_limit_bytes'] ?? null),

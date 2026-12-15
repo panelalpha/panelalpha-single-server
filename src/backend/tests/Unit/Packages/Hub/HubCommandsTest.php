@@ -87,7 +87,7 @@ final class HubCommandsTest extends TestCase
         $warning = collect($this->logs)->firstWhere(1, 'PanelAlpha Hub rejected the report');
         $this->assertNotNull($warning);
         $this->assertSame('warning', $warning[0]);
-        $this->assertSame(['status' => 422, 'error' => 'invalid_apps'], $warning[2]);
+        $this->assertSame(['status' => 422, 'error' => 'invalid_apps', 'fields' => []], $warning[2]);
         $this->assertTrue(app(HubPairing::class)->isPaired());
     }
 
@@ -100,7 +100,7 @@ final class HubCommandsTest extends TestCase
         $this->artisan('hub:report')->assertFailed();
 
         $warning = collect($this->logs)->firstWhere(1, 'PanelAlpha Hub rejected the report');
-        $this->assertSame(['status' => 503, 'error' => ''], $warning[2] ?? null);
+        $this->assertSame(['status' => 503, 'error' => '', 'fields' => []], $warning[2] ?? null);
     }
 
     public function test_an_unreachable_hub_fails_and_logs_only_the_exception_class(): void

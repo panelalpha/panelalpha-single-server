@@ -32,7 +32,7 @@ final class HubPairingTest extends TestCase
         $this->assertNull($this->pairing->adminUrl());
         $this->assertSame('https://hub.example.test', $this->pairing->hubUrl());
         $this->assertSame(
-            ['paired' => false, 'hub_url' => 'https://hub.example.test', 'account_name' => null, 'connected_at' => null],
+            ['paired' => false, 'hub_url' => 'https://hub.example.test', 'account_name' => null, 'connected_at' => null, 'clock_skew_seconds' => null],
             $this->pairing->summary(),
         );
     }

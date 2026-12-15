@@ -8,8 +8,7 @@ use PanelAlpha\Hub\Contracts\HubSettings;
 /**
  * The panel's pairing with PanelAlpha Hub: server_id + server_secret, the Hub
  * and admin origins, the account, the Hub user who approved it and the time it
- * was paired (old `packages/api/app/Lib/Hub/HubPairing.php`). The secret is
- * encrypted at rest and never logged.
+ * was paired. The secret is encrypted at rest and never logged.
  */
 final class HubPairing
 {
@@ -27,6 +26,9 @@ final class HubPairing
 
     /** The approving Hub user's id: the only `sub` a login ticket may name once it is stored. */
     private const string HUB_USER_ID = 'hub.user_id';
+
+    /** Seconds this server's clock was off when the Hub last refused a signed call for it. */
+    private const string CLOCK_SKEW = 'hub.clock_skew';
 
     public function __construct(private readonly HubSettings $settings) {}
 
@@ -68,7 +70,34 @@ final class HubPairing
             self::CONNECTED_AT,
             self::ADMIN_URL,
             self::HUB_USER_ID,
+            self::CLOCK_SKEW,
         );
+    }
+
+    public function recordClockSkew(int $seconds): void
+    {
+        if ($this->isPaired()) {
+            $this->settings->set(self::CLOCK_SKEW, (string) $seconds);
+        }
+    }
+
+    public function clearClockSkew(): void
+    {
+        if ($this->value(self::CLOCK_SKEW) !== null) {
+            $this->settings->forget(self::CLOCK_SKEW);
+        }
+    }
+
+    /**
+     * Seconds this server's clock is ahead of the Hub's (negative: behind)
+     * since the Hub refused a signed call for it; null once a call went
+     * through again.
+     */
+    public function clockSkew(): ?int
+    {
+        $value = $this->value(self::CLOCK_SKEW);
+
+        return $value === null ? null : (int) $value;
     }
 
     public function serverId(): ?string
@@ -106,7 +135,7 @@ final class HubPairing
     }
 
     /**
-     * @return array{paired: bool, hub_url: string, account_name: string|null, connected_at: string|null}
+     * @return array{paired: bool, hub_url: string, account_name: string|null, connected_at: string|null, clock_skew_seconds: int|null}
      */
     public function summary(): array
     {
@@ -115,11 +144,12 @@ final class HubPairing
             'hub_url' => $this->hubUrl(),
             'account_name' => $this->value(self::ACCOUNT_NAME),
             'connected_at' => $this->value(self::CONNECTED_AT),
+            'clock_skew_seconds' => $this->clockSkew(),
         ];
     }
 
     /**
-     * A stored value, null when unset or empty (old `SystemSetting::get() ?: null`).
+     * A stored value, null when unset or empty.
      */
     private function value(string $name): ?string
     {

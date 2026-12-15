@@ -101,7 +101,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_a_multi_user_edition_is_refused_before_anything_is_sent(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed()));
         $this->bindMultiUserEdition([]);
 
@@ -112,7 +112,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_a_setup_that_lost_the_race_to_another_path_is_reported_as_done(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed()));
         $this->app->instance(FirstRunSetup::class, new class extends FirstRunSetup
         {
@@ -131,7 +131,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_a_password_the_host_refuses_changes_nothing_and_says_why(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed()));
         $this->app->instance(InstallCodeInput::class, new class extends InstallCodeInput
         {
@@ -149,7 +149,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_a_validation_error_from_the_user_creator_is_reported_with_its_messages(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed()));
         $this->app->instance(FirstUserCreator::class, $this->failingCreator(ValidationException::withMessages(['email' => ['The email has already been taken.']])));
 
@@ -161,7 +161,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_an_unexpected_failure_leaves_no_admin_and_no_pairing_and_logs_only_the_class(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed()));
         $this->app->instance(FirstUserCreator::class, $this->failingCreator(new RuntimeException('database exploded for ada@example.com')));
 
@@ -196,7 +196,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
     #[DataProvider('refusals')]
     public function test_the_hubs_refusal_is_explained_in_plain_words(int $status, array $body, string $words): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($body, $status));
 
         $this->assertSame(HubClaimInstallCodeCommand::REFUSED, $this->claim());
@@ -209,7 +209,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_a_non_200_success_status_is_still_a_refusal(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed(), 201));
 
         $this->assertSame(HubClaimInstallCodeCommand::REFUSED, $this->claim());
@@ -218,7 +218,7 @@ final class HubClaimInstallCodeBranchesTest extends TestCase
 
     public function test_a_panel_with_a_user_is_never_claimed_for(): void
     {
-        // Defensive (not an Engine shape): a PanelAlpha Hub reply, see the Hub's PANEL-LOGIN-CONTRACT.md 1.7
+        // Defensive (not an Engine shape): a PanelAlpha Hub install-code reply (src/packages/hub/docs/hub-connect-contract.md §5a)
         $this->fakeHub(Http::response($this->claimed()));
         User::factory()->create();
 
