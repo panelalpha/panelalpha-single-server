@@ -1,0 +1,27 @@
+{
+    "name": "panelalpha/ai-console",
+    "description": "AI Console: a chat with an AI agent that works in the panel as the signed-in user. Built on laravel/ai: many conversations per user, the user's own Engine MCP tools, skills, automatic LLM compaction and Reverb streaming. Builds on the Client Area controller and the Engine client; names no host class.",
+    "type": "library",
+    "license": "Apache-2.0",
+    "require": {
+        "php": "^8.4",
+        "laravel/ai": "^1.4",
+        "laravel/framework": "^13.0",
+        "laravel/mcp": "^1.3",
+        "panelalpha/client-area": "*",
+        "panelalpha/engine-client": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "PanelAlpha\\AiConsole\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "PanelAlpha\\AiConsole\\AiConsoleServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable"
+}

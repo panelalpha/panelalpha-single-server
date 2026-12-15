@@ -32,9 +32,10 @@ use PHPStan\Rules\RuleErrorBuilder;
  *
  * In the Community package's files (`/packages/community/`) it reports every
  * host `App\…` name and every `PanelAlpha\…` name outside the Community package,
- * the controller, the Engine client and the Hub package. In the Hub package's
- * files (`/packages/hub/`) it reports every name outside `PanelAlpha\Hub\…`,
- * as for the Engine client.
+ * the controller, the Engine client, the Hub and the API log packages. In the
+ * Hub package's files (`/packages/hub/`) it reports every name outside
+ * `PanelAlpha\Hub\…`, and in the API log package's (`/packages/api-logs/`)
+ * every name outside `PanelAlpha\ApiLogs\…`, as for the Engine client.
  *
  * Both checks read every shape a name can take:
  *
@@ -87,8 +88,22 @@ final class PackageDirectionRule implements Rule
     public const HUB_MESSAGE = 'Hub package references %s; panelalpha/hub names no panel or host class (each product binds its contracts).';
 
     /**
+     * Path segments that identify the API log package: a shared library like
+     * the Engine client, which knows its table and nothing about the panel.
+     *
+     * @var list<string>
+     */
+    public const API_LOGS_PATH_SEGMENTS = ['/packages/api-logs/'];
+
+    /** The API log package's own namespace, the only `PanelAlpha\…` one it may name. */
+    public const API_LOGS_NAMESPACE = 'PanelAlpha\\ApiLogs';
+
+    /** `%s` is the referenced class name. */
+    public const API_LOGS_MESSAGE = 'API log package references %s; panelalpha/api-logs names no panel or host class (each writer hands it the row).';
+
+    /**
      * Path segments that identify the Community feature package. It may name the
-     * controller and the Engine client, never the host.
+     * controller, the Engine client and the shared libraries, never the host.
      *
      * @var list<string>
      */
@@ -104,6 +119,7 @@ final class PackageDirectionRule implements Rule
         self::CONTROLLER_NAMESPACE,
         self::ENGINE_CLIENT_NAMESPACE,
         self::HUB_NAMESPACE,
+        self::API_LOGS_NAMESPACE,
     ];
 
     /** `%s` is the referenced class name. */
@@ -136,6 +152,10 @@ final class PackageDirectionRule implements Rule
 
         if ($this->isFile($scope->getFile(), self::HUB_PATH_SEGMENTS)) {
             return $this->panelNameErrors($node, $scope, self::HUB_MESSAGE, [self::HUB_NAMESPACE]);
+        }
+
+        if ($this->isFile($scope->getFile(), self::API_LOGS_PATH_SEGMENTS)) {
+            return $this->panelNameErrors($node, $scope, self::API_LOGS_MESSAGE, [self::API_LOGS_NAMESPACE]);
         }
 
         if ($this->isCommunityFile($scope->getFile())) {

@@ -1,0 +1,23 @@
+{
+    "name": "panelalpha/api-logs",
+    "description": "The panel's API activity log: the api_activity_logs model, the best-effort writer every REST and MCP entry point records through, the admin listing's filters and the daily prune. Metadata only; knows nothing about tokens, users or editions.",
+    "type": "library",
+    "license": "Apache-2.0",
+    "require": {
+        "php": "^8.4",
+        "laravel/framework": "^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "PanelAlpha\\ApiLogs\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "PanelAlpha\\ApiLogs\\ApiLogsServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable"
+}

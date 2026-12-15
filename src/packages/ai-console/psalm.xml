@@ -1,0 +1,60 @@
+<?xml version="1.0"?>
+<psalm
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns="https://getpsalm.org/schema/config"
+    xsi:schemaLocation="https://getpsalm.org/schema/config ../../backend/vendor/vimeo/psalm/config.xsd"
+    errorLevel="1"
+    findUnusedCode="false"
+    ensureOverrideAttribute="false"
+>
+    <projectFiles>
+        <!-- The same roots as phpstan.neon, so neither analyser can be narrowed
+             silently. -->
+        <directory name="../../backend/app"/>
+        <!-- The Engine client and the Client Area core (with the Community single-user defaults) live in
+             ../packages. -->
+        <directory name="../engine-client/src"/>
+        <directory name="../hub/src"/>
+        <directory name="../api-keys/src"/>
+        <directory name="../api-logs/src"/>
+        <directory name="../client-area/src"/>
+        <directory name="../community/src"/>
+        <!-- panelalpha/ai-console: analysed only with this config, on an install that has it. -->
+        <directory name="../ai-console/src"/>
+        <directory name="../../backend/bootstrap"/>
+        <directory name="../../backend/config"/>
+        <directory name="../../backend/database"/>
+        <directory name="../../backend/routes"/>
+        <file name="../../backend/public/index.php"/>
+        <file name="../../backend/artisan"/>
+        <ignoreFiles allowMissingFiles="true">
+            <directory name="../../backend/bootstrap/cache"/>
+            <directory name="../../backend/vendor"/>
+        </ignoreFiles>
+    </projectFiles>
+
+    <plugins>
+        <!-- All Psalm Laravel options: https://psalm.github.io/psalm-plugin-laravel/config/ -->
+        <pluginClass class="Psalm\LaravelPlugin\Plugin">
+            <resolveDynamicWhereClauses value="true" />
+            <findMissingTranslations value="false" />
+            <findMissingViews value="false" />
+        </pluginClass>
+    </plugins>
+
+    <issueHandlers>
+        <ClassMustBeFinal errorLevel="info"/>
+        <ImplicitToStringCast errorLevel="info"/>
+        <MissingClosureReturnType errorLevel="info"/>
+        <MissingImmutableAnnotation errorLevel="info"/>
+        <MissingOverrideAttribute errorLevel="info"/>
+        <RedundantCast errorLevel="info"/>
+        <RedundantCondition errorLevel="info"/>
+        <UnnecessaryVarAnnotation errorLevel="suppress"/>
+    </issueHandlers>
+
+    <forbiddenFunctions>
+        <function name="var_dump" />
+        <function name="dd" />
+    </forbiddenFunctions>
+</psalm>

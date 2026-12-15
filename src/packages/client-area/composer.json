@@ -6,7 +6,12 @@
     "require": {
         "php": "^8.4",
         "laravel/framework": "^13.0",
-        "panelalpha/engine-client": "*"
+        "laravel/mcp": "^1.2",
+        "laravel/passport": "^13.12",
+        "panelalpha/api-keys": "*",
+        "panelalpha/api-logs": "*",
+        "panelalpha/engine-client": "*",
+        "phpseclib/phpseclib": "^4.0"
     },
     "autoload": {
         "psr-4": {

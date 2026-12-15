@@ -1,0 +1,44 @@
+# The AI Console's analysis (panelalpha/ai-console): src/backend's
+# phpstan.neon plus this package's root, with paths relative to this directory.
+# An edition may leave the package out, so src/backend's config never names it;
+# run this one on an install that has it (in src/backend:
+# `php vendor/bin/phpstan analyse -c ../packages/ai-console/phpstan.neon --memory-limit=2G --no-progress`).
+# Pinned to src/backend's config by PackageSuitesTest, so the two cannot drift apart.
+#
+# Static analysis. Larastan understands the framework magic
+# (models, facades, container); the package sources are analysed as written in
+# src/packages, not only through the vendor symlink.
+#
+# There is deliberately no baseline file: every reported error is fixed in code.
+includes:
+    - ../../backend/vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 9
+    # A docblock type is not certainty: Engine/request data asserted as one shape
+    # must still be validated at runtime, so a defensive guard is never "dead".
+    treatPhpDocTypesAsCertain: false
+    # The same roots as psalm.xml, so neither analyser can be narrowed silently.
+    paths:
+        - ../../backend/app
+        - ../engine-client/src
+        - ../hub/src
+        - ../api-keys/src
+        - ../api-logs/src
+        - ../client-area/src
+        - ../community/src
+        - ../ai-console/src
+        - ../../backend/bootstrap
+        - ../../backend/config
+        - ../../backend/database
+        - ../../backend/routes
+        - ../../backend/public/index.php
+        - ../../backend/artisan
+
+# The project rules: the AST application-query guard
+# and the package-direction guard. They replace the regex
+# scanners so PHPStan itself fails a direct Application query and any controller
+# reference to the legacy package.
+rules:
+    - PanelAlpha\StaticAnalysis\ApplicationQueryRule
+    - PanelAlpha\StaticAnalysis\PackageDirectionRule

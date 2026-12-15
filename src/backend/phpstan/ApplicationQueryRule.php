@@ -56,7 +56,7 @@ use PHPStan\Type\Type;
  * allow-lists are **call sites** (`Class::method`, count and reason): the one
  * id-scoped lookup the request path still needs is accepted only inside
  * `LogActivity::record` and only when the AST shows `whereKey(<scalar>)`
- * chained directly on that `query()`; the today's relation lookups are listed
+ * chained directly on that `query()`; the relation lookups are listed
  * with their reason. Each call site's `count` is enforced on the AST: a matching
  * node beyond it is flagged, so a second relation query in an
  * allow-listed method cannot hide behind the first.
@@ -72,9 +72,9 @@ final class ApplicationQueryRule implements Rule
     public const TABLE = 'applications';
 
     /**
-     * File-path segments that own the mirror and run off the request path
-     *Excluding by path, not by declared
-     * namespace, means a spoofed namespace cannot escape the rule.
+     * File-path segments that own the mirror and run off the request path.
+     * Excluding by path, not by declared namespace, means a spoofed namespace
+     * cannot escape the rule.
      *
      * @var list<string>
      */
@@ -122,6 +122,10 @@ final class ApplicationQueryRule implements Rule
         // the admin sees every project on every Engine, assigned or not, so
         // its lists, filters and the import assignment query it directly.
         'PanelAlpha\\AdminAreaController\\Projects\\AdminProjects',
+        // The project templates' frozen copies: hidden rows (`is_template`)
+        // no scoped read returns, so their one class records, marks and
+        // deletes them directly.
+        'PanelAlpha\\AdminAreaController\\Projects\\ProjectTemplateCopies',
         // The Admin Area's lookup of the service of each project of an Engine
         // (the IP Management tab): an admin read across every user.
         'PanelAlpha\\AdminAreaController\\Engine\\ProjectServices',
@@ -136,6 +140,18 @@ final class ApplicationQueryRule implements Rule
         // Multi's placement and server-delete guard: how many
         // projects sit on an Engine, across every user.
         'PanelAlpha\\EditionMulti\\Engines\\EngineProjects',
+        // A server's memory capacity: the memory limits of every project on
+        // an Engine, whoever owns it (placement and the Admin Area's server).
+        'PanelAlpha\\EditionPro\\Engines\\EngineCapacity',
+        // The Admin Area's top consumers: every project on the servers ranked
+        // by what it uses, whoever owns it.
+        'PanelAlpha\\AdminAreaController\\Projects\\ProjectUsageQueries',
+        // Project monitoring (Pro and up): the projects every uptime and speed
+        // run checks and the fleet overview, across every user.
+        'PanelAlpha\\AdminAreaController\\Monitoring\\MonitoredProjects',
+        // `panel:import-1x`: writes the mirror rows of a PanelAlpha 1.x
+        // panel's projects, off the request path, for no user in particular.
+        'App\\Support\\Import1x\\Importer',
     ];
 
     /**

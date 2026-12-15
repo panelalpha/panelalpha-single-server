@@ -16,6 +16,8 @@ parameters:
         - app
         - ../packages/engine-client/src
         - ../packages/hub/src
+        - ../packages/api-keys/src
+        - ../packages/api-logs/src
         - ../packages/client-area/src
         - ../packages/community/src
         - bootstrap

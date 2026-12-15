@@ -1,0 +1,24 @@
+{
+    "name": "panelalpha/api-keys",
+    "description": "API keys on Laravel Sanctum, one way for every PanelAlpha API: a key's surfaces and limits as Sanctum abilities, its revocation and IP allowlist, the operation a route is, and the one gate in the `api` middleware group that signs a key's owner in and holds the key to them. Knows nothing about the panel or the Engine: each application says, per owner model, which routes a key reaches and what else it checks.",
+    "type": "library",
+    "license": "Apache-2.0",
+    "require": {
+        "php": "^8.4",
+        "laravel/framework": "^13.0",
+        "laravel/sanctum": "^4.3"
+    },
+    "autoload": {
+        "psr-4": {
+            "PanelAlpha\\ApiKeys\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "PanelAlpha\\ApiKeys\\ApiKeysServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable"
+}
