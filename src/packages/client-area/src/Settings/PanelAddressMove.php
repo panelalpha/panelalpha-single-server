@@ -1,9 +1,10 @@
 <?php
 
-namespace PanelAlpha\Community\Settings;
+namespace PanelAlpha\ClientArea\Settings;
 
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\ClientArea\Contracts\PanelUrl;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -26,10 +27,17 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  * port, which redeploys the panel so APP_URL follows; then the old main domain, an addon by then, is deleted. The same host on another port is one `PUT` on
  * the main domain. Domains added by hand stay; the addon an older panel added for its URL goes too, and
  * so does the one a refused or failed move added itself.
+ *
+ * A host that already carries a trusted certificate (a name the panel answered on before and kept) is not ordered
+ * another one. When the authority only refuses for now (its rate limit: a name moved back and forth, a test box
+ * reinstalled), the move still goes through: the new host serves the Engine's certificate until one is issued, the
+ * old main domain stays as an addon with its own certificate, so the panel keeps answering there, and
+ * {@see self::finishPending()} (scheduled) asks again and removes the old name once the new one has its certificate.
+ * Any other refusal (the name does not point here, a zone no authority issues under) still stops the move.
  */
 final class PanelAddressMove
 {
-    public const string NOT_CONFIGURED = 'The panel does not know its own Engine project, so the domain cannot be registered.';
+    public const string NOT_CONFIGURED = 'The domain cannot be changed because the panel cannot find its own Engine project.';
 
     public const string SSL_FAILED = 'The SSL certificate could not be issued. Point the domain\'s DNS at this server and try again.';
 
@@ -48,12 +56,32 @@ final class PanelAddressMove
     /** `%1$s` is the host, `%2$s` the panel's project. */
     public const string HOST_NOT_ALLOWED = '%1$s is the server\'s own name, which only the server\'s operator can give to an app. Allow it once on the server with `pae system:public-routing:allow %2$s --host-domain`.';
 
+    /** `%1$s` the new host, `%2$s` the authority's refusal, `%3$s` the name that keeps answering. */
+    public const string CERTIFICATE_PENDING = 'The panel answers on %1$s now, but its certificate could not be issued yet: %2$s Until it is, browsers warn on %1$s; %3$s keeps answering with its own certificate. The panel asks for the certificate again every 15 minutes.';
+
+    /** The setting that holds the move waiting for its certificate: `{"host": …, "previous": …}`. */
+    public const string PENDING = 'panel_address.pending_certificate';
+
     private const int DEFAULT_PORT = 443;
+
+    /** The certificate status the Engine gives a certificate browsers accept (`CertificateStatus::TRUSTED`). */
+    private const string TRUSTED = 'trusted';
+
+    private ?string $warning = null;
 
     public function __construct(
         private readonly EngineResolver $engines,
         private readonly PanelUrl $panelUrl,
+        private readonly PanelSettings $settings,
     ) {}
+
+    /**
+     * What the last {@see move()} could not finish yet: the certificate the new host waits for, or null.
+     */
+    public function warning(): ?string
+    {
+        return $this->warning;
+    }
 
     /**
      * @return bool whether the panel's address changed: the old one no longer answers
@@ -62,20 +90,19 @@ final class PanelAddressMove
      */
     public function move(string $host, int $port): bool
     {
-        $username = SelfProject::username();
-        if ($username === null) {
+        $self = $this->selfProject();
+        if ($self === null) {
             abort(409, self::NOT_CONFIGURED);
         }
-
-        $engineId = $this->engines->defaultEngineId();
-        $project = new EngineProject($engineId, $username);
-        $api = new DomainsApi($this->engines->forEngine($engineId));
+        [$engineId, $project, $api] = $self;
 
         $domains = $this->engineCall(static fn (): array => $api->domains($project));
         $main = self::find($domains, static fn (array $domain): bool => ($domain['type'] ?? null) === 'main');
         $mainName = $main === null ? null : strtolower(Payload::string($main['domain'] ?? null));
 
+        $this->warning = null;
         $moved = false;
+        $pending = null;
         if ($host === $mainName) {
             if (self::mainPort($main) !== $port) {
                 self::assertMovable($main);
@@ -92,9 +119,10 @@ final class PanelAddressMove
 
             try {
                 // The server's own name is served with the certificate the Engine holds for it; the Engine refuses
-                // to request another under its shared zone.
-                if ($host !== $this->serverName($engineId)) {
-                    $this->requestSsl($api, $project, $host);
+                // to request another under its shared zone. A name that kept a trusted certificate needs none.
+                $keeps = $mainName !== null && $mainName !== '';
+                if ($host !== $this->serverName($engineId) && ($added || ! $this->hasTrustedCertificate($api, $project, $host))) {
+                    $pending = $this->requestSsl($api, $project, $host, deferRateLimit: $keeps);
                 }
 
                 $change = ['main' => true];
@@ -112,13 +140,128 @@ final class PanelAddressMove
             $moved = true;
 
             if ($mainName !== null && $mainName !== '') {
-                $this->delete($api, $project, $mainName);
+                if ($pending === null) {
+                    $this->delete($api, $project, $mainName);
+                } else {
+                    $this->warning = sprintf(self::CERTIFICATE_PENDING, $host, $pending, $mainName);
+                    Log::warning('The panel moved before its certificate could be issued.', ['domain' => $host, 'error' => $pending]);
+                }
             }
         }
 
         $this->dropPrevious($api, $project, $domains, $host, $mainName);
+        $this->settlePending($api, $project, $host, $pending === null ? null : (string) $mainName);
 
         return $moved;
+    }
+
+    /**
+     * The scheduled second half of a move whose certificate the authority refused for now: once the new host has a
+     * trusted certificate, the old name that kept answering goes. Nothing happens without such a move, while the
+     * authority still refuses, or when the Engine cannot be asked; a panel moved elsewhere since forgets it.
+     */
+    public function finishPending(): void
+    {
+        $pending = $this->pending();
+        $self = $this->selfProject();
+        if ($pending === null || $self === null) {
+            return;
+        }
+        [, $project, $api] = $self;
+
+        try {
+            $domains = $api->domains($project);
+        } catch (EngineException|EngineValidationException) {
+            return;
+        }
+        $main = self::find($domains, static fn (array $domain): bool => ($domain['type'] ?? null) === 'main');
+        if ($main === null || strtolower(Payload::string($main['domain'] ?? null)) !== $pending['host']) {
+            $this->settings->forget(self::PENDING);
+
+            return;
+        }
+
+        if (! $this->hasTrustedCertificate($api, $project, $pending['host'])) {
+            try {
+                $api->requestSslCert($project, $pending['host']);
+            } catch (EngineException|EngineValidationException $e) {
+                Log::info('The panel\'s certificate is still not issued.', ['domain' => $pending['host'], 'error' => $e->getMessage()]);
+
+                return;
+            }
+        }
+
+        $previous = self::find($domains, static fn (array $domain): bool => strtolower(Payload::string($domain['domain'] ?? null)) === $pending['previous']
+            && ($domain['type'] ?? null) !== 'main');
+        if ($previous !== null) {
+            $this->delete($api, $project, $pending['previous']);
+        }
+        $this->settings->forget(self::PENDING);
+    }
+
+    /**
+     * The panel's own project on the panel's own Engine, or null when the panel does not know it.
+     *
+     * @return ?array{0: int, 1: EngineProject, 2: DomainsApi}
+     */
+    private function selfProject(): ?array
+    {
+        $username = SelfProject::username();
+        if ($username === null) {
+            return null;
+        }
+        $engineId = $this->engines->defaultEngineId();
+
+        return [$engineId, new EngineProject($engineId, $username), new DomainsApi($this->engines->forEngine($engineId))];
+    }
+
+    /**
+     * After a move: a move that waits for its certificate is recorded; one recorded before is settled by this one,
+     * its kept name going unless it is the panel's address again.
+     */
+    private function settlePending(DomainsApi $api, EngineProject $project, string $host, ?string $keptName): void
+    {
+        $before = $this->pending();
+        if ($before !== null && $keptName === null && $before['host'] === $host) {
+            // Only the port changed: the move still waits for its certificate.
+            return;
+        }
+        if ($before !== null && $before['previous'] !== $host && $before['previous'] !== $keptName) {
+            $this->delete($api, $project, $before['previous']);
+        }
+
+        if ($keptName !== null) {
+            $this->settings->set(self::PENDING, (string) json_encode(['host' => $host, 'previous' => $keptName]));
+        } elseif ($before !== null) {
+            $this->settings->forget(self::PENDING);
+        }
+    }
+
+    /**
+     * @return ?array{host: string, previous: string}
+     */
+    private function pending(): ?array
+    {
+        $stored = json_decode((string) $this->settings->get(self::PENDING), true);
+        if (! is_array($stored)) {
+            return null;
+        }
+        $host = strtolower(Payload::string($stored['host'] ?? null));
+        $previous = strtolower(Payload::string($stored['previous'] ?? null));
+
+        return $host === '' || $previous === '' ? null : ['host' => $host, 'previous' => $previous];
+    }
+
+    /**
+     * Whether the Engine already serves the host a certificate browsers accept; false when it cannot say.
+     */
+    private function hasTrustedCertificate(DomainsApi $api, EngineProject $project, string $host): bool
+    {
+        try {
+            return Payload::string($api->installedSslCert($project, $host)['status'] ?? null) === self::TRUSTED;
+        } catch (EngineException|EngineValidationException) {
+            return false;
+        }
     }
 
     /**
@@ -150,16 +293,30 @@ final class PanelAddressMove
      * answer, read through `EngineErrors::message()`; a known refusal such as a name under a shared zone reads as the
      * panel's friendly sentence there. `SSL_FAILED` only when it says nothing.
      */
-    private function requestSsl(DomainsApi $api, EngineProject $project, string $host): void
+    private function requestSsl(DomainsApi $api, EngineProject $project, string $host, bool $deferRateLimit = false): ?string
     {
         try {
             $api->requestSslCert($project, $host);
+
+            return null;
         } catch (EngineValidationException $e) {
             $message = trim(EngineErrors::message($e));
+            if ($deferRateLimit && self::isRateLimited($e->getMessage().' '.$message)) {
+                return $message;
+            }
             throw ValidationException::withMessages(['url' => [$message !== '' ? $message : self::SSL_FAILED]]);
         } catch (EngineException) {
             abort(502, self::ENGINE_FAILED);
         }
+    }
+
+    /**
+     * The authority refuses for now, not for the name: its rate limits ("too many certificates (5) already issued
+     * for this exact set of identifiers …", "rateLimited"). The Engine passes the authority's text on (422).
+     */
+    private static function isRateLimited(string $message): bool
+    {
+        return preg_match('/too many (certificates|new orders|failed authorizations)|rate ?limit/i', $message) === 1;
     }
 
     /**
@@ -237,11 +394,9 @@ final class PanelAddressMove
      */
     private function refusal(EngineValidationException $e, EngineProject $project, string $host): string
     {
-        $codes = array_map(static fn (array $problem): string => Payload::string($problem['code'] ?? null), $e->problems);
-
         return match (true) {
-            in_array('https_port_not_allowed', $codes, true) => sprintf(self::PORTS_NOT_ALLOWED, $project->username),
-            in_array('host_domain_not_allowed', $codes, true) => sprintf(self::HOST_NOT_ALLOWED, $host, $project->username),
+            $e->hasProblem('https_port_not_allowed') => sprintf(self::PORTS_NOT_ALLOWED, $project->username),
+            $e->hasProblem('host_domain_not_allowed') => sprintf(self::HOST_NOT_ALLOWED, $host, $project->username),
             default => EngineErrors::message($e),
         };
     }

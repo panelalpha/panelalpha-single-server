@@ -8,8 +8,9 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Contracts\PanelSettings;
+use PanelAlpha\ClientArea\Settings\PanelAddressMove;
 use PanelAlpha\ClientArea\Support\EngineText;
-use PanelAlpha\Community\Settings\PanelAddressMove;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -245,6 +246,136 @@ class PanelAddressMoveGapsTest extends TestCase
         Log::shouldHaveReceived('warning')
             ->withArgs(fn (string $message, array $context): bool => $context['domain'] === 'new.example.com')
             ->once();
+    }
+
+    private const RATE_LIMITED = 'Could not obtain a certificate for new.example.com: too many certificates (5) already issued for this exact set of identifiers in the last 168h0m0s, retry after 2026-12-09 10:00:00 UTC: see https://letsencrypt.org/docs/rate-limits/';
+
+    /**
+     * The authority's rate limit refuses the certificate for now: the panel moves anyway, its old name stays (with its
+     * own certificate) so the panel keeps answering there, and the move is recorded for the scheduled retry.
+     */
+    public function test_a_rate_limited_certificate_moves_the_panel_and_keeps_the_old_name_answering(): void
+    {
+        $this->fakeEngine([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:511-516 (422, the authority's refusal)
+            'POST /domains/new.example.com/request-ssl-cert' => Http::response(['message' => self::RATE_LIMITED], 422),
+        ]);
+
+        $move = app(PanelAddressMove::class);
+        $this->assertTrue($move->move('new.example.com', 443));
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
+            && str_ends_with($request->url(), '/domains/new.example.com') && $request['main'] === true);
+        Http::assertNotSent(fn (Request $request): bool => $request->method() === 'DELETE');
+        $this->assertStringContainsString('too many certificates', (string) $move->warning());
+        $this->assertStringContainsString(self::MAIN.' keeps answering', (string) $move->warning());
+        $this->assertSame(
+            ['host' => 'new.example.com', 'previous' => self::MAIN],
+            json_decode((string) app(PanelSettings::class)->get(PanelAddressMove::PENDING), true),
+        );
+    }
+
+    /** A refusal for the name itself (its DNS) still stops the move, as before. */
+    public function test_a_certificate_refused_for_the_name_still_stops_the_move(): void
+    {
+        $this->fakeEngine([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:511-516 (422, the authority's refusal)
+            'POST /domains/new.example.com/request-ssl-cert' => Http::response(['message' => 'Could not obtain a certificate for new.example.com: DNS problem: NXDOMAIN looking up A for new.example.com'], 422),
+        ]);
+
+        try {
+            $this->move('new.example.com');
+            $this->fail('A name that does not point here must stop the move.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('NXDOMAIN', $e->errors()['url'][0]);
+        }
+        $this->assertNull(app(PanelSettings::class)->get(PanelAddressMove::PENDING));
+    }
+
+    /**
+     * The scheduled retry: while the authority still refuses nothing changes; once the certificate is issued the old
+     * name goes and the move is done.
+     */
+    public function test_the_retry_removes_the_kept_name_once_the_certificate_is_issued(): void
+    {
+        app(PanelSettings::class)->set(PanelAddressMove::PENDING, (string) json_encode(['host' => 'new.example.com', 'previous' => self::MAIN]));
+        $issued = false;
+        $this->fakeDomains([['new.example.com', 'main'], [self::MAIN, 'addon']], function (string $method, string $path) use (&$issued) {
+            if ($method === 'POST' && $path === '/domains/new.example.com/request-ssl-cert') {
+                return $issued
+                    // Engine: core/app/Http/Controllers/User/DomainController.php:505 -> requestSslCert
+                    ? Http::response(['data' => ['status' => 'trusted']])
+                    // Engine: core/app/Http/Controllers/User/DomainController.php:511-516 (422, the authority's refusal)
+                    : Http::response(['message' => self::RATE_LIMITED], 422);
+            }
+
+            return null;
+        });
+
+        app(PanelAddressMove::class)->finishPending();
+        Http::assertNotSent(fn (Request $request): bool => $request->method() === 'DELETE');
+        $this->assertNotNull(app(PanelSettings::class)->get(PanelAddressMove::PENDING));
+
+        $issued = true;
+        app(PanelAddressMove::class)->finishPending();
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE' && str_ends_with($request->url(), '/domains/'.self::MAIN));
+        $this->assertNull(app(PanelSettings::class)->get(PanelAddressMove::PENDING));
+    }
+
+    /**
+     * Back to the name that kept answering, with its trusted certificate: no new order (the one the authority would
+     * refuse), and the waiting move is settled.
+     */
+    public function test_moving_back_to_the_kept_name_orders_no_certificate(): void
+    {
+        app(PanelSettings::class)->set(PanelAddressMove::PENDING, (string) json_encode(['host' => 'new.example.com', 'previous' => self::MAIN]));
+        $this->fakeDomains([['new.example.com', 'main'], [self::MAIN, 'addon']], function (string $method, string $path) {
+            if ($method === 'GET' && $path === '/domains/'.self::MAIN.'/installed-ssl-cert') {
+                // Engine: core/app/Http/Controllers/User/DomainController.php:115 -> installedSslCert (CertificateStatus)
+                return Http::response(['data' => ['status' => 'trusted', 'self_signed' => false]]);
+            }
+
+            return null;
+        });
+
+        $this->assertTrue($this->move(self::MAIN));
+
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/request-ssl-cert'));
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE' && str_ends_with($request->url(), '/domains/new.example.com'));
+        Http::assertNotSent(fn (Request $request): bool => $request->method() === 'DELETE' && str_ends_with($request->url(), '/domains/'.self::MAIN));
+        $this->assertNull(app(PanelSettings::class)->get(PanelAddressMove::PENDING));
+    }
+
+    /**
+     * The panel's project with these domains; `$answer` decides first, any other change succeeds.
+     *
+     * @param  list<array{string, string}>  $rows  domain and type
+     * @param  callable(string, string): ?PromiseInterface  $answer
+     */
+    private function fakeDomains(array $rows, callable $answer): void
+    {
+        Http::fake(function (Request $request) use ($rows, $answer) {
+            $path = (string) parse_url($request->url(), PHP_URL_PATH);
+            if ($path === '/api/system/info') {
+                // Engine: core/app/Http/Controllers/SystemController.php:47 -> info, `cert_domain` is the server's own name
+                return Http::response(['data' => ['cert_domain' => 'server.example.net']]);
+            }
+            $path = substr($path, strlen('/api/projects/'.self::SELF));
+            $answered = $answer($request->method(), $path);
+            if ($answered !== null) {
+                return $answered;
+            }
+            if ($request->method() === 'GET' && $path === '/domains') {
+                return $this->domainsAnswer($rows);
+            }
+            if ($request->method() === 'GET') {
+                // Engine: core/app/Http/Controllers/User/DomainController.php:115 -> installedSslCert (the Engine's self-signed one)
+                return Http::response(['data' => ['status' => 'self_signed', 'self_signed' => true]]);
+            }
+
+            // Engine: core/app/Http/Controllers/User/DomainController.php:282 -> store; :361 -> update; :432 -> destroy
+            return Http::response(['data' => [], 'files_kept' => []]);
+        });
     }
 
     /**

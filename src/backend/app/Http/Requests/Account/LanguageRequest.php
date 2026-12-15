@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Account;
 
-use App\Services\Language\TranslationRepository;
+use App\Support\PanelLanguageList;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -17,7 +17,7 @@ final class LanguageRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'language' => ['required', 'string', Rule::in(app(TranslationRepository::class)->availableLanguages())],
+            'language' => ['required', 'string', Rule::in(PanelLanguageList::all())],
         ];
     }
 }

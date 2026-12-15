@@ -52,11 +52,20 @@ final class SettingsCommandsTest extends TestCase
         return $pem;
     }
 
+    /**
+     * An installed panel always has `app_id` (migration `…_generate_panel_app_id`); this is a table emptied by hand.
+     */
     public function test_get_without_a_name_says_so_when_there_are_no_settings(): void
     {
+        Setting::query()->delete();
+        Setting::forget();
+
         $this->artisan('settings:get')->expectsOutput('No settings.')->assertSuccessful();
     }
 
+    /**
+     * `app_id` is made at the install (migration `…_generate_panel_app_id`).
+     */
     public function test_get_without_a_name_lists_every_setting_sorted_and_reads_a_secret_as_plaintext(): void
     {
         Setting::set('zeta', 'last');
@@ -66,6 +75,7 @@ final class SettingsCommandsTest extends TestCase
         $this->artisan('settings:get')
             ->expectsTable(['Name', 'Value'], [
                 ['alpha', 'first'],
+                ['app_id', (string) Setting::get('app_id')],
                 ['engine-api-token', '1|secret-token'],
                 ['zeta', 'last'],
             ])
@@ -90,7 +100,7 @@ final class SettingsCommandsTest extends TestCase
         $this->artisan('settings:set', ['name' => 'userapp.name', 'value' => 'two'])->assertSuccessful();
 
         $this->assertSame('two', Setting::get('userapp.name'));
-        $this->assertDatabaseCount('settings', 1);
+        $this->assertSame(1, Setting::query()->where('name', 'userapp.name')->count());
     }
 
     public function test_set_stores_a_secret_encrypted_in_the_row(): void

@@ -3,11 +3,8 @@
 namespace PanelAlpha\ClientArea\Contracts;
 
 /**
- * The `admin` block of the Client Area's `/home` (old AuthController::home(),
- * packages/api/app/Http/Controllers/AuthController.php:943-956): present when
- * an admin is signed in to this Client Area session ("login as user"), so the
- * CA shows its way back to the Admin Area. Community has no admin: the
- * controller's default answers null; the paid Admin Area binds its own.
+ * The `admin` block of `/home`: present when an admin is signed in to this
+ * session ("login as user"), so the CA shows the way back to the Admin Area.
  */
 interface HomeAdminBlock
 {

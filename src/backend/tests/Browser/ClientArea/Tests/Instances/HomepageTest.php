@@ -12,7 +12,6 @@ use Tests\Browser\Support\PanelClient;
 use Tests\DuskTestCase;
 
 /**
- * Ported from packages/api/tests/Browser/ClientArea/Tests/Instances/HomepageTest.php.
  * The single-user Community panel already sees every project on the shared Engine, so
  * the "no instances" cases cannot be arranged without touching `wordpress`.
  */
@@ -50,8 +49,6 @@ class HomepageTest extends DuskTestCase
                 ->checkNotifications('Everything is good!', 15);
         });
 
-        // Legacy: HomepageTest.php:52-54 asserted the `notifications` table had
-        // no `App\Models\User` rows; v1 reads the CA's own list endpoint.
         $this->assertSame([], PanelClient::instance()->notifications());
     }
 

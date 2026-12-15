@@ -5,11 +5,9 @@ namespace PanelAlpha\ClientArea\Contracts;
 use Illuminate\Contracts\Auth\Authenticatable;
 
 /**
- * The Client Area's `/home` payload for a signed-in user (old
- * `AuthController::home()`), which a request that signs the user in answers –
- * the paid sign-up's `/register` and `/verify-code`, as the
- * host's own `/login`. The host owns `/home` and binds this, as it binds
- * {@see PanelSettings}; the controller binds no default.
+ * The Client Area's `/home` payload for a signed-in user, which every request
+ * that signs the user in answers (`/login`, the paid `/register` and
+ * `/verify-code`). The host binds it.
  */
 interface ClientAreaHome
 {

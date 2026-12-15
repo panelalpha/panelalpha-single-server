@@ -16,7 +16,7 @@ class LangController extends Controller
     ) {}
 
     /**
-     * PUT /api/user/language – persist the user's language (section B).
+     * PUT /api/user/language – persist the user's language.
      */
     public function setLanguage(LanguageRequest $request): JsonResponse
     {
@@ -28,7 +28,7 @@ class LangController extends Controller
     }
 
     /**
-     * PUT /api/user/dark-mode – persist the user's dark-mode preference (section B).
+     * PUT /api/user/dark-mode – persist the user's dark-mode preference.
      */
     public function setDarkMode(DarkModeRequest $request): JsonResponse
     {
@@ -41,7 +41,7 @@ class LangController extends Controller
 
     /**
      * Serve client-area translations for the given language.
-     * Always applies the single-server overlay (v1 is single-server only).
+     * Always applies the single-server overlay (the panel is single-server only).
      */
     public function index(string $lang): JsonResponse
     {

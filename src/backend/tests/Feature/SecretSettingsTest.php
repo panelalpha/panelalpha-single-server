@@ -7,13 +7,14 @@ use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
 use Tests\TestCase;
 
 /**
  * The Engine token is encrypted at rest with the app key (`Setting::ENCRYPTED`):
- * a copy of the SQLite file alone no longer hands out a token that reaches every
+ * a copy of the SQLite file alone does not hand out a token that reaches every
  * project on the Engine. Rows written before stay readable until the migration
  * seals them.
  *
@@ -43,6 +44,33 @@ final class SecretSettingsTest extends TestCase
         // The entrypoint compares the delivered token with `settings:get`.
         $this->artisan('settings:get', ['name' => 'engine-api-token'])->expectsOutput(self::TOKEN)->assertSuccessful();
         $this->artisan('settings:get')->expectsOutputToContain(self::TOKEN)->assertSuccessful();
+    }
+
+    /**
+     * A package names its own secrets through the controller's settings
+     * contract when it boots; they are sealed like the Engine token, and a
+     * name nobody named stays as given.
+     */
+    public function test_a_package_keeps_its_own_settings_encrypted_at_rest(): void
+    {
+        $settings = app(PanelSettings::class);
+        $settings->encryptAtRest('package-api-key');
+        $settings->encryptAtRest('package-api-key', 'package-other-secret');
+
+        $settings->set('package-api-key', 'sk-package-secret');
+        $settings->set('package-model', 'model-1');
+
+        $stored = $this->stored('package-api-key');
+        $this->assertStringStartsWith(Setting::ENCRYPTED_PREFIX, $stored);
+        $this->assertStringNotContainsString('sk-package-secret', $stored);
+        $this->assertSame('model-1', $this->stored('package-model'));
+
+        $this->assertSame('sk-package-secret', $settings->get('package-api-key'));
+        $this->assertSame('sk-package-secret', Setting::get('package-api-key'));
+        $this->assertTrue(Setting::isSecret('package-other-secret'));
+        $this->assertFalse(Setting::isSecret('package-model'));
+        // Named twice, kept once.
+        $this->assertCount(1, array_keys(app(Setting::PACKAGE_SECRETS), 'package-api-key', true));
     }
 
     public function test_a_plaintext_row_from_before_is_read_and_the_migration_seals_it(): void

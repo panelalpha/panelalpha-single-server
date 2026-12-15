@@ -8,9 +8,10 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
+use PanelAlpha\ClientArea\Settings\PanelAddressMove;
 use PanelAlpha\Hub\HubPairing;
+use PanelAlpha\Community\CommunityServiceProvider;
 use PanelAlpha\Community\Http\Requests\SettingsUrlRequest;
-use PanelAlpha\Community\Settings\PanelAddressMove;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -53,7 +54,7 @@ class SettingsTest extends TestCase
      */
     private function homeApp(): array
     {
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         return $this->getJson('/api/home')->assertOk()->json('app');
     }
 
@@ -62,10 +63,10 @@ class SettingsTest extends TestCase
         $client = $this->signedIn();
         $app = $this->homeApp();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
         $client->getJson('/api/community/settings')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (`apply`: name, default_language, default_date_format, languages, date_formats)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:707 (`apply`: name, default_language, default_date_format, languages, date_formats)
             ->assertExactJson([
                 'name' => $app['name'],
                 'default_language' => $app['default_language'],
@@ -74,7 +75,7 @@ class SettingsTest extends TestCase
                 'date_formats' => self::FORMATS,
                 'url' => $this->appUrl(),
             ])
-            // CA reads: packages/client-area/src/views/free/Settings.vue:418 (`apply` reads `data.name`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:132 (`apply` reads `data.name`)
             ->assertJsonPath('name', 'My Server')
             ->assertJsonPath('default_language', 'en')
             ->assertJsonPath('default_date_format', 'YYYY-MM-DD');
@@ -88,13 +89,13 @@ class SettingsTest extends TestCase
         $settings->set('userapp.default-language', '');
         $app = $this->homeApp();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
         $client->getJson('/api/community/settings')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:418 (`apply` reads `data.name`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:132 (`apply` reads `data.name`)
             ->assertJsonPath('name', 'My Server')
             ->assertJsonPath('name', $app['name'])
-            // CA reads: packages/client-area/src/views/free/Settings.vue:419 (`apply` reads `data.default_language`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:158 (`apply` reads `data.default_language`)
             ->assertJsonPath('default_language', 'en')
             ->assertJsonPath('default_language', $app['default_language']);
     }
@@ -103,10 +104,10 @@ class SettingsTest extends TestCase
     {
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:8
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28
         $client->putJson('/api/community/settings', $this->body())
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (`apply`, the same payload as GET)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:707 (`apply`, the same payload as GET)
             ->assertExactJson([
                 'name' => 'Office box',
                 'default_language' => 'en',
@@ -122,7 +123,7 @@ class SettingsTest extends TestCase
         $this->assertSame('DD.MM.YYYY', $settings->get('userapp.default-date-format'));
 
         $app = $this->homeApp();
-        // CA reads: packages/client-area/src/apis/Auth.js:51 (`store.commit('setHome', response.data)`)
+        // CA reads: src/frontend/client-area/src/shared/session/session.store.ts:57
         $this->assertSame('Office box', $app['name']);
         $this->assertSame('DD.MM.YYYY', $app['default_date_format']);
         $this->assertSame('en', $app['default_language']);
@@ -144,10 +145,10 @@ class SettingsTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('invalidBodies')]
     public function test_put_rejects_an_invalid_body(array $override, string $field): void
     {
-        // CA: packages/client-area/src/apis/FreePanel.js:8
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28
         $this->signedIn()->putJson('/api/community/settings', $this->body($override))
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/Settings.vue:451 (`fail` maps the 422 `errors` to the fields by request key)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (`fail` maps the 422 `errors` to the fields by request key)
             ->assertJsonValidationErrors($field);
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.name'));
@@ -155,9 +156,9 @@ class SettingsTest extends TestCase
 
     public function test_a_guest_gets_401(): void
     {
-        // CA: packages/client-area/src/apis/FreePanel.js:5
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
         $this->getJson('/api/community/settings')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/FreePanel.js:8
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28
         $this->putJson('/api/community/settings', $this->body())->assertUnauthorized();
     }
 
@@ -166,9 +167,9 @@ class SettingsTest extends TestCase
         $this->bindMultiUserEdition([]);
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
         $client->getJson('/api/community/settings')->assertNotFound();
-        // CA: packages/client-area/src/apis/FreePanel.js:8
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28
         $client->putJson('/api/community/settings', $this->body())->assertNotFound();
         // The gate answers before validation: an invalid body is still a 404.
         $client->putJson('/api/community/settings', [])->assertNotFound();
@@ -177,16 +178,39 @@ class SettingsTest extends TestCase
     public function test_the_settings_routes_are_throttled(): void
     {
         $client = $this->signedIn();
-        for ($i = 0; $i < 30; $i++) {
-            // CA: packages/client-area/src/apis/FreePanel.js:5
+        for ($i = 0; $i < CommunityServiceProvider::SETTINGS_READS_PER_MINUTE; $i++) {
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
             $client->getJson('/api/community/settings')->assertOk();
         }
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
         $client->getJson('/api/community/settings')->assertStatus(429);
     }
 
-    // ----- Application URL (`PUT /api/community/settings/url`) -----------------------------------------------------
+    /**
+     * One Settings page load reads 4-5 of the settings, backups, backup key and API access routes, so the reads have
+     * their own budget; the writes keep 30 a minute.
+     */
+    public function test_settings_reads_have_their_own_budget_and_the_writes_keep_theirs(): void
+    {
+        $client = $this->signedIn();
+        for ($i = 0; $i < CommunityServiceProvider::SETTINGS_WRITES_PER_MINUTE; $i++) {
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+            $client->putJson('/api/community/settings/url', [])->assertStatus(422);
+        }
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+        $client->putJson('/api/community/settings/url', [])->assertStatus(429);
+
+        // Six Settings page loads in a minute (two tabs reloading), after the writes ran out: the reads still answer.
+        for ($i = 0; $i < 30; $i++) {
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
+            $client->getJson('/api/community/settings')->assertOk();
+        }
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+        $client->putJson('/api/community/settings/url', [])->assertStatus(429);
+    }
+
+    // Application URL (`PUT /api/community/settings/url`).
     //
     // On a current Engine the save moves the panel: the old
     // panel only added the host as an alias; `moved` is read by client-area-next alone.
@@ -318,31 +342,31 @@ class SettingsTest extends TestCase
         $this->fakeEngine($this->ownDomains());
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', ['url' => 'https://X.example.com/'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://x.example.com', 'moved' => true]);
 
         $this->assertSame('https://x.example.com', app(PanelSettings::class)->get('userapp.url'));
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
         $client->getJson('/api/community/settings')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:414 (`apply` reads `data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:200 (`apply` reads `data.url`)
             ->assertJsonPath('url', 'https://x.example.com');
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', ['url' => 'https://panel.example.com:8443'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44 (`data.url`)
             ->assertJsonPath('url', 'https://panel.example.com:8443');
 
         // An explicit :443 is the default port, as the Engine's PA_PUBLIC_URL leaves it out.
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', ['url' => 'https://panel.example.com:443'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44 (`data.url`)
             ->assertJsonPath('url', 'https://panel.example.com');
     }
 
@@ -372,10 +396,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         Http::fake();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => $url])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (Api.getErrorMessages on `errors`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (Api.getErrorMessages on `errors`)
             ->assertJsonValidationErrors('url');
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
@@ -387,10 +411,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         Http::fake();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'http://panel.example.com:8080'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (the inline error from `errors.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
             ->assertJsonPath('errors.url.0', SettingsUrlRequest::NOT_HTTPS);
     }
 
@@ -400,10 +424,10 @@ class SettingsTest extends TestCase
         Http::fake();
 
         foreach (['https://x.example.com/path', 'https://x.example.com?q=1', 'https://x.example.com/?', 'https://x.example.com/#top', 'https://user:pass@x.example.com'] as $url) {
-            // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
             $this->signedIn()->putJson('/api/community/settings/url', ['url' => $url])
                 ->assertStatus(422)
-                // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (the inline error from `errors.url`)
+                // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
                 ->assertJsonPath('errors.url.0', SettingsUrlRequest::NOT_AN_ORIGIN);
         }
 
@@ -417,10 +441,10 @@ class SettingsTest extends TestCase
         Http::fake();
 
         foreach (['https://panel.example.com:99999', 'https://panel.example.com:0', 'http://panel.example.com:65536'] as $url) {
-            // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
             $this->signedIn()->putJson('/api/community/settings/url', ['url' => $url])
                 ->assertStatus(422)
-                // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (the inline error from `errors.url`)
+                // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
                 ->assertJsonPath('errors.url.0', SettingsUrlRequest::BAD_PORT);
         }
 
@@ -430,16 +454,16 @@ class SettingsTest extends TestCase
 
     public function test_put_url_gates(): void
     {
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->putJson('/api/community/settings/url', ['url' => 'https://x.example.com'])->assertUnauthorized();
 
         $this->bindMultiUserEdition([]);
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', ['url' => 'https://x.example.com'])->assertNotFound();
         // The gate answers before validation: an invalid body is still a 404.
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', [])->assertNotFound();
     }
 
@@ -447,11 +471,11 @@ class SettingsTest extends TestCase
     {
         $client = $this->signedIn();
         for ($i = 0; $i < 30; $i++) {
-            // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
             $client->putJson('/api/community/settings/url', [])->assertStatus(422);
         }
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', [])->assertStatus(429);
     }
 
@@ -465,10 +489,10 @@ class SettingsTest extends TestCase
         ]);
         app(PanelSettings::class)->set('userapp.url', 'https://old.example.com');
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://new.example.com', 'moved' => true]);
 
         // The Engine's order: add, certificate, make it the main domain (a redeploy), delete the old main. The addon
@@ -488,14 +512,16 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine([...$this->ownDomains(), $this->domainRow('new.example.com', 'addon')]);
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com:8443'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://new.example.com:8443', 'moved' => true]);
 
-        // A host that is already a domain is not created again.
+        // A host that is already a domain is not created again; its certificate is read first (a trusted one is
+        // not ordered again) and, the Engine's self-signed one here, ordered.
         $this->assertSame([
+            ['GET /domains/new.example.com/installed-ssl-cert', []],
             ['POST /domains/new.example.com/request-ssl-cert', []],
             ['PUT /domains/new.example.com', ['main' => true, 'https_ports' => [8443], 'https_port' => 8443]],
             ['DELETE /domains/'.self::MAIN, []],
@@ -507,10 +533,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains());
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://'.strtoupper(self::SERVER_NAME)])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://'.self::SERVER_NAME, 'moved' => true]);
 
         // The Engine refuses a certificate under its shared zone; the name has the Engine's own.
@@ -526,10 +552,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains());
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://'.self::MAIN.':8443'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://'.self::MAIN.':8443', 'moved' => true]);
 
         $this->assertSame([
@@ -542,10 +568,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine([$this->domainRow(self::MAIN, 'main', [8443])]);
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://'.self::MAIN])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://'.self::MAIN, 'moved' => true]);
 
         $this->assertSame([
@@ -559,10 +585,10 @@ class SettingsTest extends TestCase
         $this->fakeEngine([...$this->ownDomains(), $this->domainRow('old.example.com', 'addon')]);
         app(PanelSettings::class)->set('userapp.url', 'https://old.example.com');
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://'.self::MAIN])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertExactJson(['url' => 'https://'.self::MAIN, 'moved' => false]);
 
         $this->assertSame([['DELETE /domains/old.example.com', []]], $this->domainCalls());
@@ -576,19 +602,19 @@ class SettingsTest extends TestCase
         $this->fakeEngine([['id' => 1, 'domain' => self::MAIN, 'type' => 'main', 'details' => ['aliases' => []]]]);
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (the inline error from `errors.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
             ->assertJsonPath('errors.url.0', PanelAddressMove::ENGINE_TOO_OLD);
         $this->assertSame([], $this->domainCalls());
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
 
         // The address the panel has needs no move, so it is saved as before.
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $client->putJson('/api/community/settings/url', ['url' => 'https://'.self::MAIN])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertJsonPath('moved', false);
     }
 
@@ -611,10 +637,10 @@ class SettingsTest extends TestCase
         $this->fakeEngine($this->ownDomains(), update: 422, problem: $code);
         app(PanelSettings::class)->set('userapp.url', 'https://old.example.com');
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com:8443'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (the inline error from `errors.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
             ->assertJsonPath('errors.url.0', $message);
 
         $this->assertSame('https://old.example.com', app(PanelSettings::class)->get('userapp.url'));
@@ -626,10 +652,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains(), update: 409);
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(409)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:179 (`Api.getErrorMessage` shows `message`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44 (`Api.getErrorMessage` shows `message`)
             ->assertJsonPath('message', PanelAddressMove::BUSY);
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
@@ -642,10 +668,10 @@ class SettingsTest extends TestCase
         $this->fakeEngine($this->ownDomains(), delete: 422);
         Log::spy();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:172 (`data.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertJsonPath('moved', true);
 
         $this->assertSame('https://new.example.com', app(PanelSettings::class)->get('userapp.url'));
@@ -658,10 +684,10 @@ class SettingsTest extends TestCase
         $this->fakeEngine($this->ownDomains(), ssl: 422);
         app(PanelSettings::class)->set('userapp.url', 'https://old.example.com');
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (the inline error from `errors.url`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
             ->assertJsonPath('errors.url.0', 'Could not obtain a certificate for x: DNS problem');
 
         // The domain added for the attempt goes again, and nothing else changes.
@@ -678,10 +704,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains(), ssl: 500);
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(502)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:179 (`Api.getErrorMessage` shows `message`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44 (`Api.getErrorMessage` shows `message`)
             ->assertJsonPath('message', PanelAddressMove::ENGINE_FAILED);
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
@@ -698,10 +724,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains(), list: 500);
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(502)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:179 (`Api.getErrorMessage` shows `message`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44 (`Api.getErrorMessage` shows `message`)
             ->assertJsonPath('message', PanelAddressMove::ENGINE_FAILED);
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
@@ -712,10 +738,10 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains(), create: 422);
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:175 (Api.getErrorMessages on `errors`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (Api.getErrorMessages on `errors`)
             ->assertJsonValidationErrors('url');
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
@@ -726,10 +752,10 @@ class SettingsTest extends TestCase
         config(['client-area.self_project' => '']);
         Http::fake();
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
             ->assertStatus(409)
-            // CA reads: packages/client-area/src/views/free/UrlChangeModal.vue:179 (`Api.getErrorMessage` shows `message`)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44 (`Api.getErrorMessage` shows `message`)
             ->assertJsonPath('message', PanelAddressMove::NOT_CONFIGURED);
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.url'));
@@ -743,7 +769,7 @@ class SettingsTest extends TestCase
         $hub = app(HubPairing::class);
         $hub->store('srv-1', 'secret', 'https://hub.example.com', 'Acme', 'https://old.example.com');
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])->assertOk();
 
         $this->assertSame('https://new.example.com', $hub->adminUrl());
@@ -757,7 +783,7 @@ class SettingsTest extends TestCase
         $this->selfProject();
         $this->fakeEngine($this->ownDomains());
 
-        // CA: packages/client-area/src/views/free/UrlChangeModal.vue:171
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
         $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])->assertOk();
 
         $this->assertDatabaseMissing('settings', ['name' => 'hub.admin_url']);
@@ -765,7 +791,7 @@ class SettingsTest extends TestCase
         Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/api/panel/v1/report'));
     }
 
-    // ----- Sites base domain (`/api/community/settings/sites-base-domain`) -----------------------------------------
+    // Sites base domain (`/api/community/settings/sites-base-domain`).
     //
     // The old Community Settings page had no such field (the operator ran `pae sites:base-domain` on the Engine); only
     // client-area-next calls these routes, so the citations name the old Community settings API they sit beside.
@@ -800,10 +826,10 @@ class SettingsTest extends TestCase
         // Engine: core/app/Http/Controllers/SystemController.php:45 -> info, {data:{sites_base_domain, project_domain_bases, sites_certificates, panelalpha_online}}
         Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => self::systemInfo()])]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:32 (the Community settings API; this route is client-area-next's only)
         $this->signedIn()->getJson('/api/community/settings/sites-base-domain')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (a flat body, as `apply` reads; client-area-next's fields)
+            // CA reads: src/frontend/client-area/src/views/account/settings/project-domains.ts:41 (a flat body, as `apply` reads; client-area-next's fields)
             ->assertExactJson([
                 'sites_base_domain' => null,
                 'project_domain_bases' => [
@@ -827,10 +853,10 @@ class SettingsTest extends TestCase
         // Engine: core/app/Http/Controllers/SystemController.php:45 -> info (an older Engine: no project_domain_bases)
         Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => $info])]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:32 (the Community settings API; this route is client-area-next's only)
         $this->signedIn()->getJson('/api/community/settings/sites-base-domain')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (a flat body, as `apply` reads; client-area-next's fields)
+            // CA reads: src/frontend/client-area/src/views/account/settings/project-domains.ts:66 (a flat body, as `apply` reads; client-area-next's fields)
             ->assertJsonPath('project_domain_bases', null)
             ->assertJsonPath('panelalpha_online_error', 'Site quota used up');
     }
@@ -852,10 +878,10 @@ class SettingsTest extends TestCase
         });
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
         $client->putJson('/api/community/settings/sites-base-domain', ['sites_base_domain' => ' mariusz.panelalpha.com '])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (the same body as GET, read after the change)
+            // CA reads: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the same body as GET, read after the change)
             ->assertJsonPath('sites_base_domain', 'mariusz.panelalpha.com')
             ->assertJsonPath('project_domain_bases.0', ['base' => 'mariusz.panelalpha.com', 'source' => 'sites_base_domain', 'suffixed' => false, 'publicly_resolvable' => null]);
         Http::assertSent(static fn (Request $request): bool => $request->method() === 'PUT'
@@ -863,19 +889,19 @@ class SettingsTest extends TestCase
             && $request->data() === ['sites_base_domain' => 'mariusz.panelalpha.com']);
 
         // An empty field clears it: the Engine forgets the setting and names new projects its own way again.
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
         $client->putJson('/api/community/settings/sites-base-domain', ['sites_base_domain' => ''])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (the same body as GET, read after the change)
+            // CA reads: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the same body as GET, read after the change)
             ->assertJsonPath('sites_base_domain', null)
             ->assertJsonPath('project_domain_bases.0.source', 'panelalpha_online');
         Http::assertSent(static fn (Request $request): bool => $request->method() === 'PUT' && $request->data() === ['sites_base_domain' => '']);
 
         // A body without the field is the panel's 422, before the Engine.
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
         $client->putJson('/api/community/settings/sites-base-domain', [])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/Settings.vue:451 (`fail` maps the 422 `errors` by request key)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (`fail` maps the 422 `errors` by request key)
             ->assertJsonValidationErrors('sites_base_domain');
         Http::assertSentCount(4);
     }
@@ -888,10 +914,10 @@ class SettingsTest extends TestCase
             'errors' => ['sites_base_domain' => ['localhost is not a hostname sites can be named under.']],
         ], 422)]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
         $this->signedIn()->putJson('/api/community/settings/sites-base-domain', ['sites_base_domain' => 'localhost'])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/Settings.vue:451 (`fail` maps the 422 `errors` by request key)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (`fail` maps the 422 `errors` by request key)
             ->assertJsonPath('errors.sites_base_domain.0', 'localhost is not a hostname sites can be named under.');
     }
 
@@ -911,17 +937,17 @@ class SettingsTest extends TestCase
         });
         $client = $this->signedIn();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the whole General form in one request)
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28 (the whole General form in one request)
         $client->putJson('/api/community/settings', $this->body(['sites_base_domain' => ' projects.example.com ']))
             ->assertOk()
-            // CA reads: packages/client-area/src/views/free/Settings.vue:413 (`apply`, the same payload as GET)
+            // CA reads: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:29 (`apply`, the same payload as GET)
             ->assertJsonPath('name', 'Office box');
 
         $this->assertSame([['sites_base_domain' => 'projects.example.com']], $sent);
         $this->assertSame('Office box', app(PanelSettings::class)->get('userapp.name'));
 
         // A body without the field - what the Client Area sends, as the domain has its own request - leaves the Engine alone.
-        // CA: packages/client-area/src/apis/FreePanel.js:8
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28
         $client->putJson('/api/community/settings', $this->body())->assertOk();
         $this->assertCount(1, $sent);
     }
@@ -934,10 +960,10 @@ class SettingsTest extends TestCase
             'errors' => ['sites_base_domain' => ['not_a_domain is not a hostname sites can be named under.']],
         ], 422)]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the whole General form in one request)
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28 (the whole General form in one request)
         $this->signedIn()->putJson('/api/community/settings', $this->body(['sites_base_domain' => 'not_a_domain']))
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/views/free/Settings.vue:451 (`fail` maps the 422 `errors` by request key)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (`fail` maps the 422 `errors` by request key)
             ->assertJsonPath('errors.sites_base_domain.0', 'not_a_domain is not a hostname sites can be named under.');
 
         $this->assertNull(app(PanelSettings::class)->get('userapp.name'));
@@ -947,16 +973,16 @@ class SettingsTest extends TestCase
     {
         Http::fake();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:32 (the Community settings API; this route is client-area-next's only)
         $this->getJson('/api/community/settings/sites-base-domain')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
         $this->putJson('/api/community/settings/sites-base-domain', ['sites_base_domain' => 'example.com'])->assertUnauthorized();
 
         $this->bindMultiUserEdition([]);
         $client = $this->signedIn();
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:32 (the Community settings API; this route is client-area-next's only)
         $client->getJson('/api/community/settings/sites-base-domain')->assertNotFound();
-        // CA: packages/client-area/src/apis/FreePanel.js:8 (the Community settings API; this route is client-area-next's only)
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
         $client->putJson('/api/community/settings/sites-base-domain', ['sites_base_domain' => 'example.com'])->assertNotFound();
 
         Http::assertNothingSent();

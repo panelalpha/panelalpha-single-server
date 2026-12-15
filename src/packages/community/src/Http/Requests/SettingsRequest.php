@@ -22,10 +22,8 @@ class SettingsRequest extends FormRequest
     /**
      * @return array<string, mixed>
      */
-    public function rules(?PanelLanguages $languages = null): array
+    public function rules(PanelLanguages $languages): array
     {
-        $languages ??= app(PanelLanguages::class);
-
         return [
             'name' => ['required', 'string', 'max:255'],
             'default_language' => ['required', 'string', Rule::in($languages->codes())],

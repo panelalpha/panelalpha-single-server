@@ -26,4 +26,14 @@ final class PanelSettingsStore implements PanelSettings
         Setting::query()->whereIn('name', $names)->delete();
         Setting::forget();
     }
+
+    public function reload(): void
+    {
+        Setting::forget();
+    }
+
+    public function encryptAtRest(string ...$names): void
+    {
+        Setting::encryptAtRest(...$names);
+    }
 }

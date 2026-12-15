@@ -18,7 +18,7 @@ class SettingsUrlRequest extends FormRequest
 {
     public const string NOT_HTTPS = 'The panel is served over HTTPS only, so its address starts with https://.';
 
-    public const string NOT_AN_ORIGIN = 'Enter an address such as https://panel.example.com, without a path, query or fragment.';
+    public const string NOT_AN_ORIGIN = 'Enter an address such as https://panel.example.com, without anything after the domain name.';
 
     public const string BAD_PORT = 'The port must be a number from 1 to 65535.';
 

@@ -30,7 +30,7 @@ final class TranslationRepository
             throw ValidationException::withMessages(['Invalid language']);
         }
 
-        // v1 is single-server only, so the overlay always applies.
+        // The panel is single-server only, so the overlay always applies.
         $overlayPath = resource_path("lang/{$lang}/clientarea/translation.single-server.json");
         if (File::exists($overlayPath)) {
             $overrides = self::decodeObject(json_decode(File::get($overlayPath), true));
@@ -40,19 +40,6 @@ final class TranslationRepository
         }
 
         return $decoded;
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function availableLanguages(): array
-    {
-        $languages = [];
-        foreach (Payload::strings(File::directories(resource_path('lang'))) as $directory) {
-            $languages[] = basename($directory);
-        }
-
-        return $languages;
     }
 
     /**

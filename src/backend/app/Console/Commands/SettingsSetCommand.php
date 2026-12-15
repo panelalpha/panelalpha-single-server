@@ -45,8 +45,7 @@ class SettingsSetCommand extends Command
 
     /**
      * The Engine CA setting holds a PEM certificate Guzzle verifies against, so
-     * an invalid one would break every Engine call. Everything
-     * else keeps the old free-form behaviour.
+     * an invalid one would break every Engine call. Other settings are free-form.
      */
     private function validateValue(string $name, string $value): bool
     {

@@ -18,17 +18,23 @@ class Setting extends Model
     public const string VALUES = 'settings.values';
 
     /**
-     * Settings kept encrypted at rest with the app key (`APP_KEY`, persisted
-     * in /app/data/app_key, never in the database): the Engine token reaches
-     * every project on the Engine, so a copy of the SQLite file alone must not
-     * hand it out. Written and read only through set() and get(); the
-     * migration `…_encrypt_secret_settings` sealed the rows written before.
+     * Settings kept encrypted at rest with the app key (persisted in
+     * /app/data/app_key, never in the database): the Engine token reaches every
+     * project, so a copy of the SQLite file alone must not hand it out. Written
+     * and read only through set() and get(); packages add theirs through
+     * {@see self::encryptAtRest()}.
      */
     public const array ENCRYPTED = ['engine-api-token'];
 
     /**
-     * The mark of an encrypted value. A value without it is a plaintext row
-     * from before the encryption, which get() still reads.
+     * The container key of the secret names packages added
+     * ({@see self::encryptAtRest()}): kept for the application's lifetime, so a
+     * long-running worker keeps them between jobs.
+     */
+    public const string PACKAGE_SECRETS = 'settings.package-secrets';
+
+    /**
+     * The mark of an encrypted value. get() still reads an unmarked plaintext row.
      */
     public const string ENCRYPTED_PREFIX = 'encrypted:';
 
@@ -68,7 +74,26 @@ class Setting extends Model
 
     public static function isSecret(string $name): bool
     {
-        return in_array($name, self::ENCRYPTED, true);
+        return in_array($name, self::ENCRYPTED, true) || in_array($name, self::packageSecrets(), true);
+    }
+
+    /**
+     * Keep a package's settings encrypted at rest like {@see self::ENCRYPTED};
+     * called by the package when it boots.
+     */
+    public static function encryptAtRest(string ...$names): void
+    {
+        Container::getInstance()->instance(self::PACKAGE_SECRETS, array_values(array_unique([...self::packageSecrets(), ...$names])));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function packageSecrets(): array
+    {
+        $container = Container::getInstance();
+
+        return $container->bound(self::PACKAGE_SECRETS) ? Payload::strings($container->make(self::PACKAGE_SECRETS)) : [];
     }
 
     /**
@@ -90,10 +115,9 @@ class Setting extends Model
     }
 
     /**
-     * A secret's plaintext. A row from before the encryption is read as it is;
-     * one sealed with another app key (a lost /app/data/app_key) reads as unset
-     * – the Engine connection then answers "not configured", and the entrypoint
-     * writes the token the Engine delivers again at the next start.
+     * A secret's plaintext. An unmarked row is read as it is; one sealed with
+     * another app key reads as unset, and the entrypoint writes the Engine token
+     * again at the next start.
      */
     private static function reveal(string $name, string $stored): ?string
     {
@@ -112,11 +136,9 @@ class Setting extends Model
     }
 
     /**
-     * Every setting, read with one query per request or queued job instead of
-     * one per key (`/home` used to read 23 keys one by one). The map is a
-     * scoped container instance, which Laravel forgets between requests and
-     * between queued jobs, so a long-running worker never keeps a stale value.
-     * The values are the stored ones: get() decrypts a secret.
+     * Every setting, read with one query per request or queued job. The map is
+     * a scoped container instance, so a long-running worker never keeps a stale
+     * value. The values are the stored ones: get() decrypts a secret.
      *
      * @return array<string, mixed>
      */
