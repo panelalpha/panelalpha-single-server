@@ -9,7 +9,6 @@ use Tests\TestCase;
 
 /**
  * @see packages/client-area/src/apis/Api.js (Echo authorisation), routes/channels.php
- * @see Architecture §4.4 step 5 (channel auth on the session)
  */
 class BroadcastingAuthTest extends TestCase
 {
@@ -17,7 +16,7 @@ class BroadcastingAuthTest extends TestCase
 
     public function test_guest_cannot_authenticate_broadcast(): void
     {
-        // CA: packages/client-area/src/main.js:27 (the Echo endpoint `${apiUrl}/broadcasting/auth`)
+        // CA: src/frontend/client-area/src/shared/realtime/echo-client.ts:111 (the Echo endpoint `${apiUrl}/broadcasting/auth`)
         $this->postJson('/api/broadcasting/auth', [
             'socket_id' => '1234.5678',
             'channel_name' => 'private-user.deadbeef',
@@ -32,8 +31,8 @@ class BroadcastingAuthTest extends TestCase
 
         $hash = $user->gravatarHash();
 
-        // CA: packages/client-area/src/main.js:27 (the Echo endpoint `${apiUrl}/broadcasting/auth`)
-        // CA reads: packages/client-area/src/main.js:27 (Echo expects the `{auth}` envelope)
+        // CA: src/frontend/client-area/src/shared/realtime/echo-client.ts:111 (the Echo endpoint `${apiUrl}/broadcasting/auth`)
+        // CA reads: src/frontend/client-area/src/shared/realtime/echo-client.ts:120 (Echo expects the `{auth}` envelope)
         $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/broadcasting/auth', [
@@ -50,7 +49,7 @@ class BroadcastingAuthTest extends TestCase
             'email' => 'ws@example.com',
         ]);
 
-        // CA: packages/client-area/src/main.js:27 (the Echo endpoint `${apiUrl}/broadcasting/auth`)
+        // CA: src/frontend/client-area/src/shared/realtime/echo-client.ts:111 (the Echo endpoint `${apiUrl}/broadcasting/auth`)
         $response = $this->actingAs($user)
             ->withHeader('Origin', 'http://'.TestNetwork::LOOPBACK.':9080')
             ->postJson('/api/broadcasting/auth', [

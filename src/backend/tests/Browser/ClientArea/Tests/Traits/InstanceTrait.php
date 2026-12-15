@@ -3,14 +3,9 @@
 namespace Tests\Browser\ClientArea\Tests\Traits;
 
 /**
- * Fixtures shared by the ported Instances/Hosting tests.
- *
- * The old tests built a Plan/Server/Service chain in the panel database and
- * created a WordPress instance through onboarding. v1 has no such tables and the
- * suite runs against the lead's shared Engine, so the instance-dependent tests
- * are skipped.
- * The helpers are kept so every ported test still compiles and shows the old
- * flow.
+ * Fixtures shared by the Instances/Hosting browser tests. The panel has no
+ * plan, server or service tables and the suite runs against a shared Engine,
+ * so the instance-dependent tests are skipped.
  */
 trait InstanceTrait
 {
@@ -20,8 +15,7 @@ trait InstanceTrait
     }
 
     /**
-     * The old `setPlan()` built `plans` rows; the config keys the browser steps
-     * read are kept here.
+     * The plan config keys the browser steps read.
      */
     private function setPlan(
         string $whmPackage,

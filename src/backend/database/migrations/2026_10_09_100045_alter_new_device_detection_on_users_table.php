@@ -5,9 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * `new_device_detection` is a set of signals (old panel enum: "ip, device,
- * browser"…), not a boolean. The previous migration added it as boolean;
- * replace it with a nullable string on the same column (SQLite has no enum).
+ * `new_device_detection` is a set of signals ("ip, device, browser"…), not a
+ * boolean: a nullable string on the same column (SQLite has no enum).
  */
 return new class extends Migration
 {

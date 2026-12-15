@@ -7,15 +7,10 @@ use RuntimeException;
 use Tests\TestCase;
 
 /**
- * The storage bootstrap moved from an inline `! is_dir` + `mkdir`
- * loop in `bootstrap/app.php` into `App\Support\StorageDirectories::ensure()`,
- * which uses the race-safe `! is_dir && ! @mkdir && ! is_dir` form. Two
- * php-fpm workers (or a worker and the queue) booting on a fresh data directory
- * could otherwise race and the loser would get `mkdir(): File exists`; a real
- * failure must name the path.
- *
- * The K4 fresh-directory behaviour (`FreshDataDirectoryTest`) still proves the
- * whole tree is created on boot; this class proves the helper's own edges.
+ * `StorageDirectories::ensure()` uses the race-safe `! is_dir && ! @mkdir && ! is_dir`
+ * form: two php-fpm workers (or a worker and the queue) booting on a fresh data
+ * directory must not fail with `mkdir(): File exists`; a real failure names the path.
+ * `FreshDataDirectoryTest` proves the whole tree is created on boot.
  *
  * @see src/backend/bootstrap/app.php
  * @see src/backend/app/Support/StorageDirectories.php

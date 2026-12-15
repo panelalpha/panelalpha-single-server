@@ -7,8 +7,8 @@ use GuzzleHttp\Cookie\CookieJar;
 use RuntimeException;
 
 /**
- * Thin HTTP client for the live panel the Dusk suite drives, used to replace the
- * old tests' database reads with API reads. It signs in
+ * Thin HTTP client for the live panel the Dusk suite drives, for the reads the
+ * tests make through the API. It signs in
  * once per process with the credentials from DUSK_USER_FILE and keeps the
  * session cookie, so it never opens more sessions than necessary.
  */
@@ -75,8 +75,7 @@ final class PanelClient
     }
 
     /**
-     * The user's notifications as the CA list endpoint returns them; used to
-     * replace the old `notifications` table read.
+     * The user's notifications as the CA list endpoint returns them.
      *
      * @return list<array<string, mixed>>
      */

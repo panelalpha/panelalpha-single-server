@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# Run the ported Client Area Dusk suite against a live v1 panel.
+# Run the ported Client Area Dusk suite against a live panel.
 #
 # Both processes run in containers, so the host needs only Docker:
 # Chrome in selenium/standalone-chrome, reached through
 # DUSK_DRIVER_URL, and the suite itself in the composer:2 image the hermetic
-# gate already uses (PHP 8.5). This is NOT part of the hermetic gate:
+# gate already uses (PHP 8.4). This is NOT part of the hermetic gate:
 # `php artisan test` uses phpunit.xml, which has no Browser testsuite.
 #
 # Usage:

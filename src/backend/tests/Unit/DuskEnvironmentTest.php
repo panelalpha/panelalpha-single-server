@@ -9,7 +9,7 @@ use Tests\Browser\Support\DuskUser;
 use Tests\TestCase;
 
 /**
- * The Dusk suite only ever runs against a live panel the lead points it at, so
+ * The Dusk suite only ever runs against a live panel, so
  * the one hermetic part is how it reads that configuration: the
  * base URL, the WebDriver endpoint and the user file must come from the
  * environment, and the user-file parser must never leak the password.

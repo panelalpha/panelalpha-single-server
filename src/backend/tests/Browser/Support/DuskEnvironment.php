@@ -10,7 +10,7 @@ use RuntimeException;
  * come from the process environment so the same suite runs against any panel
  * and never carries credentials in git.
  *
- * The suite targets a **live** v1 panel that is already provisioned and
+ * The suite targets a **live** panel that is already provisioned and
  * connected to a real Engine; it never boots the app's
  * own database, so it does not create users or instances itself.
  */

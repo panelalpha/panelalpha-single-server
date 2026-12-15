@@ -5,11 +5,9 @@ use Illuminate\Database\Migrations\Migration;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /*
- * The Engine token was kept in plaintext in `settings` (entrypoint.sh writes it
- * at every start from PANELALPHA_ENGINE_TOKEN). Seal every secret row
- * (`Setting::ENCRYPTED`) that is still plaintext with the app key; a sealed one
- * is left alone, so the migration can run on any database. Setting::get() reads
- * both forms, so nothing breaks between the code and the migration.
+ * Seal every secret row (`Setting::ENCRYPTED`) that is still plaintext with the
+ * app key; a sealed one is left alone, so the migration can run on any database.
+ * Setting::get() reads both forms.
  */
 return new class extends Migration
 {

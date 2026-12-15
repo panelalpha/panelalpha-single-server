@@ -32,9 +32,6 @@ class AccountController extends Controller
 
     /**
      * PUT /api/user/edit/email – change the e-mail after confirming the password.
-     *
-     * The old panel returned `success:false` on success (a bug); v1 returns the
-     * correct value.
      */
     public function updateEmail(EmailUpdateRequest $request): JsonResponse
     {

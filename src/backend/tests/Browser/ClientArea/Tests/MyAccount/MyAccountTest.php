@@ -11,13 +11,9 @@ use Tests\Browser\Helpers\Helper;
 use Tests\DuskTestCase;
 
 /**
- * Ported from packages/api/tests/Browser/ClientArea/Tests/MyAccount/MyAccountTest.php.
- *
- * The suite signs in as the lead's live user (DUSK_USER_FILE), so every test
- * that would change that account (name, email, password, 2FA secret, device
- * notifications) or end its sessions is skipped with a reason instead of
- * damaging the account. Reads use
- * `/api/user/devices` instead of the old `devices` table.
+ * The suite signs in as a live user (DUSK_USER_FILE), so every test that would
+ * change that account (name, email, password, 2FA secret, device notifications)
+ * or end its sessions is skipped with a reason.
  */
 class MyAccountTest extends DuskTestCase
 {
@@ -59,10 +55,6 @@ class MyAccountTest extends DuskTestCase
                 ->press('Save Changes')
                 ->errorMessage('The given data was invalid.');
         });
-        // Legacy: MyAccountTest.php:76-82 asserted `users` unchanged. The empty
-        // submit must not change anything; a follow-up read of the live profile
-        // would be the API replacement, but it is covered by the validation
-        // error above.
     }
 
     /**
@@ -96,7 +88,6 @@ class MyAccountTest extends DuskTestCase
                 ->changeEmail($data['password'], $data['email'])
                 ->errorMessage('Invalid Password');
         });
-        // Legacy: MyAccountTest.php:120-125 asserted the email was not stored.
     }
 
     /**
@@ -117,7 +108,6 @@ class MyAccountTest extends DuskTestCase
                 ->waitForTextIn('@password-required', 'The password is required')
                 ->waitForTextIn('@new-email-required', 'The email is required');
         });
-        // Legacy: MyAccountTest.php:145-149 asserted the old email is unchanged.
     }
 
     /**
@@ -308,8 +298,7 @@ class MyAccountTest extends DuskTestCase
     }
 
     /**
-     * The old `Helper::getDevices()` read the `devices` table; v1 reads
-     * `/api/user/devices`.
+     * The current session's device row from `/api/user/devices`.
      */
     private function getDevices(int $userId): object
     {

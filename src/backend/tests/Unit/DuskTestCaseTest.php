@@ -11,7 +11,7 @@ use Tests\TestCase;
 /**
  * The Dusk base class must take the panel URL and the test user from the
  * environment, never from a hard-coded value, so the same
- * suite can point at any panel the lead provides.
+ * suite can point at any panel.
  */
 final class DuskTestCaseTest extends TestCase
 {

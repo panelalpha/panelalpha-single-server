@@ -116,12 +116,9 @@ return [
     |
     */
 
-    // A literal prefix, not one derived from APP_NAME: the scheduler inherits the
-    // container's APP_NAME (.panelalpha/files/.env:6), but php-fpm runs with
-    // clear_env=yes and reads backend/.env only, where APP_NAME is unset. An
-    // APP_NAME-derived prefix split every scheduler cache write from the web read
-    //E.g. the /home running-task badge. The one container shares
-    // one keyspace, so a constant keeps both processes in sync.
+    // A literal prefix, not one derived from APP_NAME: the scheduler sees the
+    // container's APP_NAME but php-fpm (clear_env=yes) does not, and both must
+    // share one keyspace.
     'prefix' => 'panelalpha-v1-cache-',
 
     /*

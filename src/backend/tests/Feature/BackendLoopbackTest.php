@@ -6,12 +6,9 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * The backend server (:82) is an internal hop that only the
- * container nginx may reach. It used to `listen 82` on every interface and
- * `docker-compose.yml` published `9082:82`, so a client on the Docker network
- * could bypass the front server's routing. The server now binds the IPv4
- * loopback address and the host mapping is gone; the front servers on 80/81
- * keep proxying to it.
+ * The backend server (:82) is an internal hop that only the container nginx may
+ * reach: it binds the IPv4 loopback and is not published, so a client on the
+ * Docker network cannot bypass the front server's routing.
  *
  * It must **not** bind `[::1]:82`. On a host with IPv6 disabled
  * (`ipv6.disable=1`, `net.ipv6.conf.all.disable_ipv6=1`) that bind fails with
@@ -34,8 +31,7 @@ class BackendLoopbackTest extends TestCase
         // No IPv6 loopback bind. Where IPv6 is disabled that bind
         // fails (bind() to [::1]:82, EADDRNOTAVAIL) and nginx refuses to start.
         $this->assertStringNotContainsString('listen [::1]:82', $server);
-        // No wildcard bind may come back: that is what made :82 reachable from
-        // the docker gateway.
+        // No wildcard bind: it would make :82 reachable from the docker gateway.
         $this->assertStringNotContainsString('listen 82 default_server;', $server);
         $this->assertStringNotContainsString('listen '.TestNetwork::ANY.':82', $server);
         $this->assertStringNotContainsString('listen [::]:82', $server);

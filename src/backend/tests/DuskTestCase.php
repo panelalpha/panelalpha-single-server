@@ -11,7 +11,7 @@ use Tests\Browser\Support\DuskEnvironment;
 use Tests\Browser\Support\DuskUser;
 
 /**
- * Dusk base class for the ported Client Area browser tests.
+ * Dusk base class for the Client Area browser tests.
  *
  * The browser is remote: Chrome runs in the container `run-dusk.sh` starts and
  * is reached through DUSK_DRIVER_URL. The tests sign in as the pre-provisioned
@@ -53,7 +53,7 @@ abstract class DuskTestCase extends BaseTestCase
     }
 
     /**
-     * The live panel user every ported test signs in as.
+     * The live panel user every test signs in as.
      */
     protected function testUser(): DuskUser
     {
@@ -61,9 +61,8 @@ abstract class DuskTestCase extends BaseTestCase
     }
 
     /**
-     * A ported case that stops on a legacy selector the
-     * served Client Area no longer renders is recorded as a mismatch, never
-     * rewritten to pass. The checked-in `@auth-logo`
+     * A case that stops on a selector the served Client Area no longer renders
+     * is recorded as a mismatch, never rewritten to pass. The checked-in `@auth-logo`
      * (`tests/Browser/ClientArea/Pages/Page.php:19`) is a
      * `v-col.login-container` image in the served build
      * (`packages/client-area/src/views/Login.vue:4-16`), so every browser case

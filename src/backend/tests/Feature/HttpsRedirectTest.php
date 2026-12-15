@@ -15,10 +15,7 @@ use Tests\TestCase;
  * The container nginx decides it from the X-Forwarded-Proto of a trusted front
  * proxy only (`$realip_remote_addr != $remote_addr`, write-trusted-proxies.sh),
  * so the Engine's health check and any direct hit are never redirected. The
- * redirect itself was probed in a real nginx (the generated snippet behind a
- * trusted range: proxy http -> 308 with path and query, proxy https -> 200,
- * a direct hit with a forged header -> 200); the real image runs `nginx -t` on
- * it in backend/scripts/check-container-config.sh.
+ * real image runs `nginx -t` on it in backend/scripts/check-container-config.sh.
  *
  * @see src/backend/scripts/write-https-redirect.sh
  * @see src/entrypoint.sh (https redirect block)

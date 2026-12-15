@@ -100,9 +100,7 @@ class InstancePage extends Page
      */
     public function createService(Browser $browser, int $userId, int $planId): void
     {
-        // Legacy: the old `Helper::setTestService()` wrote a `services` row. v1
-        // has no such table; the ported instance tests are skipped and this
-        // step is kept only to show the old flow.
+        // The panel has one virtual service and no `services` table: nothing to create.
     }
 
     /**
@@ -115,8 +113,7 @@ class InstancePage extends Page
     {
         $faker = \Faker\Factory::create();
         $config = $plan->config;
-        // Legacy: the old `Service::count()` read the `services` table. v1 has
-        // one virtual service; the ported instance tests are skipped.
+        // The panel has one virtual service.
         $services = 1;
 
         // Standard Onboarding

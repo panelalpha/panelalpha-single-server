@@ -3,11 +3,9 @@
 namespace App\Support;
 
 /**
- * Minimal user-agent → {browser, device} parser for the device list (section B).
- * The old panel used matomo/device-detector; v1 only needs the two labels the
- * Client Area shows (browser icon + OS name), so this avoids a dependency. A
- * label is null when the agent names no browser or system (API clients, curl);
- * the Client Area prints its own fallback for that.
+ * Minimal user-agent → {browser, device} parser for the device list: the Client
+ * Area shows only these two labels, so no device-detector dependency. A label
+ * is null when the agent names no browser or system (API clients, curl).
  */
 final class UserAgent
 {

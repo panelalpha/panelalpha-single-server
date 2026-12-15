@@ -6,8 +6,8 @@ use RuntimeException;
 
 /**
  * The Client Area user the Dusk suite signs in as, read from DUSK_USER_FILE
- * (`email=`, `password=`, optional `url=`) – the file the lead provides; the
- * password is never logged or embedded in an exception.
+ * (`email=`, `password=`, optional `url=`); the password is never logged or
+ * embedded in an exception.
  */
 final readonly class DuskUser
 {

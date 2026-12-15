@@ -21,7 +21,7 @@ class CreateUser implements FirstUserCreator
      */
     public function create(string $email, string $password, ?string $name = null): User
     {
-        $email = strtolower(trim($email));
+        $email = mb_strtolower(trim($email));
 
         Validator::make(
             ['email' => $email, 'password' => $password],
@@ -42,7 +42,7 @@ class CreateUser implements FirstUserCreator
      */
     public function createWithGeneratedPassword(string $email, ?string $name = null): User
     {
-        $email = strtolower(trim($email));
+        $email = mb_strtolower(trim($email));
 
         Validator::make(
             ['email' => $email],

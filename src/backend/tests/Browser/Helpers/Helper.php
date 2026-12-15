@@ -7,12 +7,11 @@ use Tests\Browser\Support\DuskEnvironment;
 use Tests\Browser\Support\PanelClient;
 
 /**
- * Fixtures for the ported Client Area Dusk tests.
+ * Fixtures for the Client Area Dusk tests.
  *
  * The suite runs against a live, already-provisioned panel, so it never creates
  * a user or an instance itself: `setTestUser()` builds the in-memory user the
- * login page types in, and `getDevices()` replaces the old `Device` table read
- * with the panel's own `/api/user/devices` (marked `// Legacy:`).
+ * login page types in, and `getDevices()` reads the panel's own `/api/user/devices`.
  */
 final class Helper
 {
@@ -40,8 +39,7 @@ final class Helper
     }
 
     /**
-     * The device row the CA shows for the current session (old
-     * `Helper::getDevices()` read `devices`; v1 reads `/api/user/devices`).
+     * The device row the CA shows for the current session (`/api/user/devices`).
      */
     public static function getDevices(int $userId): object
     {

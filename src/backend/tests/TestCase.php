@@ -11,9 +11,8 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
 
-        // No test may touch the network: every Engine/provider call is faked
-        //A test that forgets its fake fails with
-        // Laravel's own "stray request" exception instead of silently passing.
+        // No test may touch the network: every Engine/provider call is faked, and
+        // a test that forgets its fake fails with Laravel's "stray request" exception.
         Http::preventStrayRequests();
     }
 }

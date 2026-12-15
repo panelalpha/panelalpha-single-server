@@ -7,8 +7,8 @@ use PanelAlpha\ClientArea\Support\QueryString;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The V20 typing pass introduced QueryString so a controller
- * never casts an array query value to string. A missing value and an array both
+ * QueryString keeps a controller from casting an array query value to
+ * string. A missing value and an array both
  * read as `''` – the array is ignored, not answered with a 422 – while a scalar
  * keeps its text.
  */

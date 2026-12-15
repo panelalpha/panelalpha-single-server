@@ -11,11 +11,8 @@ use Tests\Browser\ClientArea\Tests\Traits\UserTrait;
 use Tests\DuskTestCase;
 
 /**
- * Ported from packages/api/tests/Browser/ClientArea/Tests/Instances/CreateInstanceTest.php.
- *
- * Every case drives the WordPress onboarding; the deployed Engine does not carry
- * the `wp/*` endpoints yet, so these are N/A. The old
- * steps are kept in each method so the port is visible.
+ * Every case drives the WordPress onboarding, whose `wp/*` endpoints the
+ * deployed Engine does not carry, so these are skipped.
  */
 class CreateInstanceTest extends DuskTestCase
 {

@@ -5,9 +5,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Profile fields the Client Area reads from /home. The old
- * panel kept them on `users`; v1 starts from the bare Laravel skeleton, so
- * they are added here rather than in the committed users migration.
+ * Profile fields the Client Area reads from /home, on `users` as in 1.x.
  */
 return new class extends Migration
 {
