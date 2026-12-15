@@ -5,11 +5,14 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Requests\Project\PushToAppRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\StagingRequest;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\ProjectReplaceMark;
 use PanelAlpha\ClientArea\Projects\StagingService;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
+use Throwable;
 
 /**
  * Staging of one project. The Engine owns the copy; the
@@ -45,16 +48,51 @@ final class StagingController extends Controller
 
     public function pushToLive(PushToAppRequest $request, Application $application): JsonResponse
     {
-        $this->staging->pushToLive($application, $request->validated());
+        $this->whileReplacing($application->stagingOf, fn () => $this->staging->pushToLive($application, $request->validated()));
 
         return response()->json(['success' => true]);
     }
 
     public function pushToStaging(PushToAppRequest $request, Application $application): JsonResponse
     {
-        $this->staging->pushToStaging($application, $request->validated());
+        $this->whileReplacing($this->newestStaging($application), fn () => $this->staging->pushToStaging($application, $request->validated()));
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * The staging a push to staging targets: the newest one, as
+     * {@see StagingService::pushToStaging()} picks it.
+     */
+    private function newestStaging(Application $live): ?Application
+    {
+        $newest = $live->stagings->sortByDesc('id')->first();
+
+        return $newest instanceof Application ? $newest : null;
+    }
+
+    /**
+     * Marks the push's target as being replaced ({@see ProjectReplaceMark}) so
+     * its file manager and WordPress tools refuse writes until the push
+     * watcher ends; set before the Engine call (a fast watcher cannot clear it
+     * first) and cleared when the push is refused, unless another restore or
+     * push set it first: that one's watcher ends it.
+     *
+     * @param  callable(): void  $push
+     */
+    private function whileReplacing(?Application $target, callable $push): void
+    {
+        $owned = $target !== null && ProjectReplaceMark::start($target->id);
+
+        try {
+            $push();
+        } catch (Throwable $e) {
+            if ($target !== null && $owned) {
+                ProjectReplaceMark::end($target->id);
+            }
+
+            throw $e;
+        }
     }
 
     /**
@@ -86,14 +124,13 @@ final class StagingController extends Controller
      * `InstanceLogMixin::getCreatedStagingInfo`), so the parent goes first and
      * the staging second. MySQL re-sorts JSON object keys, so the activity
      * presenter rebuilds that order from the snapshot ids when it presents the
-     * row. A FormRequest copies the attribute bag, so set it on the canonical
-     * request the middleware reads.
+     * row.
      */
     private function logStaging(Application $parent, Application $staging): void
     {
-        request()->attributes->set('activity', [
-            'App\\Models\\Application:'.$parent->id => $this->stagingSnapshot($parent),
-            'App\\Models\\Application:'.$staging->id => $this->stagingSnapshot($staging),
+        RequestActivity::attach([
+            RequestActivity::projectKey($parent->id) => $this->stagingSnapshot($parent),
+            RequestActivity::projectKey($staging->id) => $this->stagingSnapshot($staging),
         ]);
     }
 

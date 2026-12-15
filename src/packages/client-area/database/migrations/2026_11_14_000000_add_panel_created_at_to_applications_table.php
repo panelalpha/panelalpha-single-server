@@ -6,13 +6,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * When this panel asked the Engine to create the project (null for a row the
- * sync mirrored for a project another panel or the operator created): what
- * panel-wide project defaults, such as the automatic-backup schedule, may be
- * applied to.
- *
- * A `pending` row is one the panel created and is still waiting for, so the
- * back-fill is exactly those.
+ * When this panel asked the Engine to create the project (null for a project
+ * created elsewhere): panel-wide defaults, such as the automatic-backup
+ * schedule, apply only to these. The back-fill takes the `pending` rows.
  */
 return new class extends Migration
 {

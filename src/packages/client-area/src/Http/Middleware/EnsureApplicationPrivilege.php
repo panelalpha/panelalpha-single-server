@@ -15,6 +15,9 @@ use Symfony\Component\HttpFoundation\Response;
  *   Route::put('/projects/{application}/wordpress/plugins/{plugin}/activate', ...)
  *       ->middleware('privilege:wordpress.manage_plugins');
  *
+ * More names (`privilege:a,b`) allow the request when the user has any of
+ * them: a read several Client Area pages make, each behind its own privilege.
+ *
  * Needs the {application} route parameter (already resolved and scoped to the
  * user by ApplicationRepository through route binding).
  */
@@ -25,7 +28,7 @@ final class EnsureApplicationPrivilege
     /**
      * @param  Closure(Request): Response  $next
      */
-    public function handle(Request $request, Closure $next, string $privilege): Response
+    public function handle(Request $request, Closure $next, string $privilege, string ...$orPrivileges): Response
     {
         $application = $request->route('application');
         $user = $request->user();
@@ -34,10 +37,12 @@ final class EnsureApplicationPrivilege
             abort(403);
         }
 
-        if (! $this->access->allows($user, $application, $privilege)) {
-            abort(403, 'You do not have permission to perform this action.');
+        foreach ([$privilege, ...$orPrivileges] as $name) {
+            if ($this->access->allows($user, $application, $name)) {
+                return $next($request);
+            }
         }
 
-        return $next($request);
+        abort(403, 'You do not have permission to perform this action.');
     }
 }

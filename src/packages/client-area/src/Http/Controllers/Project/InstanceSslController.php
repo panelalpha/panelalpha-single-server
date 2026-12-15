@@ -12,12 +12,7 @@ use PanelAlpha\ClientArea\Hosting\DomainProbe;
  * (`ssl/certificate/detected-by-url`): the certificate the project's own domain
  * really serves, from the Engine's `ssl-check`, with its validity verdict
  * (`status`, `valid`, `expires_at`, `days_remaining`, `points_here`,
- * `serves_installed`) – never a panel-side TLS handshake. Moved to
- * legacy with the probe.
- *
- * Permanent panel code: every certificate read goes through the Engine's
- * `ssl-check` and the reachability probe stays panel-side, so it moved from
- * client-area-legacy into the controller.
+ * `serves_installed`) – never a panel-side TLS handshake.
  */
 final class InstanceSslController extends Controller
 {

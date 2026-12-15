@@ -67,7 +67,7 @@ final class ProtectedProjectTest extends TestCase
                 'details' => ['template' => 'dind', 'git_repo' => self::REPO, 'git_branch' => 'main'],
             ], $project)),
         ]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         // The deploy guard reads the Engine's newest deploy before the refusal
         //Nothing runs.
@@ -82,9 +82,9 @@ final class ProtectedProjectTest extends TestCase
     private function assertRefused(TestResponse $response): void
     {
         $response->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Api.js:80 (key-0 errors show the bare message)
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:49-50 (key-0 errors show the bare message)
             ->assertJsonPath('errors.0.0', ProtectedProject::REFUSAL)
-        // CA reads: packages/client-area/src/apis/Api.js:85 (`message` when there are no errors)
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:56-57 (`message` when there are no errors)
             ->assertJsonPath('message', ProtectedProject::REFUSAL);
     }
 
@@ -129,7 +129,7 @@ final class ProtectedProjectTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true]);
 
         $this->assertRefused($response);
@@ -146,12 +146,12 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user, false);
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy (409 + ProjectBusyException)
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy (409 + ProjectBusyException)
             'engine.example.com/api/projects/site1' => Http::response(['message' => 'Project is busy', 'code' => 'project_busy'], 409),
         ]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(409);
     }
@@ -162,7 +162,7 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true]));
 
         $this->assertEngineNotCalled('/projects/site1', 'DELETE');
@@ -176,7 +176,7 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: src/components/modal/GitRedeployModal.vue:401
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
             ->postJson("/api/projects/{$application->id}/redeploy", ['branch' => 'main']));
 
         $this->assertEngineNotCalled('/git/pull');
@@ -191,7 +191,7 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user, true, ['details' => ['template' => 'dind']]);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: src/components/modal/FilesUploadVersionModal.vue:500
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
                 'HTTP_ACCEPT' => 'application/json',
@@ -206,13 +206,13 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:294 (`Api.post('/instances/{id}/git/pull', {strategy})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
             ->postJson("/api/projects/{$application->id}/git/pull", ['strategy' => 'ff']));
         $this->assertRefused($this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:387 (`Api.post('/instances/{id}/git/revert')`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:88
             ->postJson("/api/projects/{$application->id}/git/revert"));
         $this->assertRefused($this->actingAs($user)
-        // CA: packages/client-area/src/mixins/GitActionsMixin.js:264 (`Api.put('/instances/{id}/change-branch', {branch})`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
             ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop']));
 
         $this->assertEngineNotCalled('/git/');
@@ -224,10 +224,10 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com']));
         $this->assertRefused($this->actingAs($user)
-        // CA: packages/client-area/src/mixins/DomainsActionsMixin.js:519
+        // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
             ->putJson("/api/server-accounts/{$application->id}/domains/shop.example.com/set-as-primary"));
 
         $this->assertEngineNotCalled('/projects/site1', 'PUT');
@@ -241,7 +241,7 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'kv',
@@ -256,7 +256,7 @@ final class ProtectedProjectTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/env-vars' => Http::response(['data' => ['keys' => ['APP_ENV']]])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'kv',
@@ -274,16 +274,16 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
         $base = '/api/services/'.VirtualService::ID.'/containers/'.$application->id;
 
-        // `down` is not a project action any more: its 422 `action` is
+        // `down` is not a project action: its 422 `action` is
         // `ProxyRuleContainerTest::test_the_down_project_action_is_refused`.
         foreach (['stop', 'restart'] as $action) {
             $this->assertRefused($this->actingAs($user)
-            // CA: packages/client-area/src/apis/Hosting.js:83
+            // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:100
                 ->postJson($base.'/action', ['action' => $action]));
         }
         foreach (['stop', 'restart'] as $action) {
             $this->assertRefused($this->actingAs($user)
-            // CA: packages/client-area/src/apis/Hosting.js:84
+            // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:105
                 ->postJson($base.'/web/action', ['action' => $action]));
         }
         $this->assertEngineNotCalled('/containers/');
@@ -295,11 +295,11 @@ final class ProtectedProjectTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Hosting.js:83
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:100
             ->postJson($base.'/action', ['action' => 'up'])
             ->assertOk();
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Hosting.js:84
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:105
             ->postJson($base.'/web/action', ['action' => 'start'])
             ->assertOk();
         Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/containers/action') && $request['action'] === 'up');
@@ -322,7 +322,7 @@ final class ProtectedProjectTest extends TestCase
         ]);
 
         $this->assertRefused($this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:563
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
             ->putJson("/api/projects/{$staging->id}/push-to-live", ['overwrite_files' => true, 'push_db' => true]));
         $this->assertEngineNotCalled('/push');
 
@@ -334,7 +334,7 @@ final class ProtectedProjectTest extends TestCase
         ), 'task_id' => 43], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$live->id}/push-to-staging", ['overwrite_files' => true, 'push_db' => true])
             ->assertOk();
         Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/projects/site1/push')
@@ -351,7 +351,7 @@ final class ProtectedProjectTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/domains/shop.example.com' => Http::response(['data' => ['id' => 1]])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/DomainsActionsMixin.js:457
+        // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:85
             ->deleteJson("/api/server-accounts/{$application->id}/domains/shop.example.com")
             ->assertOk();
         Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
@@ -363,11 +363,11 @@ final class ProtectedProjectTest extends TestCase
         $user = User::factory()->create();
         $application = $this->protectedApplication($user, false);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 

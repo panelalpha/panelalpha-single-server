@@ -25,14 +25,8 @@ use Tests\TestCase;
  * Old: `packages/api/routes/api.php:450`, `CollaborateController.php:29-53`,
  * `Atarim.php:62-84` (panel-built URL, no Engine call).
  *
- * The route and controller moved into client-area-legacy. The settings stay in the host's `settings`
- * table: the host binds them as the controller's `AtarimSettings`, the link
- * reads only that value, and `/home` keeps reading the host side.
- *
- * The collaboration link is a Client Area feature, so the route
- * file, the controller and `AtarimCollaborationLink` moved on from legacy into
- * client-area. Method, URI, middleware and every answer below are
- * unchanged; only the action and the route name differ.
+ * The settings stay in the host's `settings` table: the host binds them as the
+ * controller's `AtarimSettings`, and `/home` keeps reading the host side.
  */
 class CollaborationLinkTest extends TestCase
 {
@@ -54,13 +48,13 @@ class CollaborationLinkTest extends TestCase
         ]);
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/collaboration-link");
 
         $response->assertOk();
 
-        // CA reads: packages/client-area/src/mixins/CollaborationLinkMixin.js:14
+        // CA reads: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $url = $response->json('url');
         $this->assertIsString($url);
 
@@ -86,13 +80,13 @@ class CollaborationLinkTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/collaboration-link");
 
         $response->assertOk();
 
-        // CA reads: packages/client-area/src/mixins/CollaborationLinkMixin.js:14
+        // CA reads: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $url = $response->json('url');
         $this->assertIsString($url);
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
@@ -113,13 +107,13 @@ class CollaborationLinkTest extends TestCase
         ]);
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/collaboration-link");
 
         $response->assertOk();
 
-        // CA reads: packages/client-area/src/mixins/CollaborationLinkMixin.js:14
+        // CA reads: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $url = $response->json('url');
         $this->assertIsString($url);
         $this->assertStringContainsString('email=ada%2Btag%26co%40example.com', $url);
@@ -134,11 +128,11 @@ class CollaborationLinkTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/collaboration-link");
 
-        // CA reads: packages/client-area/src/apis/Api.js:77 (numeric error keys show the message alone)
+        // CA reads: src/frontend/client-area/src/entities/project/use-collaboration-link.ts:18 (numeric error keys show the message alone)
         $response->assertStatus(422)
             ->assertJsonPath('errors.0.0', 'Integration is disabled');
     }
@@ -150,7 +144,7 @@ class CollaborationLinkTest extends TestCase
         $application = $this->syncedApplication($user);
         $this->denyPrivilege('general.collaboration');
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/collaboration-link")
             ->assertForbidden();
@@ -158,7 +152,7 @@ class CollaborationLinkTest extends TestCase
 
     public function test_collaboration_link_requires_authentication(): void
     {
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $this->getJson('/api/projects/1/collaboration-link')->assertUnauthorized();
     }
 
@@ -168,7 +162,7 @@ class CollaborationLinkTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:136 -> listAll()
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/999/collaboration-link')
             ->assertNotFound();
@@ -183,7 +177,7 @@ class CollaborationLinkTest extends TestCase
         $this->assertSame('api/projects/{application}/collaboration-link', $route->uri());
         $this->assertSame(CollaborationLinkController::class, $route->getActionName());
         // The host's stack: `api`, `auth` and the old privilege, no `activity`.
-        $this->assertSame(['api', 'auth', 'privilege:general.collaboration'], $route->gatherMiddleware());
+        $this->assertSame(['api', 'auth', 'user-action', 'privilege:general.collaboration'], $route->gatherMiddleware());
         $this->assertSame(['application' => '[0-9]+'], $route->wheres);
 
         $this->assertNull(Route::getRoutes()->getByName('client-area-legacy.projects.collaboration_link'));
@@ -202,10 +196,8 @@ class CollaborationLinkTest extends TestCase
     }
 
     /**
-     * The moved classes are controller code without a backlog
-     * marker. Neither can sit in a queued payload, a cache or a session (a
-     * route action and a static URL builder), so their client-area-legacy
-     * names get no alias.
+     * Neither class can sit in a queued payload, a cache or a session (a route
+     * action and a static URL builder), so their client-area-legacy names get no alias.
      *
      * @param  class-string  $class
      */
@@ -245,11 +237,11 @@ class CollaborationLinkTest extends TestCase
         $user = User::factory()->create(['email' => 'user@example.com']);
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/mixins/CollaborationLinkMixin.js:12
+        // CA: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/collaboration-link");
 
-        // CA reads: packages/client-area/src/mixins/CollaborationLinkMixin.js:14
+        // CA reads: src/frontend/client-area/src/entities/project/collaboration-link.api.ts:8
         $response->assertOk();
         parse_str((string) parse_url((string) $response->json('url'), PHP_URL_QUERY), $query);
         $this->assertSame('bound42', $query['_from'] ?? null);
@@ -259,10 +251,10 @@ class CollaborationLinkTest extends TestCase
     {
         $this->enableAtarim();
 
-        // CA: packages/client-area/src/apis/Auth.js:50
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $response = $this->actingAs(User::factory()->create())->getJson('/api/home');
 
-        // CA reads: packages/client-area/src/store/store.js:264
+        // CA reads: src/frontend/client-area/src/views/projects/InstanceItem.vue:425
         $response->assertOk()->assertJsonPath('app.integrations.atarim_enabled', true);
     }
 }

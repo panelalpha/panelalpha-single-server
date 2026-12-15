@@ -2,7 +2,11 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use PanelAlpha\ClientArea\Support\DemoMode;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
+use PanelAlpha\ClientArea\Contracts\ServiceDnsEmail;
 use PanelAlpha\ClientArea\Contracts\StagingRetrier;
 use PanelAlpha\EngineClient\Api\MysqlApi;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
@@ -21,10 +25,10 @@ use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 /**
  * Staging mirror of a live project on the Engine
  * `POST /projects/{u}/staging` (202). The Engine copies the files and the
- * databases asynchronously; since Engine 2.2.0 it also points a copied
- * WordPress at its own database and host and restores the target when a push
- * fails, so every project
- * kind uses the same calls.
+ * databases asynchronously.
+ *
+ * The Engine also points a copied WordPress at its own database and host and
+ * restores the target when a push fails, so every project kind uses the same calls.
  */
 final class StagingService
 {
@@ -49,13 +53,26 @@ final class StagingService
 
     public const ONLINE_DOMAIN_REFUSED = 'A staging copy cannot use a panelalpha.online address: the PanelAlpha proxy assigns those names. Create the copy without a domain to get a free one.';
 
+    /** A staging name outside the plan's `domain_for_staging` rule. */
+    public const STAGING_DOMAIN_REFUSED = 'The staging domain must be a subdomain of %s.';
+
     /**
      * Keyed `tables` refusal for a selection that is not the `database.table`
      * string the push dialog read back from `GET push/diff`.
      * A malformed entry must never be dropped: an emptied selection
      * would become a whole-database push.
      */
+    public const string PUSH_LOCK = 'staging:push:';
+
+    public const int PUSH_LOCK_SECONDS = 120;
+
     public const INVALID_TABLE_SELECTION = 'Each selected table must be a database.table name.';
+
+    /**
+     * An empty table list selects no table, while the Engine reads a push
+     * without `tables` as every table: only null lists mean the whole database.
+     */
+    public const NO_TABLES_SELECTED = 'No table is selected. Select at least one table, or leave the table lists out to push the whole database.';
 
     public function __construct(
         private readonly ApplicationSynchronizer $synchronizer,
@@ -68,8 +85,9 @@ final class StagingService
      * straight away (old InstanceController::createStaging).
      *
      * The Engine staging call takes `new_username`, `domain` and `copy_databases`;
-     * the old `protocol`, `dir` and `skip_uploads_dir` flags are accepted by the CA
-     * and the FormRequest but not forwarded – the Engine copies the whole project.
+     * the old `protocol` and `dir` flags are accepted by the FormRequest but not
+     * forwarded, and `skip_uploads_dir: true` is refused there – the Engine copies
+     * the whole project, uploads included.
      * A classic staging copies the source's databases explicitly, as the old panel did.
      *
      * The domain is optional: without one the Engine allocates a name and, for a
@@ -82,6 +100,8 @@ final class StagingService
      */
     public function create(Application $parent, array $params): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $this->assertCanCreate($parent);
 
         /** @var array{copy_databases: bool, domain?: string} $engineParams */
@@ -89,6 +109,7 @@ final class StagingService
         $domain = $this->nonEmptyString($params['domain'] ?? null);
         if ($domain !== null) {
             $this->assertDomainCanBeServed($domain);
+            $this->assertPlanAllowsDomain($parent, $domain);
             $engineParams['domain'] = $domain;
         }
 
@@ -134,6 +155,8 @@ final class StagingService
      */
     public function retry(Application $parent, string $stagingId, array $params): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $staging = $parent->stagings()->whereKey($stagingId)->firstOrFail();
 
         // The Engine has no restage call, so the delete-and-recreate workaround
@@ -190,10 +213,8 @@ final class StagingService
         }
 
         // A staging whose copy is still running or failed has nothing to
-        // compare: the old panel answered Invalid action.
-        if ($staging->stagingCreationPending()) {
-            throw ValidationException::withMessages([self::INVALID_ACTION]);
-        }
+        // compare (assertStagingReady()).
+        $this->assertStagingReady($staging);
 
         return $this->pushDiff($live, $staging);
     }
@@ -257,18 +278,34 @@ final class StagingService
         }
 
         // A staging whose copy is still running or failed has nothing to push
-        // to: the old panel answered Invalid action.
-        if ($staging->stagingCreationPending()) {
-            throw ValidationException::withMessages([self::INVALID_ACTION]);
-        }
+        // to (assertStagingReady()).
+        $this->assertStagingReady($staging);
 
         $this->push($live, $staging, 'user.instance.push_to_staging_finished', 'user.instance.push_to_staging_failed', $params);
     }
 
     /**
+     * A staging whose copy still runs says so, with the sentence push to live
+     * reads for the same state (the Engine's `project_pending`). One whose copy
+     * failed keeps the old panel's "Invalid action".
+     *
+     * @throws ValidationException
+     */
+    private function assertStagingReady(Application $staging): void
+    {
+        if ($staging->isStagingCreating()) {
+            throw ValidationException::withMessages([EngineText::STILL_PREPARING]);
+        }
+        if ($staging->stagingCreationPending()) {
+            throw ValidationException::withMessages([self::INVALID_ACTION]);
+        }
+    }
+
+    /**
      * The old `PushToAppRequest` flags are forwarded to the Engine:
      * `overwrite_files` → `files`, `push_db` → `databases`, and the
-     * CA's `structural_change_tables` + `datachange_tables` selections → `tables`.
+     * CA's `structural_change_tables` + `datachange_tables` selections → `tables`
+     * (null lists: no `tables`, the whole database; empty lists: refused).
      * `databases` is always present, so the Engine's new default (`true`) never
      * replaces a target database the user did not tick; when both flags are false
      * the Engine's `nothing_to_push` 422 reaches the CA as a clean validation
@@ -278,6 +315,14 @@ final class StagingService
      */
     private function push(Application $source, Application $target, string $finishedType, string $failedType, array $params): void
     {
+        // The Engine pauses the target and swaps its document root and database
+        // under a WordPress install the panel is still running on either side:
+        // the install then fails and its clean-up drops the database it made,
+        // while both projects keep reading `active`.
+        if ($this->deploys->panelInstallRunning($source) || $this->deploys->panelInstallRunning($target)) {
+            throw ValidationException::withMessages([DeployState::INSTALLATION_IN_PROGRESS]);
+        }
+
         $flags = [
             'files' => (bool) ($params['overwrite_files'] ?? false),
             'databases' => (bool) ($params['push_db'] ?? false),
@@ -285,19 +330,33 @@ final class StagingService
         $tables = $this->pushTables($params);
         if ($tables !== []) {
             $flags['tables'] = $tables;
+        } elseif ($flags['databases'] && (is_array($params['structural_change_tables'] ?? null) || is_array($params['datachange_tables'] ?? null))) {
+            throw ValidationException::withMessages(['tables' => [self::NO_TABLES_SELECTED]]);
         }
 
         // The 202 body is the **target** UserResource with `push = running`
         // (Engine User/StagingController.php:253-256): mirror it so a reload
         // immediately after the push already shows the running state, instead of
         // waiting for the watcher.
-        $pushed = (new ProjectsApi($source->engine()))->push($source->engineProject(), $target->engineProject(), $flags);
+        // The Engine refuses a push while one of the pair's runs, but only once
+        // that one's task is registered: two at the same instant would both
+        // start and remove each other's dump and incoming directory.
+        $pair = [$source->id, $target->id];
+        sort($pair);
+        $lock = Cache::lock(self::PUSH_LOCK.implode(':', $pair), self::PUSH_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages(['application' => [EngineText::SAFE_REFUSAL]])->status(409);
+        }
+        try {
+            $pushed = (new ProjectsApi($source->engine()))->push($source->engineProject(), $target->engineProject(), $flags);
+        } finally {
+            $lock->release();
+        }
         $target = $this->synchronizer->mirror($source->engine_id, $pushed['project']) ?? $target;
 
         // The Engine does the copy asynchronously and records it as a Task whose
         // id is the 202's top-level `task_id`; the CA is told when it ends, named
-        // by the source. Follow that task, never the old untasked
-        // `async_status.push` shape.
+        // by the source.
         WatchPushJob::dispatch($source->id, $target->id, $finishedType, $failedType, $pushed['task_id'] ?? 0)->onConnection('database');
     }
 
@@ -442,17 +501,57 @@ final class StagingService
     }
 
     /**
-     * What the staging modal checks before it lets the user continue (old
-     * InstanceController::preCheckDiskUsage). The account figures come from
-     * `GET usage`; since Engine 2.2.0 a WordPress project's sizes come from
-     * Engine measurements instead of the former `wp eval du -sb` / `wp db
-     * query` stopgap (legacy `WpCliStagingSizeProbe`, removed 2026-10-15):
-     * the files from the synced project's `disk.files_bytes` (the install is
-     * the project) and the database from `size_bytes` of its `DB_NAME` in
-     * `GET mysql/databases`. The Engine measures no single directory, so the
-     * uploads size is null (the CA shows "0 B" for it).
+     * The plan's staging-domain rule (`domain_for_staging`), as the staging
+     * dialog builds the name (CA: src/entities/project/create-staging.ts:66-102):
+     * `subdomain_of_site_domain` a name below the site's domain,
+     * `fixed_subdomain` one below the plan's fixed domain, `any_domain` any
+     * name. With nested-subdomain conversion the dialog joins the label to a
+     * domain that is itself a subdomain with `-` (`staging-shop.acme.com`).
+     * The API is held to the same rule.
+     *
+     * @throws ValidationException
+     */
+    private function assertPlanAllowsDomain(Application $parent, string $domain): void
+    {
+        $service = app(ServiceDirectory::class)->ofApplication($parent);
+        if ($service->stagingDomainType === 'any_domain') {
+            return;
+        }
+        $base = $service->stagingDomainType === 'fixed_subdomain' ? $service->stagingFixedDomain : (string) $parent->domain;
+        $base = strtolower(trim($base, " \t\n\r\0\x0B."));
+        if ($base === '') {
+            // Nothing to hold the name to (no fixed domain set on the plan).
+            return;
+        }
+
+        $name = strtolower(rtrim(trim($domain), '.'));
+        $label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+        $quoted = preg_quote($base, '/');
+        if (preg_match('/^(?:'.$label.'\.)+'.$quoted.'$/', $name) === 1) {
+            return;
+        }
+        if (substr_count($base, '.') >= 2
+            && preg_match('/^'.$label.'-'.$quoted.'$/', $name) === 1
+            && app(ServiceDnsEmail::class)->projectFields($parent, $service)['convert_nested_subdomains_for_staging']) {
+            return;
+        }
+
+        throw ValidationException::withMessages(['domain' => [sprintf(self::STAGING_DOMAIN_REFUSED, $base)]]);
+    }
+
+    /**
+     * What the staging modal checks before it lets the user continue. The
+     * account figures come from `GET usage`; a WordPress project's files from
+     * the synced `disk.files_bytes` and its database from `size_bytes` of its
+     * `DB_NAME` in `GET mysql/databases`. The Engine measures no single
+     * directory, so the uploads size is null.
+     *
+     * A failed account read fails the pre-check with the Engine's error: its
+     * null limit would read as "Unlimited" free space.
      *
      * @return array<string, mixed>
+     *
+     * @throws EngineException the account usage could not be read
      */
     public function preCheck(Application $application): array
     {
@@ -464,17 +563,11 @@ final class StagingService
             'wordpress_db_usage' => null,
         ];
 
-        try {
-            $usage = (new UsageApi($application->engine()))->usage($application->engineProject());
-            $storage = Payload::object($usage['storage'] ?? null);
-            // Engine MB → CA bytes; -1 is "unlimited" → null.
-            $data['account_usage'] = $this->bytes($storage['usage'] ?? null);
-            $data['account_limit'] = $this->bytes($storage['maximum'] ?? null);
-        } catch (EngineException $e) {
-            report($e);
-
-            return $data;
-        }
+        $usage = (new UsageApi($application->engine()))->usage($application->engineProject());
+        $storage = Payload::object($usage['storage'] ?? null);
+        // Engine MB → CA bytes; -1 is "unlimited" → null.
+        $data['account_usage'] = $this->bytes($storage['usage'] ?? null);
+        $data['account_limit'] = $this->bytes($storage['maximum'] ?? null);
 
         if ($application->type === Application::TYPE_WORDPRESS) {
             $disk = Payload::object(Payload::object($application->engine_payload)['disk'] ?? null);
@@ -525,9 +618,13 @@ final class StagingService
             throw ValidationException::withMessages([self::ALREADY_HAS_STAGING]);
         }
         if ($parent->status === 'pending') {
-            // A freshly created project's Engine create task still runs; the old
-            // "Invalid action" did not say why.
+            // A freshly created project's Engine create task still runs.
             throw ValidationException::withMessages([EngineText::STILL_PREPARING]);
+        }
+        // The copy would take the placeholder page and no database while the
+        // panel still installs WordPress on the project.
+        if ($this->deploys->panelInstallRunning($parent)) {
+            throw ValidationException::withMessages([DeployState::INSTALLATION_IN_PROGRESS]);
         }
         if ($this->installationFailed($parent)) {
             throw ValidationException::withMessages([self::INVALID_ACTION]);
@@ -535,10 +632,8 @@ final class StagingService
     }
 
     /**
-     * Old `Application::isFailed()`: a failed status or - the v1 equivalent of
-     * the panel-owned `async_status.installation`, which the Engine never
-     * writes - the project's install failed, read from its deploys
-     *A failed redeploy never blocks staging.
+     * A failed status, or the project's install failed, read from its deploys.
+     * A failed redeploy never blocks staging.
      */
     private function installationFailed(Application $parent): bool
     {

@@ -9,7 +9,7 @@ use PanelAlpha\ClientArea\Models\Application;
 /**
  * The default {@see ProjectSharing}: the one user owns every project and
  * shares it with nobody – `owned: true`, `owner: null`,
- * `shared_access: []`, the values the project payload always had in Community.
+ * `shared_access: []`.
  */
 final class SingleUserProjectSharing implements ProjectSharing
 {

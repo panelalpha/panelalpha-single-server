@@ -7,15 +7,8 @@ use PanelAlpha\ClientArea\Contracts\PanelUrl;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * Atarim collaboration links.
- *
- * The old panel stored the referral `link` in its `integrations` table and
- * parsed the referral id out of its query string
- * (packages/api/app/Lib/Integrations/Atarim.php:32-53,62-84). No API call is
- * made – the panel only builds the URL, exactly as before. The settings come
- * from the host through the controller's `AtarimSettings` (moved
- * from the host's `App\Support\Atarim` into client-area-legacy, and then into
- * the controller).
+ * Atarim collaboration links. No API call is made: the panel only builds the
+ * URL from the configured referral link, as the 1.x panel did.
  */
 final class AtarimCollaborationLink
 {

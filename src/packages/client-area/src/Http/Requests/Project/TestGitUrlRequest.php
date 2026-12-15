@@ -16,7 +16,7 @@ final class TestGitUrlRequest extends FormRequest
     {
         return [
             'repo_url' => ['required', 'string', 'max:2048'],
-            'auth_type' => ['nullable', 'string'],
+            'auth_type' => ['nullable', 'string', 'in:pat'],
             'token' => ['nullable', 'string'],
         ];
     }

@@ -16,9 +16,6 @@ use Tests\TestCase;
  * The synchronizer announces every mirrored row through ProjectMirrored, with
  * the `created` flag (the Connect AI scopes follow a new row).
  *
- * `Event::fake` is only used here (the new firing tests), never in the
- * behaviour tests.
- *
  * @see src/Sync/ApplicationSynchronizer.php
  * @see Engine core/routes/api.php:141 (GET /projects/all)
  */

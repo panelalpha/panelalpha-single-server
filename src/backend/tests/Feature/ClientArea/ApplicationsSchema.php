@@ -21,7 +21,13 @@ final class ApplicationsSchema
             'auto_backup_attempted_at' => ['datetime', true, null],
             'auto_backup_state' => ['varchar', true, null],
             'created_at' => ['datetime', true, null],
-            // The DNS badge's dismiss flag (2026-10-15).
+            // What Debug Mode on changed, put back when it is switched off.
+            'debug_mode_restore' => ['text', true, null],
+            // The disk-limit episode (DiskLimitEnforcer).
+            'disk_over_since' => ['datetime', true, null],
+            'disk_suspended_at' => ['datetime', true, null],
+            'disk_warned_at' => ['datetime', true, null],
+            // The DNS badge's dismiss flag.
             'dns_alerts_enabled' => ['tinyint', false, "'1'"],
             'domain' => ['varchar', true, null],
             'engine_created_at' => ['datetime', true, null],
@@ -41,6 +47,8 @@ final class ApplicationsSchema
             'git_token' => ['text', true, null],
             'git_webhook_id' => ['varchar', true, null],
             'id' => ['integer', false, null],
+            // A project template's hidden frozen copy.
+            'is_template' => ['tinyint', false, "'0'"],
             'name' => ['varchar', true, null],
             // The classic-onboarding markers, controller columns.
             'onboarding_at' => ['datetime', true, null],
@@ -48,6 +56,10 @@ final class ApplicationsSchema
             // When the panel asked the Engine for this project; null for a
             // mirrored one.
             'panel_created_at' => ['datetime', true, null],
+            // The loading-speed card's Lighthouse scores.
+            'performance_score' => ['text', true, null],
+            // When the panel unassigned it; the Single Server sync leaves it alone.
+            'released_at' => ['datetime', true, null],
             'replacing_at' => ['datetime', true, null],
             'screenshot_time' => ['integer', false, "'0'"],
             'site_name' => ['varchar', true, null],

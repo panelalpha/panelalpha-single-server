@@ -18,14 +18,11 @@ use PanelAlpha\ClientArea\Support\Payload;
  * Panel-side only: no Engine call. The old controller refused with a 422 when
  * the integration was disabled and returned the URL bare (`{url}`), which the
  * CA opens (`packages/client-area/src/mixins/CollaborationLinkMixin.js:12-15`).
- *
- * Moved from the host app (`App\Http\Controllers\CollaborationLinkController`)
- * into client-area-legacy and then into the controller.
  * The settings come from the host's `AtarimSettings` binding.
  */
 final class CollaborationLinkController extends Controller
 {
-    /** Old `api/custom_validation.integration_disabled` text (key 0, brief §7.5). */
+    /** Old `api/custom_validation.integration_disabled` text. */
     private const INTEGRATION_DISABLED = 'Integration is disabled';
 
     public function __invoke(Request $request, Application $application, AtarimSettings $settings): JsonResponse

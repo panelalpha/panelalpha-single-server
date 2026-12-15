@@ -17,7 +17,10 @@ final class ProjectListService
     /**
      * The list's sort keys; `storage` and `bandwidth` sort by the measured bytes.
      */
-    private const SORTABLE = ['created_at', 'domain', 'name', 'status', 'storage', 'bandwidth'];
+    public const array SORTABLE = ['created_at', 'domain', 'name', 'status', 'storage', 'bandwidth'];
+
+    /** The page an API key's call gets when it names none (the API document's "100 when left out"). */
+    public const int API_PAGE_SIZE = 100;
 
     public function __construct(
         private readonly ApplicationRepository $applications,
@@ -25,7 +28,7 @@ final class ProjectListService
     ) {}
 
     /**
-     * @param  array{page?: int|null|numeric-string, per_page?: int|null|numeric-string, sort_by?: string|null, sort_dir?: string|null, search_term?: string|null, labels?: string|null, server_account_id?: int|null|numeric-string}  $params
+     * @param  array{page?: int|null|numeric-string, per_page?: int|null|numeric-string, sort_by?: string|null, sort_dir?: string|null, search_term?: string|null, labels?: string|null, server_account_id?: int|null|numeric-string, only_projects?: list<string>|null}  $params
      * @return array{data: list<array<string, mixed>>, meta: array<string, mixed>}
      */
     public function paginate(Authenticatable $user, array $params): array
@@ -37,14 +40,19 @@ final class ProjectListService
         $sortDir = ($params['sort_dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
         $needle = mb_strtolower(trim(Payload::string($params['search_term'] ?? null)));
 
-        $projects = collect($this->presenter->presentList($this->applications->forUser($user), $user));
+        $applications = $this->applications->forUser($user);
+        // A key limited to some projects lists those alone.
+        $only = $params['only_projects'] ?? null;
+        if ($only !== null) {
+            $applications = $applications->filter(static fn ($application): bool => in_array((string) $application->engine_username, $only, true))->values();
+        }
+        $projects = collect($this->presenter->presentList($applications, $user));
 
         if ($needle !== '') {
             $projects = $projects->filter(fn (array $project) => $this->matches($project, $needle));
         }
 
-        // `labels=Prod,Staging` keeps the projects carrying **any** of them
-        // (old `whereHas('applicationLabels', whereIn('title', …))`, R15).
+        // `labels=Prod,Staging` keeps the projects carrying **any** of them.
         $labels = array_values(array_filter(array_map('trim', explode(',', Payload::string($params['labels'] ?? null)))));
         if ($labels !== []) {
             $projects = $projects->filter(fn (array $project) => $this->hasAnyLabel($project, $labels));

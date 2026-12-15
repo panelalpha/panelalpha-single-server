@@ -5,13 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Persistent per-Engine "a successful sync happened" marker.
- *
- * `applications.synced_at` cannot answer this: an Engine with zero projects has
- * no rows to look at, and a mirror row can exist without a completed `sync()`
- * (a `mirror()` insert). The synchronizer writes one row per Engine after a
- * successful `GET /projects/all`, so `/home` can tell "never synced" from
- * "synced, no projects".
+ * Per-Engine "a successful sync happened" marker, so `/home` can tell "never
+ * synced" from "synced, no projects" (an Engine without projects has no rows).
  */
 return new class extends Migration
 {

@@ -9,11 +9,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
+use PanelAlpha\ClientArea\Projects\PerformanceScore;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\PresentedDomain;
 use PanelAlpha\ClientArea\Support\SelfProject;
@@ -37,6 +39,7 @@ use PanelAlpha\ClientArea\Support\SelfProject;
  * @property string $status Engine status: active | suspended | pending
  * @property string|null $type wordpress | custom | null (not detected yet)
  * @property int $screenshot_time unix timestamp of the cached screenshot
+ * @property array{desktop?: float|int|null, mobile?: float|int|null}|null $performance_score Lighthouse performance scores (0..1) measured with the screenshot
  * @property string|null $git_source repository URL the panel deployed from
  * @property string|null $git_last_commit_hash last commit deployed from git
  * @property string|null $git_last_commit_message message of the last deployed commit
@@ -55,14 +58,16 @@ use PanelAlpha\ClientArea\Support\SelfProject;
  * @property \Illuminate\Support\Carbon|null $onboarding_at classic domain-step marker: the project a plain (no `source_type`) domain step created and no deploy has touched yet
  * @property \Illuminate\Support\Carbon|null $replacing_at classic-onboarding replacement marker: the sync keeps the row while the replace job swaps the Engine project
  * @property array<string, mixed>|null $engine_payload last UserResource seen on the Engine
+ * @property array<string, string|null>|null $debug_mode_restore the wp-config constants Debug Mode set, with their earlier values (null: added by the panel)
  * @property \Illuminate\Support\Carbon|null $engine_created_at
  * @property \Illuminate\Support\Carbon|null $synced_at
+ * @property \Illuminate\Support\Carbon|null $disk_over_since
+ * @property \Illuminate\Support\Carbon|null $disk_warned_at
+ * @property \Illuminate\Support\Carbon|null $disk_suspended_at
  * @property string|null $auto_backup_state default automatic-backup schedule decision: null undecided | scheduled | skipped | failed
  * @property \Illuminate\Support\Carbon|null $auto_backup_attempted_at first failed attempt to create it
  * @property \Illuminate\Support\Carbon|null $panel_created_at when this panel asked the Engine to create the project; null for a project it only mirrors
- *
- * The deploy-log relations (legacy-owned) left with the panel deploy history:
- * the history is the Engine's. The label relation is this model's own.
+ * @property \Illuminate\Support\Carbon|null $released_at when the panel unassigned the project from its service; the Single Server sync leaves such a project unassigned
  */
 class Application extends Model
 {
@@ -123,12 +128,18 @@ class Application extends Model
     {
         return [
             'dns_alerts_enabled' => 'boolean',
+            'is_template' => 'boolean',
             'engine_id' => 'integer',
             'engine_project_id' => 'integer',
             'engine_payload' => 'array',
+            'performance_score' => 'array',
             'engine_created_at' => 'datetime',
             'synced_at' => 'datetime',
+            'disk_over_since' => 'datetime',
+            'disk_warned_at' => 'datetime',
+            'disk_suspended_at' => 'datetime',
             'panel_created_at' => 'datetime',
+            'released_at' => 'datetime',
             'auto_backup_attempted_at' => 'datetime',
             'staging_creating_at' => 'datetime',
             'staging_create_failed_at' => 'datetime',
@@ -138,6 +149,7 @@ class Application extends Model
             'git_delivery_imported_at' => 'datetime',
             'git_last_commit_at' => 'datetime',
             'git_delivery_imported_keys' => 'array',
+            'debug_mode_restore' => 'array',
             // Encrypted at rest with APP_KEY, decrypted on read only.
             'git_token' => 'encrypted',
         ];
@@ -157,6 +169,46 @@ class Application extends Model
     public function stagings(): HasMany
     {
         return $this->hasMany(self::class, 'staging_of_id');
+    }
+
+    /**
+     * Remember what a Debug Mode switch on is about to change (constant =>
+     * earlier value, null: the panel adds it). A value already remembered is
+     * kept: the first switch on read the site's own value, and a parallel or
+     * later one would read the panel's constants back. Read and written under
+     * a row lock, before the Engine writes.
+     *
+     * @param  array<string, string|null>  $changes
+     * @return array<string, string|null> what is remembered now
+     */
+    public function rememberDebugModeRestore(array $changes): array
+    {
+        $merged = DB::transaction(function () use ($changes): array {
+            $row = static::query()->whereKey($this->getKey())->lockForUpdate()->firstOrFail();
+            $merged = ($row->debug_mode_restore ?? []) + $changes;
+            $row->forceFill(['debug_mode_restore' => $merged])->save();
+
+            return $merged;
+        });
+        $this->forceFill(['debug_mode_restore' => $merged])->syncOriginalAttribute('debug_mode_restore');
+
+        return $merged;
+    }
+
+    /**
+     * Take the remembered Debug Mode changes for a switch off: one conditional
+     * update clears them, and only the request whose update cleared them puts
+     * them back (a parallel switch off gets false). On the model, the mirror's
+     * owner, so the request path never queries the table itself.
+     */
+    public function claimDebugModeRestore(): bool
+    {
+        if (static::query()->whereKey($this->getKey())->whereNotNull('debug_mode_restore')->update(['debug_mode_restore' => null]) !== 1) {
+            return false;
+        }
+        $this->forceFill(['debug_mode_restore' => null])->syncOriginalAttribute('debug_mode_restore');
+
+        return true;
     }
 
     /**
@@ -216,7 +268,7 @@ class Application extends Model
     }
 
     /**
-     * The WordPress site import that fills this project (Engine 2.2.0), if any.
+     * The WordPress site import that fills this project, if any.
      *
      * @return HasOne<WordPressImport, $this>
      */
@@ -228,7 +280,6 @@ class Application extends Model
     /**
      * The project's panel-only labels (title/color copied on attach), eager-
      * loaded by ProjectPresenter so a list stays one label query.
-     * A Client Area relation; legacy registered it dynamically before.
      *
      * @return HasMany<ApplicationLabel, $this>
      */
@@ -243,9 +294,9 @@ class Application extends Model
     }
 
     /**
-     * Hide the panel's own Engine project and every other project that runs a
-     * panel from every read, so a route bound to one answers 404 like an
-     * unknown project.
+     * Hide the panel's own Engine project, every other project that runs a
+     * panel and the project templates' frozen copies (`is_template`) from
+     * every read, so a route bound to one answers 404 like an unknown project.
      *
      * @param  Builder<Application>  $query
      * @return Builder<Application>
@@ -253,18 +304,36 @@ class Application extends Model
     public function scopeExcludingSelf(Builder $query): Builder
     {
         $self = SelfProject::username();
+        $selfEngine = $self !== null ? SelfProject::engineId() : null;
 
+        // Every column is qualified: the Admin Area lists, reporting and
+        // monitoring join `services` (and `engines`), which have `engine_id`
+        // too, and SQLite refuses an ambiguous column.
+        $username = $query->qualifyColumn('engine_username');
+        $engineId = $query->qualifyColumn('engine_id');
+        $platform = $query->qualifyColumn('engine_payload->details->deploy_platform');
+        $overrides = $query->qualifyColumn('engine_payload->details->env_override_keys');
+
+        // The panel's own project is on its default Engine; the same username
+        // on another Engine is a customer's project.
+        // A row without a username stays hidden (`!=` is never true for NULL).
         if ($self !== null) {
-            $query->where('engine_username', '!=', $self);
+            $query->where(static fn (Builder $q): Builder => $q
+                ->where($username, '!=', $self)
+                ->when($selfEngine !== null, static fn (Builder $q): Builder => $q
+                    ->orWhere(static fn (Builder $q): Builder => $q
+                        ->where($engineId, '!=', $selfEngine)
+                        ->whereNotNull($username))));
         }
 
         return $query
+            ->where($query->qualifyColumn('is_template'), false)
             ->where(static fn (Builder $q): Builder => $q
-                ->whereNull('engine_payload->details->deploy_platform')
-                ->orWhereNotIn('engine_payload->details->deploy_platform', self::PANEL_DEPLOY_PLATFORMS))
+                ->whereNull($platform)
+                ->orWhereNotIn($platform, self::PANEL_DEPLOY_PLATFORMS))
             ->where(static fn (Builder $q): Builder => $q
-                ->whereNull('engine_payload->details->env_override_keys')
-                ->orWhereJsonDoesntContain('engine_payload->details->env_override_keys', 'PANELALPHA_SELF_PROJECT'));
+                ->whereNull($overrides)
+                ->orWhereJsonDoesntContain($overrides, 'PANELALPHA_SELF_PROJECT'));
     }
 
     /**
@@ -274,10 +343,9 @@ class Application extends Model
      */
     public function gitToken(): ?string
     {
-        // The current attributes, not getRawOriginal: an in-memory change set
-        // on the model (but not saved) must be usable too. The
-        // value stays ciphertext because the encrypted cast's decrypt happens
-        // below, so a changed APP_KEY lands in the catch.
+        // The current attributes, not getRawOriginal, so an unsaved change is
+        // usable too. The value stays ciphertext and is decrypted below, so a
+        // changed APP_KEY lands in the catch.
         $attributes = $this->getAttributes();
         $value = $attributes['git_token'] ?? null;
         if (! is_string($value) || $value === '') {
@@ -352,6 +420,26 @@ class Application extends Model
     }
 
     /**
+     * Every host name the project answers for, as last mirrored: the main
+     * domain, then the Engine's `domain_names` (its addon domains and every
+     * alias, `www.` included). Empty names are left out.
+     *
+     * @return list<string>
+     */
+    public function hostNames(): array
+    {
+        $payload = is_array($this->engine_payload) ? $this->engine_payload : [];
+        $names = [];
+        foreach ([(string) ($this->domain ?? ''), ...Payload::strings($payload['domain_names'] ?? null)] as $name) {
+            if ($name !== '') {
+                $names[] = $name;
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /**
      * The Engine's name for a domain the Client Area sent back: the presented
      * main domain (`presentedDomain()`) is the mirrored one; any
      * other name is returned unchanged.
@@ -375,7 +463,7 @@ class Application extends Model
 
     /**
      * The project's git repository URL, when the Engine mirror recorded one
-     * (details.git_repo, else the git `source` an Engine 2.3.0 reports, which
+     * (details.git_repo, else the Engine's git `source`, which
      * also covers a checkout connected with git/connect). null = a files
      * (archive) project.
      */
@@ -397,7 +485,7 @@ class Application extends Model
     }
 
     /**
-     * Where the project deploys from, as an Engine 2.3.0 reports it on a
+     * Where the project deploys from, as the Engine reports it on a
      * project read (`source`: `{type: git, url, branch, auth, rebuild}`,
      * `{type: archive, …}`, `{type: project, from}`, `{type: wordpress}` or
      * `{type: none}`; Engine `ProjectSourceView`). [] from an older Engine. A
@@ -433,10 +521,39 @@ class Application extends Model
 
     /**
      * The time of the last deployed commit, when the Engine's git log had it.
+     *
+     * This is the commit's own date, not the deploy: the Client Area labels it "Committed" and
+     * {@see self::gitLastDeployedAt()} carries the deploy time.
      */
     public function gitLastCommitAt(): ?Carbon
     {
         $at = $this->git_last_commit_at;
+
+        return $at instanceof Carbon ? $at : null;
+    }
+
+    /**
+     * When the panel last deployed the checkout: the start of the newest recorded deploy
+     * (`git_operations`: a clone, a pull, a branch change or an auto-deploy), while the row is still
+     * kept (the retention window is `client-area.git_operation_retention_days`, 30 days by default).
+     * The Engine keeps no deploy history, so this is the only deploy time the panel has.
+     */
+    public function gitLastDeployedAt(): ?Carbon
+    {
+        $operation = GitOperation::query()
+            ->where('application_id', $this->id)
+            ->whereIn('action', [
+                GitOperation::ACTION_CLONE,
+                GitOperation::ACTION_PULL,
+                GitOperation::ACTION_BRANCH_CHANGE,
+                GitOperation::ACTION_WEBHOOK_PULL,
+            ])
+            ->whereIn('status', [GitOperation::STATUS_SUCCESS, GitOperation::STATUS_IN_PROGRESS])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+
+        $at = $operation?->created_at;
 
         return $at instanceof Carbon ? $at : null;
     }
@@ -481,6 +598,16 @@ class Application extends Model
     }
 
     /**
+     * Whether the Engine's project resource has been mirrored into this row
+     * (`engine_payload`). A row the panel created moments ago has none yet,
+     * so what the payload says (the kind, the source) is not known.
+     */
+    public function isMirrored(): bool
+    {
+        return is_array($this->engine_payload) && $this->engine_payload !== [];
+    }
+
+    /**
      * The Engine project kind: a container (DinD) project
      * when the Engine template is `dind` or the project deploys from git.
      */
@@ -494,7 +621,7 @@ class Application extends Model
         }
 
         // A git or archive source deploys only into a container project
-        // (Engine 2.3.0 `CreateShape::impliedRuntime`).
+        // (Engine `CreateShape::impliedRuntime`).
         return ($details['template'] ?? null) === 'dind'
             || (isset($details['git_repo']) && is_string($details['git_repo']) && $details['git_repo'] !== '')
             || in_array($this->engineSource()['type'] ?? null, ['git', 'archive'], true);
@@ -539,16 +666,11 @@ class Application extends Model
 
     /**
      * Home-relative directory the CA's archive uploads are staged in before an
-     * archive deploy reads them. The home root is `root:root` and
-     * the Engine checks the archive as its own PHP user (`www-data`), which
-     * cannot traverse the account's 0700 `~/.panelalpha`; the container
-     * project's account-owned `project/` directory (Engine
-     * `Dind/Source/ProjectTree.php:19`, 0755) is world-traversable. Null for a
-     * classic project: the Engine's archive deploy is Dind-only, so uploading
-     * there would stage an archive the deploy never reads – the caller answers
-     * the old-style 422 before writing anything (Engine
-     * `deploy-archive` `UserController.php:892-898`, `Project::rebuildFromSource()`
-     * ignores `zip_path` for a classic project, `System/Project.php:462-478`).
+     * archive deploy reads them. The Engine checks the archive as `www-data`,
+     * which cannot traverse the account's 0700 `~/.panelalpha`; the container
+     * project's `project/` directory (0755) is world-traversable. Null for a
+     * classic project: the Engine's archive deploy is container-only, so the
+     * caller answers 422 before writing anything.
      */
     public function archiveUploadDir(): ?string
     {
@@ -566,6 +688,23 @@ class Application extends Model
     public function screenshotTime(): int
     {
         return (int) $this->screenshot_time;
+    }
+
+    /**
+     * The Lighthouse performance scores (0..1) of the main page, desktop and
+     * mobile, as the Engine measured them with the screenshot; null for a
+     * strategy not measured yet.
+     *
+     * @return array{desktop: float|null, mobile: float|null}
+     */
+    public function performanceScore(): array
+    {
+        $scores = is_array($this->performance_score) ? $this->performance_score : [];
+
+        return [
+            'desktop' => PerformanceScore::of($scores['desktop'] ?? null),
+            'mobile' => PerformanceScore::of($scores['mobile'] ?? null),
+        ];
     }
 
     /**

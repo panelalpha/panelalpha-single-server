@@ -4,14 +4,20 @@ namespace Tests\Feature\ClientArea;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\EngineClient\EngineClient;
+use Illuminate\Contracts\Auth\Authenticatable;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
+use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
+use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Jobs\Application\WatchPushJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\ActivityLog;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\StagingService;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
@@ -44,7 +50,7 @@ class ProjectStagingTest extends TestCase
         }
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$project]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -86,7 +92,7 @@ class ProjectStagingTest extends TestCase
         // The type the provisioner wrote is enough: the staging guard accepts the
         // project without waiting for the probe.
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
             ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.shop.example.com'])
             ->assertCreated();
 
@@ -116,8 +122,8 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $data = $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated()
             ->json('data');
 
@@ -133,7 +139,7 @@ class ProjectStagingTest extends TestCase
 
         Http::assertSent(fn ($r) => $r->method() === 'POST'
             && str_ends_with($r->url(), '/projects/site1/staging')
-            && $r['domain'] === 'staging.example.com'
+            && $r['domain'] === 'staging.site1.example.com'
             && $r['copy_databases'] === true);
 
         // The Engine copies asynchronously; the CA is told when it ends.
@@ -174,12 +180,12 @@ class ProjectStagingTest extends TestCase
 
         Queue::fake();
 
-        // The dialog sends the body (legacy call site; the CA now leaves the domain out for this zone).
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // The dialog sends the body (legacy call site; the CA leaves the domain out for this zone).
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
         $this->actingAs($user)
             ->postJson("/api/projects/{$parent->id}/staging", ['skip_uploads_dir' => false])
             ->assertCreated()
-            // CA reads: src/components/modal/CreateStagingModal.vue:315 (the created staging the dialog emits)
+            // CA reads: src/frontend/client-area/src/entities/project/create-staging.ts:32 (the created staging the dialog emits)
             ->assertJsonPath('data.domain', 'site1-9c1f.panelalpha.online');
 
         Http::assertSent(fn ($r) => $r->method() === 'POST'
@@ -197,12 +203,151 @@ class ProjectStagingTest extends TestCase
         $parent = $this->parent($user, domain: 'site1.panelalpha.online');
         Http::fake();
 
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
         $this->actingAs($user)
             ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.panelalpha.online'])
             ->assertUnprocessable()
-            // CA reads: src/components/modal/CreateStagingModal.vue:319 (`getErrorMessage(error)`, the alert)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335 (`getErrorMessage(error)`, the alert)
             ->assertJsonPath('errors.domain.0', StagingService::ONLINE_DOMAIN_REFUSED);
+
+        Http::assertNothingSent();
+    }
+
+    /**
+     * The plan's `domain_for_staging` is `subdomain_of_site_domain`
+     * (the default), so the dialog offers a name below the site's domain only;
+     * the API refuses any other name before the Engine is called.
+     */
+    public function test_a_staging_name_outside_the_site_domain_is_refused(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        Http::fake();
+
+        foreach (['h42b-v-stg-foreign.test', 'evil.example.com', 'staging-site1.example.com', 'site1.example.com.evil.test', 'xsite1.example.com'] as $domain) {
+            // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            $this->actingAs($user)
+                ->postJson("/api/projects/{$parent->id}/staging", ['domain' => $domain])
+                ->assertUnprocessable()
+                // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335 (`getErrorMessage(error)`, the alert)
+                ->assertJsonPath('errors.domain.0', sprintf(StagingService::STAGING_DOMAIN_REFUSED, 'site1.example.com'));
+        }
+
+        Http::assertNothingSent();
+        $this->assertSame(0, Application::query()->whereNotNull('staging_of_id')->count());
+    }
+
+    /**
+     * A plan with `domain_for_staging` `any_domain` keeps taking any name
+     * (CA: src/entities/project/create-staging.ts:80-82, `allowAnyDomain`).
+     */
+    public function test_a_plan_that_allows_any_staging_domain_takes_another_name(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $inner = $this->app->make(ServiceDirectory::class);
+        $this->app->instance(ServiceDirectory::class, new class($inner) implements ServiceDirectory
+        {
+            public function __construct(private readonly ServiceDirectory $inner) {}
+
+            public function forUser(Authenticatable $user): array
+            {
+                return $this->inner->forUser($user);
+            }
+
+            public function findForUser(Authenticatable $user, int $id): ?HostingService
+            {
+                return $this->inner->findForUser($user, $id);
+            }
+
+            public function ofApplication(Application $application): HostingService
+            {
+                $service = $this->inner->ofApplication($application);
+
+                return new HostingService(id: $service->id, planName: $service->planName, stagingDomainType: 'any_domain');
+            }
+
+            public function applicationsOf(HostingService $service, array $applications): array
+            {
+                return $this->inner->applicationsOf($service, $applications);
+            }
+        });
+
+        // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
+        Http::fake(['engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
+            'id' => 50,
+            'username' => 'site1-staging',
+            'name' => '(staging) Site1',
+            'domain' => 'copy.example.org',
+            'status' => 'pending',
+            'staging_of' => 'site1',
+            'staging' => null,
+            'details' => ['async_status' => ['staging' => 'in_progress']],
+            'config' => [],
+            'created_at' => '2026-10-10T00:00:00.000000Z',
+        ], 'task_id' => 7], 202)]);
+        Queue::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'copy.example.org'])
+            ->assertCreated();
+
+        Http::assertSent(fn ($r) => $r->method() === 'POST'
+            && str_ends_with($r->url(), '/projects/site1/staging')
+            && $r['domain'] === 'copy.example.org');
+    }
+
+    /**
+     * The Engine staging call always copies the whole project, so a request to
+     * leave the uploads out is refused instead of being ignored.
+     */
+    public function test_skipping_the_uploads_directory_is_refused_before_the_engine_is_called(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com', 'skip_uploads_dir' => true])
+            ->assertUnprocessable()
+            // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335 (`getErrorMessage(error)`, the alert)
+            ->assertJsonPath('errors.skip_uploads_dir.0', 'A staging copy always includes the uploads directory; skip_uploads_dir is not supported.');
+
+        Http::assertNothingSent();
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string, string}>
+     */
+    public static function ignoredStagingOptions(): array
+    {
+        return [
+            'http protocol' => [['protocol' => 'http://'], 'protocol', 'A staging copy is always created with https://; another protocol is not supported.'],
+            'a folder' => [['dir' => 'blog'], 'dir', 'A staging copy is always created at the root of its domain; dir is not supported.'],
+        ];
+    }
+
+    /**
+     * The Engine copy has no protocol or folder, so these options are refused
+     * instead of ignored.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    #[DataProvider('ignoredStagingOptions')]
+    public function test_a_staging_option_the_engine_cannot_apply_is_refused_before_the_engine_is_called(array $body, string $field, string $message): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com', ...$body])
+            ->assertUnprocessable()
+            // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335 (`getErrorMessage(error)`, the alert)
+            ->assertJsonPath("errors.{$field}.0", $message);
 
         Http::assertNothingSent();
     }
@@ -222,11 +367,11 @@ class ProjectStagingTest extends TestCase
         ]);
         Http::fake();
 
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
         $this->actingAs($user)
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.panelalpha.online'])
             ->assertUnprocessable()
-            // CA reads: src/components/modal/CreateStagingModal.vue:319 (`getErrorMessage(error)`, the alert)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335 (`getErrorMessage(error)`, the alert)
             ->assertJsonPath('errors.domain.0', StagingService::ONLINE_DOMAIN_REFUSED);
 
         Http::assertNothingSent();
@@ -249,7 +394,7 @@ class ProjectStagingTest extends TestCase
 
         Queue::fake();
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -266,7 +411,7 @@ class ProjectStagingTest extends TestCase
             ], 'task_id' => 7], 202),
         ]);
 
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
         $this->actingAs($user)
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}")
             ->assertOk();
@@ -297,10 +442,10 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated()
-            // CA reads: src/apis/Instances.js:78 (`title: app.name`, the shown project name)
+            // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingInstallationInProgressModal.vue:437 (`title: app.name`, the shown project name)
             ->assertJsonPath('data.name', '(staging) Site1');
 
         $this->assertSame('(staging) Site1', Application::query()->where('engine_username', 'site1-staging')->value('name'));
@@ -321,10 +466,10 @@ class ProjectStagingTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson("/api/projects/{$staging->id}")
             ->assertOk()
-            // CA reads: src/apis/Instances.js:78 (`title: app.name`, the shown project name)
+            // CA reads: src/frontend/client-area/src/views/account/services/ServicesView.vue:146 (`title: app.name`, the shown project name)
             ->assertJsonPath('data.name', '(staging) Site1');
     }
 
@@ -347,7 +492,7 @@ class ProjectStagingTest extends TestCase
 
         Queue::fake();
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -365,7 +510,7 @@ class ProjectStagingTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 
@@ -392,7 +537,7 @@ class ProjectStagingTest extends TestCase
         ], 'task_id' => 7], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
             ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated();
 
@@ -423,11 +568,11 @@ class ProjectStagingTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
             // Old custom_validation.instance_has_already_has_staging text (key 0).
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'This instance already has staging environment.');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/staging'));
@@ -450,10 +595,10 @@ class ProjectStagingTest extends TestCase
 
         // Old api/messages.cannot_create_staging_from_staging text (key 0).
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
             ->postJson("/api/projects/{$staging->id}/staging", ['domain' => 'staging2.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'Cannot create staging instance from staging instance.');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/staging'));
@@ -470,11 +615,34 @@ class ProjectStagingTest extends TestCase
         // The pending parent says it is still being
         // prepared instead of the old, unexplained "Invalid action" (key 0).
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'The project is still being prepared. Please try again in a moment.');
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/staging'));
+    }
+
+    /**
+     * The project is `active` on the Engine while the panel still installs
+     * WordPress on it: a staging copy then would take the placeholder page and
+     * no database, so it is refused before any Engine call.
+     */
+    public function test_staging_is_refused_while_the_panel_installs_wordpress(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        WordPressInstall::query()->create(['application_id' => $parent->id, 'status' => WordPressInstall::IN_PROGRESS, 'params' => []]);
+
+        Http::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
+            ->assertJsonPath('errors.0.0', DeployState::INSTALLATION_IN_PROGRESS);
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/staging'));
     }
@@ -509,7 +677,7 @@ class ProjectStagingTest extends TestCase
     /**
      * Since Engine 2.2.0 the sizes are Engine measurements: the files from the
      * synced `disk.files_bytes`, the database from `size_bytes` of DB_NAME –
-     * no `wp eval du` / `wp db query` (the removed `WpCliStagingSizeProbe`).
+     * no `wp eval du` / `wp db query`.
      * The Engine measures no single directory, so uploads is null.
      */
     public function test_pre_check_reports_the_account_usage(): void
@@ -521,10 +689,10 @@ class ProjectStagingTest extends TestCase
         $this->fakePreCheck();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:289
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:154
             ->getJson("/api/projects/{$parent->id}/staging/pre-check-disk-usage")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/create-staging.ts:123
             ->assertJsonPath('data.account_usage', 1073741824)
             ->assertJsonPath('data.account_limit', null)
             ->assertJsonPath('data.wordpress_dir_usage', 2048)
@@ -543,10 +711,10 @@ class ProjectStagingTest extends TestCase
         $this->fakePreCheck('wordpress');
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:289
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:154
             ->getJson("/api/projects/{$parent->id}/staging/pre-check-disk-usage")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/create-staging.ts:125
             ->assertJsonPath('data.wordpress_dir_usage', null)
             ->assertJsonPath('data.uploads_dir_usage', null)
             ->assertJsonPath('data.wordpress_db_usage', null);
@@ -561,10 +729,10 @@ class ProjectStagingTest extends TestCase
 
         // The pre-check degrades to nulls; a broken install is not a 422.
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:289
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:154
             ->getJson("/api/projects/{$parent->id}/staging/pre-check-disk-usage")
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/create-staging.ts:123
             ->assertJsonPath('data.account_usage', 1073741824)
             ->assertJsonPath('data.wordpress_db_usage', null);
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/mysql/databases'));
@@ -572,15 +740,14 @@ class ProjectStagingTest extends TestCase
 
     public function test_staging_requires_authentication(): void
     {
-        // CA: src/components/modal/CreateStagingModal.vue:307
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
         $this->postJson('/api/projects/1/staging', ['domain' => 'x.example.com'])->assertUnauthorized();
     }
 
     /**
-     * The project kinds the panel used to refuse: since Engine 2.2.0 the
-     * Engine points a copied WordPress at its own database and host and rolls a
-     * failed push back, and it
-     * reads `wp-config.php` itself, so an undetected project is copied too.
+     * Since Engine 2.2.0 the Engine points a copied WordPress at its own database
+     * and host, rolls a failed push back and reads `wp-config.php` itself, so
+     * these kinds, an undetected project too, are copied.
      *
      * @return array<string, array{?string}>
      */
@@ -615,8 +782,8 @@ class ProjectStagingTest extends TestCase
         ], 'task_id' => 7], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated();
 
         Http::assertSent(fn ($r) => $r->method() === 'POST'
@@ -644,7 +811,7 @@ class ProjectStagingTest extends TestCase
 
         Queue::fake();
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -662,7 +829,7 @@ class ProjectStagingTest extends TestCase
         ]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 
@@ -688,10 +855,10 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 42], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:563
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
             ->putJson("/api/projects/{$staging->id}/push-to-live", ['overwrite_files' => true, 'push_db' => true])
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
             ->assertJson(['success' => true]);
 
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/projects/site1-staging/push')
@@ -699,6 +866,36 @@ class ProjectStagingTest extends TestCase
             && $r['files'] === true
             && $r['databases'] === true);
         Queue::assertPushed(WatchPushJob::class, fn (WatchPushJob $job) => $job->taskId === 42);
+    }
+
+    /**
+     * The Engine's busy check sees a push only once its task is registered, so while a push of the pair is being
+     * started another one of the pair (a double click) is refused as busy and never reaches the Engine.
+     */
+    public function test_a_push_while_another_of_the_pair_is_starting_is_a_409(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $staging = $this->staging($parent);
+
+        Queue::fake();
+        // Engine: core/app/Http/Controllers/User/StagingController.php:253-256 -> StagingController::push answers 202 with the target UserResource and a task_id
+        Http::fake(['engine.example.com/api/projects/*/push' => Http::response(['data' => $this->engineProject(
+            10, 'site1', ['details' => ['async_status' => ['push' => 'running']]],
+        ), 'task_id' => 42], 202)]);
+
+        $pair = [$parent->id, $staging->id];
+        sort($pair);
+        $starting = Cache::lock('staging:push:'.implode(':', $pair), 120);
+        $this->assertTrue($starting->get());
+
+        $second = $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
+            ->putJson("/api/projects/{$staging->id}/push-to-live", ['overwrite_files' => true, 'push_db' => true]);
+        $second->assertStatus(409);
+        $this->assertSame('The project is busy with another operation. Please try again later.', $second->json('message'));
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/push'));
+        $starting->release();
     }
 
     #[DataProvider('kindsTheEngineNowCopies')]
@@ -716,7 +913,7 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 43], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", ['overwrite_files' => true, 'push_db' => true])
             ->assertOk();
 
@@ -740,8 +937,8 @@ class ProjectStagingTest extends TestCase
             'tables_data_diff' => [],
         ]])]);
 
-        // CA: src/mixins/OpenModalAction.js:143
-        // CA reads: src/mixins/InstanceActionsMixin.js:459-470 (entry is the option label and value)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:63
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:400 (entry is the option label and value)
         $this->actingAs($user)
             ->getJson("/api/projects/{$staging->id}/push-to-live")
             ->assertOk()
@@ -773,8 +970,8 @@ class ProjectStagingTest extends TestCase
         ], 'task_id' => 7], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated();
 
         Http::assertSent(fn ($r) => $r->method() === 'POST'
@@ -802,8 +999,8 @@ class ProjectStagingTest extends TestCase
         ], 'task_id' => 7], 202)]);
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated();
 
         Http::assertSent(fn ($r) => $r->method() === 'POST'
@@ -832,13 +1029,13 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 42], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:563
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
             ->putJson("/api/projects/{$staging->id}/push-to-live", [
                 'overwrite_files' => true,
                 'push_db' => true,
             ])
             ->assertOk()
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
             ->assertJson(['success' => true]);
 
         // Source is the staging project, target its live parent; the CA flags map
@@ -857,10 +1054,10 @@ class ProjectStagingTest extends TestCase
         // An immediate reload already shows the running push on both sides: the
         // staging source reads its live parent's status and the live target its
         // own.
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $live = $this->actingAs($user)->getJson("/api/projects/{$parent->id}")->assertOk()->json('data');
         $this->assertSame('in_progress', $live['async_status']['pull_from_staging']);
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $stagingView = $this->actingAs($user)->getJson("/api/projects/{$staging->id}")->assertOk()->json('data');
         $this->assertSame('in_progress', $stagingView['async_status']['push_to_live']);
     }
@@ -891,14 +1088,59 @@ class ProjectStagingTest extends TestCase
         ], 422)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:563
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
             ->putJson("/api/projects/{$staging->id}/push-to-live", [
                 'overwrite_files' => true,
                 'push_db' => true,
             ])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:576 (the modal shows the error)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the modal shows the error)
             ->assertJsonPath('message', EngineText::STILL_PREPARING);
+    }
+
+    /**
+     * A push onto or from a project the panel is still installing WordPress on
+     * would swap the target's files and database under the install, whose
+     * clean-up then drops the database: refused before any Engine call, both
+     * ways.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function installingSide(): array
+    {
+        return ['the live parent installs' => ['parent'], 'the staging installs' => ['staging']];
+    }
+
+    #[DataProvider('installingSide')]
+    public function test_push_is_refused_while_the_panel_installs_wordpress_on_either_side(string $installing): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $staging = Application::query()->create([
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'active',
+            'type' => Application::TYPE_CUSTOM,
+            'staging_of_id' => $parent->id,
+        ]);
+        $busy = $installing === 'parent' ? $parent : $staging;
+        WordPressInstall::query()->create(['application_id' => $busy->id, 'status' => WordPressInstall::IN_PROGRESS, 'params' => []]);
+
+        Queue::fake();
+        Http::fake();
+
+        foreach (["/api/projects/{$staging->id}/push-to-live", "/api/projects/{$parent->id}/push-to-staging"] as $url) {
+            $this->actingAs($user)
+            // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:69
+                ->putJson($url, ['overwrite_files' => true, 'push_db' => true])
+                ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:504 (the modal shows the error)
+                ->assertJsonPath('errors.0.0', DeployState::INSTALLATION_IN_PROGRESS);
+        }
+
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/push'));
+        Queue::assertNotPushed(WatchPushJob::class);
     }
 
     public function test_push_to_staging_pushes_the_live_onto_its_staging(): void
@@ -923,7 +1165,7 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 43], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => true,
                 'push_db' => false,
@@ -944,27 +1186,29 @@ class ProjectStagingTest extends TestCase
 
         // The live source reads its newest staging's running push right away; the
         // staging target has no push_to_live of its own.
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $live = $this->actingAs($user)->getJson("/api/projects/{$parent->id}")->assertOk()->json('data');
         $this->assertSame('in_progress', $live['async_status']['push_to_staging']);
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $stagingView = $this->actingAs($user)->getJson("/api/projects/{$staging->id}")->assertOk()->json('data');
         $this->assertNull($stagingView['async_status']['push_to_live']);
     }
 
     /**
-     * @return array<string, array{string}>
+     * @return array<string, array{string, string}>
      */
     public static function markedStagingProvider(): array
     {
         return [
-            'copy still running' => ['staging_creating_at'],
-            'copy failed' => ['staging_create_failed_at'],
+            // The sentence push to live reads for the same state.
+            'copy still running' => ['staging_creating_at', EngineText::STILL_PREPARING],
+            // The old `Invalid action` refusal.
+            'copy failed' => ['staging_create_failed_at', 'Invalid action'],
         ];
     }
 
     #[DataProvider('markedStagingProvider')]
-    public function test_push_to_staging_is_refused_for_a_marked_staging(string $marker): void
+    public function test_push_to_staging_is_refused_for_a_marked_staging(string $marker, string $message): void
     {
         $user = User::factory()->create();
         $parent = $this->parent($user);
@@ -980,13 +1224,13 @@ class ProjectStagingTest extends TestCase
 
         Http::fake();
 
-        // The old `Invalid action` refusal, before any Engine call.
+        // Refused before any Engine call.
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", ['overwrite_files' => true, 'push_db' => true])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
-            ->assertJsonPath('errors.0.0', 'Invalid action');
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
+            ->assertJsonPath('errors.0.0', $message);
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/push'));
     }
@@ -1015,7 +1259,7 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 44], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", ['overwrite_files' => true, 'push_db' => false])
             ->assertOk();
 
@@ -1027,7 +1271,7 @@ class ProjectStagingTest extends TestCase
     /**
      * The CA's push flags map one to one to the Engine
      * body (`overwrite_files` → `files`, `push_db` → `databases`), and
-     * `databases` is present even when false so the Engine's new default (`true`)
+     * `databases` is present even when false so the Engine's default (`true`)
      * cannot push a database the user did not tick.
      *
      * @return array<string, array{bool, bool}>
@@ -1062,7 +1306,7 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 45], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => $overwriteFiles,
                 'push_db' => $pushDb,
@@ -1104,13 +1348,13 @@ class ProjectStagingTest extends TestCase
         ], 422)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => false,
                 'push_db' => false,
             ])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:576 (the modal shows the error)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the modal shows the error)
             ->assertJsonValidationErrors('files');
 
         // Both false are forwarded as-is, so the Engine's default (true) never
@@ -1148,7 +1392,7 @@ class ProjectStagingTest extends TestCase
         ), 'task_id' => 46], 202)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:563-565 (value = the push/diff entry; :459-470 renders it as a string)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80 (value = the push/diff entry; :459-470 renders it as a string)
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => false,
                 'push_db' => true,
@@ -1168,6 +1412,114 @@ class ProjectStagingTest extends TestCase
     }
 
     /**
+     * An explicitly empty table list with the database flag selects no
+     * table, while the Engine would push the whole database, so it is
+     * refused before the Engine is called.
+     *
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function emptyTableSelections(): array
+    {
+        return [
+            'both lists empty' => [['structural_change_tables' => [], 'datachange_tables' => []]],
+            'one list empty, the other null' => [['structural_change_tables' => null, 'datachange_tables' => []]],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $tables
+     */
+    #[DataProvider('emptyTableSelections')]
+    public function test_push_with_an_empty_table_selection_and_the_database_flag_is_refused(array $tables): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $this->staging($parent);
+
+        // Defensive (not an Engine shape): the refusal must happen before any
+        // Engine call, so the push stub is never reached.
+        Http::fake(['engine.example.com/*' => Http::response([], 500)]);
+        Queue::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
+            ->putJson("/api/projects/{$parent->id}/push-to-staging", [
+                'overwrite_files' => false,
+                'push_db' => true,
+                ...$tables,
+            ])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:568 (the dialog and the toast show the error)
+            ->assertJsonValidationErrors('tables');
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/push'));
+        Queue::assertNotPushed(WatchPushJob::class);
+    }
+
+    /**
+     * Null table lists (an untouched or emptied select of the dialog) push the
+     * whole database: no `tables` reach the Engine.
+     */
+    public function test_push_with_null_table_lists_pushes_the_whole_database(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $this->staging($parent);
+
+        Queue::fake();
+        // Engine: core/app/Http/Controllers/User/StagingController.php:253-256 -> StagingController::push answers 202 with the target UserResource and a task_id
+        Http::fake(['engine.example.com/api/projects/site1/push' => Http::response(['data' => $this->engineProject(
+            50, 'site1-staging', ['staging_of' => 'site1'],
+        ), 'task_id' => 47], 202)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
+            ->putJson("/api/projects/{$parent->id}/push-to-staging", [
+                'overwrite_files' => false,
+                'push_db' => true,
+                'structural_change_tables' => null,
+                'datachange_tables' => null,
+            ])
+            ->assertOk();
+
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/push')
+            && $r['databases'] === true
+            && ! array_key_exists('tables', $r->data()));
+    }
+
+    /**
+     * Without the database flag an empty selection changes nothing: the files
+     * alone are pushed.
+     */
+    public function test_push_with_an_empty_table_selection_and_no_database_flag_pushes_the_files(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $this->staging($parent);
+
+        Queue::fake();
+        // Engine: core/app/Http/Controllers/User/StagingController.php:253-256 -> StagingController::push answers 202 with the target UserResource and a task_id
+        Http::fake(['engine.example.com/api/projects/site1/push' => Http::response(['data' => $this->engineProject(
+            50, 'site1-staging', ['staging_of' => 'site1'],
+        ), 'task_id' => 48], 202)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
+            ->putJson("/api/projects/{$parent->id}/push-to-staging", [
+                'overwrite_files' => true,
+                'push_db' => false,
+                'structural_change_tables' => [],
+                'datachange_tables' => [],
+            ])
+            ->assertOk();
+
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/push')
+            && $r['files'] === true
+            && $r['databases'] === false
+            && ! array_key_exists('tables', $r->data()));
+    }
+
+    /**
      * A selection that is not `database.table` is
      * a 422 on `tables`, never dropped. Dropping the one invalid entry would
      * silently push only the valid tables, and dropping all of them would push
@@ -1183,9 +1535,9 @@ class ProjectStagingTest extends TestCase
         // Engine call, so the push stub is never reached.
         Http::fake(['engine.example.com/*' => Http::response([], 500)]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:563-565 (value = a push/diff entry or a typed value)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80 (value = a push/diff entry or a typed value)
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => false,
                 'push_db' => true,
@@ -1193,7 +1545,7 @@ class ProjectStagingTest extends TestCase
                 'datachange_tables' => ['nodot'],
             ])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:576 (the modal shows the error)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the modal shows the error)
             ->assertJsonValidationErrors('tables');
 
         Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/push'));
@@ -1209,9 +1561,9 @@ class ProjectStagingTest extends TestCase
         // Engine call, so the push stub is never reached.
         Http::fake(['engine.example.com/*' => Http::response([], 500)]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:563-565 (value = a push/diff entry or a typed value)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80 (value = a push/diff entry or a typed value)
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => false,
                 'push_db' => true,
@@ -1219,7 +1571,7 @@ class ProjectStagingTest extends TestCase
                 'datachange_tables' => ['nodot', 'trailing.'],
             ])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:576 (the modal shows the error)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the modal shows the error)
             ->assertJsonValidationErrors('tables');
 
         Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/push'));
@@ -1241,16 +1593,16 @@ class ProjectStagingTest extends TestCase
         // Engine call, so the push stub is never reached.
         Http::fake(['engine.example.com/*' => Http::response([], 500)]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:563-565 (value = a push/diff entry or a typed value)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80 (value = a push/diff entry or a typed value)
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:793
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:80
             ->putJson("/api/projects/{$parent->id}/push-to-staging", [
                 'overwrite_files' => false,
                 'push_db' => true,
                 'datachange_tables' => [$selection],
             ])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:576 (the modal shows the error)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the modal shows the error)
             ->assertJsonValidationErrors('tables');
 
         Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/push'));
@@ -1295,8 +1647,8 @@ class ProjectStagingTest extends TestCase
             'tables_data_diff' => [['database' => 'site1_app', 'name' => 'wp_posts']],
         ]])]);
 
-        // CA: src/mixins/OpenModalAction.js:143
-        // CA reads: src/mixins/InstanceActionsMixin.js:459-470 (entry is the option label and value)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:63
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:400 (entry is the option label and value)
         $this->actingAs($user)
             ->getJson("/api/projects/{$staging->id}/push-to-live")
             ->assertOk()
@@ -1322,8 +1674,8 @@ class ProjectStagingTest extends TestCase
             'tables_data_diff' => [['database' => 'site1_app', 'name' => 'wp_posts']],
         ]])]);
 
-        // CA: src/mixins/OpenModalAction.js:188
-        // CA reads: src/mixins/InstanceActionsMixin.js:459-470 (entry is the option label and value)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:74
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:400 (entry is the option label and value)
         $this->actingAs($user)
             ->getJson("/api/projects/{$parent->id}/push-to-staging")
             ->assertOk()
@@ -1340,8 +1692,8 @@ class ProjectStagingTest extends TestCase
 
         // The old ApplicationController::pushToLiveShow answered 422 when the
         // bound project had no live parent, before any Engine call.
-        // CA: src/mixins/OpenModalAction.js:143
-        // CA reads: src/mixins/OpenModalAction.js:150
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:63
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:63
         $this->actingAs($user)
             ->getJson("/api/projects/{$parent->id}/push-to-live")
             ->assertStatus(422);
@@ -1350,18 +1702,18 @@ class ProjectStagingTest extends TestCase
     }
 
     /**
-     * @return array<string, array{string}>
+     * @return array<string, array{string, string}>
      */
     public static function markedStagingShowProvider(): array
     {
         return [
-            'copy still running' => ['staging_creating_at'],
-            'copy failed' => ['staging_create_failed_at'],
+            'copy still running' => ['staging_creating_at', EngineText::STILL_PREPARING],
+            'copy failed' => ['staging_create_failed_at', 'Invalid action'],
         ];
     }
 
     #[DataProvider('markedStagingShowProvider')]
-    public function test_push_to_staging_show_is_refused_for_a_marked_staging(string $marker): void
+    public function test_push_to_staging_show_is_refused_for_a_marked_staging(string $marker, string $message): void
     {
         $user = User::factory()->create();
         $parent = $this->parent($user);
@@ -1375,11 +1727,13 @@ class ProjectStagingTest extends TestCase
             $marker => now(),
         ]);
 
-        // CA: src/mixins/OpenModalAction.js:188
-        // CA reads: src/mixins/OpenModalAction.js:195
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:74
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
         $this->actingAs($user)
             ->getJson("/api/projects/{$parent->id}/push-to-staging")
-            ->assertStatus(422);
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
+            ->assertJsonPath('errors.0.0', $message);
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/push/diff'));
     }
@@ -1396,8 +1750,8 @@ class ProjectStagingTest extends TestCase
             'errors' => ['target' => ['Comparing database tables is only available for classic projects.']],
         ], 422)]);
 
-        // CA: src/mixins/OpenModalAction.js:143
-        // CA reads: src/mixins/OpenModalAction.js:150
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:63
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
         $this->actingAs($user)
             ->getJson("/api/projects/{$staging->id}/push-to-live")
             ->assertStatus(422)
@@ -1416,10 +1770,10 @@ class ProjectStagingTest extends TestCase
 
         // Old Application::isFailed() -> custom_validation.invalid_action.
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'Invalid action');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/staging'));
@@ -1447,8 +1801,8 @@ class ProjectStagingTest extends TestCase
 
         // A failed redeploy never undoes the install.
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertCreated();
     }
 
@@ -1464,10 +1818,10 @@ class ProjectStagingTest extends TestCase
 
         // Cancelled counts as failed, like the presenter and retryInstall.
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:307
-            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.example.com'])
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'Invalid action');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/staging'));
@@ -1482,7 +1836,7 @@ class ProjectStagingTest extends TestCase
 
         // Old retryStaging: instanceQuery()->where('staging', $id)->findOrFail().
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/999999", ['domain' => 'staging.example.com'])
             ->assertNotFound();
 
@@ -1509,10 +1863,10 @@ class ProjectStagingTest extends TestCase
         // Engine call (the old
         // custom_validation.cannot_retry_installation text).
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
 
         Http::assertNotSent(fn ($r) => in_array($r->method(), ['GET', 'POST', 'PUT', 'DELETE'], true));
@@ -1535,7 +1889,7 @@ class ProjectStagingTest extends TestCase
         ]);
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -1554,7 +1908,7 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 
@@ -1584,10 +1938,10 @@ class ProjectStagingTest extends TestCase
 
         // Old custom_validation.cannot_retry_installation text (key 0).
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
 
         // Nothing may be deleted or re-created.
@@ -1627,7 +1981,7 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 
@@ -1655,7 +2009,7 @@ class ProjectStagingTest extends TestCase
         Http::fake([
             'engine.example.com/api/projects/site1-staging' => function ($request) {
                 if ($request->method() === 'DELETE') {
-                    // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+                    // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
                     return Http::response(null, 204);
                 }
 
@@ -1685,7 +2039,7 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 
@@ -1718,11 +2072,11 @@ class ProjectStagingTest extends TestCase
         ]);
 
         // Old custom_validation.cannot_retry_installation text (key 0).
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
         $this->actingAs($user)
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335
             ->assertJsonPath('errors.0.0', 'Cannot retry installation on this instance.');
 
         Http::assertNotSent(fn ($r) => in_array($r->method(), ['DELETE', 'POST'], true));
@@ -1742,7 +2096,7 @@ class ProjectStagingTest extends TestCase
         ]);
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -1761,7 +2115,7 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 
@@ -1788,7 +2142,7 @@ class ProjectStagingTest extends TestCase
         ]);
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -1808,7 +2162,7 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $data = $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk()
             ->json('data');
@@ -1858,7 +2212,7 @@ class ProjectStagingTest extends TestCase
         // project delete, so the client must get the long per-call timeout.
         $spy = $this->spyEngineTimeout($parent);
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1-staging' => Http::response(null, 204),
             // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
             'engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -1873,7 +2227,7 @@ class ProjectStagingTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/components/modal/CreateStagingModal.vue:313
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
             ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => 'staging.site1.example.com'])
             ->assertOk();
 

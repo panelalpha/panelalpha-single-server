@@ -5,11 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Import watermark for the Engine deploy-hook deliveries.
- *
- * `deploy_logs` retention prunes old rows; without a watermark the next import
- * would re-create them (and re-notify) from the Engine's last few deliveries.
- * The column keeps the newest delivery `created_at` the panel has processed.
+ * Newest Engine deploy-hook delivery `created_at` the panel has processed, so
+ * deliveries whose `deploy_logs` rows were pruned are not imported again.
  */
 return new class extends Migration
 {

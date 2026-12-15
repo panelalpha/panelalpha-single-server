@@ -23,8 +23,6 @@ class PresentersAndSyncGapsTest extends TestCase
 {
     use EngineFixtures, RefreshDatabase;
 
-    // ---- SslCertificatePresenter ------------------------------------------
-
     /**
      * An Engine `ssl-check` with one public certificate.
      *
@@ -65,8 +63,6 @@ class PresentersAndSyncGapsTest extends TestCase
         $this->assertFalse($other['name_match']);
     }
 
-    // ---- ProjectSourceDetails ---------------------------------------------
-
     /**
      * @return array<string, array{string, string, string}>
      */
@@ -91,8 +87,6 @@ class PresentersAndSyncGapsTest extends TestCase
         $this->assertTrue($database['present']);
         $this->assertSame($label, $database['label']);
     }
-
-    // ---- ApplicationSynchronizer ------------------------------------------
 
     public function test_a_project_without_a_username_is_not_mirrored(): void
     {

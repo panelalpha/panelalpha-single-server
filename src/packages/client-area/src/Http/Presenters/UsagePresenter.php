@@ -48,14 +48,14 @@ final class UsagePresenter
 
     /**
      * @param  array<string, mixed>  $usage  Engine `E:/usage` body (bare JSON)
+     * @param  array<string, array{usage: int|null, maximum: int|null}>|null  $email  the service's e-mail server metrics, null without one
      * @return array{data: array<string, mixed>, supported_metrics: array<string, bool>}
      */
-    public function present(array $usage): array
+    public function present(array $usage, ?array $email = null): array
     {
         // Engine `storage` is the CA's `disk_usage` in **MB**, with `-1`
-        // unlimited (Lib/Usage/ProjectUsage.php:44-46, FileManager::diskUsage()
-        // `du -sm`, User::getRealFtpAccountQuota()); the CA reads bytes and
-        // null for unlimited (old PanelAlpha/Account.php:385-391, U6c).
+        // unlimited (Lib/Usage/ProjectUsage.php:44-46); the CA reads bytes and
+        // null for unlimited.
         if (array_key_exists('storage', $usage)) {
             /** @var mixed $rawStorage */
             $rawStorage = $usage['storage'] ?? null;
@@ -75,9 +75,8 @@ final class UsagePresenter
             }
         }
 
-        // Every Engine maximum is -1 when unlimited since Engine 2.2.0
-        // (`ResourceLimit::UNLIMITED`; bandwidth was -1048576); the CA shows
-        // `∞` only for null (`Payload::limit()`).
+        // Every Engine maximum is -1 when unlimited (`ResourceLimit::UNLIMITED`);
+        // the CA shows `∞` only for null (`Payload::limit()`).
         foreach (array_keys($usage) as $metric) {
             /** @var mixed $value */
             $value = $usage[$metric];
@@ -87,16 +86,22 @@ final class UsagePresenter
             }
         }
 
+        // The e-mail server's figures replace the Engine's placeholders.
+        foreach ($email ?? [] as $metric => $value) {
+            $usage[$metric] = $value;
+        }
+
         return [
             'data' => $usage,
             'supported_metrics' => [
                 'bandwidth' => true,
                 'addon_domains' => true,
                 'subdomains' => true,
-                // No aliases, e-mail server or e-mail storage on the Engine.
+                // No aliases on the Engine; e-mail only from the service's
+                // e-mail server, storage only when that server reports it.
                 'aliases' => false,
-                'email_accounts' => false,
-                'email_storage' => false,
+                'email_accounts' => $email !== null,
+                'email_storage' => $email !== null && array_key_exists('email_storage', $email),
                 'ftp_accounts' => true,
                 'sftp_accounts' => true,
                 'mysql_databases' => true,

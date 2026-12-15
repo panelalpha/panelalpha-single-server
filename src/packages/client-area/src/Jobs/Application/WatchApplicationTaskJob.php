@@ -7,8 +7,9 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
+use PanelAlpha\ClientArea\Projects\StagedArchive;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
-use PanelAlpha\EngineClient\Api\FilesApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
@@ -16,23 +17,22 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Tasks\EngineTaskError;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use Throwable;
 
 /**
  * Polls one Engine `202 + task` to completion and turns the result into the
- * Client Area notification the user is waiting for. No Engine
- * callbacks exist, so the panel polls; this job is
- * what every async endpoint dispatches.
+ * Client Area notification the user is waiting for. The Engine has no
+ * callbacks, so the panel polls; every async endpoint dispatches this job.
  *
  * `$finishedType` / `$failedType` are the exact CA notification types (the CA
  * switches on `*_finished` / `*_failed`, e.g. `user.instance.redeploy_finished`).
  * `$includeInstance`/`$payload` shape the notification.
  *
  * Carries ids, not models: the project may be deleted while the task runs.
- * Each dispatch performs one poll and re-dispatches itself (carrying
- * `next_after_id` and the wall-clock start) until the task is terminal or the
- * 1 h cap passes; an Engine hiccup only delays the next poll.
+ * Each dispatch performs one poll and re-dispatches itself until the task is
+ * terminal or the 1 h cap passes; an Engine hiccup only delays the next poll.
  */
 final class WatchApplicationTaskJob implements ShouldQueue
 {
@@ -49,10 +49,6 @@ final class WatchApplicationTaskJob implements ShouldQueue
     public const QUEUE = 'engine-tasks';
 
     private const POLL_SECONDS = 3;
-
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
 
     /**
      * @param  array<string, mixed>  $payload  extra notification fields (backup, plugin…)
@@ -126,7 +122,7 @@ final class WatchApplicationTaskJob implements ShouldQueue
         }
 
         if ($status === 'completed') {
-            $this->deleteArchive($application);
+            StagedArchive::delete($application, $this->archivePath);
 
             try {
                 $synchronizer->sync($application->engine_id);
@@ -142,27 +138,7 @@ final class WatchApplicationTaskJob implements ShouldQueue
         // A failed/cancelled task carries the Engine message in `details.error`
         // (`TaskResource` → `details`).
         $details = Payload::object($task['details'] ?? null);
-        $this->fail($application, $this->taskError($details));
-    }
-
-    /**
-     * @param  array<string, mixed>  $details
-     */
-    private function taskError(array $details): ?string
-    {
-        $error = Payload::nullableString($details['error'] ?? null);
-        if ($error !== null && $error !== '') {
-            return $error;
-        }
-
-        foreach (Payload::objects($details['problems'] ?? null) as $problem) {
-            $message = Payload::nullableString($problem['message'] ?? null);
-            if ($message !== null && $message !== '') {
-                return $message;
-            }
-        }
-
-        return null;
+        $this->fail($application, EngineTaskError::ofDetails($details));
     }
 
     /**
@@ -175,7 +151,7 @@ final class WatchApplicationTaskJob implements ShouldQueue
             return;
         }
 
-        $this->deleteArchive($application);
+        StagedArchive::delete($application, $this->archivePath);
 
         ClientAreaNotificationRequested::dispatch(
             $application,
@@ -203,9 +179,7 @@ final class WatchApplicationTaskJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch(
             $this->applicationId,
@@ -223,29 +197,12 @@ final class WatchApplicationTaskJob implements ShouldQueue
 
     private function fail(Application $application, ?string $message = null): void
     {
-        $this->deleteArchive($application);
+        StagedArchive::delete($application, $this->archivePath);
 
         $payload = is_string($message) && $message !== ''
             ? $this->payload + ['message' => $message]
             : $this->payload;
 
         ClientAreaNotificationRequested::dispatch($application, $this->failedType, extra: $payload, isError: true, includeInstance: $this->includeInstance);
-    }
-
-    /**
-     * The staged deploy archive is no longer needed once the task ends; a
-     * failed delete must not fail the notification.
-     */
-    private function deleteArchive(Application $application): void
-    {
-        if ($this->archivePath === null || $this->archivePath === '') {
-            return;
-        }
-
-        try {
-            (new FilesApi($application->engine()))->remove($application->engineProject(), $this->archivePath);
-        } catch (Throwable $e) {
-            report($e);
-        }
     }
 }

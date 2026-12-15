@@ -10,8 +10,7 @@ use Tests\TestCase;
 
 /**
  * The deploy warnings next to the "Project Details" tab come from the Engine's
- * probe of the running application, not from the project's type: the CA used to
- * show "Missing index file" and "Wrong listen port" on every custom project.
+ * probe of the running application, not from the project's type.
  *
  * Contract:
  * - CA calls: `GET /instances/{id}/app-health` (`packages/client-area/src/apis/Instances.js:27`),
@@ -63,8 +62,8 @@ final class AppHealthTest extends TestCase
         // Engine: core/app/Http/Controllers/User/AppHealthController.php:125
         Http::fake([self::HEALTH => Http::response(['data' => self::report()])]);
 
-        // CA: src/apis/Instances.js:27
-        // CA reads: src/components/instances/statusIssues/collectInstanceIssues.js:91-135
+        // CA: src/frontend/client-area/src/entities/project/instance-app-health.api.ts:8
+        // CA reads: src/frontend/client-area/src/entities/project/ui/status-issues/collect-instance-issues.ts:199
         $this->actingAs($user)
             ->getJson('/api/projects/'.$application->id.'/app-health')
             ->assertOk()
@@ -91,14 +90,14 @@ final class AppHealthTest extends TestCase
         // Engine: core/app/Http/Controllers/User/AppHealthController.php:125
         Http::fake([self::HEALTH => Http::response(['data' => self::report()])]);
 
-        // CA: src/apis/Instances.js:27
+        // CA: src/frontend/client-area/src/entities/project/instance-app-health.api.ts:8
         $this->actingAs($user)->getJson('/api/projects/'.$application->id.'/app-health')->assertOk();
-        // CA: src/apis/Instances.js:27
+        // CA: src/frontend/client-area/src/entities/project/instance-app-health.api.ts:8
         $this->actingAs($user)->getJson('/api/projects/'.$application->id.'/app-health')->assertOk();
         $this->assertCount(1, Http::recorded(fn (Request $r) => str_contains($r->url(), '/app/health')));
 
         $this->travel(61)->seconds();
-        // CA: src/apis/Instances.js:27
+        // CA: src/frontend/client-area/src/entities/project/instance-app-health.api.ts:8
         $this->actingAs($user)->getJson('/api/projects/'.$application->id.'/app-health')->assertOk();
         $this->assertCount(2, Http::recorded(fn (Request $r) => str_contains($r->url(), '/app/health')));
     }
@@ -108,8 +107,8 @@ final class AppHealthTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user, 'site1');
 
-        // CA: src/apis/Instances.js:27
-        // CA reads: src/components/instances/statusIssues/collectInstanceIssues.js:92
+        // CA: src/frontend/client-area/src/entities/project/instance-app-health.api.ts:8
+        // CA reads: src/frontend/client-area/src/entities/project/ui/status-issues/collect-instance-issues.ts:14
         $this->actingAs($user)
             ->getJson('/api/projects/'.$application->id.'/app-health')
             ->assertOk()
@@ -125,8 +124,8 @@ final class AppHealthTest extends TestCase
         // Engine: core/app/Http/Controllers/User/AppHealthController.php:38
         Http::fake([self::HEALTH => Http::response(['message' => 'App health checks work only on container projects (template dind).'], 403)]);
 
-        // CA: src/apis/Instances.js:27
-        // CA reads: src/components/instances/statusIssues/collectInstanceIssues.js:92
+        // CA: src/frontend/client-area/src/entities/project/instance-app-health.api.ts:8
+        // CA reads: src/frontend/client-area/src/entities/project/ui/status-issues/collect-instance-issues.ts:14
         $this->actingAs($user)
             ->getJson('/api/projects/'.$application->id.'/app-health')
             ->assertOk()

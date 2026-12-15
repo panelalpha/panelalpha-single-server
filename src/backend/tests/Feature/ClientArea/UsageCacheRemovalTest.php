@@ -11,15 +11,8 @@ use PanelAlpha\ClientArea\Models\Application;
 use Tests\TestCase;
 
 /**
- * The panel keeps no usage cache. The usage cache classes are
- * gone, and the controller's
- * `2026_10_13_100002_drop_engine_usage_from_applications_table` drops
- * `applications.engine_usage` (the pushed add migration is never edited). The
- * drop is idempotent: it skips a schema without the column
- * (`ApplicationsSchema::EXPECTED`).
- *
- * Contract: panel-side schema only (no Client Area or Engine call);
- * a pushed migration is never edited.
+ * The panel keeps no usage cache: `2026_10_13_100002_drop_engine_usage_from_applications_table` drops
+ * `applications.engine_usage` and skips a schema without the column. A pushed migration is never edited.
  */
 final class UsageCacheRemovalTest extends TestCase
 {

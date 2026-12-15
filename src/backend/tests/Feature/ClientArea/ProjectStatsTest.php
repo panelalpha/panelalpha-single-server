@@ -15,7 +15,7 @@ use Tests\TestCase;
 /**
  * Project usage comes from the Engine. The CA `stats` block is
  * built by `ProjectPresenter` from the synced project alone – no page reads
- * `E:/usage` live since Engine 2.2.0 (2026-10-15):
+ * `E:/usage` live:
  *
  * - `stats.storage` from the project's `disk` (`total_bytes`, `limit_bytes`;
  *   -1 or null = unlimited);
@@ -31,7 +31,7 @@ use Tests\TestCase;
  * - Engine: the project resource `core/app/Http/Resources/UserResource.php:43`
  *   puts `disk` (`:75-90`, `ProjectDisk::latest()`) and, on 2.2.0, `bandwidth`
  *   (`:96-109`: `month` `Y-m`, `used_bytes`, `limit_bytes` scaled with -1 for
- *   unlimited, `measured_at`; `core/app/Lib/Usage/ProjectBandwidth.php:35`) on
+ *   unlimited, `measured_at`; `core/app/Lib/Usage/ProjectTraffic.php:31`) on
  *   every item of `GET /projects/all` (`core/app/Http/Controllers/UserController.php:122`).
  */
 final class ProjectStatsTest extends TestCase
@@ -65,7 +65,7 @@ final class ProjectStatsTest extends TestCase
      */
     private function bandwidth(array $overrides = []): array
     {
-        // Engine: core/app/Http/Resources/UserResource.php:96-109 -> bandwidth(), core/app/Lib/Usage/ProjectBandwidth.php:35 (month Y-m)
+        // Engine: core/app/Http/Resources/UserResource.php:110-123 -> bandwidth(), core/app/Lib/Usage/ProjectTraffic.php:31 (month Y-m)
         return array_merge([
             'month' => '2026-10',
             'used_bytes' => 27106703,
@@ -108,10 +108,10 @@ final class ProjectStatsTest extends TestCase
         ]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $items = collect($this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data'))->keyBy('domain');
 
-        // CA reads: packages/client-area/src/apis/Instances.js:146-183 (info.visitors/bandwidth/storage)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:454-470 (info.visitors/bandwidth/storage)
         $this->assertSame([
             'storage' => ['usage' => 1101004800, 'maximum' => 10737418240],
             'bandwidth' => ['usage' => 27106703, 'maximum' => null],
@@ -137,14 +137,14 @@ final class ProjectStatsTest extends TestCase
             $this->engineProject(11, 'site1-staging', ['staging_of' => 'site1', 'disk' => $this->disk(['total_bytes' => 1024])]),
         ]);
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()->json('data');
 
-        // CA reads: packages/client-area/src/apis/Instances.js:146-183 (info.visitors/bandwidth/storage)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:59 (info.visitors/bandwidth/storage)
         $this->assertSame([
             'storage' => ['usage' => 1101004800, 'maximum' => 10737418240],
             'bandwidth' => ['usage' => 27106703, 'maximum' => null],
@@ -163,10 +163,10 @@ final class ProjectStatsTest extends TestCase
         $this->engineWith([$this->engineProject(10, 'site1', ['disk' => $this->disk(), 'bandwidth' => $this->bandwidth(['month' => '2026-09', 'used_bytes' => 999])])]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $item = $this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data.0');
 
-        // CA reads: packages/client-area/src/apis/Instances.js:161-170 (bandwidth usage)
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (bandwidth usage)
         $this->assertSame(['usage' => 0, 'maximum' => null], $item['stats']['bandwidth']);
     }
 
@@ -179,14 +179,14 @@ final class ProjectStatsTest extends TestCase
         $this->engineWith($projects);
         $user = User::factory()->create();
         // Warm the sync TTL, then forget what was recorded so far.
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $items = $this->actingAs($user)->getJson('/api/projects?per_page=10')->assertOk()->json('data');
 
-        // CA reads: packages/client-area/src/apis/Instances.js:161-183 (info.bandwidth/storage)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:465-469 (info.bandwidth/storage)
         $this->assertCount(10, $items);
         $this->assertSame(1101004800, $items[0]['stats']['storage']['usage']);
         $this->assertSame(27106703, $items[0]['stats']['bandwidth']['usage']);
@@ -202,13 +202,13 @@ final class ProjectStatsTest extends TestCase
         ]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $items = collect($this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data'))->keyBy('domain');
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $page = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()->json('data');
 
-        // CA reads: packages/client-area/src/apis/Instances.js:146-183 (`stats` null shows `-` everywhere)
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (`stats` null shows `-` everywhere)
         $this->assertNull($items['site1.example.com']['stats']);
         $this->assertNull($items['site2.example.com']['stats']);
         $this->assertNull($page['stats']);
@@ -248,13 +248,13 @@ final class ProjectStatsTest extends TestCase
         ])]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $item = $this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data.0');
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $page = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()->json('data');
 
-        // CA reads: packages/client-area/src/apis/Instances.js:178-182 (a null maximum shows `∞`)
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (a null maximum shows `∞`)
         $this->assertSame($expected, $item['stats']['storage']['maximum']);
         $this->assertSame($expected, $item['stats']['bandwidth']['maximum']);
         $this->assertSame($expected, $page['stats']['storage']['maximum']);
@@ -262,9 +262,8 @@ final class ProjectStatsTest extends TestCase
     }
 
     /**
-     * The seam and its two implementations are gone; the
-     * presenter reads the Engine values itself. On 2026-10-15 the live
-     * usage read went too.
+     * The presenter reads the Engine values itself: no facets seam and no live
+     * usage read.
      */
     public function test_the_facets_seam_and_the_live_usage_read_are_gone(): void
     {
@@ -274,24 +273,23 @@ final class ProjectStatsTest extends TestCase
         $this->assertFalse(class_exists('PanelAlpha\\ClientArea\\Projects\\ProjectUsageService'));
 
         $parameters = (new \ReflectionMethod(ProjectPresenter::class, '__construct'))->getParameters();
-        // The installation state is `DeployState`'s (the Engine's),
-        // no longer the deploy tracker's. The service fields come from the
-        // ServiceDirectory; diagnostic mode
-        // from the DiagnosticMode seam (§5.9, never in Community); a WordPress
+        // The installation state is `DeployState`'s (the Engine's). The service
+        // fields come from the ServiceDirectory; diagnostic mode
+        // from the DiagnosticMode seam (never in Community); a WordPress
         // import's `import_details` from ImportDetailsPresenter; `owned`,
         // `owner` and `shared_access` from the ProjectSharing contract;
         // the service's DNS and e-mail flags from ServiceDnsEmail; the
         // events announce a list so the paid answers batch their lookups;
         // the domain dialogs' DNS settings from ServiceOnboarding; the `resources`
-        // block's plan ceilings from the ProjectLimits contract (project-usage, phase 1);
-        // the server's IPv4 list for a project without its own from ServerIpv4Addresses.
-        $this->assertSame(['access', 'deploys', 'services', 'diagnosticMode', 'imports', 'sharing', 'dnsEmail', 'events', 'onboarding', 'limits', 'serverIps'], array_map(static fn (\ReflectionParameter $p): string => $p->getName(), $parameters));
+        // block's plan ceilings from the ProjectLimits contract;
+        // the server's IPv4 list for a project without its own from ServerIpv4Addresses;
+        // `report_provider_tag_disabled` through ReportProviderTag; `stats.visitors`
+        // from a report provider through VisitorStatistics; whether the edition
+        // copies projects at all from PanelEdition; whether the project's Engine answers
+        // (`engine_answering`) from EngineHealth; `hosting_server_type` from ServerTypes.
+        $this->assertSame(['access', 'deploys', 'services', 'diagnosticMode', 'imports', 'sharing', 'dnsEmail', 'events', 'onboarding', 'limits', 'reportProviderTag', 'serverIps', 'statistics', 'edition', 'health', 'serverTypes'], array_map(static fn (\ReflectionParameter $p): string => $p->getName(), $parameters));
     }
 
-    /**
-     * Moved unchanged from `Tests\Feature\ClientAreaLegacy\ProjectFacetsTest`
-     * (that class was deleted with the seam it tested).
-     */
     public function test_preload_keeps_the_project_list_query_count_flat(): void
     {
         $user = User::factory()->create();
@@ -299,10 +297,10 @@ final class ProjectStatsTest extends TestCase
         $application->applicationLabels()->create(['title' => 'Prod', 'color' => '#ff0000']);
 
         // Warm the sync TTL so the measured requests do not sync the mirror.
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $one = $this->queryCount(fn () => $this->actingAs($user)->getJson('/api/projects')->assertOk());
 
         $second = Application::query()->create([
@@ -313,7 +311,7 @@ final class ProjectStatsTest extends TestCase
         ]);
         $second->applicationLabels()->create(['title' => 'Prod', 'color' => '#ff0000']);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $two = $this->queryCount(fn () => $this->actingAs($user)->getJson('/api/projects')->assertOk());
 
         $this->assertSame($one, $two, 'ProjectPresenter must eager-load applicationLabels.');

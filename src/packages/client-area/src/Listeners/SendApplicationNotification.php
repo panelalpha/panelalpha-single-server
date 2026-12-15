@@ -2,27 +2,43 @@
 
 namespace PanelAlpha\ClientArea\Listeners;
 
+use PanelAlpha\ClientArea\Contracts\PreCreatedSites;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotifier;
+use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
 
 /**
  * Delivers a requested Client Area notification: the jobs and services fire
  * `ClientAreaNotificationRequested`,
  * and this listener hands it to the notifier, which writes the database row and
- * broadcasts it on the user's channel. The arguments are exactly what the P3a
- * controller listener passed, so the recipients and payload are unchanged
- *Notifications are a Client Area feature, so the controller
- * registers it itself.
+ * broadcasts it on the user's channel.
  *
  * The event is dispatched synchronously; the notification itself is queued
  * (`ApplicationNotification` implements `ShouldQueue`).
+ *
+ * An install failure of a project whose delete is pending
+ * ({@see PendingProjectDelete}) is not delivered: neither the bell's row nor
+ * the broadcast to the user's other tabs. The delete ended that install.
+ * Nobody is told about a site that still waits for its client
+ * ({@see PreCreatedSites}).
  */
 final class SendApplicationNotification
 {
-    public function __construct(private readonly ApplicationNotifier $notifier) {}
+    public function __construct(
+        private readonly ApplicationNotifier $notifier,
+        private readonly PreCreatedSites $preCreated,
+    ) {}
 
     public function handle(ClientAreaNotificationRequested $event): void
     {
+        if ($event->type === InstallWordPressJob::FAILED_TYPE && PendingProjectDelete::pending($event->application->id)) {
+            return;
+        }
+        if ($this->preCreated->isWaiting($event->application)) {
+            return;
+        }
+
         $this->notifier->send(
             $event->application,
             $event->type,

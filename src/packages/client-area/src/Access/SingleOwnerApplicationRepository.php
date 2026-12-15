@@ -47,20 +47,20 @@ final class SingleOwnerApplicationRepository implements ApplicationRepository
 
     public function domainsInUse(): array
     {
-        // Global integrity check: every mirrored domain, regardless of owner
-        //No Engine call – the mirror is the truth about what
-        // the panel already handed out.
+        // Global integrity check over every mirrored domain, regardless of
+        // owner, without an Engine call. A project's other names (addon
+        // domains and aliases, the Engine's `domain_names`) count too, so a
+        // new site cannot take over another site's alias.
         $domains = [];
         foreach (Application::query()
             ->where('engine_id', EngineConnection::DEFAULT_ID)
-            ->whereNotNull('domain')
             ->orderBy('id')
-            ->pluck('domain') as $domain) {
-            if (is_string($domain) && $domain !== '') {
+            ->cursor() as $application) {
+            foreach ($application->hostNames() as $domain) {
                 $domains[] = $domain;
             }
         }
 
-        return $domains;
+        return array_values(array_unique($domains));
     }
 }

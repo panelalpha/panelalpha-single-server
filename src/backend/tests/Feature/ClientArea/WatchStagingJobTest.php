@@ -8,11 +8,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -137,6 +139,42 @@ class WatchStagingJobTest extends TestCase
 
         Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.create_staging_finished'
             && $n->application->id === $staging->id);
+    }
+
+    /**
+     * A finished staging of a WordPress project is a new site for the paid
+     * edition's plan steps (old `CreateStaging` queued `PostStagingSteps`); a
+     * failed one is not.
+     */
+    public function test_a_completed_wordpress_staging_is_announced_as_a_new_site(): void
+    {
+        $user = User::factory()->create();
+        $staging = $this->staging($user);
+        Application::query()->whereKey($staging->staging_of_id)->update(['type' => Application::TYPE_WORDPRESS]);
+
+        Notification::fake();
+        Queue::fake();
+        Event::fake([WordPressSiteCreated::class]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show
+            'engine.example.com/api/projects/site1-staging' => Http::response(['data' => [
+                'id' => 50,
+                'username' => 'site1-staging',
+                'domain' => 'staging.site1.example.com',
+                'status' => 'active',
+                'details' => ['async_status' => ['staging' => 'completed']],
+            ]]),
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [
+                $this->engineProject(10, 'site1'),
+                $this->engineProject(50, 'site1-staging', ['staging_of' => 'site1']),
+            ]]),
+        ]);
+
+        $this->runOnce($staging);
+
+        Event::assertDispatched(WordPressSiteCreated::class, fn (WordPressSiteCreated $e): bool => $e->application->id === $staging->id
+            && $e->origin === WordPressSiteCreated::STAGING);
     }
 
     public function test_a_completed_staging_copy_presents_the_fresh_mirror(): void

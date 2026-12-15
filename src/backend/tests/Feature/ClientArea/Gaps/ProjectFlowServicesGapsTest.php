@@ -64,7 +64,7 @@ class ProjectFlowServicesGapsTest extends TestCase
         $this->assertTrue(Cache::lock(OnboardingDeployService::deployLockKey($application->id), 60)->get());
     }
 
-    // ---- deploy locks ---------------------------------------------------
+    // Deploy locks
 
     public function test_a_git_deploy_onto_a_project_whose_deploy_is_starting_is_refused(): void
     {
@@ -126,7 +126,7 @@ class ProjectFlowServicesGapsTest extends TestCase
         }
     }
 
-    // ---- The archive a files deploy takes --------------------------------
+    // The archive a files deploy takes
 
     /**
      * @return array<string, array{mixed}>
@@ -162,7 +162,7 @@ class ProjectFlowServicesGapsTest extends TestCase
         Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'deploy'));
     }
 
-    // ---- GitDeployKeyService --------------------------------------------
+    // GitDeployKeyService
 
     public function test_a_deploy_key_refusal_that_is_not_about_the_host_is_rethrown(): void
     {
@@ -194,15 +194,16 @@ class ProjectFlowServicesGapsTest extends TestCase
         }
     }
 
-    // ---- DomainChangeService --------------------------------------------
+    // DomainChangeService
 
     public function test_a_blocked_domain_name_is_not_available(): void
     {
         config(['client-area.subdomains_blacklist' => ['admin*']]);
-        $application = $this->application(User::factory()->create());
+        $user = User::factory()->create();
+        $application = $this->application($user);
 
         try {
-            app(DomainChangeService::class)->changeToDomain($application, 'admin.example.org');
+            app(DomainChangeService::class)->changeToDomain($application, 'admin.example.org', $user);
             $this->fail('A blocked name must be refused.');
         } catch (ValidationException $e) {
             $this->assertSame(['Domain name is not available.'], $e->errors()['domain']);
@@ -224,20 +225,21 @@ class ProjectFlowServicesGapsTest extends TestCase
     public function test_a_refused_subdomain_names_its_reason(string $subdomain, string $message): void
     {
         config(['client-area.subdomains_blacklist' => ['admin*']]);
-        $application = $this->application(User::factory()->create());
+        $user = User::factory()->create();
+        $application = $this->application($user);
 
         // Engine: core/app/Http/Controllers/SystemController.php:47 -> info
         Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => ['cert_domain' => 'sites.example.net']])]);
 
         try {
-            app(DomainChangeService::class)->changeToSubdomain($application, $subdomain, 'sites.example.net');
+            app(DomainChangeService::class)->changeToSubdomain($application, $subdomain, 'sites.example.net', $user);
             $this->fail('A refused subdomain must raise a validation error.');
         } catch (ValidationException $e) {
             $this->assertSame([$message], $e->errors()['subdomain']);
         }
     }
 
-    // ---- DeployHistoryService -------------------------------------------
+    // DeployHistoryService
 
     public function test_the_deploy_history_skips_an_engine_row_without_an_id(): void
     {
@@ -270,7 +272,7 @@ class ProjectFlowServicesGapsTest extends TestCase
         }
     }
 
-    // ---- ReportingService -----------------------------------------------
+    // ReportingService
 
     public function test_bandwidth_reads_a_body_wrapped_in_data(): void
     {

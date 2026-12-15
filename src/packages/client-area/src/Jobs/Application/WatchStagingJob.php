@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
@@ -15,23 +16,22 @@ use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Tasks\EngineTaskError;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use Throwable;
 
 /**
  * Follows an Engine staging copy: the destination's
- * `details.async_status.staging` flips from `running` to `completed`
- * (`System/Projects.php:1150`) or `failed` + `details.error`
- * (`Models/User.php:markStagingFailed`); a failed copy is deleted on the
- * Engine (`Jobs/CreateStaging.php:86-101`), so a 404 counts as failed too - and
- * the copy task is then the only record of why (`GET tasks/{id}`,
- * `details.error`).
+ * `details.async_status.staging` flips from `running` to `completed` or
+ * `failed` + `details.error`. A failed copy is deleted on the Engine, so a 404
+ * counts as failed too, and the copy task is then the only record of why.
  *
- * The notification carries the **staging** as `instance` (old CreateStaging
- * job). Engine hiccups re-dispatch with backoff until the wall-clock cap;
- * `failed()` is the safety net that always ends the CA spinner.
+ * The notification carries the staging as `instance`. Engine hiccups
+ * re-dispatch with backoff until the wall-clock cap; `failed()` is the safety
+ * net that always ends the CA spinner.
  */
 final class WatchStagingJob implements ShouldQueue
 {
@@ -52,17 +52,14 @@ final class WatchStagingJob implements ShouldQueue
 
     private const POLL_SECONDS = 3;
 
-    private const BACKOFF_BASE_SECONDS = 3;
-
     /** The longest a re-dispatch may delay a poll. */
-    public const BACKOFF_MAX_SECONDS = 60;
+    public const BACKOFF_MAX_SECONDS = EnginePoll::BACKOFF_MAX_SECONDS;
 
     /**
-     * A `staging_creating_at` older than the watcher's `startedAt` plus the
-     * maximum backoff is stale (the watcher was lost): the marker is ignored so
-     * the row may be deleted, retried or dropped by a sync again.
-     * The marker is set at create/retry just before the watcher is
-     * dispatched, so it stands in for `startedAt`.
+     * A `staging_creating_at` older than the wall-clock cap plus the maximum
+     * backoff is stale (the watcher was lost): the marker is ignored so the row
+     * may be deleted, retried or dropped by a sync again. The marker is set
+     * just before the watcher is dispatched, so it stands in for `startedAt`.
      */
     public const STALE_AFTER_SECONDS = self::WALL_CLOCK_SECONDS + self::BACKOFF_MAX_SECONDS;
 
@@ -143,9 +140,8 @@ final class WatchStagingJob implements ShouldQueue
         }
 
         if ($status === 'completed') {
-            // The CA copies the notification's `instance` into the sub-instance
-            // (index.vue:168-176), so present the **fresh mirror**, not the row
-            // as it was when the job started.
+            // The CA copies the notification's `instance` into the sub-instance,
+            // so present the fresh mirror, not the row as the job started with.
             $staging = $synchronizer->mirror($staging->engine_id, $project) ?? $staging;
 
             $this->finish($staging, true, null);
@@ -207,20 +203,7 @@ final class WatchStagingJob implements ShouldQueue
             return null;
         }
 
-        $details = Payload::object($task['details'] ?? null);
-        $error = Payload::nullableString($details['error'] ?? null);
-        if ($error !== null && $error !== '') {
-            return $error;
-        }
-
-        foreach (Payload::objects($details['problems'] ?? null) as $problem) {
-            $message = Payload::nullableString($problem['message'] ?? null);
-            if ($message !== null && $message !== '') {
-                return $message;
-            }
-        }
-
-        return null;
+        return EngineTaskError::message($task);
     }
 
     private function finish(
@@ -231,18 +214,16 @@ final class WatchStagingJob implements ShouldQueue
     ): void {
         if ($ok) {
             // A finished copy is no longer "creating", and a retry that
-            // worked clears the panel-owned failure marker (V5c, W5).
+            // worked clears the panel-owned failure marker.
             if ($staging->staging_create_failed_at !== null || $staging->staging_creating_at !== null) {
                 $staging->forceFill(['staging_create_failed_at' => null, 'staging_creating_at' => null])->save();
             }
         } else {
-            // The failed marker is panel-owned state the sync reads: it may only
-            // be set when the Engine itself confirmed the failure (a `show` 404
-            // or `async_status.staging = failed`; the Engine writes neither
-            // `success` nor `error`). A cap or any other
-            // error ends the creating marker and marks the row failed
-            // **without** it, so a delete goes to the Engine instead of being
-            // handled locally.
+            // The failed marker is panel-owned state the sync reads: it is set
+            // only when the Engine itself confirmed the failure (a 404 or
+            // `async_status.staging = failed`). A cap or any other error ends
+            // the creating marker and marks the row failed without it, so a
+            // delete goes to the Engine instead of being handled locally.
             $staging->forceFill([
                 'status' => 'failed',
                 'staging_create_failed_at' => $confirmedFailure ? now() : null,
@@ -252,7 +233,26 @@ final class WatchStagingJob implements ShouldQueue
 
         $message = is_string($message) && $message !== '' ? $message : null;
 
+        if ($ok && $this->isWordPress($staging)) {
+            WordPressSiteCreated::dispatch($staging, WordPressSiteCreated::STAGING);
+        }
         ClientAreaNotificationRequested::dispatch($staging, $ok ? self::FINISHED_TYPE : self::FAILED_TYPE, message: $message, isError: ! $ok);
+    }
+
+    /**
+     * A staging is WordPress when the Engine says so, or – before its type was
+     * read – when its live project is.
+     */
+    private function isWordPress(Application $staging): bool
+    {
+        if ($staging->type !== null) {
+            return $staging->type === Application::TYPE_WORDPRESS;
+        }
+
+        $parentId = $staging->staging_of_id ?? ($this->parentId > 0 ? $this->parentId : null);
+
+        return $parentId !== null
+            && Application::query()->whereKey($parentId)->value('type') === Application::TYPE_WORDPRESS;
     }
 
     private function retryLater(Application $staging, int $startedAt, int $hiccupAttempt): void
@@ -265,9 +265,7 @@ final class WatchStagingJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch($this->stagingId, $this->taskId, $startedAt, $hiccupAttempt, $this->parentId, $this->stagingUsername)->delay(now()->addSeconds($delay));
     }
@@ -287,10 +285,9 @@ final class WatchStagingJob implements ShouldQueue
         $message = $this->failureFromTask($parent) ?? 'The staging project is gone.';
 
         // The row was deleted while the copy ran. The notification's `instance`
-        // must be the staging itself, not the live parent: the CA's failed
-        // handler marks `instance.id` install-failed
-        // (Auth.js:393 -> index.vue:165). The row is gone, so present an unsaved
-        // staging while the parent still owns the recipients.
+        // must be the staging itself, not the live parent, because the CA marks
+        // `instance.id` install-failed; present an unsaved staging while the
+        // parent still owns the recipients.
         $staging = new Application;
         $staging->forceFill([
             'id' => $this->stagingId,

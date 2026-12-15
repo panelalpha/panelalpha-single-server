@@ -5,14 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The panel keeps no usage cache any more. Project storage comes
- * from the `disk` block the sync mirrors into `engine_payload`, and bandwidth is
- * read live on the project page, so `applications.engine_usage`
- * (added by the pushed `2026_10_12_000002_add_engine_usage_to_applications_table`,
- * which is never edited) goes.
- *
- * Idempotent: the column is dropped only when it is there, so the migration is
- * a no-op on a schema that never had it or already lost it.
+ * Drops the unused `applications.engine_usage` usage cache: storage comes from
+ * the mirrored `disk` block and bandwidth is read live. Idempotent.
  */
 return new class extends Migration
 {

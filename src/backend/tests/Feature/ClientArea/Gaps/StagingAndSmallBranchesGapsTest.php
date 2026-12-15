@@ -50,8 +50,6 @@ class StagingAndSmallBranchesGapsTest extends TestCase
         ]);
     }
 
-    // ---- StagingService -------------------------------------------------
-
     public function test_a_staging_the_engine_answers_without_a_project_is_a_bad_gateway(): void
     {
         $parent = $this->application();
@@ -167,8 +165,6 @@ class StagingAndSmallBranchesGapsTest extends TestCase
         }
     }
 
-    // ---- ContainerService, FirstEngineBackupContainer, onboarding --------
-
     public function test_the_container_list_keeps_a_project_whose_containers_cannot_be_read(): void
     {
         $user = User::factory()->create();
@@ -241,8 +237,6 @@ class StagingAndSmallBranchesGapsTest extends TestCase
         $this->assertTrue($result['success']);
         $this->assertNull($result['default_branch']);
     }
-
-    // ---- .env parser, requests and the activity log ----------------------
 
     public function test_serialise_skips_a_variable_without_a_key_and_writes_an_empty_value_bare(): void
     {

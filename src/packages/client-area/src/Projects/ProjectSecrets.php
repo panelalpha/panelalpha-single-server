@@ -18,7 +18,7 @@ final class ProjectSecrets
     /** The value a masked secret reads as, so the response keeps its key and type. */
     public const MASK = '********';
 
-    /** Every secret the reveal endpoint answers for one of its names. */
+    /** The credentials WordPress itself defines; {@see ENGINE_MASKED} adds the rest. */
     private const NAMES = [
         'DB_USER',
         'DB_PASSWORD',
@@ -34,6 +34,16 @@ final class ProjectSecrets
     ];
 
     /**
+     * What the Engine's `wp/config` routes answer masked (`value: null,
+     * masked: true`): the database password and every name ending in `_KEY` or
+     * `_SALT`, a constant the user added included
+     * (Engine: core/app/System/Project/PhpHosting/WordPress/Config.php:73-76).
+     * The panel masks and reveals them too, or such a constant could be written
+     * but never read back.
+     */
+    private const ENGINE_MASKED = '/^(DB_PASSWORD|\w*_KEY|\w*_SALT)$/i';
+
+    /**
      * @return list<string>
      */
     public static function names(): array
@@ -43,7 +53,7 @@ final class ProjectSecrets
 
     public static function isSecret(?string $name): bool
     {
-        return $name !== null && in_array($name, self::NAMES, true);
+        return $name !== null && (in_array($name, self::NAMES, true) || preg_match(self::ENGINE_MASKED, $name) === 1);
     }
 
     /**
@@ -56,10 +66,18 @@ final class ProjectSecrets
             return null;
         }
 
-        foreach (Payload::objects((new WordPressApi($application->engine(), $application->wordpressInstallPath()))->config($application->engineProject())) as $row) {
-            if (Payload::nullableString($row['name'] ?? null) === $name) {
-                return Payload::nullableString($row['value'] ?? null);
+        $api = new WordPressApi($application->engine(), $application->wordpressInstallPath());
+        foreach (Payload::objects($api->config($application->engineProject())) as $row) {
+            if (Payload::nullableString($row['name'] ?? null) !== $name) {
+                continue;
             }
+            // The Engine's config list leaves the database password and every
+            // key and salt out (`masked`), so the value is read on its own.
+            if (($row['masked'] ?? false) === true) {
+                return $api->configValue($application->engineProject(), $name);
+            }
+
+            return Payload::nullableString($row['value'] ?? null);
         }
 
         return null;

@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Support\Carbon;
 use PanelAlpha\EngineClient\Api\UsageApi;
+use PanelAlpha\ClientArea\Contracts\VisitorStatistics;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\SessionLength;
@@ -12,10 +13,15 @@ use PanelAlpha\ClientArea\Support\SessionLength;
  * Bandwidth and visitor reporting for one project,
  * backed by the Engine AWStats endpoints. The CA sends a `{period}`; the panel
  * turns it into a date range and (for bandwidth) fills the missing intervals
- * so the chart has one point per day/month, like the old ReportingController.
+ * so the chart has one point per day/month.
+ *
+ * Visitors and their breakdowns come from the paid product's default report
+ * provider instead when it has the project's site ({@see VisitorStatistics}).
  */
 final class ReportingService
 {
+    public function __construct(private readonly VisitorStatistics $statistics) {}
+
     /**
      * @return array{records: array<string, int|null>, total: int}
      */
@@ -51,12 +57,19 @@ final class ReportingService
     }
 
     /**
-     * The old `AWStats::getVisitors` shape, from a current and a previous range.
+     * The old `AWStats::getVisitors` shape (`visits.{records,total,previous_total}`,
+     * `visits_length.{records,total,previous_total}`), from a current and a
+     * previous range, or the report provider's answer in the same shape.
      *
-     * @return array{visits: array{records: array<string, mixed>, total: int, previous_total: int}, visits_length: array{records: array<string, int>, total: int, previous_total: int}}
+     * @return array<array-key, mixed>
      */
     public function visitors(Application $application, string $period): array
     {
+        $provided = $this->statistics->visitors($application, $period);
+        if ($provided !== null) {
+            return $provided;
+        }
+
         [$start, $end] = $this->periodToRange($period);
         [$prevStart, $prevEnd] = $this->previousRange($start, $end);
 
@@ -70,14 +83,12 @@ final class ReportingService
 
         $currentRecords = Payload::object($currentVisits['records'] ?? null);
         if ($period === 'last-year') {
-            // The Engine returns daily records; the old panel aggregated them by
-            // month and zero-filled the months without data for last-year
-            // (AWStats::getVisitorsFromRange).
+            // The Engine returns daily records; last-year shows them by month,
+            // zero-filled.
             $currentRecords = $this->monthlyRecords($currentRecords, $start, $end);
         } else {
             // The Engine omits days with no traffic; zero-fill the range so the
-            // CA's visits chart shows a flat line instead of an empty chart, as
-            // bandwidth already does.
+            // CA's visits chart shows a flat line instead of an empty chart.
             $currentRecords = $this->dailyRecords($currentRecords, $start, $end);
         }
 
@@ -102,10 +113,15 @@ final class ReportingService
     }
 
     /**
-     * @return array<string, mixed>|list<mixed>
+     * @return array<array-key, mixed>
      */
     public function breakdown(Application $application, string $type, string $period): array
     {
+        $provided = $this->statistics->breakdown($application, $type, $period);
+        if ($provided !== null) {
+            return $provided;
+        }
+
         $dimension = UsageApi::DIMENSIONS[$type] ?? null;
         if ($dimension === null) {
             // Dimensions AWStats cannot answer (device, device brand) come back
@@ -145,7 +161,7 @@ final class ReportingService
 
     /**
      * Aggregate Engine daily visit records into the CA's `Y-m` buckets and
-     * zero-fill every month of the range (old panel's month period).
+     * zero-fill every month of the range.
      *
      * @param  array<string, mixed>  $records
      * @return array<string, int>
@@ -168,8 +184,7 @@ final class ReportingService
 
     /**
      * Zero-fill the Engine's daily visit records over the range: the Engine
-     * omits days with no traffic, which left the CA's visits chart empty
-     * instead of flat.
+     * omits days with no traffic.
      *
      * @param  array<string, mixed>  $records
      * @return array<string, int>

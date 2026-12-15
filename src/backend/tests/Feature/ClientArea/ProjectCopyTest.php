@@ -4,16 +4,18 @@ namespace Tests\Feature\ClientArea;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
-use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\ClientArea\Contracts\CommunityPanel;
-use PanelAlpha\ClientArea\Jobs\Application\CopyProjectJob;
+use PanelAlpha\ClientArea\Jobs\Application\WatchCopyJob;
 use PanelAlpha\ClientArea\Models\Application;
-use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
-use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\DeployState;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -24,19 +26,19 @@ use Tests\TestCase;
  * - CA: `Api.post('/instances/{id}/copy', {service_id, ...user_configurable_options})`
  *   and ignores the body (`packages/client-area/src/views/instance/advanced/CopyInstance.vue:235`);
  *   it waits for `user.instance.installation_finished|failed` with the new
- *   instance (`packages/client-area/src/apis/Auth.js:373,378`; old
- *   `CopyInstanceController` dispatched `InstallInstance`).
- * - Engine: `POST projects/{u}/clone` (core/routes/api.php:146 → UserController::clone)
- *   is synchronous and answers the new project's UserResource. It can fail the
- *   whole clone with a `ProblemException::deploy` (422).
+ *   instance (`packages/client-area/src/apis/Auth.js:373,378`).
+ * - Engine: the copy is a create with a `project` source (`POST /projects`,
+ *   202 + `CopyProject` task, Engine 2.3.0), made through the edition's
+ *   provisioner into the user's service and followed by `WatchCopyJob`. The
+ *   pre-2.3.0 synchronous clone (`POST projects/{u}/clone`) is not used: it
+ *   made a copy no service owned.
  */
 class ProjectCopyTest extends TestCase
 {
     use EngineFixtures, RefreshDatabase;
 
     /**
-     * Copy Project is a paid-panel route: the Community panel refuses it (the page is
-     * hidden there since 2026-10-28). The rest of this suite tests
+     * Copy Project is a paid-panel route: the Community panel refuses it. The rest of this suite tests
      * the Engine/queue contract that the paid editions keep, so it runs as a
      * non-Community panel; {@see test_copy_is_refused_on_the_community_panel} restores the
      * Community answer.
@@ -57,11 +59,13 @@ class ProjectCopyTest extends TestCase
     private function source(User $user, bool $custom = true): Application
     {
         $this->configureEngine();
+        // An Engine 2.3.0: it copies a project as a create with a `project` source.
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), ['features' => [EngineFeatures::PROJECT_SOURCE]]);
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1'),
         ]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $source = Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -73,153 +77,75 @@ class ProjectCopyTest extends TestCase
         return $source;
     }
 
-    /**
-     * @return array<string, mixed>
-     */
-    private function clonePayload(): array
+    private function fakeCopy(): void
     {
-        return ['data' => [
-            'id' => 99,
-            'username' => 'site1-clone',
-            'name' => 'Site1',
-            'domain' => 'copied-1234-site1.example.com',
-            'status' => 'active',
-            'staging_of' => null,
-            'staging' => null,
-            'details' => [],
-            'config' => [],
-            'created_at' => '2026-10-10T00:00:00.000000Z',
-        ]];
+        Http::fake([
+            // Engine: core/app/Lib/Project/ProjectCopier.php:50 -> queue (202 + CopyProject task)
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 77,
+                'username' => 'site1copy',
+                'status' => 'queued',
+                'job_type' => 'App\\Jobs\\CopyProject',
+                'details' => ['domain' => 'site1copy.example.com', 'action' => 'copy', 'source_type' => 'project', 'from' => 'site1', 'copy_databases' => true],
+            ]], 202),
+        ]);
     }
 
-    public function test_copy_queues_the_engine_clone(): void
+    public function test_copy_creates_the_copy_and_watches_its_task(): void
     {
         $user = User::factory()->create();
         $source = $this->source($user);
 
         Queue::fake();
-        Http::fake();
+        $this->fakeCopy();
 
         $this->actingAs($user)
-        // CA: src/views/instance/advanced/CopyInstance.vue:235
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
             ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
             ->assertStatus(202)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
             ->assertJson(['success' => true]);
 
-        Queue::assertPushed(CopyProjectJob::class, fn (CopyProjectJob $job) => $job->applicationId === $source->id);
-        // The synchronous Engine clone must not run on the request path.
-        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/clone'));
-    }
-
-    public function test_the_clone_job_passes_the_long_engine_timeout(): void
-    {
-        $user = User::factory()->create();
-        $source = $this->source($user);
-
-        Notification::fake();
-        $spy = $this->spyEngineTimeout($source);
-        // Engine: core/app/Http/Controllers/UserController.php:1099 -> UserController::clone
-        Http::fake(['engine.example.com/api/projects/site1/clone' => Http::response($this->clonePayload())]);
-
-        $job = new CopyProjectJob($source->id);
-        $job->handle(app(ApplicationSynchronizer::class));
-
-        // The Engine clone is a synchronous rsync: the client must get the long
-        // per-call timeout, and the job must outlive it on the long connection.
-        $this->assertSame(EngineClient::LONG_TIMEOUT_SECONDS, $spy->requestedTimeout);
-        $this->assertSame('database-long', $job->connection);
-        $this->assertSame(1, $job->tries);
-        $this->assertGreaterThan(EngineClient::LONG_TIMEOUT_SECONDS, $job->timeout);
+        // The copy databases go with it, as the old clone's did.
+        Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/api/projects')
+            && $request->data() === ['source' => ['type' => 'project', 'from' => 'site1', 'copy_databases' => true]]);
+        Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), '/clone'));
+        Queue::assertPushed(WatchCopyJob::class, fn (WatchCopyJob $job) => $job->sourceId === $source->id && $job->copyUsername === 'site1copy' && $job->taskId === 77);
+        $this->assertSame('pending', Application::query()->where('engine_username', 'site1copy')->value('status'));
     }
 
     /**
-     * A classic clone copies the source's databases
-     * explicitly (`copy_databases: true`), as the old panel did, so a future
-     * Engine default cannot leave the clone on the live database.
+     * A source whose Engine create or panel WordPress install still runs is not copied (the copy would come up
+     * `running_with_errors`). The refusal is Create Staging's, before any Engine call.
      */
-    public function test_the_clone_job_sends_copy_databases(): void
+    public function test_a_project_still_being_prepared_or_installed_is_not_copied(): void
     {
         $user = User::factory()->create();
         $source = $this->source($user);
 
-        Notification::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1099 -> UserController::clone
-        Http::fake(['engine.example.com/api/projects/site1/clone' => Http::response($this->clonePayload())]);
+        Queue::fake();
+        $this->fakeCopy();
 
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
+        $source->update(['status' => 'pending']);
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the copy failure alert)
+            ->assertJson(['message' => EngineText::STILL_PREPARING]);
 
-        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/projects/site1/clone')
-            && ($r['copy_databases'] ?? null) === true);
-    }
+        $source->update(['status' => 'active']);
+        WordPressInstall::query()->create(['application_id' => $source->id, 'status' => WordPressInstall::IN_PROGRESS, 'params' => []]);
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the copy failure alert)
+            ->assertJson(['message' => DeployState::INSTALLATION_IN_PROGRESS]);
 
-    public function test_the_clone_job_mirrors_the_new_project_and_notifies_finished(): void
-    {
-        $user = User::factory()->create();
-        $source = $this->source($user);
-
-        Notification::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1099 -> UserController::clone
-        Http::fake(['engine.example.com/api/projects/site1/clone' => Http::response($this->clonePayload())]);
-
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
-
-        $clone = Application::query()->where('engine_username', 'site1-clone')->firstOrFail();
-        $this->assertNotNull($clone->panel_created_at, 'the copy is a project this panel created');
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.installation_finished'
-            && $n->application->id === $clone->id);
-    }
-
-    public function test_the_clone_job_notifies_failed_with_the_engine_error(): void
-    {
-        $user = User::factory()->create();
-        $source = $this->source($user);
-
-        Notification::fake();
-        // ProblemException::deploy (UserController::clone) → 422 with problems.
-        // Engine: core/app/Http/Controllers/UserController.php:1099 -> UserController::clone
-        Http::fake(['engine.example.com/api/projects/site1/clone' => Http::response([
-            'message' => 'clone failed',
-            'problems' => [['rule' => 'clone_failed', 'message' => 'rsync failed']],
-        ], 422)]);
-
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
-
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.installation_failed'
-            && $n->application->id === $source->id);
-        $this->assertSame(0, Application::query()->where('engine_username', 'site1-clone')->count());
-    }
-
-    public function test_the_clone_job_notifies_failed_when_the_engine_is_down(): void
-    {
-        $user = User::factory()->create();
-        $source = $this->source($user);
-
-        Notification::fake();
-        Http::fake(fn () => throw new ConnectionException('Engine down'));
-
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
-
-        // A transport failure ends the CA spinner with the failed type; it must
-        // not crash the worker.
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.installation_failed'
-            && $n->application->id === $source->id
-            && $n->isError === true);
-    }
-
-    public function test_the_clone_job_failed_hook_always_notifies(): void
-    {
-        $user = User::factory()->create();
-        $source = $this->source($user);
-
-        Notification::fake();
-
-        (new CopyProjectJob($source->id))->failed();
-
-        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.installation_failed'
-            && $n->application->id === $source->id
-            && $n->isError === true
-            && ($n->payload['message'] ?? null) === 'The copy did not finish.');
+        Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/api/projects'));
+        Queue::assertNotPushed(WatchCopyJob::class);
+        $this->assertSame(1, Application::query()->count());
     }
 
     public function test_copy_is_refused_on_the_community_panel(): void
@@ -237,31 +163,68 @@ class ProjectCopyTest extends TestCase
 
         Queue::fake();
 
-        // CA: packages/client-area/src/views/instance/advanced/CopyInstance.vue:235 (`Api.post('/instances/{id}/copy', ...)`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
         $this->actingAs($user)
             ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
             ->assertStatus(403)
-            // CA reads: packages/client-area/src/mixins/InstanceActionsMixin.js:725 (the copy failure alert)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43 (the copy failure alert)
             ->assertJson(['message' => 'Copying a project is not available in Single Server Community.']);
 
-        Queue::assertNotPushed(CopyProjectJob::class);
+        Queue::assertNotPushed(WatchCopyJob::class);
     }
 
-    public function test_copy_requires_the_service_flag(): void
+    /**
+     * The project payload's `plan_settings.copy_instance_allowed`
+     * (a paid plan's `other.allow_copy_instances_to_other_plans`, off when the
+     * plan leaves it unset; on where there are no plans) is what the Client
+     * Area shows Copy Project on; the Community panel, which refuses the copy,
+     * says `false`.
+     */
+    public function test_the_project_payload_offers_copy_except_on_the_community_panel(): void
+    {
+        $user = User::factory()->create();
+        $source = $this->source($user);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson("/api/projects/{$source->id}")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:177 (instance.plan_settings.copy_instance_allowed)
+            ->assertJsonPath('data.plan_settings.copy_instance_allowed', true);
+
+        $this->app->instance(CommunityPanel::class, new class implements CommunityPanel
+        {
+            public function active(): bool
+            {
+                return true;
+            }
+        });
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson("/api/projects/{$source->id}")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:177 (instance.plan_settings.copy_instance_allowed)
+            ->assertJsonPath('data.plan_settings.copy_instance_allowed', false);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/projects/InstanceItemMenu.vue:201 (instance.plan_settings.copy_instance_allowed)
+            ->assertJsonPath('data.0.plan_settings.copy_instance_allowed', false);
+    }
+
+    public function test_copy_without_a_service_takes_the_users_only_one(): void
     {
         $user = User::factory()->create();
         $source = $this->source($user);
 
         Queue::fake();
+        $this->fakeCopy();
 
         $this->actingAs($user)
-        // CA: src/views/instance/advanced/CopyInstance.vue:235
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45 (a client that names no service; new in v1)
             ->postJson("/api/projects/{$source->id}/copy", [])
-            ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
-            ->assertJsonValidationErrors(['service_id']);
+            ->assertStatus(202);
 
-        Queue::assertNotPushed(CopyProjectJob::class);
+        Queue::assertPushed(WatchCopyJob::class);
     }
 
     public function test_copy_rejects_an_unknown_service_id(): void
@@ -272,24 +235,45 @@ class ProjectCopyTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/views/instance/advanced/CopyInstance.vue:235
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
             ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 999])
             ->assertStatus(422)
-        // CA reads: src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
             ->assertJsonValidationErrors(['service_id']);
 
-        Queue::assertNotPushed(CopyProjectJob::class);
+        Queue::assertNotPushed(WatchCopyJob::class);
+    }
+
+    public function test_copy_refuses_a_name_or_domain_it_would_drop(): void
+    {
+        $user = User::factory()->create();
+        $source = $this->source($user);
+
+        Queue::fake();
+        $this->fakeCopy();
+
+        // The copy is auto-named, so a name or a domain is refused rather than silently dropped.
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45 (new: an API client that sends `name` and `domain`; the CA sends neither)
+            ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1, 'name' => '../../etc/passwd', 'domain' => 'taken.example.com'])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:336 (the copy failure alert lists the errors)
+            ->assertJsonValidationErrors([
+                'name' => 'A copy cannot be given a name: it is named after the project it copies.',
+                'domain' => 'A copy cannot be given a domain: it keeps the project\'s domain or gets a copied-NNNN one. Change the domain once the copy is ready.',
+            ]);
+
+        Queue::assertNotPushed(WatchCopyJob::class);
     }
 
     public function test_copy_requires_authentication(): void
     {
-        // CA: src/views/instance/advanced/CopyInstance.vue:235
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
         $this->postJson('/api/projects/1/copy', ['service_id' => 1])->assertUnauthorized();
     }
 
     /**
-     * The source kinds the panel used to refuse: since Engine 2.2.0 the
-     * clone points a copied WordPress at its own database and host, and the Engine reads `wp-config.php` itself, so an undetected
+     * Since Engine 2.2.0 the copy points a copied WordPress at its own database and host, and the Engine reads `wp-config.php` itself, so an undetected
      * source is copied too.
      *
      * @return array<string, array{?string}>
@@ -303,35 +287,37 @@ class ProjectCopyTest extends TestCase
     }
 
     #[DataProvider('kindsTheEngineNowCopies')]
-    public function test_copy_queues_the_clone_for_every_project_kind(?string $type): void
+    public function test_copy_is_made_for_every_project_kind(?string $type): void
     {
         $user = User::factory()->create();
         $source = $this->source($user);
         $source->update(['type' => $type]);
 
         Queue::fake();
+        $this->fakeCopy();
 
         $this->actingAs($user)
-        // CA: src/views/instance/advanced/CopyInstance.vue:235
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
             ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
             ->assertStatus(202);
 
-        Queue::assertPushed(CopyProjectJob::class, fn (CopyProjectJob $job) => $job->applicationId === $source->id);
+        Queue::assertPushed(WatchCopyJob::class, fn (WatchCopyJob $job) => $job->sourceId === $source->id);
     }
 
-    public function test_container_wordpress_copy_still_queues_the_clone(): void
+    public function test_container_wordpress_is_copied_too(): void
     {
         $user = User::factory()->create();
         $source = $this->source($user);
         $source->update(['type' => Application::TYPE_WORDPRESS, 'engine_payload' => ['details' => ['template' => 'dind']]]);
 
         Queue::fake();
+        $this->fakeCopy();
 
         $this->actingAs($user)
-        // CA: src/views/instance/advanced/CopyInstance.vue:235
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45
             ->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
             ->assertStatus(202);
 
-        Queue::assertPushed(CopyProjectJob::class);
+        Queue::assertPushed(WatchCopyJob::class);
     }
 }

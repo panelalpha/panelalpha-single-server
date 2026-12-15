@@ -5,13 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Panel-owned marker for a staging whose creation failed.
- *
- * The Engine deletes a failed staging destination (`Jobs/CreateStaging::failed`)
- * while the mirror sync would drop any row that is no longer on the Engine, so
- * without this marker the CA loses the staging's retry/delete menu. The marker
- * keeps the row and feeds `async_status.installation = failed` until a retry
- * succeeds or the user deletes the row locally.
+ * Keeps a staging whose creation failed: the Engine deletes the failed
+ * destination and the sync would drop the row with the CA's retry/delete menu.
  */
 return new class extends Migration
 {

@@ -4,12 +4,10 @@ use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Project\CollaborationLinkController;
 
 /*
- * Atarim collaboration link: a panel-built URL with
- * no Engine call. Moved from the host's `routes/api.php` into
- * client-area-legacy and later into the controller;
- * the provider mounts this file under `/api` with `api` + `auth`, the host's
- * stack. The old route carried `general.collaboration`; the CA calls
- * `/instances/{id}/collaboration-link`, which axios rewrites to `/projects`.
+ * Atarim collaboration link: a panel-built URL with no Engine call, mounted
+ * under `/api` with `api` + `auth`. The old route carried
+ * `general.collaboration`; axios rewrites the CA's
+ * `/instances/{id}/collaboration-link` to `/projects`.
  */
 Route::get('/projects/{application}/collaboration-link', CollaborationLinkController::class)
     ->whereNumber('application')

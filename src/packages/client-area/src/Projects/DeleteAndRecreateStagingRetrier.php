@@ -13,17 +13,10 @@ use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 
 /**
- * The `StagingRetrier` seam: today's retry-staging workaround
- * extracted verbatim from `StagingService::retry()`.
- *
  * The Engine has no "restage into the existing project" call, so the panel
  * removes the failed project and creates it again under the **same** username
- * and, where the Engine can serve it, the same domain.
- *
- * Permanent panel code: the Engine does not need such a call (checked
- * 2026-10-14: delete and re-create loses nothing), so the retrier moved from
- * client-area-legacy back into the controller and is
- * the `StagingRetrier` default; the refusing `NullStagingRetrier` is gone.
+ * and, where the Engine can serve it, the same domain. Delete and re-create
+ * loses nothing.
  */
 final class DeleteAndRecreateStagingRetrier implements StagingRetrier
 {
@@ -37,10 +30,8 @@ final class DeleteAndRecreateStagingRetrier implements StagingRetrier
     public function retry(Application $parent, Application $staging, array $params): Application
     {
         // A copy that is still running has a live destination the retry would
-        // destroy; refuse before any Engine call so no second watcher starts
-        //A marker older than the watcher cap plus its maximum
-        // backoff is stale and ignored, so the retry is allowed again
-        // (Application::isStagingCreating).
+        // destroy; refuse before any Engine call so no second watcher starts.
+        // A stale marker is ignored (Application::isStagingCreating).
         if ($staging->isStagingCreating()) {
             throw ValidationException::withMessages([StagingService::CANNOT_RETRY]);
         }
@@ -100,7 +91,7 @@ final class DeleteAndRecreateStagingRetrier implements StagingRetrier
         ] + StagingService::linkFields($parent, StagingService::stagingName($parent, $staging->name, $application->name)))->save();
 
         // A retry re-creates the project, so the CA gets the same watcher as a
-        // fresh staging (old retryStaging dispatched CreateStaging again).
+        // fresh staging.
         WatchStagingJob::dispatch($application->id, $created['task_id'] ?? 0, startedAt: (int) $application->staging_creating_at?->getTimestamp(), parentId: $parent->id, stagingUsername: (string) $application->engine_username)->onConnection('database');
 
         return $application;

@@ -7,7 +7,7 @@ use PanelAlpha\ClientArea\Models\Application;
 
 /**
  * Community's answer: no admin packages, so no featured plugins or themes – the
- * Client Area shows no featured cards (as since 2026-10-15).
+ * Client Area shows no featured cards.
  */
 final class NoProjectFeaturedItems implements ProjectFeaturedItems
 {

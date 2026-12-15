@@ -29,13 +29,10 @@ use Tests\TestCase;
  * {@see PrivilegeAssignmentTest::test_a_privileged_route_answers_403_without_its_privilege}
  * (generated from the real router), so it is not duplicated here.
  *
- * The two routes that deliberately degrade instead of failing are pinned by
- * their own test, never by a wrong status:
- *  - `GET deploy-logs/live` reports `{panel:null, engine:null}` when the Engine
- *    is down (`DeployHistoryService::live` catches `EngineException`);
- *  - `GET staging/pre-check-disk-usage` answers its all-null shape
- *    (`StagingService::preCheck` catches and returns partial data,
- *    `Projects/StagingService.php:290`).
+ * The route that deliberately degrades instead of failing is pinned by its
+ * own test, never by a wrong status: `GET deploy-logs/live` reports
+ * `{panel:null, engine:null}` when the Engine is down
+ * (`DeployHistoryService::live` catches `EngineException`).
  *
  * CA call sites (request body and the keys read) per route family:
  *   GET    projects                      packages/client-area/src/apis/Instances.js:76
@@ -58,6 +55,7 @@ use Tests\TestCase;
  *   POST   deploy-cancel                packages/client-area/src/apis/Instances.js:39
  *   GET    screenshot(.jpg)             packages/client-area/src/apis/Instances.js:141
  *   POST   refresh-thumbnail            packages/client-area/src/components/cards/SiteDetailsInfoCard.vue:115
+ *   GET    refresh-thumbnail            packages/client-area/src/components/cards/SiteDetailsInfoCard.vue:115 (the status of the refresh it queues)
  *   GET    users / users-roles          packages/client-area/src/views/instance/advanced/Users.vue:175,256
  *   POST   users                        packages/client-area/src/views/instance/advanced/Users.vue:364
  *   DELETE users/{id}                   packages/client-area/src/views/instance/advanced/Users.vue:494
@@ -156,6 +154,9 @@ class ProjectRouteMatrixTest extends TestCase
             'GET instances/screenshot.jpg' => ['GET', 'instances/{application}/screenshot.jpg', null, 'src/apis/Instances.js:141'],
             'POST refresh-thumbnail' => ['POST', 'projects/{application}/refresh-thumbnail', 'general.refresh_thumbnail', 'src/components/cards/SiteDetailsInfoCard.vue:115'],
             'POST instances/refresh-thumbnail' => ['POST', 'instances/{application}/refresh-thumbnail', 'general.refresh_thumbnail', 'src/components/cards/SiteDetailsInfoCard.vue:115'],
+            // The status of the queued refresh, polled after the POST.
+            'GET refresh-thumbnail' => ['GET', 'projects/{application}/refresh-thumbnail', 'general.refresh_thumbnail', 'src/components/cards/SiteDetailsInfoCard.vue:115'],
+            'GET instances/refresh-thumbnail' => ['GET', 'instances/{application}/refresh-thumbnail', 'general.refresh_thumbnail', 'src/components/cards/SiteDetailsInfoCard.vue:115'],
             'GET users' => ['GET', 'projects/{application}/users', null, 'src/views/instance/advanced/Users.vue:175'],
             'GET users-roles' => ['GET', 'projects/{application}/users-roles', null, 'src/views/instance/advanced/Users.vue:256'],
             'POST users' => ['POST', 'projects/{application}/users', 'general.manage_users', 'src/views/instance/advanced/Users.vue:364'],
@@ -186,7 +187,7 @@ class ProjectRouteMatrixTest extends TestCase
         return '/api/'.strtr($template, [
             '{application}' => (string) $applicationId,
             '{stagingId}' => '2',
-            // An Engine deploy id (the panel row number before).
+            // An Engine deploy id.
             '{logId}' => '20261014-101500-a1b2c3',
             '{userId}' => '2',
             '{period}' => 'last-week',
@@ -220,7 +221,7 @@ class ProjectRouteMatrixTest extends TestCase
     #[DataProvider('projectRoutes')]
     public function test_a_project_route_requires_authentication(string $method, string $template, ?string $privilege, string $citation = ''): void
     {
-        // CA: src/apis/Instances.js:17 (the CA always calls a project route from an authenticated page)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the CA always calls a project route from an authenticated page)
         $this->json($method, $this->uri($template, 1), $this->bodyFor($template))->assertUnauthorized();
     }
 
@@ -245,7 +246,7 @@ class ProjectRouteMatrixTest extends TestCase
 
         // A project id the user cannot see: the binding's `findForUser` is the
         // one visibility gate.
-        // CA: src/apis/Instances.js:17 (a project id the CA no longer has)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (a project id the CA no longer has)
         $this->actingAs($user)
             ->json($method, $this->uri($template, 999999), $this->bodyFor($template))
             ->assertNotFound();
@@ -253,8 +254,8 @@ class ProjectRouteMatrixTest extends TestCase
 
     /**
      * The Engine-calling project routes with the setup their scenario needs and
-     * the status each maps a down Engine to. The two deliberately degrading
-     * routes are excluded and pinned separately.
+     * the status each maps a down Engine to. The deliberately degrading
+     * live deploy view is excluded and pinned separately.
      *
      * @return array<string, array{string, string, string, array<string, mixed>}>
      */
@@ -265,20 +266,19 @@ class ProjectRouteMatrixTest extends TestCase
             'POST redeploy' => ['POST', 'projects/{application}/redeploy', 'dind', ['remote_filepath' => 'project/.panelalpha-upload/site.zip']],
             'PUT retry-install' => ['PUT', 'projects/{application}/retry-install', 'failed-install', []],
             'POST deploy-cancel' => ['POST', 'projects/{application}/deploy-cancel', 'dind', []],
-            'POST staging' => ['POST', 'projects/{application}/staging', 'custom', ['domain' => 'staging.example.com']],
+            'POST staging' => ['POST', 'projects/{application}/staging', 'custom', ['domain' => 'staging.site1.example.com']],
             'PUT push-to-live' => ['PUT', 'projects/{application}/push-to-live', 'custom-staging', ['overwrite_files' => true, 'push_db' => true]],
             'GET push-to-live' => ['GET', 'projects/{application}/push-to-live', 'custom-staging', []],
             'GET push-to-staging' => ['GET', 'projects/{application}/push-to-staging', 'custom-live-with-staging', []],
             'GET change-domain/options' => ['GET', 'projects/{application}/change-domain/options', 'plain', []],
-            // Section K: both change routes rename on the Engine and must surface a
-            // down Engine (criterion 5).
+            // Both change routes rename on the Engine and must surface a down Engine.
             'PUT change-domain/domain' => ['PUT', 'projects/{application}/change-domain/domain', 'plain', ['domain' => 'shop.example.com']],
             'PUT change-domain/subdomain' => ['PUT', 'projects/{application}/change-domain/subdomain', 'plain', ['subdomain' => 'shop', 'domain' => 'panelalpha.online']],
             'GET reporting/bandwidth' => ['GET', 'projects/{application}/reporting/bandwidth/last-week', 'plain', []],
             'GET reporting/breakdown' => ['GET', 'projects/{application}/reporting/{type}/{period}', 'plain', []],
             'GET app users' => ['GET', 'projects/{application}/users', 'dind', []],
-            // Section J: every app-user route calls the Engine; the reads and the
-            // mutations must surface a down Engine (criterion 5).
+            // Every app-user route calls the Engine; the reads and the mutations
+            // must surface a down Engine.
             'GET app users-roles' => ['GET', 'projects/{application}/users-roles', 'dind', []],
             'POST app users' => ['POST', 'projects/{application}/users', 'dind', ['username' => 'editor', 'email' => 'editor@example.com', 'password' => 'Secret-Password1!', 'role' => 'user']],
             'DELETE app user' => ['DELETE', 'projects/{application}/users/{userId}', 'dind', []],
@@ -293,6 +293,9 @@ class ProjectRouteMatrixTest extends TestCase
             'GET deploy-logs' => ['GET', 'projects/{application}/deploy-logs', 'dind', []],
             'GET deploy-logs/{logId}' => ['GET', 'projects/{application}/deploy-logs/{logId}', 'dind', []],
             'GET deploy-logs/{logId}/download' => ['GET', 'projects/{application}/deploy-logs/{logId}/download', 'dind', []],
+            // The staging modal's disk figures: an unread limit must not show as
+            // "Unlimited" free space.
+            'GET staging/pre-check-disk-usage' => ['GET', 'projects/{application}/staging/pre-check-disk-usage', 'plain', []],
         ];
     }
 
@@ -350,7 +353,7 @@ class ProjectRouteMatrixTest extends TestCase
 
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('Engine down')]);
 
-        // CA: src/apis/Instances.js:17 (the CA surfaces the 503, `Api.getErrorMessage`)
+        // CA: src/frontend/client-area/src/views/projects/instances.api.ts:95 (the CA surfaces the 503, `Api.getErrorMessage`)
         $response = $this->actingAs($user)
             ->json($method, $this->uri($template, $application->id), $body)
             ->assertStatus(503);
@@ -373,7 +376,7 @@ class ProjectRouteMatrixTest extends TestCase
 
         // A 5xx is the Engine's fault, not the user's: `EngineRequestException`
         // renders it 502, not 503 (`EngineRequestException::httpStatus`).
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/views/projects/instances.api.ts:95
         $this->actingAs($user)
             ->json($method, $this->uri($template, $application->id), $body)
             ->assertStatus(502);
@@ -388,31 +391,13 @@ class ProjectRouteMatrixTest extends TestCase
 
         // `DeployHistoryService::live` reports both halves as absent instead of
         // failing the poll (Projects/DeployHistoryService.php).
-        // CA: src/apis/Instances.js:34
-        // CA reads: src/apis/Instances.js:34 (`response.data.data.panel`, `.engine`)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:57
+        // CA reads: src/frontend/client-area/src/entities/project/use-deploy-logs.ts:237 (`response.data.data.panel`, `.engine`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/deploy-logs/live?offset=0")
             ->assertOk()
             ->assertJsonPath('data.panel', null)
             ->assertJsonPath('data.engine', null);
-    }
-
-    public function test_the_staging_disk_pre_check_degrades_when_the_engine_is_down(): void
-    {
-        $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'site1');
-
-        Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('Engine down')]);
-
-        // `StagingService::preCheck` catches the Engine error and returns its
-        // all-null partial answer, never a 5xx (Projects/StagingService.php:290).
-        // CA: src/components/modal/CreateStagingModal.vue:289
-        // CA reads: src/components/modal/CreateStagingModal.vue:290 (`response.data.data`)
-        $this->actingAs($user)
-            ->getJson("/api/projects/{$application->id}/staging/pre-check-disk-usage")
-            ->assertOk()
-            ->assertJsonPath('data.account_usage', null)
-            ->assertJsonPath('data.wordpress_dir_usage', null);
     }
 
     public function test_the_matrix_provider_covers_every_project_area_route(): void

@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\ClientArea\Events\ProjectDeletedByUser;
+use PanelAlpha\ClientArea\Events\ProjectDomainCreated;
+use PanelAlpha\ClientArea\Events\ProjectDomainDeleted;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\Application\DeleteProjectJob;
 use PanelAlpha\ClientArea\Models\Application;
@@ -35,14 +37,14 @@ class ProjectDeleteTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk()
-        // CA reads: src/mixins/InstanceActionsMixin.js:387
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59
             ->assertJson(['success' => true]);
 
         $this->assertDatabaseMissing('applications', ['id' => $application->id]);
@@ -50,22 +52,75 @@ class ProjectDeleteTest extends TestCase
             && str_ends_with($request->url(), '/projects/site1'));
     }
 
+    /**
+     * While one delete of the project runs, another is refused with 409 and
+     * reaches no Engine.
+     */
+    public function test_a_second_delete_while_one_runs_is_refused(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
+
+        $running = \Illuminate\Support\Facades\Cache::lock('client-area:project-delete:'.$application->id, 60);
+        $this->assertTrue($running->get());
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertStatus(409)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
+            ->assertJsonPath('message', sprintf(\PanelAlpha\ClientArea\Http\Controllers\Project\ProjectController::DELETE_RUNNING, 'site1'));
+
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('applications', ['id' => $application->id]);
+
+        // Once it is over, a delete runs.
+        $running->release();
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertOk();
+    }
+
     public function test_deleting_a_project_tells_the_paid_admin_area(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
         Event::fake([ProjectDeletedByUser::class]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
         // The paid admin area's InstanceDeletedByUser follows this event.
         Event::assertDispatched(ProjectDeletedByUser::class, static fn (ProjectDeletedByUser $event): bool => $event->application->is($application));
+    }
+
+    public function test_deleting_a_project_reports_its_main_domain_gone(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['domain' => 'site1.example.com'])->save();
+
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
+        Event::fake([ProjectDomainDeleted::class]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertOk();
+
+        // The paid edition removes the main domain's DNS as the plan says.
+        Event::assertDispatched(ProjectDomainDeleted::class, static fn (ProjectDomainDeleted $event): bool => $event->application->is($application)
+            && $event->domain === 'site1.example.com'
+            && $event->type === ProjectDomainCreated::MAIN);
     }
 
     public function test_delete_passes_the_long_engine_timeout(): void
@@ -76,11 +131,11 @@ class ProjectDeleteTest extends TestCase
         // The CA consumes the delete result in this response, so the call stays
         // synchronous but must get the long per-call timeout.
         $spy = $this->spyEngineTimeout($application);
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -120,13 +175,13 @@ class ProjectDeleteTest extends TestCase
                     ]]);
                 }
 
-                // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+                // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
                 return Http::response(null, 404);
             },
         ]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -155,7 +210,7 @@ class ProjectDeleteTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show
         Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(null, 404)]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
@@ -202,12 +257,12 @@ class ProjectDeleteTest extends TestCase
                     return Http::response(['message' => 'Not allowed.'], $showStatus);
                 }
 
-                // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy (409 + ProjectBusyException)
+                // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy (409 + ProjectBusyException)
                 return Http::response(['message' => 'Project is busy'], 409);
             },
         ]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(409);
@@ -233,11 +288,11 @@ class ProjectDeleteTest extends TestCase
             'staging_creating_at' => now(),
         ]);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(['data' => ['username' => 'site1-staging']])]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -265,11 +320,11 @@ class ProjectDeleteTest extends TestCase
             'staging_create_failed_at' => null,
         ]);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(['data' => ['username' => 'site1-staging']])]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -294,11 +349,11 @@ class ProjectDeleteTest extends TestCase
 
         // The Engine refuses to delete a project whose copy task is running; the
         // retry/delete menu must keep the row.
-        // Engine: core/app/Http/Controllers/UserController.php:1525 -> UserController::destroy busy check
+        // Engine: core/app/Http/Controllers/UserController.php:1413 -> UserController::deleteProject (a busy project is refused as it stands)
         Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(['message' => 'The project is busy.'], 409)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(409);
 
@@ -335,14 +390,14 @@ class ProjectDeleteTest extends TestCase
         });
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1' => Http::response(null, 204),
             // External: GitHub REST API DELETE /repos/{owner}/{repo}/hooks/{id}
             'api.github.com/*' => Http::response(null, 204),
         ]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -379,14 +434,14 @@ class ProjectDeleteTest extends TestCase
         });
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/site1' => Http::response(['message' => 'busy'], 500),
             // External: GitHub REST API DELETE /repos/{owner}/{repo}/hooks/{id}
             'api.github.com/*' => Http::response(null, 204),
         ]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(502);
 
@@ -413,27 +468,27 @@ class ProjectDeleteTest extends TestCase
         // The Engine would answer 500; the panel answers the old 422 with the
         // old text (messages.php:167).
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:387
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonPath('errors.0.0', 'Cannot remove instance with existing staging instance.');
 
         Http::assertNotSent(fn ($r) => $r->method() === 'DELETE');
         $this->assertDatabaseHas('applications', ['id' => $application->id]);
     }
 
-    public function test_delete_with_all_three_acknowledgements_is_accepted(): void
+    public function test_delete_with_the_final_confirmation_is_accepted(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
-            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", ['confirm' => true])
             ->assertOk();
 
         $this->assertDatabaseMissing('applications', ['id' => $application->id]);
@@ -445,21 +500,21 @@ class ProjectDeleteTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true])
             ->assertStatus(422)
-// CA reads: src/mixins/InstanceActionsMixin.js:387
+// CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonValidationErrors('confirm');
 
         Http::assertNotSent(fn ($request) => $request->method() === 'DELETE');
         $this->assertDatabaseHas('applications', ['id' => $application->id]);
     }
 
-    /** The Delete Staging dialog shows the same three boxes, so the staging delete needs them all. */
+    /** The Delete Staging dialog asks for the same confirmation, so the staging delete needs it. */
     public function test_a_staging_copy_delete_needs_the_final_confirmation(): void
     {
         $user = User::factory()->create();
@@ -473,20 +528,20 @@ class ProjectDeleteTest extends TestCase
             'staging_of_id' => $parent->id,
         ]);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(null, 204)]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true])
             ->assertStatus(422)
-// CA reads: src/mixins/InstanceActionsMixin.js:387
+// CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonValidationErrors('confirm');
 
         Http::assertNotSent(fn ($request) => $request->method() === 'DELETE');
         $this->assertDatabaseHas('applications', ['id' => $staging->id]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$staging->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
@@ -500,11 +555,11 @@ class ProjectDeleteTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'Project is busy'], 409)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(409);
 
@@ -519,11 +574,11 @@ class ProjectDeleteTest extends TestCase
 
         Queue::fake();
         Event::fake([ProjectDeletedByUser::class]);
-        // Engine: core/app/Http/Controllers/UserController.php:1525 -> UserController::destroy busy check
+        // Engine: core/app/Http/Controllers/UserController.php:1413 -> UserController::deleteProject (a busy project is refused as it stands)
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'The project is busy.'], 409)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", [
                 'remove_data' => true,
                 'remove_database' => true,
@@ -531,7 +586,7 @@ class ProjectDeleteTest extends TestCase
                 'defer_while_busy' => true,
             ])
             ->assertStatus(202)
-        // CA reads: src/mixins/InstanceActionsMixin.js:387
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59
             ->assertJson(['success' => true]);
 
         $this->assertDatabaseHas('applications', ['id' => $application->id]);
@@ -545,11 +600,11 @@ class ProjectDeleteTest extends TestCase
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", [
                 'remove_data' => true,
                 'remove_database' => true,
@@ -557,10 +612,36 @@ class ProjectDeleteTest extends TestCase
                 'defer_while_busy' => true,
             ])
             ->assertOk()
-        // CA reads: src/mixins/InstanceActionsMixin.js:387
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59
             ->assertJson(['success' => true]);
 
         $this->assertDatabaseMissing('applications', ['id' => $application->id]);
+        Queue::assertNotPushed(DeleteProjectJob::class);
+    }
+
+    public function test_the_defer_flag_does_not_queue_a_delete_a_read_only_backup_store_refuses(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Queue::fake();
+        $message = "Backup container 'mirror' is read-only: the project's backups are kept in it. Nothing is written into it or deleted from it until `read_only` is turned off.";
+        // Engine: core/app/Exceptions/Handler.php:105 -> readOnlyContainer (409 `backup_container_read_only`), core/app/Http/Controllers/UserController.php:1413
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => $message, 'code' => 'backup_container_read_only', 'problems' => [['field' => 'container', 'code' => 'backup_container_read_only', 'message' => $message]]], 409)]);
+
+        $response = $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", [
+                'remove_data' => true,
+                'remove_database' => true,
+                'confirm' => true,
+                'defer_while_busy' => true,
+            ]);
+
+        // Waiting does not lift this refusal: it is the answer, not a queued retry.
+        $response->assertStatus(409);
+        $this->assertStringContainsString('read-only', (string) $response->json('message'));
+        $this->assertDatabaseHas('applications', ['id' => $application->id]);
         Queue::assertNotPushed(DeleteProjectJob::class);
     }
 
@@ -570,11 +651,11 @@ class ProjectDeleteTest extends TestCase
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'boom'], 500)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", [
                 'remove_data' => true,
                 'remove_database' => true,
@@ -587,8 +668,8 @@ class ProjectDeleteTest extends TestCase
         Queue::assertNotPushed(DeleteProjectJob::class);
     }
 
-    /** The three acknowledgements stay required: the flag only changes the busy answer. */
-    public function test_the_defer_flag_does_not_bypass_the_acknowledgements(): void
+    /** The final confirmation stays required: the flag only changes the busy answer. */
+    public function test_the_defer_flag_does_not_bypass_the_confirmation(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
@@ -596,11 +677,11 @@ class ProjectDeleteTest extends TestCase
         Queue::fake();
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['defer_while_busy' => true])
             ->assertStatus(422)
-        // CA reads: src/mixins/InstanceActionsMixin.js:387
-            ->assertJsonValidationErrors(['remove_data', 'remove_database', 'confirm']);
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
+            ->assertJsonValidationErrors(['confirm']);
 
         Http::assertNotSent(fn ($request) => $request->method() === 'DELETE');
         Queue::assertNotPushed(DeleteProjectJob::class);
@@ -615,7 +696,7 @@ class ProjectDeleteTest extends TestCase
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(503);
 
@@ -627,11 +708,11 @@ class ProjectDeleteTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'Not found'], 404)]);
 
         $this->actingAs($user)
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -645,14 +726,14 @@ class ProjectDeleteTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
         $this->actingAs(User::factory()->create())
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson('/api/projects/999', ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertNotFound();
     }
 
     public function test_delete_requires_authentication(): void
     {
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->deleteJson('/api/projects/1', ['remove_data' => true, 'remove_database' => true, 'confirm' => true])->assertUnauthorized();
     }
 }

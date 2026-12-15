@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ProjectLimits;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Requests\Project\UpdateProjectLimitsRequest;
 use PanelAlpha\ClientArea\Models\Application;
 
@@ -32,11 +33,8 @@ final class ProjectLimitsController extends Controller
         $values = $request->limits();
         $resources = $this->limits->update($application, $values);
 
-        // A FormRequest copies the attribute bag, so set it on the canonical
-        // request. Only the six numbers, no other input.
-        request()->attributes->set('activity', [
-            'App\\Models\\Application:'.$application->id => $values,
-        ]);
+        // Only the six numbers, no other input.
+        RequestActivity::attach([RequestActivity::projectKey($application->id) => $values]);
 
         return response()->json(['data' => $resources]);
     }

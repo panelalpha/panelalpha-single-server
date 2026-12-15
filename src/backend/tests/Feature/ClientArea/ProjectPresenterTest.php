@@ -6,10 +6,12 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Projects\DeployState;
+use PanelAlpha\ClientArea\Projects\DeployWatch;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use Tests\Support\TestNetwork;
@@ -42,9 +44,9 @@ class ProjectPresenterTest extends TestCase
             ]],
         ]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $response = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
-        // CA reads: src/apis/Instances.js:200
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:514
         $response->assertJsonPath(
             'data.server_account_details.error',
             'open '.EngineText::REDACTED_PATH.': permission denied',
@@ -71,7 +73,7 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
         // Screenshot time is panel-owned, not read from the Engine.
@@ -79,7 +81,7 @@ class ProjectPresenterTest extends TestCase
         $application->applicationLabels()->create(['title' => 'Prod', 'color' => '#ff0000']);
 
         $item = $this->actingAs($user)
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson('/api/projects/'.$application->id)
             ->assertOk()
             ->json('data');
@@ -100,7 +102,7 @@ class ProjectPresenterTest extends TestCase
         $this->assertSame(TestNetwork::public(10), $item['host_ip_address']);
         $this->assertSame(['site1.example.com'], $item['host_c_names']);
         $this->assertSame([], $item['dns_nameservers']);
-        // CA: src/components/topbar/InstanceTopBarTabs.vue:208-213 reads
+        // CA: src/frontend/client-area/src/views/projects/project/instance-tabs.ts:67 reads
         // `report_provider.status` unguarded; a null drops the project's tabs.
         $this->assertSame(['report_provider' => ['status' => 'not_applicable']], $item['health_checks']);
         $this->assertNull($item['version']);
@@ -131,7 +133,7 @@ class ProjectPresenterTest extends TestCase
         }
 
         // An unchecked certificate, not null: the CA only probes the domain's
-        // certificate for an object, so a null kept every padlock red
+        // certificate for an object, so a null would keep every padlock red
         // (src/components/security/DnsSslIndicator.vue:402-420).
         $this->assertSame([
             'installed_ssl_cert' => null,
@@ -163,8 +165,8 @@ class ProjectPresenterTest extends TestCase
     }
 
     /**
-     * app-lite#1: a project the panel was installing WordPress on read `custom`,
-     * so a failed install showed the container "Deploy failed" card.
+     * A project the panel is installing WordPress on must not read `custom`:
+     * a failed install would show the container "Deploy failed" card.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('projectTypes')]
     public function test_the_shown_type(?string $stored, ?string $install, ?string $engineType, string $expected): void
@@ -177,14 +179,66 @@ class ProjectPresenterTest extends TestCase
         }
 
         $this->actingAs($user)
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson('/api/projects/'.$application->id)
             ->assertOk()
-        // CA reads: src/apis/Instances.js:118 (`app.app_type ?? app.type`)
+        // CA reads: src/frontend/client-area/src/views/account/services/ServicesView.vue:146 (`app.app_type ?? app.type`)
             ->assertJsonPath('data.type', $expected)
             ->assertJsonPath('data.app_type', $expected)
         // CA: InstanceItemMenu.vue / InstanceTopBar.vue show "Admin Area" only
             ->assertJsonPath('data.supports_admin_sso', $expected === 'wordpress');
+    }
+
+    /**
+     * @return array<string, array{0: ?string, 1: mixed, 2: bool}>
+     */
+    public static function appSsoCases(): array
+    {
+        // [Engine `app.type`, Engine `app.admin_sso`, supports_admin_sso]
+        return [
+            'an app whose user script logs users in' => ['laravel', true, true],
+            'an app without users:sso' => ['laravel', false, false],
+            'an Engine that does not say' => ['node', null, false],
+            'a truthy non-boolean is not a yes' => ['node', 'yes', false],
+            'WordPress, whatever the Engine says' => ['wordpress', false, true],
+        ];
+    }
+
+    /**
+     * A custom app reaches its Admin Area login (and the Client Area its app
+     * Users page) when the Engine reports that its user script can log a user
+     * in: `app.admin_sso`, from the `users:sso` capability. The old single-server
+     * panel read the same capability (`Application::supportsAdminSso()`).
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('appSsoCases')]
+    public function test_supports_admin_sso_follows_the_engine_app_capability(?string $engineType, mixed $adminSso, bool $expected): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['app' => ['type' => $engineType, 'admin_sso' => $adminSso]]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+            ->getJson('/api/projects/'.$application->id)
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:254 (the app "Admin Area" login)
+            ->assertJsonPath('data.supports_admin_sso', $expected);
+    }
+
+    public function test_password_protection_is_always_a_bool(): void
+    {
+        $this->configureEngine();
+        $user = User::factory()->create();
+        $cases = ['site1' => [true, true], 'site2' => [null, false], 'site3' => ['yes', false], 'site4' => [false, false]];
+        foreach ($cases as $username => [$sent]) {
+            // Engine: core/app/Http/Resources/UserResource.php:191 (details.password_protection)
+            $details = $sent === null ? [] : ['password_protection' => $sent];
+            $application = $this->projectApplication($username, ['details' => $details]);
+
+            // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the project; client-area-next SitePasswordCard.vue reads details.password_protection)
+            $response = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
+            // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingInstallationInProgressModal.vue:232 (the project; details.password_protection is read by client-area-next SitePasswordCard.vue)
+            $response->assertJsonPath('data.details.password_protection', $cases[$username][1]);
+        }
     }
 
     public function test_invented_engine_keys_are_ignored(): void
@@ -217,12 +271,12 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
         $item = $this->actingAs($user)
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson('/api/projects/'.$application->id)
             ->assertOk()
             ->json('data');
@@ -246,7 +300,7 @@ class ProjectPresenterTest extends TestCase
                 $this->engineProject(10, 'site1'),
             ]]),
         ]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -260,7 +314,7 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         $item = $this->actingAs($user)
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson('/api/projects/'.$staging->id)
             ->assertOk()
             ->json('data');
@@ -286,7 +340,7 @@ class ProjectPresenterTest extends TestCase
                 $this->engineProject(10, 'site1'),
             ]]),
         ]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -303,7 +357,7 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         $item = $this->actingAs($user)
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson('/api/projects/'.$staging->id)
             ->assertOk()
             ->json('data');
@@ -317,7 +371,7 @@ class ProjectPresenterTest extends TestCase
         $parent = $this->syncedApplication($user);
 
         // Right after the create: the panel watches the copy, the Engine has
-        // no staging status on the destination yet (app-lite#1).
+        // no staging status on the destination yet.
         $staging = Application::query()->create([
             'engine_id' => $parent->engine_id,
             'engine_username' => 'site1-staging',
@@ -328,8 +382,8 @@ class ProjectPresenterTest extends TestCase
             'engine_payload' => ['details' => []],
         ]);
 
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/Instances.js:210,243 (`async_status.installation`, hasInstallInProgress: the staging's spinner)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:147,243 (`async_status.installation`, hasInstallInProgress: the staging's spinner)
         $this->actingAs($user)->getJson('/api/projects/'.$staging->id)
             ->assertOk()
             ->assertJsonPath('data.async_status.installation', 'in_progress');
@@ -337,8 +391,8 @@ class ProjectPresenterTest extends TestCase
         // Once the watcher is done (or gave up) and the Engine still says
         // nothing, nothing is running.
         $staging->forceFill(['staging_creating_at' => null])->save();
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/Instances.js:210
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:147
         $this->actingAs($user)->getJson('/api/projects/'.$staging->id)
             ->assertOk()
             ->assertJsonPath('data.async_status.installation', null);
@@ -403,15 +457,15 @@ class ProjectPresenterTest extends TestCase
             'created_at' => $new ? now()->subMinutes(5)->toJSON() : '2026-01-01T00:00:00.000000Z',
         ]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
-        // CA reads: src/apis/Instances.js:202,235-243 (`async_status.installation`, hasInstallInProgress/hasInstallFailed)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:147,235-243 (`async_status.installation`, hasInstallInProgress/hasInstallFailed)
         $this->assertSame($expected, $item['async_status']['installation']);
 
         // The list item carries the same state.
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $list = $this->actingAs($user)->getJson('/api/projects')->json('data');
-        // CA reads: src/apis/Instances.js:202
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->assertSame($expected, $list[0]['async_status']['installation']);
 
         if ($deploys === null) {
@@ -437,12 +491,95 @@ class ProjectPresenterTest extends TestCase
             'created_at' => now()->subMinutes(5)->toJSON(),
         ]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
-        // CA reads: src/apis/Instances.js:202,235-243 (`hasInstallInProgress`
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10,235-243 (`hasInstallInProgress`
         // gates the Cancel Installation button; a project without one is `ready`)
         $this->assertNull($item['async_status']['installation']);
         $this->assertSame($application->id, $item['id']);
+    }
+
+    public function test_a_files_create_whose_archive_deploy_just_took_over_is_still_installing(): void
+    {
+        // The Engine closes the create deploy that waited for the archive as
+        // `cancelled` the moment the archive's deploy starts, and lists the new
+        // deploy a few seconds later; that window must not read as failed.
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy([
+            'status' => 'cancelled', 'kind' => 'install', 'source' => 'template', 'task_id' => null,
+            // Engine: core/app/Lib/Deploy/DeployLog/DeployLogger.php:67 (WAITING_TAKEN_OVER)
+            'error' => 'The project waited for its files, and a later deploy brought them.',
+        ])]);
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', [
+            'details' => ['template' => 'dind'],
+            'created_at' => now()->subMinutes(2)->toJSON(),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10,235-243 (hasInstallFailed shows "Deploy failed / Try Again")
+        $this->assertSame('in_progress', $item['async_status']['installation']);
+    }
+
+    public function test_a_files_create_the_panel_just_handed_its_archive_is_installing(): void
+    {
+        // `POST /projects/deploy` answers before the Engine lists the archive's
+        // deploy: the newest is still the create deploy that waits for the files,
+        // which must not read as failed.
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy([
+            // Engine: core/app/Lib/Deploy/DeployLog/DeployLogger.php:52 (STATUS_WAITING)
+            'status' => 'waiting', 'finished_at' => null, 'kind' => 'install', 'source' => 'template', 'task_id' => 41,
+        ])]);
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', [
+            'details' => ['template' => 'dind'],
+            'created_at' => now()->subMinutes(1)->toJSON(),
+        ]);
+        app(DeployState::class)->follow($application, 42, new DeployWatch('user.instance.installation_finished', 'user.instance.installation_failed'), DeployState::SOURCE_FILES);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10,235-243 (hasInstallFailed shows "Deploy failed / Try Again")
+        $this->assertSame('in_progress', $item['async_status']['installation']);
+    }
+
+    public function test_a_project_waiting_for_its_files_is_not_a_failed_install(): void
+    {
+        // A container project whose create deploy waits for files no deploy
+        // brought (e.g. a key project left before its repository): nothing
+        // failed and nothing runs.
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy([
+            // Engine: core/app/Lib/Deploy/DeployLog/DeployLogger.php:52 (STATUS_WAITING)
+            'status' => 'waiting', 'finished_at' => null, 'kind' => 'install', 'source' => 'template', 'task_id' => 41,
+        ])]);
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', [
+            'details' => ['template' => 'dind'],
+            'created_at' => now()->subMinutes(5)->toJSON(),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->assertNull($item['async_status']['installation']);
+    }
+
+    public function test_a_cancelled_create_deploy_is_still_a_failed_install(): void
+    {
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy([
+            'status' => 'cancelled', 'kind' => 'install', 'source' => 'template', 'task_id' => 41, 'error' => 'Deploy cancelled.',
+        ])]);
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', [
+            'details' => ['template' => 'dind'],
+            'created_at' => now()->subMinutes(2)->toJSON(),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->assertSame('failed', $item['async_status']['installation']);
     }
 
     public function test_a_template_install_a_task_ran_is_still_an_install(): void
@@ -459,9 +596,9 @@ class ProjectPresenterTest extends TestCase
             'created_at' => now()->subMinutes(5)->toJSON(),
         ]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
-        // CA reads: src/apis/Instances.js:202
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->assertSame('in_progress', $item['async_status']['installation']);
     }
 
@@ -475,10 +612,10 @@ class ProjectPresenterTest extends TestCase
         $application->forceFill(['onboarding_files_at' => now()])->save();
         Http::fake();
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
 
-        // CA reads: src/apis/Instances.js:202 (no install spinner before the archive deploy)
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (no install spinner before the archive deploy)
         $this->assertNull($item['async_status']['installation']);
         Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/deploys'));
     }
@@ -500,13 +637,44 @@ class ProjectPresenterTest extends TestCase
         ]);
         $user = User::factory()->create();
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $items = collect($this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data'))->keyBy('domain');
 
-        // CA reads: src/apis/Instances.js:202
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->assertSame('in_progress', $items['site1.example.com']['async_status']['installation']);
         $this->assertNull($items['site2.example.com']['async_status']['installation']);
         Http::assertNotSent(static fn ($request): bool => str_ends_with($request->url(), '/projects/site2/deploys'));
+    }
+
+    public function test_the_project_list_reuses_the_newest_deploys_it_just_read(): void
+    {
+        // Each installing row reads its newest deploy, one Engine call after
+        // another: on a busy Engine a poll of the list would take 10-13 s.
+        $running = static fn (int $task): array => [['id' => '20261014-101500-a1b2c'.$task, 'status' => 'running', 'error' => null, 'started_at' => 1791972900, 'finished_at' => null, 'kind' => 'install', 'source' => 'git', 'branch' => 'main', 'commit' => null, 'trigger' => 'api', 'action' => 'deploy', 'task_id' => 40 + $task]];
+        $this->fakeEngineDeploys('site1', $running(1));
+        $this->fakeEngineDeploys('site2', $running(2));
+        $this->fakeEngineDeploys('site3', $running(3));
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [
+                $this->engineProject(10, 'site1', ['details' => ['template' => 'dind'], 'created_at' => now()->subMinutes(5)->toJSON()]),
+                $this->engineProject(11, 'site2', ['details' => ['template' => 'dind'], 'created_at' => now()->subMinutes(5)->toJSON()]),
+                $this->engineProject(12, 'site3', ['details' => ['template' => 'dind'], 'created_at' => now()->subMinutes(5)->toJSON()]),
+            ]]),
+        ]);
+        $user = User::factory()->create();
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $items = collect($this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data'))->keyBy('domain');
+
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:545
+        $this->assertSame('in_progress', $items['site1.example.com']['async_status']['installation']);
+        $this->assertSame('in_progress', $items['site2.example.com']['async_status']['installation']);
+        $this->assertSame('in_progress', $items['site3.example.com']['async_status']['installation']);
+        $this->assertCount(3, Http::recorded(static fn ($request): bool => str_ends_with($request->url(), '/deploys')));
     }
 
     public function test_a_failed_install_stays_failed_when_the_engine_cannot_be_read(): void
@@ -516,11 +684,11 @@ class ProjectPresenterTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind', 'deployment_status' => 'failed']]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()->json('data');
 
         // Best effort: the synced outcome stands, the page never fails.
-        // CA reads: src/apis/Instances.js:202
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->assertSame('failed', $item['async_status']['installation']);
     }
 
@@ -533,7 +701,7 @@ class ProjectPresenterTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1', ['details' => ['async_status' => ['push' => 'running']]]),
         ]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -546,19 +714,19 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         // A reload during the push keeps the staging's buttons disabled.
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $stagingItem = $this->actingAs($user)->getJson('/api/projects/'.$staging->id)->json('data');
         $this->assertSame('in_progress', $stagingItem['async_status']['push_to_live']);
         $this->assertNull($stagingItem['async_status']['pull_from_staging']);
         $this->assertNull($stagingItem['async_status']['push_to_staging']);
 
         // The list nests the same staging under its parent.
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $list = $this->actingAs($user)->getJson('/api/projects')->json('data');
         $this->assertSame('in_progress', $list[0]['staging_apps'][0]['async_status']['push_to_live']);
 
         // The live target reads its own status as pull_from_staging.
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $parentItem = $this->actingAs($user)->getJson('/api/projects/'.$parent->id)->json('data');
         $this->assertSame('in_progress', $parentItem['async_status']['pull_from_staging']);
         $this->assertNull($parentItem['async_status']['push_to_live']);
@@ -572,7 +740,7 @@ class ProjectPresenterTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1'),
         ]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
@@ -587,7 +755,7 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         // A reload of the live source keeps its push-to-staging disabled.
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $parentItem = $this->actingAs($user)->getJson('/api/projects/'.$parent->id)->json('data');
         $this->assertSame('in_progress', $parentItem['async_status']['push_to_staging']);
         $this->assertNull($parentItem['async_status']['pull_from_staging']);
@@ -595,10 +763,54 @@ class ProjectPresenterTest extends TestCase
 
         // The staging target's own status is not a push-to-live.
         $staging = Application::query()->where('engine_username', 'site1-staging')->firstOrFail();
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $stagingItem = $this->actingAs($user)->getJson('/api/projects/'.$staging->id)->json('data');
         $this->assertNull($stagingItem['async_status']['push_to_live']);
         $this->assertNull($stagingItem['async_status']['push_to_staging']);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function endedPushesOntoTheParent(): array
+    {
+        return [
+            'a finished push' => ['completed'],
+            'a failed push' => ['failed'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('endedPushesOntoTheParent')]
+    public function test_a_new_staging_carries_no_push_to_live_from_an_earlier_push_onto_its_parent(string $push): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        // The live parent keeps the outcome of a push from a staging deleted since.
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
+            $this->engineProject(10, 'site1', ['details' => ['async_status' => ['push' => $push]]]),
+        ]])]);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
+
+        $staging = Application::query()->create([
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'active',
+            'staging_of_id' => $parent->id,
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $stagingItem = $this->actingAs($user)->getJson('/api/projects/'.$staging->id)->json('data');
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:547
+        $this->assertNull($stagingItem['async_status']['push_to_live']);
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $list = $this->actingAs($user)->getJson('/api/projects')->json('data');
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:547 (each staging of `staging_apps`)
+        $this->assertNull($list[0]['staging_apps'][0]['async_status']['push_to_live']);
     }
 
     public function test_the_project_list_query_count_does_not_grow_with_the_number_of_rows(): void
@@ -609,16 +821,16 @@ class ProjectPresenterTest extends TestCase
             $this->engineProject(10, 'site1'),
         ]])]);
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
         $this->stagingRow($parent, 'site1-staging');
 
         // Warm the sync TTL so the measured requests do not sync the mirror.
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $one = $this->queryCount(fn () => $this->actingAs($user)->getJson('/api/projects')->assertOk());
 
         // A second project with its own staging appears straight in the mirror.
@@ -630,7 +842,7 @@ class ProjectPresenterTest extends TestCase
         ]);
         $this->stagingRow($second, 'site2-staging');
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $two = $this->queryCount(fn () => $this->actingAs($user)->getJson('/api/projects')->assertOk());
 
         // The list eager-loads every relation it presents.
@@ -645,19 +857,19 @@ class ProjectPresenterTest extends TestCase
             $this->engineProject(10, 'site1'),
         ]])]);
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $parent = Application::query()->where('engine_username', 'site1')->firstOrFail();
         $this->stagingRow($parent, 'site1-staging');
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$parent->id)->assertOk();
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $one = $this->queryCount(fn () => $this->actingAs($user)->getJson('/api/projects/'.$parent->id)->assertOk());
 
         $this->stagingRow($parent, 'site1-staging-2');
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $two = $this->queryCount(fn () => $this->actingAs($user)->getJson('/api/projects/'.$parent->id)->assertOk());
 
         // The detail page presents every staging from eager-loaded state.
@@ -702,12 +914,12 @@ class ProjectPresenterTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'wpsite')->firstOrFail();
         $application->update(['type' => Application::TYPE_WORDPRESS]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->json('data');
 
         $this->assertSame('wordpress', $item['type']);
@@ -742,9 +954,9 @@ class ProjectPresenterTest extends TestCase
             ],
         ]);
 
-        // CA: src/apis/Instances.js:20
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $response = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
-        // CA reads: src/mixins/InstanceHostingContextMixin.js:15-28 (`hostingAccountDetails` = `server_account_details`, Instances.js:169: homedir, username, mysql_db_prefix, ip_address)
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:108 (`hostingAccountDetails` = `server_account_details`, Instances.js:169: homedir, username, mysql_db_prefix, ip_address)
         $response->assertJsonPath('data.server_account_details.homedir', '/home/site1')
             ->assertJsonPath('data.server_account_details.mysql_db_prefix', 'site1_')
             ->assertJsonPath('data.server_account_details.ip_address', TestNetwork::public(10))
@@ -759,10 +971,10 @@ class ProjectPresenterTest extends TestCase
         $application = $this->projectApplication('site4', ['details' => []]);
         $application->forceFill(['domain' => 'www.site4.example.com'])->save();
 
-        // CA: src/apis/Instances.js:20
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $response = $this->actingAs($user)->getJson('/api/projects/'.$application->id);
         $response->assertOk();
-        // CA reads: src/views/instance/advanced/DeveloperSettings.vue:155 (the SSO host the DNS check uses)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:514 (the SSO host the DNS check uses)
         $response->assertJsonPath('data.server_account_details.mysql_php_my_admin_sso_host', 'site4.example.com');
     }
 
@@ -774,10 +986,10 @@ class ProjectPresenterTest extends TestCase
             'details' => ['mysql_php_my_admin_sso_host' => 'sso.example.net'],
         ]);
 
-        // CA: src/apis/Instances.js:20
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $response = $this->actingAs($user)->getJson('/api/projects/'.$application->id);
         $response->assertOk();
-        // CA reads: src/views/instance/advanced/DeveloperSettings.vue:155 (the SSO host the DNS check uses)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:514 (the SSO host the DNS check uses)
         $response->assertJsonPath('data.server_account_details.mysql_php_my_admin_sso_host', 'sso.example.net');
     }
 
@@ -790,15 +1002,15 @@ class ProjectPresenterTest extends TestCase
         ]);
         $bare = $this->projectApplication('site3', ['details' => []]);
 
-        // CA: src/apis/Instances.js:20
-        // CA reads: src/mixins/InstanceHostingContextMixin.js:15-28 (`hostingAccountDetails` = `server_account_details`, Instances.js:169: homedir, mysql_db_prefix, ip_address)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:108 (`hostingAccountDetails` = `server_account_details`, Instances.js:169: homedir, mysql_db_prefix, ip_address)
         $this->actingAs($user)->getJson('/api/projects/'.$fromDetails->id)->assertOk()
             ->assertJsonPath('data.server_account_details.homedir', '/srv/site2')
             ->assertJsonPath('data.server_account_details.mysql_db_prefix', 'd2_')
             ->assertJsonPath('data.server_account_details.ip_address', TestNetwork::public2(2));
 
-        // CA: src/apis/Instances.js:20
-        // CA reads: src/mixins/InstanceHostingContextMixin.js:15-28 (`hostingAccountDetails` = `server_account_details`, Instances.js:169: homedir, mysql_db_prefix, ip_address, username)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:108 (`hostingAccountDetails` = `server_account_details`, Instances.js:169: homedir, mysql_db_prefix, ip_address, username)
         $this->actingAs($user)->getJson('/api/projects/'.$bare->id)->assertOk()
             ->assertJsonPath('data.server_account_details.homedir', '/home/site3')
             ->assertJsonPath('data.server_account_details.mysql_db_prefix', '')
@@ -814,14 +1026,14 @@ class ProjectPresenterTest extends TestCase
         $git = $this->projectApplication('git1', ['details' => ['git_repo' => 'https://github.com/acme/git1.git']]);
         $classic = $this->projectApplication('classic1', ['details' => ['template' => 'classic']]);
 
-        // CA: src/apis/Instances.js:20
-        // CA reads: src/apis/Instances.js:170 (`isContainer: !!app.is_container`, which gates the Containers page, utils/advancedHostingSections.js:56)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/account/services/ServicesView.vue:146 (`isContainer: !!app.is_container`, which gates the Containers page, utils/advancedHostingSections.js:56)
         $this->actingAs($user)->getJson('/api/projects/'.$dind->id)->assertOk()->assertJsonPath('data.is_container', true);
-        // CA: src/apis/Instances.js:20
-        // CA reads: src/apis/Instances.js:170 (`isContainer: !!app.is_container`)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/account/services/ServicesView.vue:146 (`isContainer: !!app.is_container`)
         $this->actingAs($user)->getJson('/api/projects/'.$git->id)->assertOk()->assertJsonPath('data.is_container', true);
-        // CA: src/apis/Instances.js:20
-        // CA reads: src/apis/Instances.js:170 (`isContainer: !!app.is_container`)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/account/services/ServicesView.vue:146 (`isContainer: !!app.is_container`)
         $this->actingAs($user)->getJson('/api/projects/'.$classic->id)->assertOk()->assertJsonPath('data.is_container', false);
     }
 
@@ -835,20 +1047,20 @@ class ProjectPresenterTest extends TestCase
         $ssh->forceFill(['git_source' => 'git@github.com:acme/ssh1.git'])->save();
         $files = $this->projectApplication('files1', ['details' => []]);
 
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:160-161
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:107
         $this->actingAs($user)->getJson('/api/projects/'.$engine->id)->assertOk()
             ->assertJsonPath('data.git_repository.connected', true)
             ->assertJsonPath('data.git_repository.repo_url', 'https://github.com/acme/git2.git')
             ->assertJsonPath('data.git_repository.branch', 'main');
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:160-161
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:107
         $this->actingAs($user)->getJson('/api/projects/'.$ssh->id)->assertOk()
             ->assertJsonPath('data.git_repository.connected', true)
             ->assertJsonPath('data.git_repository.repo_url', 'git@github.com:acme/ssh1.git')
             ->assertJsonPath('data.git_repository.branch', null);
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/components/cards/GitSourceInfoCard.vue:160-161
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/git-redeploy.ts:107
         $this->actingAs($user)->getJson('/api/projects/'.$files->id)->assertOk()
             ->assertJsonPath('data.git_repository.connected', false)
             ->assertJsonPath('data.git_repository.repo_url', null);
@@ -869,9 +1081,9 @@ class ProjectPresenterTest extends TestCase
             'config' => ['ip_addresses' => ['ipv4' => [TestNetwork::public(10)]]],
         ]);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $response = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
-        // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140 (the A record and the `www` CNAME of `display_options`), packages/client-area/src/apis/Dns.js:303-466 (verification_methods, verification_mode)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:169 (the A record and the `www` CNAME of `display_options`)
         $response->assertJsonPath('data.dns_settings', [
             'domain_verification' => 'none',
             'valid_cname_addresses' => [],
@@ -880,7 +1092,7 @@ class ProjectPresenterTest extends TestCase
             'display_options' => ['a_records'],
         ])
             // The A record's address is the one the change-domain options return.
-            // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:250
             ->assertJsonPath('data.host_ipv4_addresses', [TestNetwork::public(10)]);
     }
 

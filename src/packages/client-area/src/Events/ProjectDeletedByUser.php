@@ -6,12 +6,10 @@ use Illuminate\Foundation\Events\Dispatchable;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * A user deleted one of their projects in the Client Area. The old panel told
- * the admins directly (`App\Notifications\Admin\Instance\InstanceDeletedByUser`
- * in `User\InstanceController`); v1's Client Area must not know the paid admin
- * area, so {@see \PanelAlpha\ClientArea\Projects\ProjectService::announceUserDelete()}
- * dispatches this after the Engine and the mirror are clean and the (paid)
- * admin area sends the notification.
+ * A user deleted one of their projects in the Client Area, so the paid Admin
+ * Area can notify the admins (the Client Area must not know it).
+ * {@see \PanelAlpha\ClientArea\Projects\ProjectService::announceUserDelete()}
+ * dispatches it once the Engine and the mirror are clean.
  */
 final class ProjectDeletedByUser
 {

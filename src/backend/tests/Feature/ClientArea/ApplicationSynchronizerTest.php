@@ -5,10 +5,13 @@ namespace Tests\Feature\ClientArea;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
+use PanelAlpha\ClientArea\Contracts\EngineAliases;
 use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
@@ -50,11 +53,47 @@ class ApplicationSynchronizerTest extends TestCase
     }
 
     /**
+     * One Engine registered as two servers lists the same projects to both.
+     * A project the other row already mirrors gets no second, ownerless row;
+     * a project new to both is mirrored, and a row this server already has
+     * keeps being refreshed and is not deleted.
+     */
+    public function test_a_project_another_server_of_the_same_engine_mirrors_is_not_mirrored_again(): void
+    {
+        $this->configureEngine();
+        $alias = EngineConnection::DEFAULT_ID + 1;
+        $this->app->instance(EngineAliases::class, new class($alias) implements EngineAliases
+        {
+            public function __construct(private readonly int $alias) {}
+
+            public function aliasesOf(int $engineId): array
+            {
+                return $engineId === EngineConnection::DEFAULT_ID ? [$this->alias] : [];
+            }
+        });
+        Application::query()->create(['engine_id' => $alias, 'engine_username' => 'site1', 'domain' => 'site1.example.com', 'status' => 'active']);
+        Application::query()->create(['engine_id' => $alias, 'engine_username' => 'site3', 'domain' => 'site3.example.com', 'status' => 'active']);
+        $older = Application::query()->create(['engine_id' => EngineConnection::DEFAULT_ID, 'engine_username' => 'site3', 'domain' => 'old.example.com', 'status' => 'active']);
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
+            $this->engineProject(10, 'site1'),
+            $this->engineProject(11, 'site2'),
+            $this->engineProject(12, 'site3'),
+        ]])]);
+
+        $result = $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+
+        $this->assertSame(['site2'], $result['inserted']);
+        $this->assertSame(['site2', 'site3'], Application::query()->where('engine_id', EngineConnection::DEFAULT_ID)->orderBy('engine_username')->pluck('engine_username')->all());
+        $this->assertSame('site3.example.com', $older->refresh()->domain);
+        $this->assertSame(2, Application::query()->where('engine_id', $alias)->count());
+    }
+
+    /**
      * The Engine's project `status` is its suspension state (`active` from
      * the start), so a panel-created row stays `pending` while the Engine still
-     * runs a task for it, and turns `active` once none is left (live API suite,
-     * 2026-11-04: calls right after the create failed while the account was
-     * still coming up, Engine #1527).
+     * runs a task for it, and turns `active` once none is left: calls right after
+     * the create fail while the account is still coming up.
      */
     public function test_a_pending_row_stays_pending_while_its_create_task_runs(): void
     {
@@ -85,7 +124,7 @@ class ApplicationSynchronizerTest extends TestCase
     /**
      * A busy Engine fills the first page of the unfiltered task list with other
      * projects' work; a pending row's create task can sit beyond it. The sync
-     * asks for that one username, so the row stays `pending` (Engine #1527).
+     * asks for that one username, so the row stays `pending`.
      */
     public function test_a_create_task_beyond_the_first_page_is_found_through_the_username_filter(): void
     {
@@ -178,9 +217,8 @@ class ApplicationSynchronizerTest extends TestCase
     }
 
     /**
-     * A failed first read keeps the pre-guard behaviour: the row is not held
-     * back (a permanently failing task read would pin it for ever) and the
-     * failure is reported.
+     * A failed first read does not hold the row back (a permanently failing
+     * task read would pin it for ever); the failure is reported.
      */
     public function test_a_failed_first_task_read_keeps_the_previous_behaviour(): void
     {
@@ -260,6 +298,78 @@ class ApplicationSynchronizerTest extends TestCase
         $this->assertSame(['site2'], Application::query()->pluck('engine_username')->all());
         $site2 = Application::query()->findOrFail($site2Id);
         $this->assertSame('suspended', $site2->status);
+    }
+
+    /**
+     * SQLite's AUTOINCREMENT spends an id on every upserted row, so a sync that
+     * has nothing new must not touch the sequence (the ids are in the CA URLs).
+     */
+    public function test_a_resync_with_nothing_new_leaves_the_id_sequence_alone(): void
+    {
+        $this->configureEngine();
+        $projects = [$this->engineProject(10, 'site1'), $this->engineProject(11, 'site2'), $this->engineProject(12, 'site3')];
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fakeSequence('engine.example.com/api/projects/all*')
+            ->push(['data' => $projects])
+            ->push(['data' => $projects])
+            // A project the Engine lists for the first time still gets an id.
+            ->push(['data' => [...$projects, $this->engineProject(13, 'site4')]]);
+
+        $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+        $ids = Application::query()->orderBy('id')->pluck('id', 'engine_username')->all();
+        $sequence = $this->idSequence();
+        $this->assertSame(3, $sequence);
+
+        $this->assertSame(['upserted' => 3, 'deleted' => 0, 'inserted' => []], $this->synchronizer()->sync(EngineConnection::DEFAULT_ID));
+
+        $this->assertSame($ids, Application::query()->orderBy('id')->pluck('id', 'engine_username')->all());
+        $this->assertSame($sequence, $this->idSequence(), 'A sync with nothing new spent an id.');
+
+        $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+
+        $this->assertSame($sequence + 1, Application::query()->where('engine_username', 'site4')->value('id'));
+        $this->assertSame($sequence + 1, $this->idSequence());
+    }
+
+    /**
+     * The `applications` sequence of SQLite, what the AUTOINCREMENT id comes
+     * from (the tests run on :memory: SQLite, as a single-server install does).
+     */
+    private function idSequence(): int
+    {
+        return (int) DB::table('sqlite_sequence')->where('name', 'applications')->value('seq');
+    }
+
+    /**
+     * A project the panel created while the sync was reading the Engine's list
+     * is not in that list; a row that is newer than the list stays for the next sync.
+     */
+    public function test_a_row_created_after_the_list_was_read_survives_the_sync(): void
+    {
+        $this->configureEngine();
+        Application::query()->create(['engine_id' => EngineConnection::DEFAULT_ID, 'engine_username' => 'gone', 'domain' => 'gone.test', 'status' => 'active']);
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        $lists = 0;
+        Http::fake(['engine.example.com/api/projects/all*' => function () use (&$lists) {
+            if (++$lists === 1) {
+                // The provisioner's row, recorded while the list was on its way.
+                Application::query()->create(['engine_id' => EngineConnection::DEFAULT_ID, 'engine_username' => 'fresh', 'domain' => 'fresh.test', 'status' => 'pending']);
+            }
+
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+            return Http::response(['data' => [$this->engineProject(10, 'site1')]]);
+        }]);
+        // Engine: core/app/Http/Controllers/TaskController.php:91 (no create task runs)
+        Http::fake(['engine.example.com/api/tasks?*' => Http::response(['data' => [], 'meta' => ['last_page' => 1, 'total' => 0]])]);
+
+        $result = $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+
+        $this->assertSame(1, $result['deleted']);
+        $this->assertEqualsCanonicalizing(['site1', 'fresh'], Application::query()->pluck('engine_username')->all());
+
+        // A row the next list still lacks is removed by that sync.
+        $this->assertSame(1, $this->synchronizer()->sync(EngineConnection::DEFAULT_ID)['deleted']);
+        $this->assertSame(['site1'], Application::query()->pluck('engine_username')->all());
     }
 
     public function test_a_failed_staging_row_survives_the_sync(): void
@@ -354,8 +464,8 @@ class ApplicationSynchronizerTest extends TestCase
         $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
         // The marker is past the watcher's wall-clock cap but still inside the
         // maximum backoff the lost watcher may take to record the outcome, so
-        // the copy may still be running and the sync must keep the row
-        //The stale test just past the window drops it.
+        // the copy may still be running and the sync must keep the row.
+        // The stale test just past the window drops it.
         Application::query()->where('engine_username', 'site1-staging')->update([
             'status' => 'pending',
             'staging_creating_at' => now()->subSeconds(WatchStagingJob::STALE_AFTER_SECONDS - 1),
@@ -405,8 +515,8 @@ class ApplicationSynchronizerTest extends TestCase
         $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
 
         // At exactly STALE_AFTER_SECONDS the creating marker is stale: the sync
-        // and Application::isStagingCreating share one inclusive boundary
-        //A fixed clock makes the comparison exact.
+        // and Application::isStagingCreating share one inclusive boundary.
+        // A fixed clock makes the comparison exact.
         Carbon::setTestNow('2026-10-10 10:00:00');
         Application::query()->where('engine_username', 'site1-staging')->update([
             'status' => 'pending',
@@ -499,8 +609,7 @@ class ApplicationSynchronizerTest extends TestCase
         $this->configureEngine();
         $installed = $this->applicationWithInstall('subdir', WordPressInstall::FINISHED);
         $installing = $this->applicationWithInstall('installing', WordPressInstall::IN_PROGRESS);
-        // The defect's end state: the mirror had already downgraded the row the
-        // install set to wordpress.
+        // A row the install set to wordpress that an earlier mirror downgraded.
         $installed->update(['type' => Application::TYPE_CUSTOM]);
 
         // Engine: core/app/Http/Controllers/UserController.php:122 -> listAll
@@ -621,8 +730,8 @@ class ApplicationSynchronizerTest extends TestCase
 
         $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
 
-        // A successful sync of an Engine with zero projects still counts
-        //The marker is the table, not applications.synced_at.
+        // A successful sync of an Engine with zero projects still counts.
+        // The marker is the table, not applications.synced_at.
         $this->assertTrue($this->synchronizer()->hasSynced(EngineConnection::DEFAULT_ID));
         $this->assertDatabaseHas('engine_sync_states', ['engine_id' => EngineConnection::DEFAULT_ID]);
     }
@@ -637,6 +746,44 @@ class ApplicationSynchronizerTest extends TestCase
         $this->synchronizer()->syncIfStale(EngineConnection::DEFAULT_ID);
 
         Http::assertSentCount(1);
+    }
+
+    /**
+     * While one sync runs, another read serves the mirror it has instead of
+     * running its own full sync and holding a web worker.
+     */
+    public function test_a_sync_already_running_is_not_started_again(): void
+    {
+        $this->configureEngine();
+        config(['client-area.sync_ttl' => 0]);
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
+        $this->synchronizer()->syncIfStale(EngineConnection::DEFAULT_ID);
+        Http::assertSentCount(1);
+
+        $running = Cache::lock('user-application:engine:'.EngineConnection::DEFAULT_ID.':syncing', 120);
+        $this->assertTrue($running->get());
+
+        $this->assertNull($this->synchronizer()->syncIfStale(EngineConnection::DEFAULT_ID));
+        Http::assertSentCount(1);
+
+        // Done, the next stale read syncs, and frees the lock behind it.
+        $running->release();
+        $this->assertNotNull($this->synchronizer()->syncIfStale(EngineConnection::DEFAULT_ID));
+        Http::assertSentCount(2);
+        $this->assertTrue(Cache::lock('user-application:engine:'.EngineConnection::DEFAULT_ID.':syncing', 120)->get());
+    }
+
+    public function test_a_first_sync_does_not_wait_for_a_lock(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
+        Cache::lock('user-application:engine:'.EngineConnection::DEFAULT_ID.':syncing', 120)->get();
+
+        // Nothing mirrored yet: the read has nothing to serve, so it syncs.
+        $this->assertNotNull($this->synchronizer()->syncIfStale(EngineConnection::DEFAULT_ID));
+        $this->assertSame(['site1'], Application::query()->pluck('engine_username')->all());
     }
 
     public function test_unreachable_engine_serves_cached_rows(): void
@@ -693,7 +840,7 @@ class ApplicationSynchronizerTest extends TestCase
     {
         // mirror() is the single-project upsert used by clone/staging and by the
         // provisioner's response; it must protect the panel-owned name too
-        // (ApplicationSynchronizer.php:141; once only sync() was covered).
+        // (ApplicationSynchronizer.php:141).
         $this->configureEngine();
 
         $application = Application::query()->create([

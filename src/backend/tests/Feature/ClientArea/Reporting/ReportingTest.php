@@ -5,7 +5,10 @@ namespace Tests\Feature\ClientArea\Reporting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use PanelAlpha\ClientArea\Contracts\VisitorStatistics;
+use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\NoVisitorStatistics;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -42,8 +45,8 @@ class ReportingTest extends TestCase
             $today => 1024,
         ])]);
 
-        // CA: src/views/instance/General.vue:309
-        // CA reads: src/views/instance/General.vue:310-320
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
+        // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/bandwidth/last-week")
             ->assertOk()
@@ -67,8 +70,8 @@ class ReportingTest extends TestCase
         // Engine: core/app/Http/Controllers/User/UsageController.php:66 -> UsageController::getBandwidth
         Http::fake(['engine.example.com/api/projects/site1/bandwidth*' => Http::response([$engineKey => 2048])]);
 
-        // CA: src/views/instance/General.vue:309
-        // CA reads: src/views/instance/General.vue:310-320
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
+        // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/bandwidth/last-year")
             ->assertOk()
@@ -105,8 +108,8 @@ class ReportingTest extends TestCase
                 ]),
         ]);
 
-        // CA: src/views/instance/General.vue:226
-        // CA reads: src/views/instance/General.vue:227-245
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:116
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visitors/last-week")
             ->assertOk()
@@ -156,13 +159,13 @@ class ReportingTest extends TestCase
                 ]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/General.vue:226
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
         $length = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visitors/last-week")
             ->assertOk()
             ->json('data.visits_length');
 
-        // CA reads: packages/client-area/src/views/instance/General.vue:264-293 (records by date, total/previous_total as seconds)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:139 (records by date, total/previous_total as seconds)
         $this->assertSame([
             'records' => [
                 '2026-10-08' => 0, '2026-10-09' => 74, '2026-10-10' => 0, '2026-10-11' => 15,
@@ -201,13 +204,13 @@ class ReportingTest extends TestCase
                     'session_length' => ['records' => [], 'average' => null, 'estimated' => true]]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/General.vue:226
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
         $length = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visitors/last-year")
             ->assertOk()
             ->json('data.visits_length');
 
-        // CA reads: packages/client-area/src/views/instance/General.vue:264-293 (records by month, total/previous_total as seconds)
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:139 (records by month, total/previous_total as seconds)
         $this->assertCount(12, $length['records']);
         $this->assertSame('2025-11', array_key_first($length['records']));
         $this->assertSame(45, $length['records']['2026-03']);
@@ -238,8 +241,8 @@ class ReportingTest extends TestCase
                 ->push(['unique' => 0, 'total' => 0, 'visits' => ['records' => [], 'total' => 0], 'visits_length' => []]),
         ]);
 
-        // CA: src/views/instance/General.vue:226
-        // CA reads: src/views/instance/General.vue:227-245 (`data.visits.records`)
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:116 (`data.visits.records`)
         $records = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visitors/last-week")
             ->assertOk()
@@ -286,8 +289,8 @@ class ReportingTest extends TestCase
                 ]),
         ]);
 
-        // CA: src/views/instance/General.vue:226
-        // CA reads: src/views/instance/General.vue:227-245
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
+        // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
         $records = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visitors/last-year")
             ->assertOk()
@@ -315,8 +318,8 @@ class ReportingTest extends TestCase
             ['label' => 'Poland', 'visits' => 10],
         ])]);
 
-        // CA: src/views/instance/Monitoring.vue:278
-        // CA reads: src/views/instance/Monitoring.vue:279-290
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61
+        // CA reads: src/frontend/client-area/src/views/projects/project/monitoring/monitoring.ts:19
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visits-by-country/last-week")
             ->assertOk()
@@ -330,8 +333,8 @@ class ReportingTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: src/views/instance/Monitoring.vue:368
-        // CA reads: src/views/instance/Monitoring.vue:369-380
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61
+        // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/visits-by-device/last-week")
             ->assertOk()
@@ -343,7 +346,7 @@ class ReportingTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: src/views/instance/General.vue:309
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/reporting/bandwidth/forever")
             ->assertNotFound();
@@ -351,7 +354,65 @@ class ReportingTest extends TestCase
 
     public function test_reporting_requires_authentication(): void
     {
-        // CA: src/views/instance/General.vue:309
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
         $this->getJson('/api/projects/1/reporting/bandwidth/last-week')->assertUnauthorized();
+    }
+
+    /**
+     * Contract: a report provider bound through `VisitorStatistics` (the paid
+     * product's Google Analytics; old
+     * `getDefaultReportProvider()`) answers the visitors, the breakdowns and
+     * the payload's `stats.visitors` without an Engine call; its null leaves
+     * them to the Engine. Community binds none (`NoVisitorStatistics`).
+     */
+    public function test_a_report_provider_answers_instead_of_the_engine(): void
+    {
+        $this->assertInstanceOf(NoVisitorStatistics::class, app(VisitorStatistics::class));
+
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['disk' => ['total_bytes' => 10, 'limit_bytes' => 100]]);
+        $this->app->instance(VisitorStatistics::class, new class implements VisitorStatistics
+        {
+            public function visitors(Application $application, string $period): ?array
+            {
+                return ['visits' => ['records' => ['2026-10-09' => null], 'total' => 9, 'previous_total' => 1], 'visits_length' => ['records' => [], 'total' => 0, 'previous_total' => 0]];
+            }
+
+            public function breakdown(Application $application, string $type, string $period): ?array
+            {
+                return $type === 'visits-by-device' ? [['label' => 'mobile', 'visits' => 4]] : null;
+            }
+
+            public function summary(Application $application): ?array
+            {
+                return ['unique' => 40, 'total' => 90, 'unique_lastmonth' => 20, 'total_lastmonth' => 50];
+            }
+        });
+        // Engine: core/app/Http/Controllers/User/UsageController.php:188 -> UsageController::getDomainVisitorBreakdown (a breakdown the provider does not report)
+        Http::fake(['engine.example.com/api/projects/site1/domains/*/visitors/os*' => Http::response([['label' => 'Linux', 'visits' => 2]])]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/GeneralView.vue:245
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visitors/last-week")
+            ->assertOk()
+            ->assertJsonPath('data.visits.total', 9)
+            ->assertJsonPath('data.visits.records.2026-10-09', null);
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/GeneralView.vue:245 (label)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visits-by-device/last-week")
+            ->assertOk()
+            ->assertExactJson(['data' => [['label' => 'mobile', 'visits' => 4]]]);
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/GeneralView.vue:245 (label)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visits-by-device-os/last-week")
+            ->assertOk()
+            ->assertExactJson(['data' => [['label' => 'Linux', 'visits' => 2]]]);
+
+        $this->assertSame(
+            ['unique' => 40, 'total' => 90, 'unique_lastmonth' => 20, 'total_lastmonth' => 50],
+            app(ProjectPresenter::class)->present($application->fresh() ?? $application, $user)['stats']['visitors'] ?? null,
+        );
+        // Only the breakdown the provider left to the Engine asked it.
+        $this->assertCount(1, Http::recorded(static fn ($request): bool => str_contains($request->url(), '/visitors')));
     }
 }

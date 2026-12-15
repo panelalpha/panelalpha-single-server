@@ -9,7 +9,10 @@ use PanelAlpha\ClientArea\Contracts\ProjectLimits;
 /**
  * PUT /projects/{application}/limits – the six limits a client may change on a
  * project (project-usage). All six are sent every time; `-1` is "no limit" (a
- * missing value would clear the Engine's, so it is never `null`). The Engine
+ * missing value would clear the Engine's, so it is never sent as `null`). The
+ * project payload reads a limit the Engine does not enforce as `null` (not
+ * set), so a `null` sent back for one of the five optional limits is that
+ * same "no limit" (-1); memory is always set, its `null` stays refused. The Engine
  * still checks the server-specific bounds (memory above the server's budget)
  * and answers 422, which the panel passes on.
  */
@@ -29,7 +32,9 @@ final class UpdateProjectLimitsRequest extends FormRequest
 
     /**
      * An old client sends back the 0 it read. The Engine treats 0 as no limit, so it becomes -1 here.
-     * Memory has no "no limit", so its 0 stays and fails the rules.
+     * A client that sends back the `null` the project payload reads for a limit that is not set
+     * (`resources.limits`, `project_get`) means the same, so that becomes -1 too.
+     * Memory has no "no limit", so its 0 or null stays and fails the rules; a left-out key stays required.
      */
     protected function prepareForValidation(): void
     {
@@ -37,7 +42,9 @@ final class UpdateProjectLimitsRequest extends FormRequest
         foreach (self::ZERO_IS_UNLIMITED as $key) {
             /** @var mixed $value */
             $value = $this->input($key);
-            if ((is_int($value) || is_float($value) || is_string($value)) && is_numeric($value) && (float) $value === 0.0) {
+            if ($value === null && $this->exists($key)) {
+                $fixed[$key] = -1;
+            } elseif ((is_int($value) || is_float($value) || is_string($value)) && is_numeric($value) && (float) $value === 0.0) {
                 $fixed[$key] = -1;
             }
         }
@@ -51,7 +58,7 @@ final class UpdateProjectLimitsRequest extends FormRequest
      */
     public function rules(): array
     {
-        // 0 never gets here for cpu, disk, inodes and disk speed (prepareForValidation makes it -1).
+        // 0 and null never get here for cpu, disk, inodes and disk speed (prepareForValidation makes them -1).
         // After that, "no limit" is -1 and a value is at least 1.
         $unlimitedOrPositive = static function (string $attribute, mixed $value, Closure $fail): void {
             if (is_numeric($value) && ((float) $value === -1.0 || (float) $value >= 1.0)) {

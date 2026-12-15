@@ -14,7 +14,6 @@ use Tests\TestCase;
 
 /**
  * @see packages/client-area/src/apis/Instances.js (project list/show)
- * @see Architecture §7.8 (visibility through the ApplicationRepository binding)
  */
 class ProjectAccessTest extends TestCase
 {
@@ -35,19 +34,19 @@ class ProjectAccessTest extends TestCase
     public function test_show_returns_project_by_local_id(): void
     {
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $id = Application::query()->where('engine_username', 'site1')->value('id');
 
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/Instances.js:18,137-139,141
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10,137-139,141
         $this->actingAs($user)
             ->getJson("/api/projects/{$id}")
             ->assertOk()
             ->assertJsonPath('data.id', $id)
             ->assertJsonPath('data.server_account_id', $id)
             // The old InstanceResource has no `username`; the Engine username
-            // is panel-internal (review R14/U10d).
+            // is panel-internal.
             ->assertJsonPath('data.name', 'Site1')
             ->assertJsonPath('data.type', 'custom')
             ->assertJsonPath('data.service_id', 1)
@@ -58,7 +57,7 @@ class ProjectAccessTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: src/apis/Instances.js:17 (a 404 reaches `Api.getErrorMessage`,
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (a 404 reaches `Api.getErrorMessage`,
         // which reads `response.data.message`).
         $response = $this->actingAs($user)->getJson('/api/projects/999999');
 
@@ -72,8 +71,8 @@ class ProjectAccessTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $privileges = $this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data.0.privileges');
 
         $this->assertContains('general.manage_labels', $privileges);
@@ -84,8 +83,8 @@ class ProjectAccessTest extends TestCase
         // The controller's single-user `ProjectSharing` answers
         // what the payload always had – the user owns it, nobody shares it.
         $this->assertInstanceOf(SingleUserProjectSharing::class, app(ProjectSharing::class));
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:122-124 (shared_access, owner, owned)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:501-503 (shared_access, owner, owned)
         $this->actingAs($user)->getJson('/api/projects')->assertOk()
             ->assertJsonPath('data.0.owned', true)
             ->assertJsonPath('data.0.owner', null)
@@ -100,28 +99,31 @@ class ProjectAccessTest extends TestCase
      * WordPress answers 422 "This project is not a WordPress installation.",
      * so it is not given the WordPress-only privileges. Backups have their
      * own controller and stay; the WordPress error log goes too, as in the old
-     * panel (app-lite#1).
+     * panel. The rename privilege (`wordpress.update_site_name`)
+     * is the exception and reaches every project.
      */
     public function test_a_project_that_is_not_wordpress_gets_no_wordpress_only_privileges(): void
     {
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $id = Application::query()->where('engine_username', 'site1')->value('id');
 
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/privileges/privilegeMethods.js:163-168 (privileges)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (privileges)
         $custom = $this->actingAs($user)->getJson("/api/projects/{$id}")->assertOk()->json('data.privileges');
         foreach (Privileges::WORDPRESS_ONLY as $privilege) {
             $this->assertNotContains($privilege, $custom);
         }
+        // The rename belongs to every project, so it is not WordPress-only.
+        $this->assertContains('wordpress.update_site_name', $custom);
         $this->assertContains('wordpress.manage_backups', $custom);
         $this->assertNotContains('wordpress.view_logs', $custom);
         $this->assertContains('general.manage_users', $custom);
 
         Application::query()->whereKey($id)->update(['type' => Application::TYPE_WORDPRESS]);
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/privileges/privilegeMethods.js:163-168 (privileges)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (privileges)
         $wordpress = $this->actingAs($user)->getJson("/api/projects/{$id}")->assertOk()->json('data.privileges');
         foreach (Privileges::WORDPRESS_ONLY as $privilege) {
             $this->assertContains($privilege, $wordpress);
@@ -129,33 +131,36 @@ class ProjectAccessTest extends TestCase
     }
 
     /**
-     * app-lite#1: a container project (here a git deploy) showed "PHP Logs",
-     * which reads the host PHP-FPM's log a container project never writes. A
-     * classic project keeps it.
+     * "PHP Logs" reads the host PHP-FPM's log, which a container project never writes.
      */
     public function test_only_a_classic_project_gets_the_php_log(): void
     {
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/privileges/privilegeMethods.js:98 (hasViewPhpLogsPrivilege, the PHP Logs tab)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (hasViewPhpLogsPrivilege, the PHP Logs tab)
         $classic = $this->actingAs($user)->getJson("/api/projects/{$application->id}")->assertOk()->json('data.privileges');
         $this->assertContains('general.view_php_logs', $classic);
 
         $application->forceFill(['engine_payload' => ['details' => ['git_repo' => 'https://github.com/acme/app.git']]])->save();
-        // CA: src/apis/Instances.js:17
-        // CA reads: src/apis/privileges/privilegeMethods.js:98
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $container = $this->actingAs($user)->getJson("/api/projects/{$application->id}")->assertOk()->json('data.privileges');
         $this->assertNotContains('general.view_php_logs', $container);
         $this->assertContains('general.view_webserver_logs', $container);
     }
 
     /**
-     * Every privilege a `WordPressController` route needs is WordPress-only,
-     * because the controller refuses any project that is not WordPress.
+     * Every `WordPressController` route needs a WordPress-only privilege,
+     * because the controller refuses any project that is not WordPress. A
+     * route may need another one besides (search engine indexing also needs
+     * the Security page's `wordpress.manage_security`): the
+     * WordPress-only one already keeps the CA off it for another project.
+     * The one exception is `setSiteName` (`wordpress.update_site_name`): the
+     * guard skips it, since the panel name belongs to every project.
      */
     public function test_every_wordpress_controller_privilege_is_wordpress_only(): void
     {
@@ -164,21 +169,38 @@ class ProjectAccessTest extends TestCase
             if (! str_starts_with((string) $route->getActionName(), 'PanelAlpha\\ClientArea\\Http\\Controllers\\Project\\WordPressController@')) {
                 continue;
             }
+            $privileges = [];
             foreach ($route->gatherMiddleware() as $middleware) {
                 if (is_string($middleware) && str_starts_with($middleware, 'privilege:')) {
-                    $found[] = substr($middleware, strlen('privilege:'));
+                    $privileges[] = substr($middleware, strlen('privilege:'));
                 }
             }
+            if ($privileges === []) {
+                continue;
+            }
+            $found[] = $privileges;
+            if ($route->getActionMethod() === 'setSiteName') {
+                $this->assertSame(['wordpress.update_site_name'], $privileges);
+                $this->assertNotContains('wordpress.update_site_name', Privileges::WORDPRESS_ONLY);
+
+                continue;
+            }
+            // `privilege:a,b` lets in a user with any of them.
+            $names = array_merge(...array_map(static fn (string $any): array => explode(',', $any), $privileges));
+            $this->assertNotSame([], array_intersect($names, Privileges::WORDPRESS_ONLY), $route->uri().' needs no WordPress-only privilege.');
+            // The users list also answers the share dialog's choice of a WordPress user.
+            $wordpress = $route->getActionMethod() === 'users' ? array_diff($names, ['general.manage_shared_access']) : $names;
+            $this->assertSame([], array_values(array_diff($wordpress, Privileges::WORDPRESS)), $route->uri().' needs a privilege that is not a WordPress one.');
         }
 
         $this->assertNotEmpty($found);
-        $this->assertSame([], array_values(array_diff(array_unique($found), Privileges::WORDPRESS_ONLY)));
+        $this->assertContains(['wordpress.manage_search_engine_indexing', 'wordpress.manage_security'], $found);
         $this->assertSame([], array_values(array_diff(Privileges::WORDPRESS_ONLY, Privileges::WORDPRESS)));
     }
 
     public function test_show_unknown_project_is_404(): void
     {
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs(User::factory()->create())
             ->getJson('/api/projects/999')
             ->assertNotFound();
@@ -186,7 +208,7 @@ class ProjectAccessTest extends TestCase
 
     public function test_show_requires_authentication(): void
     {
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->getJson('/api/projects/1')->assertUnauthorized();
     }
 
@@ -198,15 +220,13 @@ class ProjectAccessTest extends TestCase
             ->get('/api/test/projects/{application}/cdn', fn () => response()->json(['ok' => true]));
 
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $id = Application::query()->where('engine_username', 'site1')->value('id');
 
-        // CA: src/apis/Instances.js:17
         $this->actingAs($user)->getJson("/api/test/projects/{$id}/plugins")->assertOk();
-        // Engine-unsupported privileges are never granted (CA hides the feature).
+        // Community has no CDN provider, so it never grants the CDN privilege (CA hides the page).
         $this->assertNotContains('general.manage_cdn', Privileges::ALL);
-        // CA: src/apis/Instances.js:17
         $this->actingAs($user)->getJson("/api/test/projects/{$id}/cdn")->assertForbidden();
     }
 }

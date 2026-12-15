@@ -11,7 +11,7 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * The `resources` block of `GET /projects/{id}` (project-usage, phase 1): the
+ * The `resources` block of `GET /projects/{id}`: the
  * latest usage sample, the disk measurement, the six limits a client may change
  * and their ceilings, all read from the synced Engine project.
  *
@@ -42,12 +42,12 @@ final class ProjectResourcesPayloadTest extends TestCase
             $this->engineProject(10, 'site1', $overrides),
         ]])]);
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
         $application = Application::query()->where('engine_username', 'site1')->firstOrFail();
 
         /** @var array<string, mixed> $item */
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()->json('data');
 
         return $item;
@@ -159,7 +159,7 @@ final class ProjectResourcesPayloadTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $application = Application::query()->create([
@@ -171,7 +171,7 @@ final class ProjectResourcesPayloadTest extends TestCase
         ]);
         $this->assertNull($application->engine_payload);
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()->json('data');
 
         $this->assertArrayHasKey('resources', $item);

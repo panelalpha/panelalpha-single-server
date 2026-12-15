@@ -7,11 +7,8 @@ use PanelAlpha\ClientArea\Projects\DeleteAndRecreateStagingRetrier;
 use Tests\TestCase;
 
 /**
- * The retry-staging workaround is behind `StagingRetrier`. The Engine needs no
- * change for it, so the delete-and-re-create retrier moved
- * from client-area-legacy into the controller as the seam's default and the
- * refusing `NullStagingRetrier` (with its old-style 422 case) was deleted. The
- * retry itself is pinned end-to-end by `StagingTest` / `WatchStagingJobTest`.
+ * The retry-staging workaround is behind `StagingRetrier`, whose default is the
+ * delete-and-re-create retrier (the Engine needs no change for it). The retry itself is pinned end-to-end by `StagingTest` / `WatchStagingJobTest`.
  */
 final class StagingRetrierSeamTest extends TestCase
 {

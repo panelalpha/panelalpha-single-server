@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
-use PanelAlpha\ClientArea\Jobs\Application\CopyProjectJob;
+use PanelAlpha\ClientArea\Events\ProjectCopyEnded;
 use PanelAlpha\ClientArea\Jobs\Application\WatchCopyJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -17,7 +17,7 @@ use PanelAlpha\EngineClient\EngineFeatures;
 use Tests\TestCase;
 
 /**
- * The paths of the project copy (`CopyProjectJob`, `WatchCopyJob`) that end in
+ * The paths of the project copy (`WatchCopyJob`) that end in
  * a failure or a retry: the source project is gone, the Engine hiccups or
  * refuses the task or the project read, the Engine answers without the copy,
  * or the copy runs past the wall-clock cap.
@@ -81,7 +81,7 @@ class WatchCopyJobFailuresTest extends TestCase
 
         (new WatchCopyJob($source->id, 'site1copy', 77))->failed();
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The copy did not finish.');
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true, 'The copy did not finish.');
     }
 
     public function test_an_unreachable_engine_polls_again_with_a_backoff(): void
@@ -115,7 +115,7 @@ class WatchCopyJobFailuresTest extends TestCase
 
         $this->watch($source);
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'This token may not read tasks.');
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true, 'This token may not read tasks.');
         Queue::assertNothingPushed();
     }
 
@@ -126,7 +126,7 @@ class WatchCopyJobFailuresTest extends TestCase
 
         $this->watch($source);
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true);
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true);
         Http::assertNothingSent();
         Queue::assertNothingPushed();
     }
@@ -139,7 +139,7 @@ class WatchCopyJobFailuresTest extends TestCase
 
         $this->watch($source, startedAt: now()->getTimestamp() - WatchCopyJob::WALL_CLOCK_SECONDS);
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The copy did not finish in time.');
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true, 'The copy did not finish in time.');
         Queue::assertNothingPushed();
     }
 
@@ -178,7 +178,7 @@ class WatchCopyJobFailuresTest extends TestCase
 
         $this->watch($source);
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'Not yours.');
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true, 'Not yours.');
         $this->assertNotNull(Application::query()->find($copy->id), 'a copy that may still exist keeps its row');
     }
 
@@ -191,7 +191,7 @@ class WatchCopyJobFailuresTest extends TestCase
 
         $this->watch($source);
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The username is invalid.');
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true, 'The username is invalid.');
     }
 
     public function test_a_project_answer_without_a_username_fails_the_copy(): void
@@ -203,55 +203,42 @@ class WatchCopyJobFailuresTest extends TestCase
 
         $this->watch($source);
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The Engine did not return the cloned project.');
+        $this->assertNotified(WatchCopyJob::FAILED_TYPE, true, 'The Engine did not return the cloned project.');
     }
 
-    public function test_a_deleted_source_ends_the_copy_job_quietly(): void
+    /**
+     * An Admin Area copy (a clone into another user's service, a template)
+     * never tells the original's owner; it ends with `ProjectCopyEnded`, which
+     * the Admin Area finishes, and a hiccup keeps the purpose.
+     */
+    public function test_an_admin_copy_failure_notifies_nobody_and_ends_with_its_purpose(): void
     {
+        Event::fake([ClientAreaNotificationRequested::class, ProjectCopyEnded::class]);
         $source = $this->bareApplication();
-        $id = $source->id;
-        $source->delete();
-        Http::fake();
-
-        (new CopyProjectJob($id))->handle(app(ApplicationSynchronizer::class));
-        (new CopyProjectJob($id))->failed();
-
-        Http::assertNothingSent();
-        $this->assertNotNotified();
-    }
-
-    public function test_the_copy_job_failed_hook_ends_the_spinner_on_the_source(): void
-    {
-        $source = $this->bareApplication();
-
-        (new CopyProjectJob($source->id))->failed();
-
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The copy did not finish.');
-    }
-
-    public function test_a_clone_answer_without_a_username_fails_the_copy(): void
-    {
-        $source = $this->bareApplication();
-        // Engine: core/app/Http/Controllers/UserController.php:1099 -> UserController::clone (an answer that names no project)
-        Http::fake(['engine.example.com/api/projects/site1/clone' => Http::response(['data' => ['id' => 11]])]);
-
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
-
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The Engine did not return the cloned project.');
-    }
-
-    public function test_a_copy_task_answer_without_a_username_or_task_fails_the_copy(): void
-    {
-        $source = $this->bareApplication();
-        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), ['features' => [EngineFeatures::PROJECT_SOURCE]]);
-        // Engine: core/app/Lib/Project/ProjectCopier.php:50 -> queue (an answer with neither username nor task id)
-        Http::fake(['engine.example.com/api/projects' => Http::response(['data' => ['status' => 'queued']], 202)]);
+        // Engine: core/app/Models/Task.php:282-292 (`details.error` on a failed task)
+        Http::fake(['engine.example.com/api/tasks/77*' => Http::response(['data' => ['id' => 77, 'status' => 'failed', 'details' => ['error' => 'rsync failed']]])]);
 
         Queue::fake();
-        (new CopyProjectJob($source->id))->handle(app(ApplicationSynchronizer::class));
+        (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp(), 0, WatchCopyJob::PURPOSE_TEMPLATE.'5'))
+            ->handle(app(ApplicationSynchronizer::class));
 
-        $this->assertNotified(CopyProjectJob::FAILED_TYPE, true, 'The Engine did not return the cloned project.');
-        Queue::assertNotPushed(WatchCopyJob::class);
-        $this->assertSame(1, Application::query()->count());
+        $this->assertNotNotified();
+        Event::assertDispatched(ProjectCopyEnded::class, fn (ProjectCopyEnded $event): bool => $event->source->id === $source->id
+            && $event->copy === null
+            && $event->error === 'rsync failed'
+            && $event->purpose === WatchCopyJob::PURPOSE_TEMPLATE.'5');
+    }
+
+    public function test_a_hiccup_keeps_the_copy_purpose(): void
+    {
+        $source = $this->bareApplication();
+        // Engine: core/app/Http/Controllers/TaskController.php:206 -> show (the Engine errors)
+        Http::fake(['engine.example.com/api/tasks/77*' => Http::response(['message' => 'boom'], 503)]);
+
+        Queue::fake();
+        (new WatchCopyJob($source->id, 'site1copy', 77, now()->getTimestamp(), 0, WatchCopyJob::PURPOSE_CLONE))
+            ->handle(app(ApplicationSynchronizer::class));
+
+        Queue::assertPushed(WatchCopyJob::class, fn (WatchCopyJob $job): bool => $job->purpose === WatchCopyJob::PURPOSE_CLONE);
     }
 }

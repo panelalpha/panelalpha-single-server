@@ -13,9 +13,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 /**
  * `GET /projects/{id}/app-health`: what the Engine's probe of a container
  * project's running application found, for the warning next to the project's
- * "Project Details" tab (CA: InstanceStatusTabAlert.vue). The CA used to show
- * a fixed "Missing index file" and "Wrong listen port" on every custom project;
- * the Engine now says whether either is true.
+ * "Project Details" tab (CA: InstanceStatusTabAlert.vue).
  *
  * Engine: core/app/Http/Controllers/User/AppHealthController.php:102-125 -> show,
  * `{data: {healthy, serving, ports, checks}}`; a project that is not a
@@ -25,9 +23,8 @@ use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
  * or one the Engine does not probe; otherwise `{data: {available: true,
  * healthy, serving, ports, checks}}`, with `ports` as the Engine lists them
  * (the routed port first) and only the failing `error`/`warning` checks. The
- * probe runs inside the project's container on each published port, so one
- * short attempt is asked for and the answer is kept for a minute: the tab bar
- * loads it on every project page.
+ * tab bar loads it on every project page, so one short probe attempt is asked
+ * for and the answer is kept for a minute.
  */
 final class AppHealthController extends Controller
 {

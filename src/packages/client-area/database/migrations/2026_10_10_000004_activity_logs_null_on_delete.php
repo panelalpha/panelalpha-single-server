@@ -5,11 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The activity log keeps the acting user's rows when a project is deleted
- *A cascade removes the project's whole history, and the delete
- * request's own row then cannot reference the gone project. `nullOnDelete`
- * keeps the rows with `application_id = null`, which is what the delete request
- * writes (with an Application snapshot in the payload).
+ * Keeps a deleted project's activity rows with `application_id = null`; the
+ * delete request's own row carries an Application snapshot in its payload.
  */
 return new class extends Migration
 {

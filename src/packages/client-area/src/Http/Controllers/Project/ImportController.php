@@ -15,19 +15,15 @@ use PanelAlpha\ClientArea\Http\Requests\Project\Import\ImportDomainRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\Import\ImportStartRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\Import\ImportTestUrlRequest;
 use PanelAlpha\ClientArea\Models\Application;
-use PanelAlpha\ClientArea\Projects\ImportPluginTokens;
 use PanelAlpha\ClientArea\Projects\OnboardingGate;
 use PanelAlpha\ClientArea\Projects\WordPressImportService;
+use PanelAlpha\ClientArea\Projects\WordPressUrlProbe;
 use PanelAlpha\ClientArea\Support\Payload;
-use PanelAlpha\EngineClient\Api\WordPressMigrationsApi;
-use PanelAlpha\EngineClient\Contracts\EngineResolver;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * The Client Area's WordPress import (old `User\Instance\ImportController`,
- * packages/api/app/Http/Controllers/User/Instance/ImportController.php;
- * Engine 2.2.0). Every route answers the old
- * shape; {@see WordPressImportService} composes the Engine calls.
+ * The Client Area's WordPress import (old `User\Instance\ImportController`).
+ * Every route answers the old shape; {@see WordPressImportService} composes
+ * the Engine calls.
  */
 final class ImportController extends Controller
 {
@@ -41,59 +37,34 @@ final class ImportController extends Controller
     ) {}
 
     /**
-     * GET /projects/import/test-wordpress-url – old `testWordpressUrl` (:61-80).
+     * GET /projects/import/test-wordpress-url – old `testWordpressUrl`:
+     * the request (resolved, so validated, before this runs) checks the
+     * address, {@see WordPressUrlProbe} whether WordPress answers there; the
+     * connection test then logs in.
      */
-    public function testUrl(ImportTestUrlRequest $request): JsonResponse
+    public function testUrl(ImportTestUrlRequest $request, WordPressUrlProbe $probe): JsonResponse
     {
         $params = $request->validated();
 
-        return response()->json($this->imports->testUrl(
-            Payload::string($params['url'] ?? ''),
-            Payload::nullableString($params['ip_address'] ?? null),
-        ));
+        return response()->json($probe->test(Payload::string($params['url'] ?? ''), Payload::nullableString($params['ip_address'] ?? null)));
     }
 
     /**
      * POST /projects/import/test-wordpress-connection – old
-     * `testWordpressConnection` (:109-250), after the plan's migrations type
-     * (:140).
+     * `testWordpressConnection`, after the plan's migrations type.
      */
-    public function testConnection(ImportConnectionRequest $request, ImportPluginTokens $tokens): JsonResponse
+    public function testConnection(ImportConnectionRequest $request): JsonResponse
     {
         $params = $request->validated();
         $this->migrationsService($request, Payload::int($params['service_id'] ?? null) ?? 0);
 
-        return response()->json($this->imports->testConnection($params, $tokens));
+        return response()->json($this->imports->testConnection($params));
     }
 
     /**
-     * GET /projects/import/download-plugin (and the /instances alias the CA
-     * links to by hand, `OnboardingImportSimpleMethodModal.vue:241`) – old
-     * `downloadPlugin` (:577-580): the migrator plugin zip. Each download is a
-     * new Engine package with its own token, remembered for the connection
-     * test.
-     */
-    public function downloadPlugin(EngineResolver $engines, ImportPluginTokens $tokens): StreamedResponse
-    {
-        $api = new WordPressMigrationsApi($engines->forEngine($engines->defaultEngineId()));
-        $package = $api->pluginPackage();
-        $tokens->remember($package['token']);
-
-        // Opened before the response starts, so an Engine refusal is a clean
-        // error, not a broken download.
-        $body = $api->openPluginPackage($package['download_url']);
-
-        return response()->streamDownload(function () use ($body): void {
-            while (! $body->eof()) {
-                echo $body->read(65536);
-            }
-        }, 'wordpress-migrator.zip', ['Content-Type' => 'application/zip']);
-    }
-
-    /**
-     * POST /projects/import/domain – old `createDomain` (:272-375): the
-     * project on the site's domain, as the old `DomainResource` `{id, domain}`,
-     * after the plan's migrations type (:301).
+     * POST /projects/import/domain – old `createDomain`: the project on the
+     * site's domain, as the old `DomainResource` `{id, domain}`, after the
+     * plan's migrations type.
      */
     public function domain(ImportDomainRequest $request): JsonResponse
     {
@@ -111,20 +82,19 @@ final class ImportController extends Controller
     }
 
     /**
-     * POST /projects/import/import – old `importWordpress` (:399-522): the
-     * new project as the old `InstanceResource` (201: the old import created
-     * the instance in this call) with `meta.nameservers` (the single server
-     * has none of its own). The plan's migrations type (:428) and the
-     * onboarding's shares (:500-514) as before.
+     * POST /projects/import/import – old `importWordpress`: the new project as
+     * the old `InstanceResource` (201) with `meta.nameservers` (the single
+     * server has none of its own), after the plan's migrations type and the
+     * onboarding's shares.
      */
-    public function store(ImportStartRequest $request, ImportPluginTokens $tokens): JsonResponse
+    public function store(ImportStartRequest $request): JsonResponse
     {
         $params = $request->validated();
         $this->migrationsService($request, Payload::int($params['service_id'] ?? null) ?? 0);
 
         $user = $this->authenticatedUser($request);
         $shares = $this->gate->shares($user, $params);
-        $application = $this->imports->start($user, $params, $tokens);
+        $application = $this->imports->start($user, $params);
         $this->gate->share($user, $application, $shares);
 
         return response()->json([
@@ -135,7 +105,7 @@ final class ImportController extends Controller
 
     /**
      * PUT /projects/{application}/import/quick-retry – old
-     * `quickRetryImportWordpress` (:540-563).
+     * `quickRetryImportWordpress`.
      */
     public function quickRetry(Request $request, Application $application): JsonResponse
     {
@@ -146,9 +116,6 @@ final class ImportController extends Controller
         return response()->json(['data' => $this->projects->present($application->refresh(), $this->authenticatedUser($request))]);
     }
 
-    /**
-     * One of the user's services, or 404 (Community: only the virtual service).
-     */
     /**
      * One of the user's services (else 404) whose plan allows the WordPress
      * import (old `assertAllowsMigrations()`).

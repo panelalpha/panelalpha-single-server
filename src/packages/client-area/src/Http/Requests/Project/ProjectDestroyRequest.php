@@ -6,8 +6,10 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * DELETE /projects/{id}. Deleting a project removes its files and databases on
- * the Engine, which has no keep option, so the two old dialog options and the
- * dialog's final confirmation are required acknowledgements of what is lost.
+ * the Engine, which has no keep option, so only the dialog's final
+ * confirmation is required. The old `remove_data`/`remove_database` options
+ * are not read: API callers written for them may still send them, so any value
+ * is accepted and the data goes with the project either way.
  */
 final class ProjectDestroyRequest extends FormRequest
 {
@@ -19,8 +21,6 @@ final class ProjectDestroyRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'remove_data' => ['required', 'accepted'],
-            'remove_database' => ['required', 'accepted'],
             'confirm' => ['required', 'accepted'],
             'defer_while_busy' => ['sometimes', 'boolean'],
         ];
@@ -32,10 +32,6 @@ final class ProjectDestroyRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'remove_data.required' => self::REFUSAL.'the files acknowledgement must be accepted.',
-            'remove_data.accepted' => self::REFUSAL.'the files acknowledgement must be accepted.',
-            'remove_database.required' => self::REFUSAL.'the databases acknowledgement must be accepted.',
-            'remove_database.accepted' => self::REFUSAL.'the databases acknowledgement must be accepted.',
             'confirm.required' => self::REFUSAL.'the removal confirmation must be accepted.',
             'confirm.accepted' => self::REFUSAL.'the removal confirmation must be accepted.',
         ];

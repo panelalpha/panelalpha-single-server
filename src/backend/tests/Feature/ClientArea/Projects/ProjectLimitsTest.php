@@ -11,7 +11,7 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * PUT /projects/{id}/limits (project-usage, phase 2): the client changes the six
+ * PUT /projects/{id}/limits: the client changes the six
  * limits of one project. The route has no old-panel counterpart (the old panel
  * let only the admin do it), so the `CA:` citations point at the closest real
  * old-panel call, the project update for a domain change (SetYourDomainModal.vue).
@@ -64,17 +64,17 @@ final class ProjectLimitsTest extends TestCase
             'usage' => null,
         ])])]);
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", $this->body())
             ->assertOk()
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (`response.data.data`)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:66 (`response.data.data`)
             ->assertJsonPath('data.limits.memory_limit', 1024)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (`response.data.data`)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:67 (`response.data.data`)
             ->assertJsonPath('data.limits.cpu_limit', 1.5)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (`response.data.data`)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:69 (`response.data.data`)
             ->assertJsonPath('data.limits.inodes_limit', -1)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (`response.data.data`)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:66 (`response.data.data`)
             ->assertJsonPath('data.ceilings.memory_limit', null);
 
         Http::assertSent(function ($r): bool {
@@ -97,18 +97,18 @@ final class ProjectLimitsTest extends TestCase
 
     public function test_it_needs_a_signed_in_user(): void
     {
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->putJson('/api/projects/1/limits', $this->body())->assertUnauthorized();
     }
 
     public function test_a_project_the_user_cannot_see_is_not_found(): void
     {
         // Community shows every project to every user, so the route's 404 is an unknown
-        // project; the paid editions scope the same binding per user (phase 3 tests it).
+        // project; the paid editions scope the same binding per user.
         $user = User::factory()->create();
         $this->application($user);
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson('/api/projects/999999/limits', $this->body())
             ->assertNotFound();
@@ -123,7 +123,7 @@ final class ProjectLimitsTest extends TestCase
         $this->denyPrivilege('general.manage_limits');
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", $this->body())
             ->assertForbidden();
@@ -137,18 +137,18 @@ final class ProjectLimitsTest extends TestCase
         $application = $this->application($user);
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", ['memory_limit' => 0, 'cpu_limit' => -2] + $this->body())
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
             ->assertJsonValidationErrors(['memory_limit', 'cpu_limit']);
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", ['memory_limit' => 512])
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
             ->assertJsonValidationErrors(['cpu_limit', 'disk_space_limit', 'inodes_limit', 'device_read_bps', 'device_write_bps']);
 
         Http::assertNothingSent();
@@ -164,7 +164,7 @@ final class ProjectLimitsTest extends TestCase
             'config' => ['cpu_limit' => 0.5] + $this->body(),
         ])])]);
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", ['cpu_limit' => 0.5] + $this->body())
             ->assertOk();
@@ -174,7 +174,7 @@ final class ProjectLimitsTest extends TestCase
         foreach ([0.01, 1024] as $cpu) {
             // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
             Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', ['config' => $this->body()])])]);
-            // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+            // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
             $this->actingAs($user)
                 ->putJson("/api/projects/{$application->id}/limits", ['cpu_limit' => $cpu] + $this->body())
                 ->assertOk();
@@ -188,11 +188,11 @@ final class ProjectLimitsTest extends TestCase
         Http::fake();
 
         foreach ([0.009, 0.001, -0.5, -2] as $cpu) {
-            // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+            // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
             $this->actingAs($user)
                 ->putJson("/api/projects/{$application->id}/limits", ['cpu_limit' => $cpu] + $this->body())
                 ->assertStatus(422)
-                // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+                // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
                 ->assertJsonValidationErrors(['cpu_limit']);
         }
 
@@ -210,7 +210,7 @@ final class ProjectLimitsTest extends TestCase
             // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
             Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', ['config' => $this->body()])])]);
 
-            // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+            // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
             $this->actingAs($user)
                 ->putJson("/api/projects/{$application->id}/limits", [$key => 0] + $this->body())
                 ->assertOk();
@@ -218,10 +218,9 @@ final class ProjectLimitsTest extends TestCase
             Http::assertSent(fn ($r): bool => $r->method() === 'PUT' && $r[$key] === -1 && count($r->data()) === count(self::KEYS));
         }
 
-        // All five at once.
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', ['config' => $this->body()])])]);
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", [
                 'cpu_limit' => 0,
@@ -241,13 +240,54 @@ final class ProjectLimitsTest extends TestCase
         $application = $this->application($user);
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", ['memory_limit' => 0] + $this->body())
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
             ->assertJsonValidationErrors(['memory_limit']);
 
+        Http::assertNothingSent();
+    }
+
+    public function test_the_null_the_project_payload_reads_for_a_limit_that_is_not_set_is_saved_as_no_limit(): void
+    {
+        // `resources.limits` reads a limit the Engine does not enforce as null, and a client may send it back:
+        // a null for one of the five optional limits is "no limit" (-1); a null memory and a left-out key are refused.
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', [
+            'config' => ['memory_limit' => 512, 'cpu_limit' => null, 'disk_space_limit' => 10240],
+        ]);
+
+        // What the project payload reads for this project (ProjectPresenter::resources, `resources.limits`).
+        $limits = [
+            'memory_limit' => 512,
+            'cpu_limit' => null,
+            'disk_space_limit' => 10240,
+            'inodes_limit' => null,
+            'device_read_bps' => null,
+            'device_write_bps' => null,
+        ];
+
+        // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', ['config' => $this->body()])])]);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/limits", $limits)
+            ->assertOk();
+
+        Http::assertSent(fn ($r): bool => $r->method() === 'PUT' && $r['memory_limit'] === 512 && $r['cpu_limit'] === -1
+            && $r['inodes_limit'] === -1 && $r['device_read_bps'] === -1 && $r['device_write_bps'] === -1
+            && $r['disk_space_limit'] === 10240 && count($r->data()) === count(self::KEYS));
+
+        Http::fake();
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/limits", ['memory_limit' => null] + $this->body())
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
+            ->assertJsonValidationErrors(['memory_limit']);
         Http::assertNothingSent();
     }
 
@@ -257,7 +297,7 @@ final class ProjectLimitsTest extends TestCase
         $application = $this->application($user);
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", [
                 'memory_limit' => 2147483648,
@@ -268,7 +308,7 @@ final class ProjectLimitsTest extends TestCase
                 'device_write_bps' => 2147483648,
             ])
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
             ->assertJsonValidationErrors(['memory_limit', 'cpu_limit', 'disk_space_limit', 'inodes_limit', 'device_read_bps', 'device_write_bps']);
 
         Http::assertNothingSent();
@@ -286,11 +326,11 @@ final class ProjectLimitsTest extends TestCase
             'problems' => [['field' => 'memory_limit', 'code' => 'memory_limit_too_large', 'message' => 'The memory limit is too large.', 'max_mb' => 3500]],
         ], 422)]);
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", ['memory_limit' => 999999] + $this->body())
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
             ->assertJsonValidationErrors(['memory_limit']);
 
         $payload = $application->fresh()?->engine_payload;
@@ -306,7 +346,7 @@ final class ProjectLimitsTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update (unreachable)
         Http::fake(fn () => throw new ConnectionException('Engine down'));
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $response = $this->actingAs($user)->putJson("/api/projects/{$application->id}/limits", $this->body());
 
         $this->assertGreaterThanOrEqual(500, $response->getStatusCode());
@@ -320,11 +360,11 @@ final class ProjectLimitsTest extends TestCase
         $application->forceFill(['staging_of_id' => $application->id])->save();
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/limits", $this->body())
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (field errors)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:331 (field errors)
             ->assertJsonValidationErrors(['project'])
             ->assertJsonPath('errors.project.0', trans('client-area::general.limits_staging_refused'));
 
@@ -339,7 +379,7 @@ final class ProjectLimitsTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1', ['config' => $this->body()])])]);
 
-        // CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:19
         $this->actingAs($user)->putJson("/api/projects/{$application->id}/limits", $this->body())->assertOk();
 
         $this->assertDatabaseHas('activity_logs', [

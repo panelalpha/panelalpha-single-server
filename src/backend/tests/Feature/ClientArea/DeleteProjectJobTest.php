@@ -45,7 +45,7 @@ class DeleteProjectJobTest extends TestCase
 
         Queue::fake();
         Event::fake([ProjectDeletedByUser::class]);
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $this->runOnce($application);
@@ -63,7 +63,7 @@ class DeleteProjectJobTest extends TestCase
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1525 -> UserController::destroy busy check
+        // Engine: core/app/Http/Controllers/UserController.php:1413 -> UserController::deleteProject (a busy project is refused as it stands)
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'The project is busy.'], 409)]);
 
         $this->runOnce($application);
@@ -74,13 +74,30 @@ class DeleteProjectJobTest extends TestCase
             && $job->startedAt > 0);
     }
 
+    public function test_a_read_only_backup_store_ends_the_tail(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Queue::fake();
+        $message = "Backup container 'mirror' is read-only: the project's backups are kept in it. Nothing is written into it or deleted from it until `read_only` is turned off.";
+        // Engine: core/app/Exceptions/Handler.php:105 -> readOnlyContainer (409 `backup_container_read_only`), core/app/Http/Controllers/UserController.php:1413
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => $message, 'code' => 'backup_container_read_only', 'problems' => [['field' => 'container', 'code' => 'backup_container_read_only', 'message' => $message]]], 409)]);
+
+        $this->runOnce($application);
+
+        // A 409 that waiting does not lift: the project stays and nothing is asked again.
+        $this->assertDatabaseHas('applications', ['id' => $application->id]);
+        Queue::assertNotPushed(DeleteProjectJob::class);
+    }
+
     public function test_an_engine_hiccup_backs_off(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'boom'], 503)]);
 
         $this->runOnce($application);
@@ -109,7 +126,7 @@ class DeleteProjectJobTest extends TestCase
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'Not found'], 404)]);
 
         $this->runOnce($application);
@@ -125,7 +142,7 @@ class DeleteProjectJobTest extends TestCase
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'Not allowed.'], 403)]);
 
         $this->runOnce($application);
@@ -164,7 +181,7 @@ class DeleteProjectJobTest extends TestCase
         $application = $this->application($user);
 
         Queue::fake();
-        // Engine: core/app/Http/Controllers/UserController.php:1525 -> UserController::destroy busy check
+        // Engine: core/app/Http/Controllers/UserController.php:1413 -> UserController::deleteProject (a busy project is refused as it stands)
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => 'The project is busy.'], 409)]);
 
         $this->runOnce($application, startedAt: now()->getTimestamp() - DeleteProjectJob::WALL_CLOCK_SECONDS - 1);

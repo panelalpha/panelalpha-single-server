@@ -86,9 +86,7 @@ class SyncEnginesJobTest extends TestCase
 
     public function test_the_sync_job_announces_engine_projects_synced(): void
     {
-        // A real sync used to call
-        // ApplicationSynchronizer::syncUsage() directly; it now fires
-        // EngineProjectsSynced, which the controller provider delivers.
+        // A real sync fires EngineProjectsSynced, which the controller provider delivers.
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [

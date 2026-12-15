@@ -5,12 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Delivery keys already notified without a deploy row.
- *
- * The import watermark (`git_delivery_imported_at`) compares with `<`, so a
- * delivery created in the same second as an already imported one stays fresh on
- * the next run. A settled failure without a `deploy_id` has no `deploy_logs` row
- * to skip it, so its `(created_at, commit, outcome)` key is remembered here.
+ * Delivery keys already notified without a deploy row: the watermark compares
+ * with `<`, so a same-second failure without `deploy_id` would repeat.
  */
 return new class extends Migration
 {

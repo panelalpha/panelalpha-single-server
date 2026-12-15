@@ -21,7 +21,7 @@ class ProjectsTest extends TestCase
 
     public function test_guest_cannot_list_projects(): void
     {
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->getJson('/api/projects')->assertUnauthorized();
     }
 
@@ -29,8 +29,8 @@ class ProjectsTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/account/tasks/use-free-tasks.ts:95
         $this->actingAs($user)
             ->getJson('/api/projects')
             ->assertStatus(503)
@@ -48,7 +48,7 @@ class ProjectsTest extends TestCase
         // Never synced + connection error: nothing cached, the Engine error bubbles (503).
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => fn () => throw new ConnectionException('Engine down')]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertStatus(503);
     }
 
@@ -61,7 +61,7 @@ class ProjectsTest extends TestCase
         // A 5xx is the Engine's fault, not the user's -> 502.
         // Engine: core/app/Http/Controllers/Controller.php:21 (the Engine's 5xx body)
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['message' => 'boom'], 500)]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertStatus(502);
     }
 
@@ -88,8 +88,8 @@ class ProjectsTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => fn () => throw new ConnectionException('Engine down')]);
 
         // syncIfStale reports the failure and serves the mirror (ApplicationSynchronizer::syncIfStale).
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:492
         $this->actingAs($user)
             ->getJson('/api/projects')
             ->assertOk()
@@ -155,12 +155,12 @@ class ProjectsTest extends TestCase
 
         $user = User::factory()->create();
 
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80 (meta), instanceResource (data)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (meta), instanceResource (data)
         $response = $this->actingAs($user)
             ->getJson('/api/projects?page=1&per_page=10&sort_by=domain&sort_dir=asc');
 
-        // CA reads: src/apis/Instances.js:77-80 (meta), instanceResource (data)
+        // CA reads: src/frontend/client-area/src/views/account/tasks/use-free-tasks.ts:76 (meta), instanceResource (data)
         $response
             ->assertOk()
             ->assertJsonPath('meta.total', 2)
@@ -221,8 +221,8 @@ class ProjectsTest extends TestCase
 
         $user = User::factory()->create();
 
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/account/tasks/use-free-tasks.ts:76
         $this->actingAs($user)
             ->getJson('/api/projects?search_term=beta')
             ->assertOk()
@@ -243,7 +243,7 @@ class ProjectsTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $alpha = Application::query()->where('engine_username', 'alpha')->firstOrFail();
@@ -251,8 +251,8 @@ class ProjectsTest extends TestCase
         ApplicationLabel::query()->create(['application_id' => $alpha->id, 'title' => 'Prod', 'color' => '#ff0000']);
 
         // `labels=Prod` keeps the projects carrying any of them.
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/account/tasks/use-free-tasks.ts:76
         $this->actingAs($user)
             ->getJson('/api/projects?labels=Prod')
             ->assertOk()
@@ -260,8 +260,8 @@ class ProjectsTest extends TestCase
             ->assertJsonPath('data.0.domain', 'alpha.test');
 
         // `server_account_id` is the project id in single-server mode.
-        // CA: src/apis/Instances.js:76
-        // CA reads: src/apis/Instances.js:77-80
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/account/tasks/use-free-tasks.ts:76
         $this->actingAs($user)
             ->getJson('/api/projects?server_account_id='.$beta->id)
             ->assertOk()

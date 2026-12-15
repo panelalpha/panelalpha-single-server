@@ -2,12 +2,16 @@
 
 namespace PanelAlpha\ClientArea\Sync;
 
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\ClientArea\Contracts\EngineAliases;
 use PanelAlpha\ClientArea\Contracts\MirrorDeletionScope;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\ClientArea\Events\ProjectMirrored;
@@ -16,6 +20,7 @@ use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\EngineSyncState;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Support\NoEngineAliases;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\SelfProject;
 use Throwable;
@@ -32,13 +37,23 @@ use Throwable;
  * as the call succeeded.
  *
  * The project type (`applications.type`) is the Engine's: every list and show
- * answer carries it as `app.type` (Engine develop-2-3-0 – a classic
- * project's stored `wordpress` or `php`, a container's template kind). Every
+ * answer carries it as `app.type` (a classic project's stored `wordpress`
+ * or `php`, a container's template kind). Every
  * mirror copies it: `wordpress` is WordPress, any other kind is custom, and a
  * missing or `null` one (not read yet) leaves the stored type as it is.
  */
 final class ApplicationSynchronizer
 {
+    /** How long one sync may hold the Engine's sync lock. */
+    private const SYNC_LOCK_SECONDS = 120;
+
+    /**
+     * The columns a mirror refreshes on an existing row: `name` / `site_name`
+     * are panel-owned (set by the WP site name action), and `panel_created_at`
+     * keeps the recording a row has.
+     */
+    private const array UPSERT_UPDATES = ['engine_project_id', 'domain', 'status', 'engine_payload', 'engine_created_at', 'synced_at', 'updated_at'];
+
     /**
      * @param  iterable<MirrorDeletionScope>  $deletionScopes  the tagged keep-row scopes
      */
@@ -46,6 +61,7 @@ final class ApplicationSynchronizer
         private readonly EngineResolver $engines,
         private readonly Cache $cache,
         private readonly iterable $deletionScopes = [],
+        private readonly EngineAliases $aliases = new NoEngineAliases,
     ) {}
 
     /**
@@ -58,27 +74,24 @@ final class ApplicationSynchronizer
      */
     public function sync(int $engineId): array
     {
-        $projects = $this->engines->forEngine($engineId)->listProjects();
-
-        // The panel's own project is not a customer project: it is never
-        // mirrored, so no route can resolve it.
-        // No project that runs a panel is, whoever installed it (see
-        // Application::payloadRunsPanel). Dropping them here also makes the
-        // delete step below remove a row a previous version imported.
-        $projects = array_values(array_filter(
-            $projects,
-            static fn (array $project): bool => ! SelfProject::matches(Payload::nullableString($project['username'] ?? null))
-                && ! Application::payloadRunsPanel($project),
-        ));
+        // Only rows that existed before the Engine was asked for its list can
+        // be missing from it. A project created while the list is read and
+        // the pending rows are checked gets a row after the list was taken;
+        // deleting it here would lose a client's new project. The next sync
+        // judges such a row.
+        $listedBefore = Payload::int(Application::query()->max('id')) ?? 0;
+        $projects = self::customerProjects($engineId, $this->engines->forEngine($engineId)->listProjects());
 
         $now = Carbon::now();
         $stillCreating = $this->stillCreating($engineId);
 
-        $result = DB::transaction(function () use ($engineId, $projects, $now, $stillCreating) {
+        $result = DB::transaction(function () use ($engineId, $projects, $now, $stillCreating, $listedBefore) {
             $existing = Application::query()
                 ->where('engine_id', $engineId)
                 ->pluck('engine_username')
                 ->all();
+            $known = array_flip(Payload::strings($existing));
+            $mirroredByAlias = $this->mirroredByAliases($engineId);
 
             $rows = [];
             $types = [];
@@ -87,38 +100,26 @@ final class ApplicationSynchronizer
                 if ($username === '') {
                     continue;
                 }
+                // Another server row of the same Engine has this project already:
+                // a second row would be an ownerless copy of it.
+                if (! isset($known[$username]) && isset($mirroredByAlias[$username])) {
+                    continue;
+                }
                 $type = self::engineType($project);
                 if ($type !== null) {
                     $types[$type][] = $username;
                 }
-                $createdAt = Payload::nullableString($project['created_at'] ?? null);
-                $rows[$username] = [
-                    'engine_id' => $engineId,
-                    'engine_username' => $username,
-                    'engine_project_id' => Payload::int($project['id'] ?? null),
-                    'name' => $project['name'] ?? null,
-                    'domain' => $project['domain'] ?? null,
-                    // A row the panel created stays `pending` while the Engine
-                    // still runs a task for it (see stillCreating()).
-                    'status' => isset($stillCreating[$username]) ? 'pending' : Payload::string($project['status'] ?? 'active'),
-                    'engine_payload' => json_encode($project),
-                    // An Engine `created_at` may carry a UTC offset; store the
-                    // instant as UTC so the datetime cast cannot drop it.
-                    'engine_created_at' => $createdAt !== null ? Carbon::parse($createdAt)->utc() : null,
-                    'synced_at' => $now,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
+                $row = self::row($engineId, $username, $project, $now);
+                // A row the panel created stays `pending` while the Engine
+                // still runs a task for it (see stillCreating()).
+                if (isset($stillCreating[$username])) {
+                    $row['status'] = 'pending';
+                }
+                $rows[$username] = $row;
             }
 
             if ($rows !== []) {
-                Application::query()->upsert(
-                    array_values($rows),
-                    ['engine_id', 'engine_username'],
-                    // `name` / `site_name` are panel-owned (set by the WP site
-                    // name action) and must not be overwritten on sync.
-                    ['engine_project_id', 'domain', 'status', 'engine_payload', 'engine_created_at', 'synced_at', 'updated_at'],
-                );
+                self::refreshOrInsert($engineId, $rows, Payload::strings($existing));
             }
 
             foreach ($types as $type => $usernames) {
@@ -128,27 +129,7 @@ final class ApplicationSynchronizer
                 );
             }
 
-            $delete = Application::query()
-                ->where('engine_id', $engineId)
-                ->whereNotIn('engine_username', array_keys($rows))
-                // A staging whose copy is still running or whose creation the
-                // Engine confirmed failed stays in the list until the user
-                // retries or deletes it, even after the Engine dropped the
-                // destination. A creating marker
-                // older than the watcher cap plus its maximum backoff is stale
-                // (the watcher was lost) and no longer keeps the row. The boundary is inclusive: at
-                // exactly STALE_AFTER_SECONDS the sync drops the row, matching
-                // Application::isStagingCreating.
-                ->where(function (Builder $query): void {
-                    $query->whereNull('staging_of_id')
-                        ->orWhere(function (Builder $query): void {
-                            $query->whereNull('staging_create_failed_at')
-                                ->where(function (Builder $query): void {
-                                    $query->whereNull('staging_creating_at')
-                                        ->orWhere('staging_creating_at', '<=', now()->subSeconds(WatchStagingJob::STALE_AFTER_SECONDS));
-                                });
-                        });
-                });
+            $delete = self::unlistedRows($engineId, array_keys($rows), $listedBefore);
 
             // Mirror-deletion scopes: a tagged scope keeps a
             // row the Engine no longer lists (the classic-onboarding replace).
@@ -188,8 +169,8 @@ final class ApplicationSynchronizer
         // Announce every mirrored row; the Connect AI scopes follow a new one.
         $this->announceMirrored($engineId, $result['inserted']);
 
-        // Rows the Engine no longer lists leave their owners' Connect AI scopes
-        //Announced after the transaction, like the mirror.
+        // Rows the Engine no longer lists leave their owners' Connect AI
+        // scopes, announced after the transaction like the mirror.
         if ($result['deleted'] > 0) {
             ProjectsUnmirrored::dispatch($engineId);
         }
@@ -197,6 +178,23 @@ final class ApplicationSynchronizer
         $this->cache->put($this->freshnessKey($engineId), $now->getTimestamp(), $this->ttl());
 
         return $result;
+    }
+
+    /**
+     * The usernames the other server rows of this Engine already mirror.
+     *
+     * @return array<string, true>
+     */
+    private function mirroredByAliases(int $engineId): array
+    {
+        $aliases = $this->aliases->aliasesOf($engineId);
+        if ($aliases === []) {
+            return [];
+        }
+
+        $usernames = Application::query()->whereIn('engine_id', $aliases)->pluck('engine_username')->all();
+
+        return array_fill_keys(Payload::strings($usernames), true);
     }
 
     /**
@@ -222,28 +220,9 @@ final class ApplicationSynchronizer
             ->exists();
 
         $now = Carbon::now();
-        $createdAt = Payload::nullableString($project['created_at'] ?? null);
+        $row = self::row($engineId, $username, $project, $now) + ['panel_created_at' => $panelCreated ? $now : null];
 
-        Application::query()->upsert(
-            [[
-                'engine_id' => $engineId,
-                'engine_username' => $username,
-                'engine_project_id' => Payload::int($project['id'] ?? null),
-                'name' => $project['name'] ?? null,
-                'domain' => $project['domain'] ?? null,
-                'status' => Payload::string($project['status'] ?? 'active'),
-                'engine_payload' => json_encode($project),
-                // Mirrored like sync(): an Engine offset is converted to UTC
-                // before the datetime cast.
-                'engine_created_at' => $createdAt !== null ? Carbon::parse($createdAt)->utc() : null,
-                'panel_created_at' => $panelCreated ? $now : null,
-                'synced_at' => $now,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]],
-            ['engine_id', 'engine_username'],
-            ['engine_project_id', 'domain', 'status', 'engine_payload', 'engine_created_at', 'synced_at', 'updated_at'],
-        );
+        self::refreshOrInsert($engineId, [$username => $row], $exists ? [$username] : []);
 
         $type = self::engineType($project);
         if ($type !== null) {
@@ -297,6 +276,17 @@ final class ApplicationSynchronizer
             return null;
         }
 
+        // One sync per Engine at a time, so concurrent reads of a stale mirror
+        // do not each run a full sync and hold every web worker. While another
+        // request syncs, a mirror that was synced before is served as it is.
+        $lock = $this->syncLock($engineId);
+        if ($lock !== null && ! $lock->get()) {
+            if ($this->hasSynced($engineId)) {
+                return null;
+            }
+            $lock = null;
+        }
+
         try {
             return $this->sync($engineId);
         } catch (EngineException $e) {
@@ -306,7 +296,134 @@ final class ApplicationSynchronizer
             report($e);
 
             return null;
+        } finally {
+            $lock?->release();
         }
+    }
+
+    /**
+     * The lock one sync of an Engine holds (null when the cache store has no
+     * locks). It expires on its own, so a sync that died cannot block the next.
+     */
+    private function syncLock(int $engineId): ?Lock
+    {
+        $store = $this->cache->getStore();
+
+        return $store instanceof LockProvider ? $store->lock("user-application:engine:{$engineId}:syncing", self::SYNC_LOCK_SECONDS) : null;
+    }
+
+    /**
+     * The Engine's projects without the ones that run a panel: the panel's own
+     * project (whoever installed it, see Application::payloadRunsPanel) is
+     * never mirrored, so no route can resolve it, and a row a previous version
+     * imported for it is deleted as unlisted.
+     *
+     * @param  list<array<string, mixed>>  $projects
+     * @return list<array<string, mixed>>
+     */
+    private static function customerProjects(int $engineId, array $projects): array
+    {
+        return array_values(array_filter(
+            $projects,
+            static fn (array $project): bool => ! SelfProject::matchesOn($engineId, Payload::nullableString($project['username'] ?? null))
+                && ! Application::payloadRunsPanel($project),
+        ));
+    }
+
+    /**
+     * Write the mirrored rows: an existing row is updated with the mirror
+     * columns, only a project the Engine lists for the first time is inserted.
+     *
+     * An upsert would do both in one statement, but SQLite's AUTOINCREMENT
+     * spends a new id on every row it processes, also when the row only
+     * changed, so the ids in the Client Area URLs would keep climbing.
+     *
+     * @param  array<int|string, array<string, mixed>>  $rows  by Engine username
+     * @param  list<string>  $existing  the usernames the panel knew before
+     */
+    private static function refreshOrInsert(int $engineId, array $rows, array $existing): void
+    {
+        $known = array_flip($existing);
+        $insert = [];
+
+        foreach ($rows as $username => $row) {
+            if (isset($known[$username])) {
+                Application::query()
+                    ->where('engine_id', $engineId)
+                    ->where('engine_username', $username)
+                    ->update(Arr::only($row, self::UPSERT_UPDATES));
+
+                continue;
+            }
+
+            $insert[] = $row;
+        }
+
+        if ($insert !== []) {
+            // A single-project mirror may have inserted the row between the
+            // list and this write: the unique (engine_id, engine_username) keeps
+            // the first one, as the upsert did.
+            Application::query()->insertOrIgnore($insert);
+        }
+    }
+
+    /**
+     * One Engine project as its `applications` row.
+     *
+     * @param  array<string, mixed>  $project
+     * @return array<string, mixed>
+     */
+    private static function row(int $engineId, string $username, array $project, Carbon $now): array
+    {
+        $createdAt = Payload::nullableString($project['created_at'] ?? null);
+
+        return [
+            'engine_id' => $engineId,
+            'engine_username' => $username,
+            'engine_project_id' => Payload::int($project['id'] ?? null),
+            'name' => $project['name'] ?? null,
+            'domain' => $project['domain'] ?? null,
+            'status' => Payload::string($project['status'] ?? 'active'),
+            'engine_payload' => json_encode($project),
+            // An Engine `created_at` may carry a UTC offset; store the
+            // instant as UTC so the datetime cast cannot drop it.
+            'engine_created_at' => $createdAt !== null ? Carbon::parse($createdAt)->utc() : null,
+            'synced_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ];
+    }
+
+    /**
+     * The rows of an Engine its list no longer holds, among the ones that
+     * existed before the list was read (`$listedBefore`, the highest id then).
+     *
+     * A staging whose copy is still running or whose creation the Engine
+     * confirmed failed stays until the user retries or deletes it, even after
+     * the Engine dropped the destination. A creating marker older than the
+     * watcher cap plus its maximum backoff is stale (the watcher was lost) and
+     * no longer keeps the row; at exactly STALE_AFTER_SECONDS the row goes,
+     * matching Application::isStagingCreating.
+     *
+     * @param  list<int|string>  $listed  the usernames the Engine listed
+     * @return Builder<Application>
+     */
+    private static function unlistedRows(int $engineId, array $listed, int $listedBefore): Builder
+    {
+        return Application::query()
+            ->where('engine_id', $engineId)
+            ->whereNotIn('engine_username', $listed)
+            ->where('id', '<=', $listedBefore)
+            ->where(function (Builder $query): void {
+                $query->whereNull('staging_of_id')
+                    ->orWhere(function (Builder $query): void {
+                        $query->whereNull('staging_create_failed_at')
+                            ->where(function (Builder $query): void {
+                                $query->whereNull('staging_creating_at')
+                                    ->orWhere('staging_creating_at', '<=', now()->subSeconds(WatchStagingJob::STALE_AFTER_SECONDS));
+                            });
+                    });
+            });
     }
 
     /**
@@ -357,30 +474,17 @@ final class ApplicationSynchronizer
     /**
      * The usernames of `pending` rows the Engine still runs a task for.
      *
-     * A project's Engine `status` is its suspension state – `active` from the
-     * moment the row exists (Engine `users.status`, default `active`) – so it
-     * says nothing about the create. A panel-created row (`pending`) would turn
-     * `active` on the first sync while the create task is still bringing the
-     * account up; calls in that window failed (cron 502 `service "php" is not
-     * running`, PHP settings "Document root does not exist" – live API suite,
-     * 2026-11-04, Engine #1527). Such a row stays `pending` until the Engine has
-     * no queued or running task for it.
+     * A project's Engine `status` is its suspension state (`active` from the
+     * start), so it says nothing about the create: calls fail while the create
+     * task is still bringing the account up. A panel-created row stays
+     * `pending` until the Engine has no queued or running task for it.
      *
-     * One read per pending row, and only while a pending row exists: the Engine's
-     * `username` filter takes one name (`TaskListRequest.php:34-36`,
-     * `sometimes|string`; no array, no comma list) and `per_page=1` is the whole
-     * answer to "does this project have an active task". The former single
-     * unfiltered `per_page=200` read only matched page 1, so on a busy Engine a
-     * pending row whose create task sat on page 2 flipped `active` in the window
-     * above; a filtered read cannot be cut off that way, since page 1 of it holds
-     * at most the tasks of the one project asked about.
+     * One read per pending row: the Engine's `username` filter takes one name,
+     * and an unfiltered list could cut a project's task off on a later page.
      *
-     * A failed first read keeps the previous behaviour (no row is held back, the
-     * failure is reported): a permanently failing task read – a token that lost
-     * `scope=all`, an Engine without the endpoint – would otherwise pin every
-     * pending row for ever. A failure after a row was answered is different: the
-     * rows this run could not ask about stay `pending` rather than flip `active`
-     * on missing data.
+     * A failed first read holds no row back (a permanently failing task read
+     * would pin every pending row for ever); after a row was answered, the rows
+     * not asked about stay `pending` rather than flip `active` on missing data.
      *
      * Engine: core/app/Http/Controllers/TaskController.php:91-135 -> index
      * (`status=active` = queued+running, `scope=all`, `username` filter,
@@ -433,6 +537,27 @@ final class ApplicationSynchronizer
         }
 
         return $busy;
+    }
+
+    /**
+     * A row the panel created, once the panel's own install on it finished:
+     * the account is up (the install waited for the project's tasks and then
+     * ran WP-CLI and MySQL calls in it), so the row stops being `pending` now,
+     * together with `async_status.installation: finished`.
+     *
+     * A sync keeps the row `pending` while the Engine still lists any task of
+     * the project (stillCreating()), so this takes the Engine's own status from
+     * the last synced payload without waiting for the next sync.
+     */
+    public function settleInstalled(Application $application): void
+    {
+        $application->refresh();
+        if ($application->status !== 'pending') {
+            return;
+        }
+
+        $status = Payload::nullableString(($application->engine_payload ?? [])['status'] ?? null);
+        $application->forceFill(['status' => $status !== null && $status !== '' ? $status : 'active'])->save();
     }
 
     /**

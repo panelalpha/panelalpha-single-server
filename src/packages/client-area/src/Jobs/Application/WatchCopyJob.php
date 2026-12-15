@@ -6,6 +6,8 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
+use PanelAlpha\ClientArea\Projects\MirrorRow;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
@@ -14,7 +16,8 @@ use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
-use PanelAlpha\ClientArea\Events\ProjectsUnmirrored;
+use PanelAlpha\ClientArea\Events\ProjectCopyEnded;
+use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -23,17 +26,16 @@ use Throwable;
 
 /**
  * Follows a project copy made as a create (`POST /projects` with a `project`
- * source, Engine 2.3.0; `CopyProjectJob`). The Engine answers a `CopyProject`
- * task, which writes no `deploy_id`, so the deploy watcher does not fit: this
- * job polls the task (`GET tasks/{id}`) until it is terminal, like
- * WatchPushJob. On `completed` it mirrors the copy and notifies the CA with it
- * (`user.instance.installation_finished`, as the synchronous clone did); on
- * `failed`/`cancelled` the Engine has discarded the copy and the CA gets
- * `installation_failed` on the original project with the task's error.
+ * source: `ProjectService::copy()`, the Admin Area's clone and the project
+ * templates). The Engine answers a `CopyProject` task, which writes no
+ * `deploy_id`, so this job polls the task until it is terminal. On `completed`
+ * it mirrors the copy and notifies the CA with it
+ * (`user.instance.installation_finished`); on `failed`/`cancelled` the Engine
+ * has discarded the copy and the CA gets `installation_failed` on the
+ * original project with the task's error.
  *
- * A transport failure or a 5xx on the task re-dispatches with backoff (3, 6,
- * 12 … max 60 s) until the wall-clock cap; `failed()` is the safety net that
- * always ends the CA spinner.
+ * A transport failure or a 5xx on the task re-dispatches with backoff until
+ * the wall-clock cap; `failed()` always ends the CA spinner.
  */
 final class WatchCopyJob implements ShouldQueue
 {
@@ -45,14 +47,22 @@ final class WatchCopyJob implements ShouldQueue
 
     public const QUEUE = 'engine-tasks';
 
+    /** The Client Area's Copy ended with the copy. */
+    public const FINISHED_TYPE = 'user.instance.installation_finished';
+
+    /** The Client Area's Copy failed; told on the original project. */
+    public const FAILED_TYPE = 'user.instance.installation_failed';
+
+    /** An Admin Area clone into a user's service (New Project > Clone or Template). */
+    public const PURPOSE_CLONE = 'clone';
+
+    /** A project template's frozen copy: `template:<id>`. */
+    public const PURPOSE_TEMPLATE = 'template:';
+
     /** Hard wall-clock cap. */
     public const WALL_CLOCK_SECONDS = 3600;
 
     private const POLL_SECONDS = 3;
-
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
 
     public function __construct(
         public readonly int $sourceId,
@@ -60,6 +70,7 @@ final class WatchCopyJob implements ShouldQueue
         public readonly int $taskId,
         public readonly int $startedAt = 0,
         public readonly int $hiccupAttempt = 0,
+        public readonly ?string $purpose = null,
     ) {
         $this->onQueue(self::QUEUE);
     }
@@ -88,28 +99,27 @@ final class WatchCopyJob implements ShouldQueue
             }
 
             if ($e->engineStatus === 404) {
-                // The Engine prunes terminal tasks (`TaskPruner::KEEP_OTHER`,
-                // core/app/Lib/Task/TaskPruner.php:20-21), so a 404 on the task
-                // does not prove the copy failed. The copy is the truth: read
-                // it once; a 404 there is the failure, a 5xx is retried and
-                // any other 4xx stays a failure (finish()).
+                // The Engine prunes terminal tasks, so a 404 on the task does
+                // not prove the copy failed. The copy is the truth: read it once;
+                // a 404 there is the failure, a 5xx is retried and any other 4xx
+                // stays a failure (finish()).
                 $this->finish($source, $synchronizer, $startedAt);
 
                 return;
             }
 
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: EngineErrors::message($e), isError: true);
+            $this->copyFailed($source, EngineErrors::message($e));
 
             return;
         } catch (EngineValidationException $e) {
             // Another 4xx on the task read (an Engine 422) is not retried and
             // does not mean the copy succeeded: report it as a failure.
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: EngineErrors::message($e), isError: true);
+            $this->copyFailed($source, EngineErrors::message($e));
 
             return;
         } catch (EngineException $e) {
             report($e);
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: EngineErrors::message($e), isError: true);
+            $this->copyFailed($source, EngineErrors::message($e));
 
             return;
         }
@@ -135,18 +145,13 @@ final class WatchCopyJob implements ShouldQueue
         }
 
         // failed/cancelled, or a terminal status this panel does not know: the
-        // Engine discards the copy (`CopyProject::failed()`), so the pending row
-        // CopyProjectJob recorded at the 202 would be a ghost project.
+        // Engine discards the copy, so the pending row recorded at the 202
+        // would be a ghost project.
         $this->forgetCopy($source);
 
         // Its error can name the account's home paths, which the CA must not
         // see.
-        ClientAreaNotificationRequested::dispatch(
-            $source,
-            CopyProjectJob::FAILED_TYPE,
-            message: $message !== null && $message !== '' ? EngineText::sanitize($message) : 'The copy did not finish.',
-            isError: true,
-        );
+        $this->copyFailed($source, $message !== null && $message !== '' ? EngineText::sanitize($message) : 'The copy did not finish.');
     }
 
     /**
@@ -159,7 +164,7 @@ final class WatchCopyJob implements ShouldQueue
             return;
         }
 
-        ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: 'The copy did not finish.', isError: true);
+        $this->copyFailed($source, 'The copy did not finish.');
     }
 
     /**
@@ -188,27 +193,64 @@ final class WatchCopyJob implements ShouldQueue
                 $this->forgetCopy($source);
             }
 
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: EngineErrors::message($e), isError: true);
+            $this->copyFailed($source, EngineErrors::message($e));
 
             return;
         } catch (EngineValidationException $e) {
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: EngineErrors::message($e), isError: true);
+            $this->copyFailed($source, EngineErrors::message($e));
 
             return;
         }
 
         $application = $synchronizer->mirror($source->engine_id, $project);
         if ($application === null) {
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: 'The Engine did not return the cloned project.', isError: true);
+            $this->copyFailed($source, 'The Engine did not return the cloned project.');
 
             return;
         }
 
-        ClientAreaNotificationRequested::dispatch($application, CopyProjectJob::FINISHED_TYPE, includeInstance: true);
+        // A copy of a WordPress project made for a user (the Client Area's
+        // Copy, an Admin Area clone or template) is a new site; a project
+        // template's own frozen copy is not.
+        $held = false;
+        if (($this->purpose === null || $this->purpose === self::PURPOSE_CLONE) && self::isWordPress($source, $application)) {
+            // Only the Client Area's Copy tells the user; an Admin Area clone has nothing to hold.
+            $siteCreated = new WordPressSiteCreated($application, WordPressSiteCreated::COPY, $this->purpose === null ? self::FINISHED_TYPE : null);
+            event($siteCreated);
+            $held = $siteCreated->finishedNotificationHeld();
+        }
+        if ($this->purpose === null && ! $held) {
+            ClientAreaNotificationRequested::dispatch($application, self::FINISHED_TYPE, includeInstance: true);
+        }
+        ProjectCopyEnded::dispatch($source, $this->copyUsername, $application, null, $this->purpose);
     }
 
     /**
-     * Drop the pending row CopyProjectJob recorded for the copy at the 202.
+     * The copy is WordPress when the Engine says so, or – before its type was
+     * read – when its source is.
+     */
+    public static function isWordPress(Application $source, Application $copy): bool
+    {
+        return $copy->type === Application::TYPE_WORDPRESS
+            || ($copy->type === null && $source->type === Application::TYPE_WORDPRESS);
+    }
+
+    /**
+     * The copy failed: the Client Area's Copy tells the user on the original
+     * project; an Admin Area copy (a clone into another user's service, a
+     * template) never tells the original's owner. Both end with
+     * `ProjectCopyEnded`.
+     */
+    private function copyFailed(Application $source, string $message): void
+    {
+        if ($this->purpose === null) {
+            ClientAreaNotificationRequested::dispatch($source, self::FAILED_TYPE, message: $message, isError: true);
+        }
+        ProjectCopyEnded::dispatch($source, $this->copyUsername, null, $message, $this->purpose);
+    }
+
+    /**
+     * Drop the pending row recorded for the copy at the 202.
      * Used only when the Engine has discarded the copy (a failed/cancelled task)
      * or no longer lists it (a 404 on the project read); a copy that may still
      * exist keeps its row, and the next sync mirrors its real status.
@@ -219,31 +261,22 @@ final class WatchCopyJob implements ShouldQueue
             ->where('engine_id', $source->engine_id)
             ->where('engine_username', $this->copyUsername)
             ->first();
-        if ($copy === null) {
-            return;
+        if ($copy !== null) {
+            MirrorRow::forget($copy);
         }
-
-        $engineId = $copy->engine_id;
-        $copy->delete();
-
-        // The row leaves its owners' Connect AI scopes, as any removed row
-        // does.
-        ProjectsUnmirrored::dispatch($engineId);
     }
 
     private function retryLater(Application $source, int $startedAt, int $hiccupAttempt): void
     {
         if (now()->getTimestamp() >= $startedAt + self::WALL_CLOCK_SECONDS) {
-            ClientAreaNotificationRequested::dispatch($source, CopyProjectJob::FAILED_TYPE, message: 'The copy did not finish in time.', isError: true);
+            $this->copyFailed($source, 'The copy did not finish in time.');
 
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
-        self::dispatch($this->sourceId, $this->copyUsername, $this->taskId, $startedAt, $hiccupAttempt)
+        self::dispatch($this->sourceId, $this->copyUsername, $this->taskId, $startedAt, $hiccupAttempt, $this->purpose)
             ->delay(now()->addSeconds($delay));
     }
 }
