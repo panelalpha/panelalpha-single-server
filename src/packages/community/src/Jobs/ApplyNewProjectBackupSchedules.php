@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\Community\Jobs;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Closure;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Container\Container;
@@ -24,16 +25,13 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
 /**
  * Every minute: gives each new project (`auto_backup_state` null) the default
- * automatic-backup schedule from Settings, once. Only a project this panel
- * created (`panel_created_at`) is swept: the Engine's list also holds projects
- * another panel or the operator made, and the Settings defaults are the user's
- * own. A project is decided as `skipped` (failed, predates the feature, switch
- * off, no store), `scheduled` (it has a schedule, ours or the owner's) or
- * `failed` (the Engine refused for an hour). A sweep covers every creation path
- * and waits for `pending` projects. An existing schedule is never overwritten:
- * the owner may have pressed Activate on the card before the sweep got there.
+ * automatic-backup schedule from Settings, once. Only projects this panel
+ * created (`panel_created_at`) are swept: the Engine also lists projects others
+ * made. A project ends `skipped`, `scheduled` or `failed` (the Engine refused
+ * for an hour). An existing schedule is never overwritten: the owner may have
+ * pressed Activate before the sweep got there.
  */
-final class ApplyNewProjectBackupSchedules implements ShouldQueue
+final class ApplyNewProjectBackupSchedules implements ShouldQueue, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 

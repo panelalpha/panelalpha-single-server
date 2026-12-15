@@ -6,8 +6,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * PUT /projects/{application}/wordpress/backups/{backupId}/restore – the old
- * `Requests/User/Instance/Wordpress/RestoreBackupRequest` rules (migration
- * section I, row 267). The two booleans pick the files/databases the CA's
+ * `Requests/User/Instance/Wordpress/RestoreBackupRequest` rules. The two
+ * booleans pick the files/databases the CA's
  * restore modal offers; the Engine filters by name, so the service maps
  * directory-only to `only.files` and database-only to `exclude.files`.
  * `confirm` is the CA's modal confirmation: the CA never sends it (its modal

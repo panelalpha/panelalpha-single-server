@@ -94,12 +94,31 @@ class BackupServiceGapsTest extends TestCase
         Http::fake([
             'engine.example.com/api/backup-containers' => Http::response(['data' => [['id' => 3, 'name' => 'local']]]),
             'engine.example.com/api/projects/site1/backups' => Http::response(['data' => $this->engineBackup()], 202),
+            // Engine: core/app/Http/Controllers/User/Mysql/DatabaseController.php:56 -> index (the project has a database)
+            'engine.example.com/api/projects/site1/mysql/databases' => Http::response(['data' => [['database' => 'site1_wp', 'size_bytes' => 0]]]),
         ]);
 
         $result = $this->service()->create($application, ['backupDatabase' => true]);
 
         $this->assertSame(5, $result['data']['id']);
         Queue::assertNotPushed(WatchBackupTaskJob::class);
+    }
+
+    public function test_present_says_how_the_engine_recorded_the_manifest_sealed_and_null_when_it_does_not_say(): void
+    {
+        // Engine: core/app/Lib/Backup/ManifestKey/RecordedEncryption.php:29 -> of (null, the sealed shape, or `{"recorded": false}`)
+        $sealed = $this->service()->present($this->engineBackup(['encryption' => ['cipher' => 'xchacha20-poly1305-ietf', 'key_fingerprint' => '3f9a1c0b77d2e4a6', 'readable' => false]]));
+        $this->assertSame(['state' => 'sealed', 'cipher' => 'xchacha20-poly1305-ietf', 'key_fingerprint' => '3f9a1c0b77d2e4a6', 'readable' => false], $sealed['encryption']);
+
+        $plain = $this->service()->present($this->engineBackup(['encryption' => null]));
+        $this->assertSame(['state' => 'plain', 'cipher' => null, 'key_fingerprint' => null, 'readable' => null], $plain['encryption']);
+
+        // Written before the Engine recorded it: unknown, never plain.
+        $unknown = $this->service()->present($this->engineBackup(['encryption' => ['recorded' => false]]));
+        $this->assertSame(['state' => 'unknown', 'cipher' => null, 'key_fingerprint' => null, 'readable' => null], $unknown['encryption']);
+
+        // An Engine before the field says nothing.
+        $this->assertNull($this->service()->present($this->engineBackup())['encryption']);
     }
 
     public function test_present_reports_no_date_for_a_backup_without_created_at(): void
@@ -139,7 +158,11 @@ class BackupServiceGapsTest extends TestCase
         Queue::fake();
 
         // Engine: core/app/Http/Controllers/User/BackupController.php:170 -> BackupController::restore (202 + BackupResource)
-        Http::fake(['engine.example.com/api/projects/site1/backups/5/restore' => Http::response(['data' => $this->engineBackup()], 202)]);
+        Http::fake([
+            'engine.example.com/api/projects/site1/backups/5/restore' => Http::response(['data' => $this->engineBackup()], 202),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:137 -> BackupController::show (the parts the restore may ask for)
+            'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup()]),
+        ]);
 
         $this->service()->restore($application, 5, $params);
 
@@ -224,6 +247,10 @@ class BackupServiceGapsTest extends TestCase
             'monthly' => ['0 3 9 * *', 'monthly', '3'],
             'both day fields set' => ['0 3 9 * 2', 'custom', '3'],
             'a cron the panel cannot parse' => ['not a cron', 'custom', '0'],
+            // An hourly schedule is not "every day".
+            'hourly' => ['34 * * * *', 'custom', '*'],
+            'every 15 minutes of one hour' => ['*/15 3 * * *', 'custom', '3'],
+            'a weekday range' => ['0 3 * * 1-5', 'custom', '3'],
         ];
     }
 
@@ -275,7 +302,7 @@ class BackupServiceGapsTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/backups/5/items/9/download' => Http::response($body, 409)]);
 
         $response = $this->actingAs($user)
-// CA: packages/client-area/src/mixins/BackupActionsMixin.js:439
+// CA: src/frontend/client-area/src/views/projects/project/backups/backup-actions.ts:351
             ->get("/api/projects/{$application->id}/wordpress/backups/5/item/9/download", ['Accept' => 'application/json']);
 
         $response->assertStatus(409);

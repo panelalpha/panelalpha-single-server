@@ -5,14 +5,9 @@ namespace PanelAlpha\ClientArea\Contracts;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * The schedule a project without one starts from: the Engine's UTC cron the
- * panel would give it. The Client Area's automatic-backup dialog opens at that
- * time, so a project with no schedule is not offered midnight.
- *
- * The controller's default answers none ({@see \PanelAlpha\ClientArea\Support\NoDefaultBackupSchedule}),
- * and the dialog keeps the old midnight start. The Community edition binds
- * `SettingsDefaultBackupSchedule`: the hour of Settings > Backups and the
- * project's own minute, the cron `ApplyNewProjectBackupSchedules` creates.
+ * The UTC cron a project without a backup schedule starts from, so the
+ * automatic-backup dialog does not offer midnight. Without a default the
+ * dialog keeps midnight.
  */
 interface DefaultBackupSchedule
 {

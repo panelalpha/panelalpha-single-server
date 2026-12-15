@@ -5,12 +5,14 @@ namespace Tests\Feature\ClientArea\Hosting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Jobs\Application\WatchBackupTaskJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
+use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -193,5 +195,55 @@ class WatchBackupTaskJobTest extends TestCase
         ));
 
         Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $notification): bool => $notification->type === 'user.instance.backup.create_failed');
+    }
+
+    /**
+     * A restore can put an older WordPress core back, so the watcher re-reads
+     * the versions once it ended; the cached ones would offer no update.
+     */
+    public function test_a_finished_restore_refreshes_the_wordpress_version_the_project_answers(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1');
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        Notification::fake();
+        Cache::put(ProjectWordPressDetails::cacheKey($application), [
+            'facts' => ['version' => '7.2', 'available_updates' => [], 'updates_checked' => true, 'plugins' => []],
+            'refreshed_at' => now()->getTimestamp(),
+        ], ProjectWordPressDetails::KEEP_SECONDS);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> TaskController::show
+            'engine.example.com/api/tasks/7' => Http::response(['data' => ['id' => 7, 'status' => 'completed', 'details' => ['action' => 'restore', 'backup_id' => 5]]]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:162 -> BackupController::show
+            'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5, [
+                'async_status' => ['backup' => 'completed', 'restore' => 'completed'],
+            ])]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:112 (a list)
+            'engine.example.com/api/projects/site1/wp/core/updates*' => Http::response(['data' => [
+                ['version' => '7.2', 'update_type' => 'minor', 'package_url' => 'https://x'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63
+            'engine.example.com/api/projects/site1/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => '7.0.9', 'state' => 'installed']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/site1/wp/plugins*' => Http::response(['data' => []]),
+        ]);
+
+        $this->runJob(new WatchBackupTaskJob(
+            $application->id,
+            7,
+            5,
+            'restore',
+            'user.instance.backup.restore_finished',
+            'user.instance.backup.restore_failed',
+            ['id' => 5],
+        ));
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the project answer the CA reloads)
+        $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:781 (status.wordpress)
+        $project->assertJsonPath('data.version', '7.0.9');
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:771 (status.wordpress_available)
+        $project->assertJsonPath('data.update_details.available_updates', ['7.2']);
     }
 }

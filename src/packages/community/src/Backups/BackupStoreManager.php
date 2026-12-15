@@ -11,25 +11,27 @@ use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
+use PanelAlpha\EngineClient\Support\StoreTestFailure;
 
 /**
  * Saves the one active backup store: tested on a temporary Engine container
  * first, then created (or, for a `local` store at the same place, reused).
  *
- * A store's location is never moved and a remote container is never updated:
- * host, region and endpoint live in credentials the Engine does not return, so
- * two remote stores cannot be told apart, and changing one would orphan the
- * backups already in it. A changed store is therefore a new container.
- *
- * A container this panel made is deleted when the owner removes the store or
- * changes it and nothing uses the old one any more; the Engine answers 409
- * while a schedule or a backup still does, and the container then stays - and
- * stays recorded as the panel's, so a later removal deletes it. A container the
- * panel only reused is never deleted (another panel or the server's operator
- * may own it).
+ * A changed store is always a new container: the Engine does not return remote
+ * credentials, so two stores cannot be told apart, and updating one would
+ * orphan its backups. A container this panel made is deleted once nothing uses
+ * it (the Engine answers 409 until then); one it only reused never is.
  */
 final class BackupStoreManager
 {
+    private const string NOT_CREATED = 'The Engine did not create the backup store.';
+
+    public const string LOGIN_REFUSED = 'The server refused the login. Check the username and the password or private key.';
+
+    public const string KEYS_REFUSED = 'The S3 store refused the access key. Check the access key and the secret key.';
+
+    public const string UNREACHABLE = 'The server did not answer. Check the host and the port.';
+
     public function __construct(
         private readonly EngineResolver $engines,
         private readonly BackupDefaults $defaults,
@@ -56,21 +58,18 @@ final class BackupStoreManager
             try {
                 $container = $api->createContainer(['name' => 'panel-'.$fields['driver'].'-'.date('YmdHis').'-'.Str::lower(Str::random(4))] + $fields);
             } catch (EngineValidationException $e) {
-                throw ValidationException::withMessages(['store' => [EngineErrors::message($e)]]);
+                throw self::refused(EngineErrors::message($e));
             }
         }
 
         $id = Payload::int($container['id'] ?? null);
         if ($id === null) {
-            throw ValidationException::withMessages(['store' => ['The Engine did not create the backup store.']]);
+            throw self::refused(self::NOT_CREATED);
         }
         // A reused store this panel made earlier stays the panel's to delete.
         $this->defaults->rememberStore($id, $created);
 
         $cleanup = $previous !== null && $previous !== $id && $previousCreated ? $this->discard($api, $previous) : null;
-        if ($previous !== null && $cleanup !== null && $cleanup['container'] === 'deleted') {
-            $this->defaults->forgetCreatedStore($previous);
-        }
 
         return [
             'container' => $container,
@@ -96,12 +95,32 @@ final class BackupStoreManager
             return ['id' => $id, 'container' => 'kept', 'reason' => 'not_ours'];
         }
 
-        $cleanup = $this->discard($this->api(), $id);
-        if ($cleanup['container'] === 'deleted') {
-            $this->defaults->forgetCreatedStore($id);
+        return $this->discard($this->api(), $id);
+    }
+
+    /**
+     * Delete the containers this panel made that are no longer the chosen
+     * store. One the Engine kept at a removal or a change (a schedule or a
+     * backup still used it) goes once nothing uses it; one still in use stays
+     * for the next run. No Engine call when there is none.
+     *
+     * @return list<array{id: int, container: string, reason: string|null}>
+     */
+    public function discardUnused(): array
+    {
+        $current = $this->defaults->storeId();
+        $ids = array_values(array_filter($this->defaults->createdStoreIds(), static fn (int $id): bool => $id !== $current));
+        if ($ids === []) {
+            return [];
         }
 
-        return $cleanup;
+        $api = $this->api();
+        $results = [];
+        foreach ($ids as $id) {
+            $results[] = $this->discard($api, $id);
+        }
+
+        return $results;
     }
 
     /**
@@ -157,11 +176,15 @@ final class BackupStoreManager
             $created = $api->createContainer(['name' => 'panel-store-test-'.Str::lower(Str::random(12))] + $fields);
             $probeId = Payload::int($created['id'] ?? null);
             if ($probeId === null) {
-                throw ValidationException::withMessages(['store' => ['The Engine did not create the backup store.']]);
+                throw self::refused(self::NOT_CREATED);
             }
-            $api->testContainer($probeId);
+            try {
+                $api->testContainer($probeId);
+            } catch (EngineValidationException $e) {
+                throw self::refused(self::testFailure($fields['driver'], $e));
+            }
         } catch (EngineValidationException $e) {
-            throw ValidationException::withMessages(['store' => [EngineErrors::message($e)]]);
+            throw self::refused(EngineErrors::message($e));
         } finally {
             if ($probeId !== null) {
                 try {
@@ -171,6 +194,20 @@ final class BackupStoreManager
                 }
             }
         }
+    }
+
+    /**
+     * A refused login or an unreachable server in words the owner can act on;
+     * any other failure is the storage's own error, without the driver, host
+     * and location the Engine puts first.
+     */
+    private static function testFailure(string $driver, EngineValidationException $e): string
+    {
+        return match (StoreTestFailure::kind($e->getMessage())) {
+            StoreTestFailure::LOGIN_REFUSED => $driver === 's3' ? self::KEYS_REFUSED : self::LOGIN_REFUSED,
+            StoreTestFailure::UNREACHABLE => self::UNREACHABLE,
+            default => StoreTestFailure::reason(EngineErrors::message($e)),
+        };
     }
 
     /**
@@ -188,9 +225,9 @@ final class BackupStoreManager
     }
 
     /**
-     * Delete a container this panel made. The Engine's 409 keeps one a schedule
-     * or a backup still uses; a container that is already gone counts as
-     * deleted.
+     * Delete a container this panel made, and forget it once it is gone. The
+     * Engine's 409 keeps one a schedule or a backup still uses; a container
+     * that is already gone counts as deleted.
      *
      * @return array{id: int, container: string, reason: string|null}
      */
@@ -198,27 +235,21 @@ final class BackupStoreManager
     {
         try {
             $api->deleteContainer($id);
-
-            return ['id' => $id, 'container' => 'deleted', 'reason' => null];
-        } catch (EngineRequestException $e) {
+        } catch (EngineException $e) {
             // The Engine can remove the container and still fail the answer (a
             // 404 for an id that is gone, or a 500 after its row went).
-            if (! $this->listed($api, $id)) {
-                return ['id' => $id, 'container' => 'deleted', 'reason' => null];
-            }
-            if ($e->engineStatus !== 409) {
-                report($e);
-            }
+            if ($this->listed($api, $id)) {
+                $inUse = $e instanceof EngineRequestException && $e->engineStatus === 409;
+                if (! $inUse) {
+                    report($e);
+                }
 
-            return ['id' => $id, 'container' => 'kept', 'reason' => $e->engineStatus === 409 ? 'in_use' : 'error'];
-        } catch (EngineException $e) {
-            if (! $this->listed($api, $id)) {
-                return ['id' => $id, 'container' => 'deleted', 'reason' => null];
+                return ['id' => $id, 'container' => 'kept', 'reason' => $inUse ? 'in_use' : 'error'];
             }
-            report($e);
-
-            return ['id' => $id, 'container' => 'kept', 'reason' => 'error'];
         }
+        $this->defaults->forgetCreatedStore($id);
+
+        return ['id' => $id, 'container' => 'deleted', 'reason' => null];
     }
 
     private function listed(BackupsApi $api, int $id): bool
@@ -267,6 +298,11 @@ final class BackupStoreManager
         }
 
         return ['driver' => $driver, 'location' => $store['location'], 'credentials' => $credentials];
+    }
+
+    private static function refused(string $message): ValidationException
+    {
+        return ValidationException::withMessages(['store' => [$message]]);
     }
 
     private function api(): BackupsApi

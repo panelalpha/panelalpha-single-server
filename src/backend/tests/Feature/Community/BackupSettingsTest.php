@@ -7,6 +7,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
+use PanelAlpha\Community\Backups\BackupStoreManager;
+use PanelAlpha\Community\Jobs\DiscardUnusedBackupStores;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -151,8 +154,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')
             ->assertOk()
             ->assertExactJson([
@@ -177,8 +180,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:60 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups', $this->defaults())
             ->assertOk()
             ->assertJsonPath('defaults', $this->defaults());
@@ -190,8 +193,8 @@ class BackupSettingsTest extends TestCase
         $this->assertSame('5', $settings->get('userapp.backups.day-of-week'));
         $this->assertSame('14', $settings->get('userapp.backups.keep-last'));
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:60 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups', $this->defaults(['auto_enable' => false]))
             ->assertOk()
             ->assertJsonPath('defaults.auto_enable', false);
@@ -223,8 +226,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:60 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups', $this->defaults($override))
             ->assertStatus(422)
             ->assertJsonValidationErrors($field);
@@ -235,8 +238,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:60 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups', [])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['auto_enable', 'frequency', 'hour', 'day_of_week', 'day_of_month', 'keep_last']);
@@ -247,8 +250,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups'])
             ->assertOk()
             ->assertJsonPath('store.driver', 'local')
@@ -270,8 +273,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 4, 'name' => 'panel-local-20261001000000', 'driver' => 'local', 'location' => '/opt/panelalpha/backups']]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups'])
             ->assertOk()
             ->assertJsonPath('store.id', 4);
@@ -288,8 +291,8 @@ class BackupSettingsTest extends TestCase
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
         $settings = app(PanelSettings::class);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_created)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])
             ->assertOk()
             ->assertJsonPath('store_created', true)
@@ -297,7 +300,7 @@ class BackupSettingsTest extends TestCase
         $this->assertSame('11', $settings->get('userapp.backups.stores-created'));
         $this->assertNull($settings->get('userapp.backups.store-created'));
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('store.id', 2)
@@ -318,11 +321,11 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])->assertOk();
         $this->inUse = [11];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('store.id', 2)
@@ -341,14 +344,14 @@ class BackupSettingsTest extends TestCase
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
         $settings = app(PanelSettings::class);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_created)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])
             ->assertOk()
             ->assertJsonPath('store_created', true);
         $this->inUse = [11];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('cleanup.id', 11)
@@ -357,8 +360,8 @@ class BackupSettingsTest extends TestCase
 
         // The backup that used it is deleted; the owner chooses the same directory again.
         $this->inUse = [];
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_created)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])
             ->assertOk()
             ->assertJsonPath('store.id', 11)
@@ -366,7 +369,7 @@ class BackupSettingsTest extends TestCase
         $this->assertSame('11', $settings->get('userapp.backups.stores-created'), 'the container the Engine kept is still the panel\'s');
         $this->assertSame([2, 11], array_column($this->containers, 'id'), 'the reused store is not created again');
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('cleanup.id', 11)
@@ -377,25 +380,85 @@ class BackupSettingsTest extends TestCase
         $this->assertNull($settings->get('userapp.backups.stores-created'));
     }
 
+    /**
+     * Remove Store while a schedule or a backup still uses the store keeps it
+     * on the Engine, credentials included, and Settings no longer shows it.
+     * Once its project and backups are deleted, the hourly sweep deletes it;
+     * until then it stays, and the chosen store is never touched.
+     */
+    public function test_a_store_a_removal_kept_in_use_is_deleted_by_the_sweep_once_nothing_uses_it(): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
+        $settings = app(PanelSettings::class);
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
+        $client->putJson('/api/community/backups/store', [
+            'driver' => 'sftp',
+            'location' => '/upload',
+            'credentials' => ['host' => 'backup.example.com', 'port' => 22, 'username' => 'u', 'password' => 'secret'],
+        ])->assertOk()->assertJsonPath('store.id', 11);
+        $this->inUse = [11];
+
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
+        $client->deleteJson('/api/community/backups/store')
+            ->assertOk()
+            ->assertJsonPath('cleanup.container', 'kept')
+            ->assertJsonPath('cleanup.reason', 'in_use');
+
+        // Still in use: the sweep keeps it for the next run.
+        DiscardUnusedBackupStores::dispatchSync();
+        $this->assertSame([2, 11], array_column($this->containers, 'id'));
+        $this->assertSame('11', $settings->get('userapp.backups.stores-created'));
+
+        // The project with the backups is deleted.
+        $this->inUse = [];
+        DiscardUnusedBackupStores::dispatchSync();
+
+        $this->assertCount(3, $this->sent('DELETE', '/11'));
+        $this->assertSame([2], array_column($this->containers, 'id'));
+        $this->assertNull($settings->get('userapp.backups.stores-created'));
+    }
+
+    public function test_the_sweep_keeps_the_chosen_store_and_asks_the_engine_nothing_without_a_leftover(): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
+        $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/a'])
+            ->assertOk()
+            ->assertJsonPath('store.id', 11);
+        $before = count(Http::recorded());
+
+        DiscardUnusedBackupStores::dispatchSync();
+
+        $this->assertCount($before, Http::recorded(), 'no Engine call without a store to discard');
+        $this->assertSame([2, 11], array_column($this->containers, 'id'));
+        $this->assertSame('11', app(PanelSettings::class)->get('userapp.backups.store'));
+    }
+
     public function test_a_store_the_engine_kept_when_the_owner_changed_it_can_be_deleted_after_going_back(): void
     {
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
         $settings = app(PanelSettings::class);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/a'])->assertOk();
         $this->inUse = [11];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:432 (store, cleanup)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/b'])
             ->assertOk()
             ->assertJsonPath('store.id', 13)
             ->assertJsonPath('cleanup.id', 11)
             ->assertJsonPath('cleanup.reason', 'in_use');
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_created)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/a'])
             ->assertOk()
             ->assertJsonPath('store.id', 11)
@@ -405,7 +468,7 @@ class BackupSettingsTest extends TestCase
         $this->assertSame('11', $settings->get('userapp.backups.stores-created'));
 
         $this->inUse = [];
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('cleanup.id', 11)
@@ -428,21 +491,21 @@ class BackupSettingsTest extends TestCase
         $settings->set('userapp.backups.store-created', '1');
         $this->inUse = [12];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('cleanup.id', 12)
             ->assertJsonPath('cleanup.reason', 'in_use');
 
         $this->inUse = [];
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_created)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])
             ->assertOk()
             ->assertJsonPath('store.id', 12)
             ->assertJsonPath('store_created', true);
         $this->assertSame('12', $settings->get('userapp.backups.stores-created'));
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('cleanup.id', 12)
@@ -457,14 +520,14 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 4, 'name' => 'panel-local-20261001000000', 'driver' => 'local', 'location' => '/opt/panelalpha/backups']]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_created)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups'])
             ->assertOk()
             ->assertJsonPath('store.id', 4)
             ->assertJsonPath('store_created', false);
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('store.id', 4)
@@ -482,7 +545,7 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('store.id', 2)
@@ -500,7 +563,7 @@ class BackupSettingsTest extends TestCase
         app(PanelSettings::class)->set('userapp.backups.store', '12');
         app(PanelSettings::class)->set('userapp.backups.store-created', '1');
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('store.id', 2)
@@ -517,12 +580,12 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])->assertOk();
         // The Engine deletes the row and then answers 500, as a local store it cannot clean up does.
         $this->deleteAnswers = [11 => [500, true]];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('store.id', 2)
@@ -537,11 +600,11 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/fx27'])->assertOk();
         $this->deleteAnswers = [11 => [500, false]];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, store_selected, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
         $client->deleteJson('/api/community/backups/store')
             ->assertOk()
             ->assertJsonPath('cleanup.id', 11)
@@ -557,10 +620,10 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/a'])->assertOk();
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:432 (store, cleanup)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/b'])
             ->assertOk()
             ->assertJsonPath('store.id', 13)
@@ -577,11 +640,11 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 2, 'name' => 'a-local', 'driver' => 'local', 'location' => '/opt/panelalpha/backups', 'default' => true]]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/a'])->assertOk();
         $this->inUse = [11];
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:432 (store, cleanup)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/b'])
             ->assertOk()
             ->assertJsonPath('store.id', 13)
@@ -597,10 +660,10 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 4, 'name' => 'panel-local-20261001000000', 'driver' => 'local', 'location' => '/opt/panelalpha/backups/a']]);
 
-        // CA: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/a'])->assertOk();
 
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, cleanup)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:432 (store, cleanup)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/b'])
             ->assertOk()
             ->assertJsonPath('store.id', 12)
@@ -615,8 +678,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers([['id' => 4, 'name' => 'panel-sftp-20261001000000', 'driver' => 'sftp', 'location' => '/backups']]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', [
             'driver' => 'sftp',
             'location' => '/backups',
@@ -641,8 +704,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', [
             'driver' => 's3',
             'location' => 'my-bucket',
@@ -673,8 +736,8 @@ class BackupSettingsTest extends TestCase
         $this->fakeContainers();
         $this->testFailure = 'SFTP authentication failed.';
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', [
             'driver' => 'sftp',
             'location' => '/backups',
@@ -688,25 +751,71 @@ class BackupSettingsTest extends TestCase
         $this->assertNull(app(PanelSettings::class)->get('userapp.backups.store'));
     }
 
+    /**
+     * The Engine's test answers the driver, host and location first, then the
+     * storage's own error. A refused login and an unreachable server are said
+     * in the owner's words; another error loses only that prefix.
+     *
+     * @return array<string, array{string, array<string, mixed>, string, string}>
+     */
+    public static function storeTestFailures(): array
+    {
+        $sftp = ['host' => 'backup.example.com', 'port' => 22, 'username' => 'u', 'password' => 'wrong'];
+        $s3 = ['access_key_id' => 'AKIA', 'secret_access_key' => 'wrong', 'region' => 'eu-central-1'];
+
+        return [
+            'sftp wrong password' => ['sftp', $sftp, 'sftp backup.example.com:22 /upload: Backup storage is not writable: Unable to authenticate using a password.', BackupStoreManager::LOGIN_REFUSED],
+            'sftp wrong key' => ['sftp', $sftp, 'sftp backup.example.com:22 /upload: Backup storage is not writable: Unable to authenticate using a private key.', BackupStoreManager::LOGIN_REFUSED],
+            'ftp wrong password' => ['ftp', $sftp, 'ftp backup.example.com:21 /upload: Backup storage is not writable: Unable to login/authenticate with FTP', BackupStoreManager::LOGIN_REFUSED],
+            's3 wrong key' => ['s3', $s3, 's3 my-bucket: Backup storage is not writable: Unable to write file at location: .panelalpha-probe. Error executing "PutObject"; AWS HTTP error: InvalidAccessKeyId', BackupStoreManager::KEYS_REFUSED],
+            'sftp no answer' => ['sftp', $sftp, 'sftp backup.example.com:22 /upload: Backup storage is not writable: Unable to connect to host: backup.example.com', BackupStoreManager::UNREACHABLE],
+            'sftp read-only folder' => ['sftp', $sftp, 'sftp backup.example.com:22 /upload: Backup storage is not writable: Permission denied', 'Backup storage is not writable: Permission denied'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $credentials
+     */
+    #[DataProvider('storeTestFailures')]
+    public function test_a_failed_connection_test_says_why_without_the_connection_details(string $driver, array $credentials, string $engineMessage, string $shown): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers();
+        $this->testFailure = $engineMessage;
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (store, defaults, drivers, default_local_location; Phase 3)
+        $client->putJson('/api/community/backups/store', [
+            'driver' => $driver,
+            'location' => $driver === 's3' ? 'my-bucket' : '/upload',
+            'credentials' => $credentials,
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.store.0', $shown);
+
+        $this->assertSame([], $this->containers, 'the temporary container is deleted');
+        $this->assertNull(app(PanelSettings::class)->get('userapp.backups.store'));
+    }
+
     public function test_store_requires_the_credentials_of_its_driver(): void
     {
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', ['driver' => 'sftp', 'location' => '/b', 'credentials' => ['host' => 'h']])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['credentials.username', 'credentials.password', 'credentials.private_key', 'credentials.port']);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', ['driver' => 'nope', 'location' => '/b'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('driver');
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', ['driver' => 'local'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('location');
@@ -739,8 +848,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:28 -> CommunityPanel.updateBackupStore
-        // CA reads: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 -> CommunityPanel.updateBackupStore
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
         $response = $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => $location]);
 
         if ($accepted) {
@@ -749,7 +858,7 @@ class BackupSettingsTest extends TestCase
             return;
         }
         // The panel's own sentence: the Engine's refusal names internal paths and would be masked.
-        // CA reads: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (the 422 messages are shown in the modal)
         $response->assertStatus(422)->assertJsonValidationErrors('location');
         $this->assertStringContainsString('/opt/panelalpha', (string) $response->json('errors.location.0'));
         $this->assertSame([], $this->sent('POST'), 'nothing reached the Engine');
@@ -760,8 +869,8 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:28 -> CommunityPanel.updateBackupStore
-        // CA reads: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 -> CommunityPanel.updateBackupStore
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', [
             'driver' => 'sftp',
             'location' => '/backups',
@@ -770,8 +879,8 @@ class BackupSettingsTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['credentials.password', 'credentials.private_key', 'credentials.passphrase']);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:28 -> CommunityPanel.updateBackupStore
-        // CA reads: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 -> CommunityPanel.updateBackupStore
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', [
             'driver' => 's3',
             'location' => 'bucket',
@@ -780,8 +889,8 @@ class BackupSettingsTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['credentials.secret_access_key']);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:28 -> CommunityPanel.updateBackupStore
-        // CA reads: packages/client-area/src/views/free/BackupStoreModal.vue:273 (the 422 messages are shown in the modal)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 -> CommunityPanel.updateBackupStore
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/BackupStoreModal.vue:242 (the 422 messages are shown in the modal)
         $client->putJson('/api/community/backups/store', [
             'driver' => 'ftp',
             'location' => '/b',
@@ -795,16 +904,16 @@ class BackupSettingsTest extends TestCase
 
     public function test_the_endpoints_require_authentication(): void
     {
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $this->getJson('/api/community/backups')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:60 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $this->putJson('/api/community/backups')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $this->putJson('/api/community/backups/store')->assertUnauthorized();
-        // CA: packages/client-area/src/apis/FreePanel.js:28 -> CommunityPanel.updateBackupStore
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:79 -> CommunityPanel.updateBackupStore
         $this->deleteJson('/api/community/backups/store')->assertUnauthorized();
     }
 
@@ -814,21 +923,21 @@ class BackupSettingsTest extends TestCase
         $client = $this->signedIn();
         $this->fakeContainers();
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')->assertNotFound();
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:60 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups', $this->defaults())->assertNotFound();
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/x'])->assertNotFound();
         // The gate answers before validation.
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->putJson('/api/community/backups/store', [])->assertNotFound();
         // The gate answers before anything is cleared.
-        // CA: packages/client-area/src/apis/FreePanel.js:28 -> CommunityPanel.updateBackupStore
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:79 -> CommunityPanel.updateBackupStore
         $client->deleteJson('/api/community/backups/store')->assertNotFound();
         $this->assertSame([], $this->sent('POST'), 'nothing reached the Engine');
     }
@@ -842,18 +951,18 @@ class BackupSettingsTest extends TestCase
         ]);
         $settings = app(PanelSettings::class);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')->assertJsonPath('store.id', 2);
 
         $settings->set('userapp.backups.store', '3');
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')->assertJsonPath('store.id', 3);
 
         $settings->set('userapp.backups.store', '99');
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')->assertJsonPath('store.id', 2);
     }
 
@@ -866,16 +975,16 @@ class BackupSettingsTest extends TestCase
             ['id' => 3, 'name' => 'z-remote', 'driver' => 's3', 'location' => 'bucket', 'has_credentials' => true, 'default' => true],
         ]);
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')
             ->assertOk()
             ->assertJsonPath('store.id', 3)
             ->assertJsonPath('store.driver', 's3');
 
         app(PanelSettings::class)->set('userapp.backups.store', '99');
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')->assertJsonPath('store.id', 3);
     }
 
@@ -888,15 +997,15 @@ class BackupSettingsTest extends TestCase
         ]);
         app(PanelSettings::class)->set('userapp.backups.store', '2');
 
-        // CA: packages/client-area/src/apis/FreePanel.js:5 (the backups calls are added in Phase 3)
-        // CA reads: packages/client-area/src/apis/FreePanel.js:5 (store, defaults, drivers, default_local_location; Phase 3)
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:54 (the backups calls are added in Phase 3)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:792 (store, defaults, drivers, default_local_location; Phase 3)
         $client->getJson('/api/community/backups')->assertJsonPath('store.id', 2);
     }
 
     private function cardPut(object $client, int $id): void
     {
-        // CA: packages/client-area/src/router/fetchData.js:110
-        // CA reads: packages/client-area/src/router/fetchData.js:110
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:110
+        // CA reads: src/frontend/client-area/src/entities/project/instance-backups.api.ts:110
         $client->putJson("/api/projects/{$id}/wordpress/automatic-backup", ['frequency' => 'daily', 'cron_hour' => 4, 'cron_minute' => 15])
             ->assertOk();
     }
@@ -978,8 +1087,8 @@ class BackupSettingsTest extends TestCase
             'engine.example.com/api/projects/site1/backup-schedule' => Http::response(['data' => null]),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:110
-        // CA reads: packages/client-area/src/router/fetchData.js:110
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:110
+        // CA reads: src/frontend/client-area/src/entities/project/instance-backups.api.ts:110
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/automatic-backup", ['frequency' => 'daily', 'cron_hour' => 4, 'cron_minute' => 15])
             ->assertStatus(422);

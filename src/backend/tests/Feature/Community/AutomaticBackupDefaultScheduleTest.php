@@ -45,8 +45,8 @@ class AutomaticBackupDefaultScheduleTest extends TestCase
             'engine.example.com/api/projects/*/backup-schedule' => Http::response(['data' => $schedule]),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:94
-        // CA reads: packages/client-area/src/router/fetchData.js:94
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:95
+        // CA reads: src/frontend/client-area/src/entities/project/instance-backups.api.ts:95
         return $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/automatic-backup")
             ->assertOk()

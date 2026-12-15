@@ -7,27 +7,30 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\EngineClient\Api\BackupsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\ClientArea\Hosting\BackupService;
+use PanelAlpha\ClientArea\Listeners\SearchReplaceOnDomainChange;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\ProjectReplaceMark;
+use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Tasks\EngineTaskError;
 use Throwable;
 
 /**
  * Follows one backup `202 + task` (`POST /backups`, `…/restore`, `DELETE`) to
  * its end and notifies the CA with the finished row, so the backups table and
- * its status spinner settle. The Engine owns
- * the backup; this reads it back with `GET backups/{id}` once the task is
- * terminal. A delete has no row left, so the pre-delete snapshot is sent with
- * the terminal status.
+ * its status spinner settle. A delete has no row left, so the pre-delete
+ * snapshot is sent with the terminal status.
  *
- * Carries ids and plain arrays, not models: the project may be deleted while the
- * task runs. One poll per dispatch, re-dispatched to the 1 h cap, an Engine
- * hiccup only delaying the next poll.
+ * Carries ids and plain arrays, not models: the project may be deleted while
+ * the task runs. One poll per dispatch, re-dispatched to the 1 h cap, an
+ * Engine hiccup only delaying the next poll.
  */
 final class WatchBackupTaskJob implements ShouldQueue
 {
@@ -44,11 +47,14 @@ final class WatchBackupTaskJob implements ShouldQueue
 
     private const POLL_SECONDS = 3;
 
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
-
     private const TERMINAL = ['completed', 'failed', 'cancelled'];
+
+    /**
+     * A restore's: the host the WordPress site answered on when the restore
+     * started (its `home`), null when it restores no database or was not read.
+     * Not promoted, so an already queued job reads null.
+     */
+    public ?string $siteHost = null;
 
     /**
      * @param  string  $action  create|restore|delete (the old CA type segment)
@@ -64,7 +70,9 @@ final class WatchBackupTaskJob implements ShouldQueue
         public readonly array $snapshot = [],
         public readonly int $startedAt = 0,
         public readonly int $hiccupAttempt = 0,
+        ?string $siteHost = null,
     ) {
+        $this->siteHost = $siteHost;
         $this->onQueue(self::QUEUE);
     }
 
@@ -103,7 +111,24 @@ final class WatchBackupTaskJob implements ShouldQueue
         }
 
         $details = Payload::object($task['details'] ?? null);
-        $message = $status === 'completed' ? null : $this->taskError($details);
+        $message = $status === 'completed' ? null : EngineTaskError::ofDetails($details);
+
+        if ($this->action === 'restore' && $status === 'completed' && $application->site_name !== null) {
+            // The restore put the backup's WordPress `blogname` back, so the
+            // panel-owned `site_name` is dropped and the site's own read again.
+            $application->forceFill(['site_name' => null])->save();
+        }
+
+        if ($this->action === 'restore' && $status === 'completed' && $this->siteHost !== null) {
+            $this->keepSiteHost($application, $this->siteHost);
+        }
+
+        if ($this->action === 'restore' && $application->type === Application::TYPE_WORDPRESS) {
+            // The restore put back the backup's WordPress core and plugins, so
+            // the cached versions are re-read before the CA hears the restore
+            // ended. Best effort.
+            app(ProjectWordPressDetails::class)->refresh($application);
+        }
 
         RefreshProjectBackupsJob::dispatch($application->id)->onConnection('database');
 
@@ -111,10 +136,28 @@ final class WatchBackupTaskJob implements ShouldQueue
     }
 
     /**
+     * A backup taken before a Change Domain brings back the old domain in
+     * `home`, `siteurl` and every link. The addresses are moved to the host the
+     * site answered on when the restore started, with the search-replace
+     * Change Domain runs.
+     */
+    private function keepSiteHost(Application $application, string $host): void
+    {
+        $restored = BackupService::siteHost($application);
+        if ($restored === null || $restored === $host) {
+            return;
+        }
+
+        app(SearchReplaceOnDomainChange::class)->searchReplace($application, $restored, $host);
+    }
+
+    /**
      * Safety net: any unexpected exception must still end the CA spinner.
      */
     public function failed(?Throwable $exception = null): void
     {
+        $this->endReplace();
+
         $application = Application::query()->find($this->applicationId);
         if ($application === null) {
             return;
@@ -134,6 +177,8 @@ final class WatchBackupTaskJob implements ShouldQueue
 
     private function finish(Application $application, bool $isError, ?string $message): void
     {
+        $this->endReplace();
+
         $backup = $this->snapshot;
 
         // A delete leaves no backup to read; a create/restore's terminal row is
@@ -162,23 +207,14 @@ final class WatchBackupTaskJob implements ShouldQueue
     }
 
     /**
-     * @param  array<string, mixed>  $details
+     * A restore no longer replaces the project once this watcher stops
+     * following it ({@see ProjectReplaceMark}).
      */
-    private function taskError(array $details): ?string
+    private function endReplace(): void
     {
-        $error = Payload::nullableString($details['error'] ?? null);
-        if ($error !== null && $error !== '') {
-            return $error;
+        if ($this->action === 'restore') {
+            ProjectReplaceMark::end($this->applicationId);
         }
-
-        foreach (Payload::objects($details['problems'] ?? null) as $problem) {
-            $message = Payload::nullableString($problem['message'] ?? null);
-            if ($message !== null && $message !== '') {
-                return $message;
-            }
-        }
-
-        return null;
     }
 
     private function retryLater(Application $application, int $startedAt, int $hiccupAttempt): void
@@ -189,9 +225,7 @@ final class WatchBackupTaskJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch(
             $this->applicationId,
@@ -203,6 +237,7 @@ final class WatchBackupTaskJob implements ShouldQueue
             $this->snapshot,
             $startedAt,
             $hiccupAttempt,
+            $this->siteHost,
         )->delay(now()->addSeconds($delay));
     }
 }

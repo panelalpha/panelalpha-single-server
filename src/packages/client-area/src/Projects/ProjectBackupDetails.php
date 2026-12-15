@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Cache;
 use PanelAlpha\ClientArea\Jobs\Application\RefreshProjectBackupsJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\EngineClient\EngineHealth;
 
 final class ProjectBackupDetails
 {
@@ -17,6 +18,8 @@ final class ProjectBackupDetails
 
     public const RECENT_HOURS = 24;
 
+    public function __construct(private readonly EngineHealth $health) {}
+
     /**
      * @param  array<string, mixed>  $project
      * @return array<string, mixed>
@@ -27,7 +30,10 @@ final class ProjectBackupDetails
         $backupsAt = Payload::int($cached['backups_at'] ?? null);
         $scheduleAt = Payload::int($cached['schedule_at'] ?? null);
         $staleBefore = now()->getTimestamp() - self::FRESH_SECONDS;
-        if ($backupsAt === null || $scheduleAt === null || min($backupsAt, $scheduleAt) < $staleBefore) {
+        // A server that does not answer cannot fill the cache, so no refresh is queued per page read.
+        // The next read after its breaker closes queues the refresh again.
+        if (($backupsAt === null || $scheduleAt === null || min($backupsAt, $scheduleAt) < $staleBefore)
+            && ! $this->health->isDown((int) $application->engine_id)) {
             RefreshProjectBackupsJob::dispatch($application->id)->onConnection('database');
         }
 

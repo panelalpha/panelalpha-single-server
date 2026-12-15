@@ -5,9 +5,11 @@ namespace Tests\Feature\ClientArea\Hosting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Jobs\Application\RefreshProjectBackupsJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\EngineClient\EngineHealth;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -81,14 +83,41 @@ final class ProjectBackupDetailsTest extends TestCase
         $application = $this->application($user);
         Http::fake();
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup, unknown until the refresh ran)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:251 (shouldHaveRecentBackup, unknown until the refresh ran)
             ->assertJsonPath('data.needs_recent_backup_warning', false)
             ->assertJsonPath('data.has_automatic_backup', null);
 
         Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), 'backup'));
         $this->assertSame(1, $this->queuedRefreshes());
+    }
+
+    public function test_the_refresh_of_a_project_the_engine_no_longer_has_ends_quietly(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index (a project cancelled during its first deploy is removed)
+            'engine.example.com/api/projects/site1/backups' => Http::response(['message' => 'Project not found'], 404),
+        ]);
+
+        RefreshProjectBackupsJob::dispatchSync($application->id);
+
+        $this->assertSame(0, DB::table('failed_jobs')->count());
+    }
+
+    public function test_the_refresh_still_fails_on_another_engine_error(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index
+            'engine.example.com/api/projects/site1/backups' => Http::response(['message' => 'Server Error'], 500),
+        ]);
+
+        $this->expectException(\PanelAlpha\EngineClient\Exceptions\EngineRequestException::class);
+        RefreshProjectBackupsJob::dispatchSync($application->id);
     }
 
     public function test_a_project_without_any_backup_or_schedule_is_warned(): void
@@ -99,9 +128,9 @@ final class ProjectBackupDetailsTest extends TestCase
 
         RefreshProjectBackupsJob::dispatchSync($application->id);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:226 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
             ->assertJsonPath('data.needs_recent_backup_warning', true)
             ->assertJsonPath('data.has_automatic_backup', false);
         $this->assertSame(0, $this->queuedRefreshes());
@@ -118,9 +147,9 @@ final class ProjectBackupDetailsTest extends TestCase
 
         RefreshProjectBackupsJob::dispatchSync($application->id);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:226 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
             ->assertJsonPath('data.needs_recent_backup_warning', false);
     }
 
@@ -135,9 +164,9 @@ final class ProjectBackupDetailsTest extends TestCase
 
         RefreshProjectBackupsJob::dispatchSync($application->id);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:226 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
             ->assertJsonPath('data.needs_recent_backup_warning', true);
     }
 
@@ -149,9 +178,9 @@ final class ProjectBackupDetailsTest extends TestCase
 
         RefreshProjectBackupsJob::dispatchSync($application->id);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:226 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
             ->assertJsonPath('data.needs_recent_backup_warning', false)
             ->assertJsonPath('data.has_automatic_backup', true);
     }
@@ -165,9 +194,9 @@ final class ProjectBackupDetailsTest extends TestCase
 
         RefreshProjectBackupsJob::dispatchSync($application->id);
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:226 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
             ->assertJsonPath('data.needs_recent_backup_warning', false)
             ->assertJsonPath('data.has_automatic_backup', false);
     }
@@ -178,16 +207,55 @@ final class ProjectBackupDetailsTest extends TestCase
         $application = $this->application($user);
         $this->fakeEngine();
 
-        // CA: packages/client-area/src/views/instance/Backups.vue:263
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:58
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/backups")->assertOk();
-        // CA: packages/client-area/src/router/fetchData.js:94
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:95
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/automatic-backup")->assertOk();
 
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk()
-            // CA reads: src/components/topbar/InstanceTopBarTabs.vue:80 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:226 (shouldHaveRecentBackup; has_automatic_backup at src/apis/Instances.js:228)
             ->assertJsonPath('data.needs_recent_backup_warning', true);
         $this->assertSame(0, $this->queuedRefreshes());
+    }
+
+    /**
+     * A server that does not answer cannot fill the cache, so while its breaker is open no refresh is queued;
+     * once it answers again the next read queues one.
+     */
+    public function test_a_read_while_the_server_does_not_answer_queues_no_refresh(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake();
+
+        app(EngineHealth::class)->open((int) $application->engine_id);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
+        $this->assertSame(0, $this->queuedRefreshes());
+
+        app(EngineHealth::class)->close((int) $application->engine_id);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
+        $this->assertSame(1, $this->queuedRefreshes());
+    }
+
+    /**
+     * The refresh of a project whose server does not answer must not land in failed_jobs: the connection error is
+     * the expected answer of a server that is down, and the next read tries again.
+     */
+    public function test_the_refresh_does_not_fail_when_the_server_does_not_answer(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake(['*' => Http::failedConnection()]);
+
+        RefreshProjectBackupsJob::dispatchSync($application->id);
+
+        $this->assertSame(0, DB::table('failed_jobs')->count());
+        $this->assertNull(Cache::get('client-area:project-backups:'.$application->id));
     }
 
     public function test_the_list_never_carries_the_facts_nor_queues_the_refresh(): void
@@ -197,9 +265,9 @@ final class ProjectBackupDetailsTest extends TestCase
         $this->fakeEngine();
         RefreshProjectBackupsJob::dispatchSync($application->id);
 
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk()
-            // CA reads: src/apis/Instances.js:388 (shouldHaveRecentBackup of a listed project)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:572 (shouldHaveRecentBackup of a listed project)
             ->assertJsonPath('data.0.needs_recent_backup_warning', false);
         $this->assertSame(0, $this->queuedRefreshes());
     }

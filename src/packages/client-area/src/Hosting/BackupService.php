@@ -3,26 +3,36 @@
 namespace PanelAlpha\ClientArea\Hosting;
 
 use Cron\CronExpression;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\BackupsApi;
+use PanelAlpha\EngineClient\Api\MysqlApi;
+use PanelAlpha\EngineClient\Api\UsageApi;
+use PanelAlpha\EngineClient\Api\WordPressApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
+use PanelAlpha\EngineClient\Support\BackupEncryption;
 use PanelAlpha\ClientArea\Contracts\BackupDestination;
+use PanelAlpha\ClientArea\Contracts\BackupLimits;
 use PanelAlpha\ClientArea\Contracts\DefaultBackupSchedule;
 use PanelAlpha\ClientArea\Jobs\Application\WatchBackupTaskJob;
+use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
+use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\ProjectBackupDetails;
+use PanelAlpha\ClientArea\Projects\ProjectReplaceMark;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
+use Throwable;
 
 /**
- * Backups of one project. The Engine owns
- * the backup rows and the objects; the panel presents them in the old Client
- * Area shape, resolves the one backup container and follows every
- * `202` task so the CA's `async_status`/notifications end.
- *
- * Engine: core/app/Http/Controllers/User/BackupController.php and
- * core/app/Http/Controllers/User/BackupScheduleController.php (see
- * {@see BackupsApi} for the line map).
+ * Backups of one project. The Engine owns the backup rows and the objects;
+ * the panel presents them in the old Client Area shape, resolves the one
+ * backup container and follows every `202` task so the CA's
+ * `async_status`/notifications end.
  */
 final class BackupService
 {
@@ -30,13 +40,13 @@ final class BackupService
         private readonly BackupDestination $destination,
         private readonly ProjectBackupDetails $details,
         private readonly DefaultBackupSchedule $startingSchedule,
+        private readonly BackupLimits $limits,
+        private readonly DeployState $deployState,
     ) {}
 
     /**
      * No backup container is configured on the Engine, so a backup cannot be
-     * stored; the CA shows the message on the create/automatic-backup form.
-     * The Engine exposes no `enabled` flag
-     * (`BackupContainerResource.php:15-24`), so the first container is used.
+     * stored. The Engine exposes no `enabled` flag, so the first container is used.
      */
     public const NO_CONTAINER_REFUSAL = 'Backups are not available until the Engine has a backup container.';
 
@@ -49,6 +59,60 @@ final class BackupService
     /** Old `api/custom_validation.invalid_frequency_settings` text. */
     public const INVALID_FREQUENCY = 'The automatic backup frequency settings are invalid.';
 
+    /** Cron runs a day-of-month only in months that have it: the 29th to 31st skip the shorter months. */
+    public const MONTH_DAY_OVER_28 = 'A monthly automatic backup runs on a day from 1 to 28, so that it runs every month. Choose a day from 1 to 28.';
+
+    /** The last day a monthly automatic backup may run on. */
+    private const int MAX_MONTH_DAY = 28;
+
+    /** Old `api/custom_validation.backups_limit_reached` text. */
+    public const LIMIT_REACHED = 'Backup cannot be created because the limit has been reached.';
+
+    /**
+     * The backups already take the plan's backup size (`backups_maximum_size`,
+     * GB). A backup's size is only known once it is written, so the limit is
+     * checked against what the backups already take.
+     */
+    public const SIZE_LIMIT_REACHED = 'Backup cannot be created because the backups already take %s GB of the plan\'s %s GB backup size limit. Delete a backup to make room.';
+
+    /** Old `api/messages.backup_space_not_available` text. */
+    public const SPACE_NOT_AVAILABLE = 'Not enough space available on the hosting account for backup.';
+
+    /** Old Client Area `notification.instance.backup.restoreLatest.inProgress` text. */
+    public const RESTORE_IN_PROGRESS = 'A backup restoration is already in progress.';
+
+    /** Old Client Area `notification.instance.backup.restoreLatest.none` text. */
+    public const NO_BACKUP_TO_RESTORE = 'There is no backup to restore.';
+
+    /** A caller confirmed a backup that is no longer the newest one it can restore. */
+    public const LATEST_BACKUP_CHANGED = 'A newer backup is available. Review the latest backup and try again.';
+
+    /**
+     * The panel still installs or imports WordPress on the project: a backup
+     * would hold the placeholder page and no database, and a restore would
+     * race the install.
+     */
+    public const INSTALLATION_IN_PROGRESS = DeployState::INSTALLATION_IN_PROGRESS;
+
+    /** A restore asked for the databases of a backup that holds none. */
+    public const NO_DATABASE_IN_BACKUP = 'This backup holds no database to restore.';
+
+    /** A restore asked for the files of a backup that holds none. */
+    public const NO_FILES_IN_BACKUP = 'This backup holds no files to restore.';
+
+    /** Another manual backup of the project is being started (the starts of one project take turns). */
+    public const START_BUSY = 'Another backup of this project is being started. Try again in a moment.';
+
+    /**
+     * The lock a project's manual backup start holds from the limit check
+     * until the Engine has the backup's row (+ the project id), so parallel
+     * starts count each other's backups.
+     */
+    public const START_LOCK = 'client-area:backup-start:';
+
+    /** The backup statuses (`async_status.*`) of a backup that is still being written, removed or restored. */
+    private const RUNNING = ['pending', 'in_progress'];
+
     /**
      * The project's backups, newest first, in the old `BackupResource` shape,
      * plus the `meta.usage` the CA's usage cards read.
@@ -57,15 +121,58 @@ final class BackupService
      */
     public function list(Application $application): array
     {
+        $rows = $this->rows($application);
+
+        $this->details->rememberBackups($application, $rows);
+
+        return [
+            'data' => $rows,
+            'meta' => ['usage' => $this->usage($rows, $this->limits->limitsFor($application))],
+        ];
+    }
+
+    /**
+     * The project's backups from the Engine, newest first, each presented.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function rows(Application $application): array
+    {
         $rows = [];
+        foreach ((new BackupsApi($application->engine()))->list($application->engineProject()) as $backup) {
+            $rows[] = $this->present($backup);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The old panel's backup usage: the manual and automatic backups counted,
+     * the size of every backup in GB with two decimals, each with the
+     * project's limit (null: unlimited). A backup being deleted counts for
+     * nothing, and a failed backup takes no place in the count (it holds no
+     * backup); its size, if the Engine kept any, still counts.
+     *
+     * @param  list<array<string, mixed>>  $rows  presented backups
+     * @param  array{manual_max: int|null, automatic_max: int|null, size_max: int|null, exclude_from_disk_quota: bool}  $limits
+     * @return array{manual_backups_number: array{total: int, max: int|null}, automatic_backups_number: array{total: int, max: int|null}, backups_size: array{total: float, max: int|null}}
+     */
+    private function usage(array $rows, array $limits): array
+    {
         $manual = 0;
         $automatic = 0;
         $size = 0;
-
-        foreach ((new BackupsApi($application->engine()))->list($application->engineProject()) as $backup) {
-            $row = $this->present($backup);
-            $rows[] = $row;
+        foreach ($rows as $row) {
+            // A backup being deleted is already gone for the limits: the
+            // Engine lists it until its delete task ends, and a manual backup
+            // made right after deleting the last one must not be refused.
+            if (in_array(Payload::object($row['async_status'] ?? null)['delete'] ?? null, self::RUNNING, true)) {
+                continue;
+            }
             $size += Payload::int($row['size'] ?? null) ?? 0;
+            if ((Payload::object($row['async_status'] ?? null)['create'] ?? null) === 'failed') {
+                continue;
+            }
             if ($row['type'] === 'automatic') {
                 $automatic++;
             } else {
@@ -73,23 +180,80 @@ final class BackupService
             }
         }
 
-        $this->details->rememberBackups($application, $rows);
-
         return [
-            'data' => $rows,
-            'meta' => ['usage' => [
-                'manual_backups_number' => ['total' => $manual, 'max' => null],
-                'automatic_backups_number' => ['total' => $automatic, 'max' => null],
-                'backups_size' => ['total' => $size, 'max' => null],
-            ]],
+            'manual_backups_number' => ['total' => $manual, 'max' => $limits['manual_max']],
+            'automatic_backups_number' => ['total' => $automatic, 'max' => $limits['automatic_max']],
+            'backups_size' => ['total' => round((float) $size / 1073741824.0, 2), 'max' => $limits['size_max']],
         ];
     }
 
     /**
-     * Start a manual backup (old BackupController::store). The CA's
-     * `backupDirectory`/`backupDatabase` become the Engine's `files`/`databases`;
-     * both false is refused before the Engine (old
-     * `backup_no_directory_or_database`).
+     * A manual backup the project's limits allow, as in the old panel: not
+     * while the manual backups have reached their number or all backups their
+     * size. Unless the plan keeps backups out of the disk quota, the project's
+     * files and databases must also fit in what the quota leaves.
+     *
+     * @throws ValidationException
+     */
+    public function assertCanCreateManual(Application $application, bool $files, bool $databases): void
+    {
+        $limits = $this->limits->limitsFor($application);
+
+        if ($limits['manual_max'] !== null || $limits['size_max'] !== null) {
+            $usage = $this->usage($this->rows($application), $limits);
+            $manual = $usage['manual_backups_number'];
+            $size = $usage['backups_size'];
+            if ($manual['max'] !== null && $manual['total'] >= $manual['max']) {
+                throw ValidationException::withMessages([self::LIMIT_REACHED]);
+            }
+            if ($size['max'] !== null && $size['total'] >= $size['max']) {
+                throw ValidationException::withMessages([sprintf(self::SIZE_LIMIT_REACHED, self::gb($size['total']), self::gb($size['max']))]);
+            }
+        }
+
+        if (! $limits['exclude_from_disk_quota'] && ! $this->hasBackupSpace($application, $files, $databases)) {
+            throw ValidationException::withMessages([self::SPACE_NOT_AVAILABLE]);
+        }
+    }
+
+    /** A size in GB as the usage card shows it: two decimals at most, no trailing zeros. */
+    private static function gb(float|int $value): string
+    {
+        return rtrim(rtrim(number_format((float) $value, 2, '.', ''), '0'), '.');
+    }
+
+    /**
+     * Room for a new backup: without a disk quota there is room; otherwise the
+     * project's files and databases must be smaller than the quota less the
+     * project's usage. The Engine reports the storage in MB.
+     */
+    private function hasBackupSpace(Application $application, bool $files, bool $databases): bool
+    {
+        if (! $files && ! $databases) {
+            return true;
+        }
+
+        $storage = Payload::object((new UsageApi($application->engine()))->usage($application->engineProject())['storage'] ?? null);
+        $maximum = Payload::limit($storage['maximum'] ?? null);
+        if ($maximum === null) {
+            return true;
+        }
+        $usage = (Payload::int($storage['usage'] ?? null) ?? 0) * 1048576;
+        $available = $maximum * 1048576 - $usage;
+
+        $required = $files ? $usage : 0;
+        if ($databases) {
+            foreach ((new MysqlApi($application->engine()))->databases($application->engineProject()) as $database) {
+                $required += Payload::int($database['size_bytes'] ?? null) ?? 0;
+            }
+        }
+
+        return $required < $available;
+    }
+
+    /**
+     * Start a manual backup. The CA's `backupDirectory`/`backupDatabase` become
+     * the Engine's `files`/`databases`; both false is refused before the Engine.
      *
      * @param  array<string, mixed>  $params  validated BackupStoreRequest
      * @return array{success: true, data: array<string, mixed>}
@@ -107,7 +271,25 @@ final class BackupService
         $backup = $this->start($application, $files, $databases, Payload::nullableString($params['backupNote'] ?? null));
         $this->watch($application, $backup, 'create');
 
-        return ['success' => true, 'data' => $this->present($backup)];
+        // The Engine's new row repeats the parts it was asked for, but a
+        // project without a database gets a backup without one: the answer
+        // does not promise a database the backup will not hold.
+        $row = $this->present($backup);
+        if ($databases && $row['database'] === true && $row['parts'] === null && ! $this->hasDatabase($application)) {
+            $row['database'] = false;
+        }
+
+        return ['success' => true, 'data' => $row];
+    }
+
+    /** Whether the project has a database; true when the Engine cannot say, so the asked-for flag stays. */
+    private function hasDatabase(Application $application): bool
+    {
+        try {
+            return (new MysqlApi($application->engine()))->databases($application->engineProject()) !== [];
+        } catch (EngineException) {
+            return true;
+        }
     }
 
     /**
@@ -122,25 +304,46 @@ final class BackupService
         if (in_array($application->status, ['pending', 'failed'], true)) {
             throw ValidationException::withMessages([self::INVALID_ACTION]);
         }
+        $this->assertNotInstalling($application);
 
-        return (new BackupsApi($application->engine()))->create($application->engineProject(), [
-            'container' => $this->container($application),
-            'files' => $files,
-            'databases' => $databases,
-            'note' => $note,
-        ]);
+        // The limit counts the Engine's backups, and a backup is counted only
+        // once the Engine has its row: the project's starts take turns, so
+        // parallel starts never all pass the limit.
+        try {
+            return Cache::lock(self::START_LOCK.$application->id, 120)->block(30, function () use ($application, $files, $databases, $note): array {
+                $this->assertCanCreateManual($application, $files, $databases);
+
+                return (new BackupsApi($application->engine()))->create($application->engineProject(), [
+                    'container' => $this->container($application),
+                    'files' => $files,
+                    'databases' => $databases,
+                    'note' => $note,
+                ]);
+            });
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages([self::START_BUSY]);
+        }
     }
 
     /**
-     * Restore a backup (old BackupController::restore). The CA sends booleans;
-     * the Engine filters by name: restoring only the files is `only.files`, only
-     * the databases is `exclude.files` (the database names are not known to the
-     * panel).
+     * Restore a backup. The CA sends booleans; the Engine filters by name:
+     * only the files is `only.files`, only the databases is `exclude.files`
+     * (the database names are not known to the panel).
      *
      * @param  array<string, mixed>  $params  validated RestoreBackupRequest
+     * @param  array<string, mixed>|null  $backup  the backup, presented, when the caller has read it
+     * @return array<string, mixed> the backup as the Engine answered the restore, presented, with its `task_id`
      */
-    public function restore(Application $application, int $backupId, array $params): void
+    public function restore(Application $application, int $backupId, array $params, ?array $backup = null): array
     {
+        $this->assertNotInstalling($application);
+        $this->assertNoWordPressOperation($application);
+
+        // Another project's backup is not found, whatever the body, as for a
+        // download or a delete: a refusal of the body would confirm it exists.
+        $api = new BackupsApi($application->engine());
+        $backup ??= $this->present($api->show($application->engineProject(), $backupId));
+
         $directory = (bool) ($params['restoreDirectory'] ?? false);
         $database = (bool) ($params['restoreDatabase'] ?? false);
         if (! $directory && ! $database) {
@@ -149,16 +352,16 @@ final class BackupService
             ]);
         }
 
-        // The CA's restore modal is the confirmation (it sends only
-        // `restoreDirectory`/`restoreDatabase`/`deleteExistingFiles`,
-        // BackupActionsMixin.js:310-337), so the panel sends `confirm:true`
-        // itself. A caller that sends `confirm:false` bypasses that modal
-        // confirmation and is refused before any Engine call.
+        // The CA's restore modal is the confirmation, so the panel sends
+        // `confirm:true` itself; a caller that sends `confirm:false` is refused
+        // before any Engine call.
         if (array_key_exists('confirm', $params) && (bool) $params['confirm'] === false) {
             throw ValidationException::withMessages([
                 'confirm' => ['Confirm the restore before restoring a backup.'],
             ]);
         }
+
+        $this->assertHolds($backup, $directory, $database);
 
         $engineParams = ['confirm' => true];
         if ($directory && ! $database) {
@@ -170,22 +373,251 @@ final class BackupService
             $engineParams['delete_existing_files'] = (bool) ($params['deleteExistingFiles'] ?? true);
         }
 
-        $backup = (new BackupsApi($application->engine()))->restore($application->engineProject(), $backupId, $engineParams);
+        // A database restore puts back the `home` and `siteurl` of the day of
+        // the backup; the watcher moves them back to where the site answers now.
+        $siteHost = $database ? self::siteHost($application) : null;
 
-        $this->watch($application, $backup, 'restore');
+        // The file manager and the WordPress tools refuse writes while the
+        // restore replaces the project ({@see ProjectReplaceMark}); the mark is
+        // set before the Engine call so a fast watcher cannot clear it first.
+        // A refused restore leaves a mark another restore or push set.
+        $owned = ProjectReplaceMark::start($application->id);
+
+        try {
+            $backup = $api->restore($application->engineProject(), $backupId, $engineParams);
+        } catch (Throwable $e) {
+            if ($owned) {
+                ProjectReplaceMark::end($application->id);
+            }
+
+            throw $e;
+        }
+
+        $this->watch($application, $backup, 'restore', siteHost: $siteHost);
+
+        // The restore runs as an Engine task: its id is the handle a caller
+        // (the MCP `backup_restore`) follows with `task_get`.
+        return $this->present($backup) + ['task_id' => Payload::int(Payload::object($backup['async_status'] ?? null)['task_id'] ?? null)];
     }
 
     /**
-     * Delete a backup (old BackupController::destroy). A backup the Engine is
-     * still writing is refused with the old key-0 text before any delete call.
-     * The Engine's raw status is `running` (`System/Project/Backup.php:66`),
-     * which {@see self::asyncStatus()} maps to the old `in_progress`.
+     * The host of the WordPress `home` option, lower-cased: where the site
+     * answers. Null for a project that is not WordPress, or when it cannot be
+     * read (the restore then changes no address).
+     */
+    public static function siteHost(Application $application): ?string
+    {
+        if ($application->type !== Application::TYPE_WORDPRESS) {
+            return null;
+        }
+
+        try {
+            $home = (new WordPressApi($application->engine(), $application->wordpressInstallPath()))
+                ->option($application->engineProject(), 'home');
+        } catch (Throwable) {
+            return null;
+        }
+
+        $url = Payload::nullableString(Payload::object($home)['value'] ?? null);
+        $host = $url === null ? null : parse_url($url, PHP_URL_HOST);
+
+        return is_string($host) && $host !== '' ? strtolower($host) : null;
+    }
+
+    /**
+     * @throws ValidationException while the panel installs WordPress on the project
+     */
+    private function assertNotInstalling(Application $application): void
+    {
+        if ($this->deployState->panelInstallRunning($application)) {
+            throw ValidationException::withMessages([self::INSTALLATION_IN_PROGRESS]);
+        }
+    }
+
+    /**
+     * A plugin, theme or core install or update the panel queued runs WP-CLI on the files and the database the
+     * restore replaces, and the Engine does not know about it. The restore answers the busy 409 the Engine gives a
+     * restore during a backup. A row older than the job's own time limit is a dead worker's and blocks nothing.
+     *
+     * @throws EngineRequestException 409 while such an operation is queued or running
+     */
+    private function assertNoWordPressOperation(Application $application): void
+    {
+        $running = WordPressAsyncStatus::query()
+            ->where('application_id', $application->id)
+            ->whereIn('status', [WordPressAsyncStatus::PENDING, WordPressAsyncStatus::IN_PROGRESS])
+            ->where('updated_at', '>=', now()->subSeconds(RunWordPressActionJob::TIMEOUT_SECONDS))
+            ->exists();
+        if ($running) {
+            throw new EngineRequestException(409, EngineText::SAFE_REFUSAL);
+        }
+    }
+
+    /**
+     * A restore asks only for parts the backup holds: with no filter the Engine
+     * restores whatever the backup has and reports success. A backup whose
+     * parts are not known yet is left to the Engine.
+     *
+     * @param  array<string, mixed>  $backup  presented backup
+     *
+     * @throws ValidationException
+     */
+    private function assertHolds(array $backup, bool $directory, bool $database): void
+    {
+        $parts = $backup['parts'] ?? null;
+        if (! is_array($parts)) {
+            return;
+        }
+
+        if ($database && ($parts['databases'] ?? []) === []) {
+            throw ValidationException::withMessages(['restoreDatabase' => [self::NO_DATABASE_IN_BACKUP]]);
+        }
+        if ($directory && ($parts['files'] ?? false) !== true && ($parts['volumes'] ?? []) === []) {
+            throw ValidationException::withMessages(['restoreDirectory' => [self::NO_FILES_IN_BACKUP]]);
+        }
+    }
+
+    /**
+     * The backup "Restore Latest Backup" restores, and whether a restore runs
+     * now: the confirmation shows this backup's date, and a REST key or an MCP
+     * tool can ask the same.
+     *
+     * @return array{data: array<string, mixed>|null, restore_in_progress: bool}
+     */
+    public function latest(Application $application): array
+    {
+        $rows = $this->rows($application);
+
+        return [
+            'data' => self::latestRestorable($rows),
+            'restore_in_progress' => self::restoreRunning($rows),
+        ];
+    }
+
+    /**
+     * Restore the newest restorable backup, as the old one-click "Restore
+     * Latest Backup" did: refused while any restore runs or when no backup
+     * qualifies; the files replace the current ones unless the part flags pick
+     * less. The caller names the backup it confirmed (`backupId`) and is
+     * refused when a newer one has become the latest since.
+     *
+     * @param  array<string, mixed>  $params  validated RestoreLatestBackupRequest
+     * @return array<string, mixed> the restored backup, presented
+     *
+     * @throws ValidationException
+     */
+    public function restoreLatest(Application $application, array $params): array
+    {
+        $rows = $this->rows($application);
+        if (self::restoreRunning($rows)) {
+            throw ValidationException::withMessages([self::RESTORE_IN_PROGRESS]);
+        }
+
+        $latest = self::latestRestorable($rows);
+        if ($latest === null) {
+            throw ValidationException::withMessages([self::NO_BACKUP_TO_RESTORE]);
+        }
+
+        $id = Payload::int($latest['id']) ?? 0;
+        $confirmed = Payload::int($params['backupId'] ?? null);
+        if ($confirmed !== null && $confirmed !== $id) {
+            throw ValidationException::withMessages(['backupId' => [self::LATEST_BACKUP_CHANGED]]);
+        }
+
+        $restore = [
+            'restoreDirectory' => (bool) $latest['directory'],
+            'restoreDatabase' => (bool) $latest['database'],
+            'deleteExistingFiles' => (bool) $latest['directory'],
+        ];
+        // The by-id route's part flags, when given, pick what is restored here
+        // too. restore() refuses a body that picks neither.
+        if (array_key_exists('restoreDirectory', $params) || array_key_exists('restoreDatabase', $params)) {
+            $restore['restoreDirectory'] = (bool) ($params['restoreDirectory'] ?? false);
+            $restore['restoreDatabase'] = (bool) ($params['restoreDatabase'] ?? false);
+            $restore['deleteExistingFiles'] = $restore['restoreDirectory'];
+        }
+        if (array_key_exists('deleteExistingFiles', $params) && $params['deleteExistingFiles'] !== null) {
+            $restore['deleteExistingFiles'] = (bool) $params['deleteExistingFiles'];
+        }
+        if (array_key_exists('confirm', $params)) {
+            $restore['confirm'] = (bool) $params['confirm'];
+        }
+        $this->restore($application, $id, $restore, $latest);
+
+        // The row was read before the restore: answer the restore it just
+        // queued, not the previous one's `finished`.
+        $latest['async_status'] = ['restore' => 'in_progress'] + Payload::object($latest['async_status'] ?? null);
+
+        return $latest;
+    }
+
+    /**
+     * The newest backup that can be restored: completed with items, not being
+     * removed or left half-removed, and holding files or databases.
+     *
+     * @param  list<array<string, mixed>>  $rows  presented backups
+     * @return array<string, mixed>|null
+     */
+    private static function latestRestorable(array $rows): ?array
+    {
+        $latest = null;
+        foreach ($rows as $row) {
+            $status = Payload::object($row['async_status'] ?? null);
+            $delete = Payload::nullableString($status['delete'] ?? null);
+            if (Payload::nullableString($status['create'] ?? null) !== 'finished'
+                || in_array($delete, [...self::RUNNING, 'failed'], true)
+                || Payload::objects($row['items'] ?? null) === []
+                || (! $row['directory'] && ! $row['database'])) {
+                continue;
+            }
+            if ($latest === null || self::newer($row, $latest)) {
+                $latest = $row;
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  array<string, mixed>  $than
+     */
+    private static function newer(array $row, array $than): bool
+    {
+        $date = Payload::int($row['date'] ?? null) ?? 0;
+        $thanDate = Payload::int($than['date'] ?? null) ?? 0;
+
+        return $date === $thanDate
+            ? (Payload::int($row['id'] ?? null) ?? 0) > (Payload::int($than['id'] ?? null) ?? 0)
+            : $date > $thanDate;
+    }
+
+    /**
+     * Whether a restore of any of the backups is queued or running.
+     *
+     * @param  list<array<string, mixed>>  $rows  presented backups
+     */
+    private static function restoreRunning(array $rows): bool
+    {
+        foreach ($rows as $row) {
+            $restore = Payload::nullableString(Payload::object($row['async_status'] ?? null)['restore'] ?? null);
+            if (in_array($restore, self::RUNNING, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Delete a backup. A backup the Engine is still writing (`running`, the
+     * old `in_progress`) is refused with the old key-0 text before any delete call.
      */
     public function delete(Application $application, int $backupId): void
     {
         $api = new BackupsApi($application->engine());
         $current = $api->show($application->engineProject(), $backupId);
-        if (($this->asyncStatus($current)['create'] ?? null) === 'in_progress') {
+        if (($this->asyncStatus($current)['create'] ?? null) === 'in_progress' && ! self::createTaskEnded($application, $current)) {
             throw ValidationException::withMessages([self::CANNOT_DELETE_BACKUP]);
         }
 
@@ -193,6 +625,30 @@ final class BackupService
         $backup = $api->delete($application->engineProject(), $backupId);
 
         $this->watch($application, $backup, 'delete', $snapshot);
+    }
+
+    /**
+     * Whether the Engine task that writes a `running` backup has ended: a
+     * worker killed mid-backup leaves the row `running` after the Engine
+     * retired its task. Unknown counts as still running.
+     *
+     * @param  array<string, mixed>  $backup  the Engine's backup row
+     */
+    private static function createTaskEnded(Application $application, array $backup): bool
+    {
+        $status = Payload::object($backup['async_status'] ?? null);
+        $taskId = Payload::int($status['backup_task_id'] ?? null) ?? Payload::int($status['task_id'] ?? null);
+        if ($taskId === null || $taskId <= 0) {
+            return false;
+        }
+
+        try {
+            $task = $application->engine()->task($taskId);
+        } catch (EngineException) {
+            return false;
+        }
+
+        return in_array(Payload::string($task['status'] ?? ''), ['completed', 'failed', 'cancelled'], true);
     }
 
     /**
@@ -205,15 +661,12 @@ final class BackupService
     }
 
     /**
-     * The project's automatic-backup settings (old
-     * AutomaticBackupController::show), mapped from the Engine's one schedule.
+     * The project's automatic-backup settings, mapped from the Engine's one schedule.
      *
-     * `store_configured` says whether the project has a backup store to use
-     * (the card shows "Configure a backup store" instead of Activate when it has
-     * not); on an Engine error the key is omitted, like before it existed.
-     *
-     * A project without a schedule answers `never` with the panel's default cron
-     * for it ({@see DefaultBackupSchedule}), so the dialog opens at that time.
+     * `store_configured` says whether the project has a backup store to use;
+     * on an Engine error the key is omitted. A project without a schedule
+     * answers `never` with the panel's default cron for it
+     * ({@see DefaultBackupSchedule}), so the dialog opens at that time.
      *
      * @return array{location: null, frequency: string, cron_frequency: string|null, cron_minute: string, cron_hour: string, cron_day_of_month: string, cron_day_of_week: string, rotation: null, store_configured?: bool}
      */
@@ -226,19 +679,17 @@ final class BackupService
         try {
             $presented['store_configured'] = $this->destination->containerFor($application) !== null;
         } catch (EngineException) {
-            // Undefined = today's behavior: the card still shows the schedule.
+            // Omitted: the card still shows the schedule.
         }
 
         return $presented;
     }
 
     /**
-     * Create/replace/remove the automatic-backup schedule (old
-     * AutomaticBackupController::update). `never` removes it; the other
-     * frequencies build the Engine's UTC cron, with the destination's
+     * Create/replace/remove the automatic-backup schedule. `never` removes it;
+     * the other frequencies build the Engine's UTC cron, with the destination's
      * `keep_last` (the Engine's default 7 unless the paid edition's container
-     * or plan sets the automatic-backup limit; the old model had no rotation
-     * column).
+     * or plan sets the automatic-backup limit).
      *
      * @param  array<string, mixed>  $params  validated AutomaticBackupRequest
      */
@@ -257,6 +708,14 @@ final class BackupService
         $cron = $this->cronFor($frequency, $params);
         if ($cron === null || ! CronExpression::isValidExpression($cron)) {
             throw ValidationException::withMessages([self::INVALID_FREQUENCY]);
+        }
+        $parts = (new CronExpression($cron))->getParts();
+        // A schedule given only as `cron_frequency` must be the frequency it is sent with.
+        if ($frequency !== 'custom' && $this->frequencyOf($parts) !== $frequency) {
+            throw ValidationException::withMessages([self::INVALID_FREQUENCY]);
+        }
+        if ($frequency === 'monthly' && (int) $parts[2] > self::MAX_MONTH_DAY) {
+            throw ValidationException::withMessages(['cron_day_of_month' => [self::MONTH_DAY_OVER_28]]);
         }
 
         $schedule = [
@@ -281,16 +740,17 @@ final class BackupService
 
     /**
      * One `GET backups` row in the old `BackupResource` shape: `date` is unix
-     * seconds (the CA appends `000`), `size` is bytes, `type` is
-     * manual/automatic and `async_status` maps the Engine's
-     * `backup`/`restore`/`delete` keys to the CA's `create`/`restore`/`delete`.
+     * seconds, `size` is bytes, `type` is manual/automatic and `async_status`
+     * maps the Engine's `backup`/`restore`/`delete` keys to the CA's
+     * `create`/`restore`/`delete`.
      *
-     * Each item also reports the Engine `details.type` (`files`, `volume`,
-     * `database`) and `details.name`, and the row reports `parts`: what the
-     * backup really holds (`files`, `volumes` and `databases` names in Engine
-     * order). `parts` is null while the backup is not completed (items are
-     * saved one by one), when it has no items or when no item has a known
-     * type (older Engine), so the CA falls back to `directory`/`database`.
+     * `parts` is what the backup really holds (`files`, `volumes`, `databases`
+     * names); null while it is not completed or when no item has a known type,
+     * so the CA falls back to `directory`/`database`.
+     *
+     * `encryption` is how the manifest is protected ({@see BackupEncryption}):
+     * `{state, cipher, key_fingerprint, readable}`, `readable` false when the
+     * server does not hold the key; null from an Engine that does not say.
      *
      * @param  array<string, mixed>  $backup
      * @return array<string, mixed>
@@ -306,10 +766,8 @@ final class BackupService
         $volumes = [];
         $databases = [];
         foreach (Payload::objects($backup['items'] ?? null) as $item) {
-            // The Engine's item `details.type` is `files`, `volume` or
-            // `database` (Engine `System/Project/Backup.php:746-747`), so each
-            // row reports only its own contents; the backup-level flags are not
-            // copied onto every item.
+            // Each item reports only its own contents (Engine `details.type`);
+            // the backup-level flags are not copied onto every item.
             $details = Payload::object($item['details'] ?? null);
             $type = Payload::nullableString($details['type'] ?? null);
             $name = Payload::nullableString($details['name'] ?? null);
@@ -335,6 +793,13 @@ final class BackupService
             ? null
             : ['files' => $hasFiles, 'volumes' => $volumes, 'databases' => $databases];
 
+        // The flags are what the backup was asked to hold until its parts are
+        // known, then what it holds.
+        if ($parts !== null) {
+            $directory = $directory && ($hasFiles || $volumes !== []);
+            $database = $database && $databases !== [];
+        }
+
         return [
             'id' => Payload::int($backup['id'] ?? null),
             'type' => Payload::nullableString($backup['kind'] ?? null) === 'scheduled' ? 'automatic' : 'manual',
@@ -345,11 +810,15 @@ final class BackupService
             'version' => null,
             'date' => $this->timestamp($backup['created_at'] ?? null),
             'note' => Payload::nullableString($backup['note'] ?? null),
+            // Why a backup failed; a failed row otherwise answers only
+            // `async_status.create: failed`.
+            'error' => Payload::nullableString($backup['error'] ?? null),
             'directory' => $directory,
             'database' => $database,
             'parts' => $parts,
             'async_status' => $this->asyncStatus($backup),
             'items' => $items,
+            'encryption' => BackupEncryption::present($backup),
         ];
     }
 
@@ -374,10 +843,9 @@ final class BackupService
     }
 
     /**
-     * The old `AutomaticBackupResource` of a project without a schedule: the
-     * frequency `never` (the switch stays off) with the cron the panel would
-     * give the project ({@see DefaultBackupSchedule}), so the dialog opens at
-     * that time instead of midnight.
+     * The old `AutomaticBackupResource` of a project without a schedule:
+     * frequency `never` with the cron the panel would give the project
+     * ({@see DefaultBackupSchedule}), so the dialog opens at that time.
      *
      * @return array{location: null, frequency: string, cron_frequency: string|null, cron_minute: string, cron_hour: string, cron_day_of_month: string, cron_day_of_week: string, rotation: null}
      */
@@ -413,7 +881,8 @@ final class BackupService
             'cron_minute' => $parts[0],
             'cron_hour' => $parts[1],
             'cron_day_of_month' => $parts[2],
-            'cron_day_of_week' => $parts[4],
+            // Sunday is `0` or `7` in a cron; the dialog and the PUT know `0`-`6` only.
+            'cron_day_of_week' => $parts[4] === '7' ? '0' : $parts[4],
             'rotation' => null,
         ];
     }
@@ -421,19 +890,28 @@ final class BackupService
     /**
      * The old frequency word from the cron fields: a wildcard day-of-month and
      * day-of-week is daily, a set day-of-week is weekly, a set day-of-month is
-     * monthly, anything else is custom.
+     * monthly. Only a cron at one minute of one hour with at most one single
+     * day set can be built again by the PUT; anything else (an hourly cron, a
+     * weekday range) is custom.
      *
      * @param  array<int|string, string>  $parts  cron parts (`minute hour dom month dow`)
      */
     private function frequencyOf(array $parts): string
     {
+        $minute = $parts[0] ?? '*';
+        $hour = $parts[1] ?? '*';
         $dayOfMonth = $parts[2] ?? '*';
+        $month = $parts[3] ?? '*';
         $dayOfWeek = $parts[4] ?? '*';
 
-        if ($dayOfWeek !== '*' && $dayOfMonth === '*') {
+        if (! ctype_digit($minute) || ! ctype_digit($hour) || $month !== '*') {
+            return 'custom';
+        }
+
+        if ($dayOfWeek !== '*' && $dayOfMonth === '*' && ctype_digit($dayOfWeek)) {
             return 'weekly';
         }
-        if ($dayOfMonth !== '*' && $dayOfWeek === '*') {
+        if ($dayOfMonth !== '*' && $dayOfWeek === '*' && ctype_digit($dayOfMonth)) {
             return 'monthly';
         }
         if ($dayOfMonth === '*' && $dayOfWeek === '*') {
@@ -451,6 +929,12 @@ final class BackupService
      */
     private function cronFor(string $frequency, array $params): ?string
     {
+        // A caller may send the schedule as `cron_frequency` alone (the GET's own field).
+        $cron = Payload::nullableString($params['cron_frequency'] ?? null);
+        if ($frequency !== 'custom' && $cron !== null && trim($cron) !== '' && ! self::sendsCronFields($params)) {
+            return trim($cron);
+        }
+
         $minute = $this->cronPart($params['cron_minute'] ?? null, '0');
         $hour = $this->cronPart($params['cron_hour'] ?? null, '0');
 
@@ -461,6 +945,23 @@ final class BackupService
             'custom' => Payload::nullableString($params['cron_frequency'] ?? null),
             default => null,
         };
+    }
+
+    /**
+     * Whether any of the schedule's own fields is sent: they win over a `cron_frequency` sent beside them, which the
+     * Client Area's dialog sends unchanged from the GET.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private static function sendsCronFields(array $params): bool
+    {
+        foreach (['cron_minute', 'cron_hour', 'cron_day_of_month', 'cron_day_of_week'] as $field) {
+            if (($params[$field] ?? null) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -495,10 +996,15 @@ final class BackupService
      * @param  array<string, mixed>  $backup
      * @param  array<string, mixed>  $snapshot
      */
-    private function watch(Application $application, array $backup, string $action, array $snapshot = []): void
+    private function watch(Application $application, array $backup, string $action, array $snapshot = [], ?string $siteHost = null): void
     {
         $taskId = Payload::int(Payload::object($backup['async_status'] ?? null)['task_id'] ?? null);
         if ($taskId === null) {
+            // No watcher will end the restore's mark.
+            if ($action === 'restore') {
+                ProjectReplaceMark::end($application->id);
+            }
+
             return;
         }
 
@@ -510,6 +1016,7 @@ final class BackupService
             "user.instance.backup.{$action}_finished",
             "user.instance.backup.{$action}_failed",
             $snapshot === [] ? $this->present($backup) : $snapshot,
+            siteHost: $siteHost,
         )->onConnection('database');
     }
 

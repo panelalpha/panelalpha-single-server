@@ -5,15 +5,10 @@ namespace PanelAlpha\ClientArea\Contracts;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * Where a project's backups go: the Engine
- * backup container a manual backup and the automatic-backup schedule use, and
- * how many automatic backups the schedule keeps.
- *
- * The controller's default (`Hosting\FirstEngineBackupContainer`) is the first
- * container the Engine lists and the Engine's own retention. The paid Admin
- * Area binds its container rules (the old `Application::matchBackupContainer()`:
- * instance, service, client, plan, server, server group) and the matched
- * container's or the plan's automatic-backup limit.
+ * Where a project's backups go (the Engine backup container) and how many
+ * automatic backups the schedule keeps. The default is the first container the
+ * Engine lists; the paid Admin Area binds its container rules (old
+ * `Application::matchBackupContainer()`).
  */
 interface BackupDestination
 {

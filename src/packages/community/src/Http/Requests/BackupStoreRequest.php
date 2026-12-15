@@ -31,13 +31,11 @@ class BackupStoreRequest extends FormRequest
     }
 
     /**
-     * @param  array<array-key, mixed>|null  $input  the request body, to pick the driver's credential rules
      * @return array<string, mixed>
      */
-    public function rules(?array $input = null): array
+    public function rules(): array
     {
-        $input ??= $this->all();
-        $driver = Payload::string($input['driver'] ?? null);
+        $driver = Payload::string($this->input('driver'));
 
         $location = ['required', 'string', 'max:255'];
         if ($driver === 'local') {

@@ -8,7 +8,9 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use PanelAlpha\ApiLogs\ApiActivityLog;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\ActivityLog;
 use PanelAlpha\ClientArea\Models\GitOperation;
@@ -17,8 +19,8 @@ use Tests\TestCase;
 
 /**
  * Retention: activity_logs, notifications and git_operations are pruned past
- * their TTL. The `deploy_logs` retention left with the table (the Engine keeps
- * its own deploy logs; the task tails keep their newest ten, `DeployHistoryTest`).
+ * their TTL. There is no `deploy_logs` retention: the Engine keeps its own
+ * deploy logs, and the task tails keep their newest ten (`DeployHistoryTest`).
  */
 class RetentionTest extends TestCase
 {
@@ -49,13 +51,108 @@ class RetentionTest extends TestCase
         $this->assertSame(1, ActivityLog::query()->where('action', 'recent')->count());
     }
 
+    public function test_api_activity_logs_are_pruned_after_30_days(): void
+    {
+        $user = User::factory()->create();
+        $row = static fn (string $name): ApiActivityLog => ApiActivityLog::query()->create([
+            'kind' => ApiActivityLog::KIND_REST, 'token_type' => ApiActivityLog::TOKEN_REST, 'token_id' => 1, 'token_name' => $name,
+            'user_id' => $user->id, 'engine_id' => 1, 'method' => 'GET', 'path' => '/projects', 'status' => '200', 'duration_ms' => 5,
+        ]);
+        $row('old')->forceFill(['created_at' => now()->subDays(31)])->save();
+        $row('recent')->forceFill(['created_at' => now()->subDays(29)])->save();
+
+        $this->artisan('model:prune', ['--model' => [ApiActivityLog::class]])->assertSuccessful();
+
+        $this->assertSame(['recent'], ApiActivityLog::query()->pluck('token_name')->all());
+    }
+
+    public function test_the_api_activity_retention_follows_its_config(): void
+    {
+        config(['api-logs.retention_days' => 7]);
+        $user = User::factory()->create();
+        $row = static fn (string $name): ApiActivityLog => ApiActivityLog::query()->create([
+            'kind' => ApiActivityLog::KIND_MCP, 'token_type' => ApiActivityLog::TOKEN_MCP, 'token_id' => 1, 'token_name' => $name,
+            'user_id' => $user->id, 'engine_id' => 1, 'action' => 'project_list', 'status' => 'success', 'duration_ms' => 5,
+        ]);
+        $row('old')->forceFill(['created_at' => now()->subDays(8)])->save();
+        $row('recent')->forceFill(['created_at' => now()->subDays(6)])->save();
+
+        $this->artisan('model:prune', ['--model' => [ApiActivityLog::class]])->assertSuccessful();
+
+        $this->assertSame(['recent'], ApiActivityLog::query()->pluck('token_name')->all());
+    }
+
+    public function test_an_api_activity_row_is_kept_for_exactly_its_retention(): void
+    {
+        Carbon::setTestNow('2026-11-25 12:00:00');
+        $this->apiRow('at the limit', now()->subDays(30));
+        $this->apiRow('a second past', now()->subDays(30)->subSecond());
+
+        $this->artisan('model:prune', ['--model' => [ApiActivityLog::class]])->assertSuccessful();
+
+        $this->assertSame(['at the limit'], ApiActivityLog::query()->pluck('token_name')->all());
+    }
+
+    /**
+     * @return array<string, array{mixed}>
+     */
+    public static function unusableRetentions(): array
+    {
+        return ['zero' => [0], 'negative' => [-5]];
+    }
+
+    #[DataProvider('unusableRetentions')]
+    public function test_an_api_activity_retention_below_one_day_is_the_default(mixed $days): void
+    {
+        config(['api-logs.retention_days' => $days]);
+        $this->apiRow('old', now()->subDays(ApiActivityLog::RETENTION_DAYS + 1));
+        $this->apiRow('recent', now()->subDays(ApiActivityLog::RETENTION_DAYS - 1));
+
+        $this->artisan('model:prune', ['--model' => [ApiActivityLog::class]])->assertSuccessful();
+
+        $this->assertSame(['recent'], ApiActivityLog::query()->pluck('token_name')->all());
+    }
+
+    public function test_the_scheduled_api_activity_prune_runs_daily_and_prunes_only_the_old_rows(): void
+    {
+        config(['api-logs.retention_days' => 7]);
+        $this->apiRow('old', now()->subDays(8));
+        $this->apiRow('recent', now()->subDays(6));
+        $this->apiRow('admin old', now()->subDays(8), ['user_id' => null, 'admin_id' => 3, 'token_type' => ApiActivityLog::TOKEN_ADMIN]);
+
+        $event = collect($this->app->make(Schedule::class)->events())
+            ->first(static fn ($event): bool => $event->description === 'prune-api-activity-logs');
+        $this->assertNotNull($event, 'prune-api-activity-logs is not scheduled.');
+        $this->assertSame('0 0 * * *', $event->expression);
+        $this->assertFalse($event->withoutOverlapping);
+
+        // The entry's own command, run in this process.
+        $this->assertSame(1, preg_match("/ '?model:prune'? (.+)$/", (string) $event->command, $match), (string) $event->command);
+        preg_match_all("/--model='([^']+)'/", $match[1], $models);
+        $this->assertSame([ApiActivityLog::class], $models[1]);
+        $this->artisan('model:prune', ['--model' => $models[1]])->assertSuccessful();
+
+        $this->assertSame(['recent'], ApiActivityLog::query()->pluck('token_name')->all());
+    }
+
+    /**
+     * @param  array<string, mixed>  $columns
+     */
+    private function apiRow(string $name, \DateTimeInterface $at, array $columns = []): void
+    {
+        $user = User::query()->first() ?? User::factory()->create();
+        ApiActivityLog::query()->create($columns + [
+            'kind' => ApiActivityLog::KIND_REST, 'token_type' => ApiActivityLog::TOKEN_REST, 'token_id' => 1, 'token_name' => $name,
+            'user_id' => $user->id, 'engine_id' => 1, 'method' => 'GET', 'path' => '/projects', 'status' => '200', 'duration_ms' => 5,
+        ])->forceFill(['created_at' => $at])->save();
+    }
+
     public function test_the_scheduled_prune_event_targets_prunable_models(): void
     {
         // The scheduler registers `model:prune --model=…` in routes/console.php
-        // (the host's notifications) and in the controller's provider (the
-        // activity log, and the git-operation log, which moved from
-        // client-area-legacy's own entry), so each package
-        // prunes only its own models. `model:prune`
+        // (the host's notifications), in the controller's provider (the
+        // activity log and the git-operation log) and in panelalpha/api-logs' (the
+        // API activity log), so each package prunes only its own models. `model:prune`
         // silently skips a class it cannot find, so every
         // scheduled model of every entry must exist *and* be prunable – a wrong
         // `App\Models\…` class would stay green otherwise.
@@ -63,7 +160,7 @@ class RetentionTest extends TestCase
             ->filter(fn ($event) => str_contains((string) $event->command, 'model:prune'))
             ->values();
 
-        $this->assertCount(2, $events, 'Expected the host and the controller model:prune entries (legacy has none).');
+        $this->assertCount(3, $events, 'Expected the host, the controller and the API log model:prune entries (legacy has none).');
 
         $byName = [];
         foreach ($events as $event) {
@@ -72,6 +169,7 @@ class RetentionTest extends TestCase
         }
 
         $this->assertSame([
+            'prune-api-activity-logs' => [ApiActivityLog::class],
             'prune-client-area-tables' => [ActivityLog::class, GitOperation::class],
             'prune-panel-tables' => [Notification::class],
         ], collect($byName)->sortKeys()->all());
@@ -128,11 +226,9 @@ class RetentionTest extends TestCase
     }
 
     /**
-     * Each legacy TTL is read from the legacy `client-area-legacy`
-     * key; the notifications TTL from the host's `notifications`
-     * key; the activity TTL from the controller's `client-area`
-     * key; the git-operation TTL from `client-area` too. A non-default TTL proves the reader, which a test at the default
-     * cannot.
+     * The notifications TTL is read from the host's `notifications` key, the
+     * activity and git-operation TTLs from the controller's `client-area` key.
+     * A non-default TTL proves the reader, which a test at the default cannot.
      *
      * @return array<string, array{string}>
      */
