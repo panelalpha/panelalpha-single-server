@@ -38,7 +38,7 @@ Sites, domeinen, back-ups en staging in je browser. Het draait op PanelAlpha Eng
 <p>
 <a href="#stap-1-installeer-het-paneel-op-je-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Vereist PanelAlpha Engine 2.3.0 of nieuwer"></a>
 <a href="#stap-1-installeer-het-paneel-op-je-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Ondersteunde systemen"></a>
-<a href="#licentie"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licentie"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Word lid van Discord"></a>
 </p>
 
@@ -55,7 +55,7 @@ De Community-editie is voor één persoon en heeft geen projectlimiet. In het pa
 - Een WordPress-site maken, een app uit Git of uit bestanden uitrollen of een geteste app uit de catalogus van PanelAlpha GO! installeren
 - Een WordPress-site van een andere host importeren
 - Domeinen toevoegen, met certificaten van Let's Encrypt
-- Back-ups met de hand of volgens een schema maken en terugzetten
+- Back-ups handmatig of volgens een schema maken en terugzetten
 - Een stagingkopie van een site bijhouden en live zetten
 - Databases, cronjobs, FTP- en SFTP-accounts en PHP-instellingen beheren
 - Bezoekersstatistieken, gebruik en logs bekijken
@@ -64,7 +64,7 @@ De Community-editie is voor één persoon en heeft geen projectlimiet. In het pa
 
 ## Hoe het werkt
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Rondleiding door het paneel: een project maken vanuit PanelAlpha GO!, de projectpagina, staging en Push To Live, en Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Bekijk de hele rondleiding (2,5 min, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Rondleiding door het paneel: een project maken vanuit PanelAlpha GO!, de projectpagina, staging met Push To Live en Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Bekijk de hele rondleiding (2,5 min, MP4)</a></div>
 
 Het paneel is één project op de Engine, in een eigen container. Als je een site maakt, vraagt het paneel de Engine-API dat te doen, en de Engine geeft die site een eigen project. Als je het paneel verwijdert, wordt alleen het project van het paneel gewist. Je sites blijven draaien.
 
@@ -79,7 +79,7 @@ PanelAlpha Engine bedien je vanuit een AI-assistent of met het commando `pae` op
 Je hebt een verse server nodig met Debian 12/13 of Ubuntu 22.04/24.04/26.04, 2 GB RAM, `root`-toegang via SSH en een domein dat ernaar wijst. **Poort 80 moet voor iedereen open staan**, omdat Let's Encrypt die gebruikt.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
 Alle opties en de Engine-versie die het paneel nodig heeft: [Het paneel installeren](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
@@ -120,13 +120,13 @@ Kies **Manage** bij een project om het te openen. De tabbladen zijn **Project De
 ## Alles wat een site nodig heeft, in het paneel
 
 - **Domeinen en HTTPS.** Laat je eigen domein naar een site wijzen, voeg meer domeinen en doorverwijzingen toe en geef elk een Let's Encrypt-certificaat. Heb je nog geen domein, gebruik dan een gratis subdomein als je server er een biedt. [Domeinen en SSL](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/domains-and-ssl)
-- **Back-ups die je kunt terugzetten.** Maak back-ups met de hand of dagelijks, wekelijks of maandelijks, naar S3, SFTP, FTP, FTPS of een lokale map. Bij een WordPress-site kun je de bestanden en de database apart terugzetten. [Back-ups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
-- **Staging.** Maak een kopie van een site, probeer daar je wijzigingen uit en zet dan de bestanden, de hele database of geselecteerde tabellen naar de live site. Een Git-project kan een branch naar staging uitrollen en productie met rust laten. [Staging en voorbeeld](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
+- **Back-ups die je kunt terugzetten.** Maak back-ups handmatig of dagelijks, wekelijks of maandelijks, naar S3, SFTP, FTP, FTPS of een lokale map. Bij een WordPress-site kun je de bestanden en de database apart terugzetten. [Back-ups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
+- **Staging.** Maak een kopie van een site, probeer daar je wijzigingen uit en zet dan de bestanden, de hele database of geselecteerde tabellen over naar de live site. Een Git-project kan een branch naar staging uitrollen en productie met rust laten. [Staging en voorbeeld](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
 - **Git.** Zie hoeveel commits de site achterloopt, rol opnieuw uit, wissel van branch en volg het deploylog terwijl het loopt. Met auto-deploy aan rolt een push naar GitHub, GitLab of Bitbucket de site opnieuw uit. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
 - **WordPress.** Log zonder wachtwoord in op het dashboard, werk WordPress en WooCommerce bij, installeer plugins en thema's op hun wordpress.org-naam, beheer WordPress-gebruikers en zet automatische updates aan. [WordPress beheren](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Bestanden, FTP en SFTP.** Bewerk, upload, zip en unzip bestanden in de bestandsbeheerder, of geef een programma zoals FileZilla een FTP- of SFTP-account. [Bestanden en toegang](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Databases.** Maak MySQL-databases en gebruikers, stel hun rechten in en open phpMyAdmin vanuit het paneel. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Statistieken en logs.** Bezoeken per land, verwijzer en apparaat, bandbreedte, de CPU, het RAM en de schijf van de hele server, en de PHP- en webserverlogs van elke site. [Statistieken en logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Statistieken en logs.** Zie bezoeken per land, verwijzer en apparaat, de bandbreedte en de CPU, het RAM en de schijf van de hele server. Elke site heeft ook zijn PHP- en webserverlogs. [Statistieken en logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Verbind je AI-assistent
 
@@ -151,7 +151,7 @@ Vraag dan in de chat, bijvoorbeeld `List my projects.`
 
 </div>
 
-Elk van deze tools heeft een eigen pagina in **Connect AI**, en **Other tool** dekt alles wat verder MCP spreekt. De assistent kan bij je live en staging projecten. Hij kan geen instellingen voor de hele server wijzigen, geen projectlimieten wijzigen, geen project opschorten en het eigen project van het paneel niet aanraken. **MCP URL & tokens** toont je tokens en laat je er een intrekken, en **Activity Log** toont elk verzoek: [Connect AI](https://www.panelalpha.com/documentation/single-server-edition/the-panel/connect-ai).
+Elk van deze tools heeft een eigen pagina in **Connect AI**, en **Other tool** dekt alles wat verder MCP ondersteunt. De assistent kan bij je live- en stagingprojecten. Hij kan geen instellingen voor de hele server wijzigen, geen projectlimieten wijzigen, geen project opschorten en het eigen project van het paneel niet aanraken. **MCP URL & tokens** toont je tokens en laat je er een intrekken, en **Activity Log** toont elk verzoek: [Connect AI](https://www.panelalpha.com/documentation/single-server-edition/the-panel/connect-ai).
 
 ## PanelAlpha Hub
 
@@ -164,7 +164,7 @@ Met het paneel gekoppeld:
 - Je kunt apps installeren uit de catalogus van PanelAlpha GO!
 - De Hub toont de status van elke site op deze server
 
-Je koppelt op een van twee plekken. Kies bij de eerste login **Connect with Hub** in de stap **Sign in** van de installatiewizard, in plaats van een lokaal account. Open bij een paneel dat al is ingesteld **Settings** en kies **Connect to PanelAlpha**. In beide gevallen log je in bij PanelAlpha en kom je meteen terug in het paneel.
+Je kunt het paneel op twee plekken koppelen. Kies bij de eerste login **Connect with Hub** in de stap **Sign in** van de installatiewizard, in plaats van een lokaal account. Open bij een paneel dat al is ingesteld **Settings** en kies **Connect to PanelAlpha**. In beide gevallen log je in bij PanelAlpha en kom je meteen terug in het paneel.
 
 Zolang het paneel gekoppeld is, meldt het elke vijf minuten aan de Hub: de naam, het type en de status van elk project, de versie van het paneel en het adres. **Inloggen via PanelAlpha slaat de tweestapscontrole van het paneel over.** De Hub-login telt als die controle.
 
@@ -180,7 +180,7 @@ Je eigen login kan tweestapsverificatie hebben, en met **Active Devices** log je
 
 ## Als iets niet werkt
 
-Het meeste van wat het paneel doet, loopt op de achtergrond: deploys, back-ups, stagingkopieën. **Tasks** in het gebruikersmenu somt elk op met zijn status en hoe lang het duurde, en toont een stipje zolang er een loopt. Een mislukte taak toont onder zijn naam de eerste regel van de fout. Selecteer de rij om de volledige fout te lezen: [Taken](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
+Het meeste van wat het paneel doet, loopt op de achtergrond: deploys, back-ups, stagingkopieën. **Tasks** in het gebruikersmenu somt elke taak op met de status en hoe lang die duurde, en toont een stipje zolang er een loopt. Een mislukte taak toont onder de naam de eerste regel van de fout. Selecteer de rij om de volledige fout te lezen: [Taken](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
 
 Bij een Git- of bestandssite opent **Show Logs** het deploylog, live of van eerdere deploys. **Advanced > Logs** heeft de PHP- en webserverlogs, en met **Advanced > Containers** kun je één service starten, stoppen of herstarten. Elk onderdeel van de documentatie heeft een Troubleshooting-pagina met de melding die je ziet, wat die betekent en wat je kunt doen: [Probleemoplossing](https://www.panelalpha.com/documentation/single-server-edition/troubleshooting/panel-and-account).
 
@@ -189,7 +189,7 @@ Bij een Git- of bestandssite opent **Show Logs** het deploylog, live of van eerd
 <details>
 <summary><b>Heb ik PanelAlpha Engine nodig?</b></summary>
 
-Ja. Het paneel is een project op de Engine, en elke hostingactie loopt via de Engine-API. Het heeft Engine 2.3.0 of nieuwer nodig: [Vereisten](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Ja. Het paneel is een project op de Engine, en elke hostingactie loopt via de Engine-API. Het heeft PanelAlpha Engine 2.3.0 of nieuwer nodig: [Vereisten](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>

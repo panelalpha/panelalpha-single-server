@@ -16,7 +16,7 @@
 
 <p>
 <a href="#де-що-знайти">У панелі</a> ·
-<a href="#підключіть-свого-ші-асистента">Підключити ШІ</a> ·
+<a href="#підключіть-свого-ші-асистента">Connect AI</a> ·
 <a href="#panelalpha-hub">Hub</a> ·
 <a href="#faq">FAQ</a>
 </p>
@@ -38,7 +38,7 @@
 <p>
 <a href="#крок-1-встановіть-панель-на-свій-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Потрібен PanelAlpha Engine 2.3.0 або новіший"></a>
 <a href="#крок-1-встановіть-панель-на-свій-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Підтримувані системи"></a>
-<a href="#ліцензія"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#ліцензія"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Приєднатися до Discord"></a>
 </p>
 
@@ -64,7 +64,7 @@ PanelAlpha Single Server Edition це панель веб-хостингу, як
 
 ## Як це працює
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Огляд панелі: створення проєкту з PanelAlpha GO!, сторінка проєкту, staging і Push To Live та Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Переглянути весь огляд (2,5 хв, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Огляд панелі: створення проєкту з PanelAlpha GO!, сторінка проєкту, staging з Push To Live і Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Переглянути весь огляд (2,5 хв, MP4)</a></div>
 
 Панель це один проєкт на рушії, у власному контейнері. Коли ви створюєте сайт, панель просить API рушія зробити це, і рушій створює для цього сайту окремий проєкт. Видалення панелі видаляє лише проєкт панелі. Ваші сайти продовжують працювати.
 
@@ -79,7 +79,7 @@ PanelAlpha Engine керується з ШІ-асистента або кома�
 Вам потрібен чистий сервер із Debian 12/13 або Ubuntu 22.04/24.04/26.04, з 2 ГБ RAM, доступом `root` по SSH і доменом, спрямованим на нього. **Порт 80 має бути відкритий для всіх**, бо його використовує Let's Encrypt.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
 Усі опції та версія Engine, потрібна панелі: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
@@ -92,7 +92,7 @@ curl -fsSL get.panelalpha.com/single-server | sh
 
 Перейдіть у **My Projects**, натисніть **Create First Project** і виберіть **WordPress**, **Git**, **Files** або **PanelAlpha GO!**. Також можна перетягнути архів `.zip` або `.tar.gz` просто на список проєктів: [Create a project](https://www.panelalpha.com/documentation/single-server-edition/projects/create-a-project).
 
-**PanelAlpha GO!** це каталог застосунків з відкритим кодом, які PanelAlpha розгорнув і перевірив на PanelAlpha Engine. Ви обираєте застосунок, і панель встановлює його, нічого більше заповнювати не треба. Каталог з'являється, коли панель підключено до [PanelAlpha Hub](#panelalpha-hub).
+**PanelAlpha GO!** це каталог застосунків з відкритим кодом, які PanelAlpha розгорнув і перевірив на PanelAlpha Engine. Ви обираєте застосунок, і панель встановлює його. Нічого більше заповнювати не треба. Каталог з'являється, коли панель підключено до [PanelAlpha Hub](#panelalpha-hub).
 
 <div align="center">
 <a href="https://www.panelalpha.com/documentation/single-server-edition/projects/create-a-project"><img src="https://skillicons.dev/icons?i=wordpress,php,laravel,nodejs,nextjs,python,docker,git&perline=8" alt="WordPress, PHP, Laravel, Node.js, Next.js, Python, Docker, Git"></a>
@@ -121,12 +121,12 @@ WordPress або будь-який застосунок, який рушій м�
 
 - **Домени та HTTPS.** Спрямуйте власний домен на сайт, додайте інші домени й перенаправлення та видайте кожному сертифікат Let's Encrypt. Якщо домену ще немає, скористайтеся безкоштовним піддоменом, коли ваш сервер його пропонує. [Domains and SSL](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/domains-and-ssl)
 - **Резервні копії, які можна відновити.** Копіюйте вручну або щодня, щотижня чи щомісяця в S3, SFTP, FTP, FTPS або локальну теку. На сайті WordPress файли й базу даних можна відновлювати окремо. [Backups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
-- **Staging.** Зробіть копію сайту, випробуйте там свої зміни, а потім перенесіть на робочий сайт файли, повну базу даних або вибрані таблиці. Проєкт Git може розгортати гілку на staging і не чіпати production. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
-- **Git.** Дивіться, на скільки комітів сайт відстає, розгортайте заново, змінюйте гілку та стежте за журналом розгортання в реальному часі. Коли автоматичне розгортання увімкнено, push у GitHub, GitLab або Bitbucket розгортає сайт заново. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
+- **Staging.** Зробіть копію сайту, випробуйте там свої зміни, а потім перенесіть на робочий сайт файли, повну базу даних або вибрані таблиці. Проєкт Git може розгортати гілку на staging і не чіпати робочий сайт. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
+- **Git.** Дивіться, на скільки комітів сайт відстає, розгортайте заново, змінюйте гілку та стежте за логом розгортання в реальному часі. Коли автоматичне розгортання увімкнено, push у GitHub, GitLab або Bitbucket розгортає сайт заново. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
 - **WordPress.** Входьте в консоль без пароля, оновлюйте WordPress і WooCommerce, встановлюйте плагіни й теми за назвою на wordpress.org, керуйте користувачами WordPress і вмикайте автоматичні оновлення. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Файли, FTP і SFTP.** Редагуйте, завантажуйте, архівуйте й розархівовуйте файли у файловому менеджері або дайте програмі на кшталт FileZilla обліковий запис FTP чи SFTP. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Бази даних.** Створюйте бази даних і користувачів MySQL, задавайте їхні привілеї та відкривайте phpMyAdmin просто з панелі. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Статистика та логи.** Відвідування за країною, джерелом переходу й пристроєм, трафік, CPU, RAM і диск усього сервера, а також логи PHP і веб-сервера кожного сайту. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Статистика та логи.** Дивіться відвідування за країною, джерелом переходу й пристроєм, трафік, а також CPU, RAM і диск усього сервера. Кожен сайт також має логи PHP і веб-сервера. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Підключіть свого ШІ-асистента
 
@@ -182,26 +182,26 @@ PanelAlpha Hub це ваш обліковий запис PanelAlpha на [hub.pa
 
 Більшість того, що робить панель, виконується у фоні: розгортання, резервні копії, staging-копії. **Tasks** у меню користувача показує кожну з них зі статусом і тривалістю та світиться крапкою, поки одна виконується. Невдале завдання показує перший рядок своєї помилки під назвою. Виберіть рядок, щоб прочитати повну помилку: [Tasks](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
 
-Для сайту з Git або з файлів **Show Logs** відкриває журнал розгортання, наживо або з попередніх розгортань. **Advanced > Logs** містить логи PHP і веб-сервера, а **Advanced > Containers** може запустити, зупинити чи перезапустити окремий сервіс. Кожна частина документації має сторінку Troubleshooting з повідомленням, яке ви бачите, що воно означає і що робити: [Troubleshooting](https://www.panelalpha.com/documentation/single-server-edition/troubleshooting/panel-and-account).
+Для сайту з Git або з файлів **Show Logs** відкриває лог розгортання, наживо або з попередніх розгортань. **Advanced > Logs** містить логи PHP і веб-сервера, а **Advanced > Containers** може запустити, зупинити чи перезапустити окремий сервіс. Кожна частина документації має сторінку Troubleshooting з повідомленням, яке ви бачите, що воно означає і що робити: [Troubleshooting](https://www.panelalpha.com/documentation/single-server-edition/troubleshooting/panel-and-account).
 
 ## FAQ
 
 <details>
 <summary><b>Чи потрібен мені PanelAlpha Engine?</b></summary>
 
-Так. Панель це проєкт на рушії, і кожна операція хостингу йде через API рушія. Потрібен Engine 2.3.0 або новіший: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Так. Панель це проєкт на рушії, і кожна операція хостингу йде через API рушія. Потрібен PanelAlpha Engine 2.3.0 або новіший: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
 <summary><b>Чи може одна панель керувати кількома серверами?</b></summary>
 
-Ні. Одна панель керує рушієм, на якому працює. Керування багатьма рушіями з однієї панелі це Multi Server, окремий продукт.
+Ні. Одна панель керує рушієм, на якому працює. Багатьма рушіями з однієї панелі керує Multi Server, окремий продукт.
 </details>
 
 <details>
 <summary><b>Що буде з моїми сайтами, якщо я видалю панель?</b></summary>
 
-Вони продовжать працювати. Видалення панелі видаляє її власний проєкт і дані: облікові записи, налаштування, мітки проєктів і журнал активності. Кожен сайт це окремий проєкт на рушії: [Removing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/removing).
+Вони продовжать працювати. Видалення панелі видаляє її власний проєкт і дані: облікові записи, налаштування, мітки проєктів і лог активності. Кожен сайт це окремий проєкт на рушії: [Removing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/removing).
 </details>
 
 <details>

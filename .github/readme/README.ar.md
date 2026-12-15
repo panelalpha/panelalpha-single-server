@@ -38,7 +38,7 @@
 <p>
 <a href="#الخطوة-1-قم-بتثبيت-اللوحة-على-خادمك-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="يتطلب PanelAlpha Engine 2.3.0 أو أحدث"></a>
 <a href="#الخطوة-1-قم-بتثبيت-اللوحة-على-خادمك-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="أنظمة التشغيل المدعومة"></a>
-<a href="#الترخيص"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#الترخيص"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="انضم إلى Discord"></a>
 </p>
 
@@ -66,7 +66,7 @@ PanelAlpha Single Server Edition لوحة استضافة ويب تثبّتها �
 
 ## كيف يعمل
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="جولة في اللوحة: إنشاء مشروع من PanelAlpha GO!، وصفحة المشروع، وstaging وPush To Live، وConnect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">شاهد الجولة كاملة (2.5 دقيقة، MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="جولة في اللوحة: إنشاء مشروع من PanelAlpha GO!، وصفحة المشروع، وstaging مع Push To Live وConnect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">شاهد الجولة كاملة (2.5 دقيقة، MP4)</a></div>
 
 اللوحة مشروع واحد على المحرك، في حاويتها الخاصة. عندما تنشئ موقعاً، تطلب اللوحة من Engine API ذلك، ويمنح المحرك هذا الموقع مشروعاً خاصاً به. حذف اللوحة يحذف مشروع اللوحة وحده. تبقى مواقعك تعمل.
 
@@ -81,10 +81,10 @@ PanelAlpha Single Server Edition لوحة استضافة ويب تثبّتها �
 تحتاج إلى خادم جديد بنظام Debian 12/13 أو Ubuntu 22.04/24.04/26.04، وذاكرة RAM بحجم 2 غيغابايت، ووصول `root` عبر SSH، ونطاق موجَّه إليه. **يجب أن يكون المنفذ 80 مفتوحاً للجميع**، لأن Let's Encrypt يستخدمه.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-كل الخيارات وإصدار Engine الذي تحتاجه اللوحة: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
+كل الخيارات وإصدار المحرك الذي تحتاجه اللوحة: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
 
 ### الخطوة 2: تسجيل الدخول
 
@@ -128,7 +128,7 @@ WordPress، أو أي تطبيق يستطيع المحرك بناءه من مس�
 - **WordPress.** ادخل إلى لوحة التحكم بلا كلمة مرور، وحدّث WordPress وWooCommerce، وثبّت الإضافات والقوالب باسمها في wordpress.org، وأدر مستخدمي WordPress، وفعّل التحديثات التلقائية. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **الملفات وFTP وSFTP.** حرّر الملفات وارفعها وضغطها وفك ضغطها في مدير الملفات، أو امنح برنامجاً مثل FileZilla حساب FTP أو SFTP. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **قواعد البيانات.** أنشئ قواعد بيانات ومستخدمي MySQL، وحدد صلاحياتهم، وافتح phpMyAdmin من اللوحة. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **الإحصاءات والسجلات.** الزيارات بحسب البلد والمصدر والجهاز، وعرض النطاق، ومعالج CPU والذاكرة RAM والقرص للخادم كله، وسجلات PHP وخادم الويب لكل موقع. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **الإحصاءات والسجلات.** اطّلع على الزيارات بحسب البلد والمصدر والجهاز، وعرض النطاق، ومعالج CPU والذاكرة RAM والقرص للخادم كله. ولكل موقع أيضاً سجلات PHP وخادم الويب. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## اربط مساعدك الذكي
 
@@ -191,7 +191,7 @@ PanelAlpha Hub هو حسابك في PanelAlpha على [hub.panelalpha.com](https
 <details>
 <summary><b>هل أحتاج إلى PanelAlpha Engine؟</b></summary>
 
-نعم. اللوحة مشروع على المحرك، وكل عملية استضافة تمر عبر Engine API. تحتاج إلى Engine 2.3.0 أو أحدث: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+نعم. اللوحة مشروع على المحرك، وكل عملية استضافة تمر عبر Engine API. تحتاج إلى PanelAlpha Engine 2.3.0 أو أحدث: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
@@ -256,7 +256,7 @@ Single Server Community مجانية، ومفتوحة المصدر برخصة Ap
 
 ## الأمان
 
-أبلغ عن أي ثغرة بشكل خاص، وليس أبداً في بلاغ عام: [manage.panelalpha.com/contact](https://manage.panelalpha.com/contact).
+أبلغ عن أي ثغرة بشكل خاص، ولا تبلغ عنها أبداً في بلاغ عام: [manage.panelalpha.com/contact](https://manage.panelalpha.com/contact).
 
 ## الترخيص
 

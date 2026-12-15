@@ -38,7 +38,7 @@ Sites, domínios, backups e staging no seu navegador. Ele roda no PanelAlpha Eng
 <p>
 <a href="#passo-1-instale-o-painel-na-sua-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Requer o PanelAlpha Engine 2.3.0 ou mais recente"></a>
 <a href="#passo-1-instale-o-painel-na-sua-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Sistemas compatíveis"></a>
-<a href="#licença"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licença"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Entrar no Discord"></a>
 </p>
 
@@ -64,7 +64,7 @@ A edição Community é para uma pessoa e não tem limite de projetos. No painel
 
 ## Como funciona
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Tour pelo painel: criar um projeto a partir do PanelAlpha GO!, a página do projeto, staging e Push To Live, e Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Assista ao tour completo (2,5 min, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Tour pelo painel: criar um projeto a partir do PanelAlpha GO!, a página do projeto, staging com Push To Live e Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Assista ao tour completo (2,5 min, MP4)</a></div>
 
 O painel é um projeto do engine, em seu próprio contêiner. Quando você cria um site, o painel pede à API do engine que o faça, e o engine dá a esse site um projeto próprio. Remover o painel apaga só o projeto do painel. Seus sites continuam rodando.
 
@@ -79,10 +79,10 @@ O PanelAlpha Engine é operado por um assistente de IA ou pelo comando `pae` no 
 Você precisa de um servidor novo com Debian 12/13 ou Ubuntu 22.04/24.04/26.04, com 2 GB de RAM, acesso `root` por SSH e um domínio apontado para ele. **A porta 80 deve estar aberta para todos**, porque o Let's Encrypt a usa.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-Todas as opções e a versão do Engine de que o painel precisa: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
+Todas as opções e a versão do engine de que o painel precisa: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
 
 ### Passo 2: Entre
 
@@ -92,7 +92,7 @@ Abra `https://panel.example.com`. O assistente de configuração cria sua conta,
 
 Vá em **My Projects**, selecione **Create First Project** e escolha **WordPress**, **Git**, **Files** ou **PanelAlpha GO!**. Você também pode soltar um arquivo `.zip` ou `.tar.gz` direto na lista de projetos: [Create a project](https://www.panelalpha.com/documentation/single-server-edition/projects/create-a-project).
 
-**PanelAlpha GO!** é um catálogo de apps de código aberto que o PanelAlpha fez o deploy e testou no PanelAlpha Engine. Você escolhe um app e o painel o instala, sem mais nada para preencher. O catálogo aparece quando o painel está conectado ao [PanelAlpha Hub](#panelalpha-hub).
+**PanelAlpha GO!** é um catálogo de apps de código aberto que o PanelAlpha instalou e testou no PanelAlpha Engine. Você escolhe um app e o painel o instala, sem mais nada para preencher. O catálogo aparece quando o painel está conectado ao [PanelAlpha Hub](#panelalpha-hub).
 
 <div align="center">
 <a href="https://www.panelalpha.com/documentation/single-server-edition/projects/create-a-project"><img src="https://skillicons.dev/icons?i=wordpress,php,laravel,nodejs,nextjs,python,docker,git&perline=8" alt="WordPress, PHP, Laravel, Node.js, Next.js, Python, Docker, Git"></a>
@@ -121,12 +121,12 @@ Selecione **Manage** em um projeto para abri-lo. As abas dele são **Project Det
 
 - **Domínios e HTTPS.** Aponte seu próprio domínio para um site, adicione mais domínios e redirecionamentos, e dê a cada um um certificado do Let's Encrypt. Se ainda não tem domínio, use um subdomínio gratuito quando o seu servidor oferecer um. [Domains and SSL](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/domains-and-ssl)
 - **Backups que você pode restaurar.** Faça backup manualmente ou todo dia, semana ou mês, para S3, SFTP, FTP, FTPS ou uma pasta local. Em um site WordPress, você pode restaurar os arquivos e o banco de dados separadamente. [Backups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
-- **Staging.** Faça uma cópia de um site, teste suas mudanças ali e depois envie os arquivos, o banco de dados completo ou tabelas selecionadas para o site em produção. Um projeto Git pode fazer o deploy de um branch em staging e deixar a produção em paz. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
+- **Staging.** Faça uma cópia de um site, teste suas mudanças ali e depois envie os arquivos, o banco de dados completo ou tabelas selecionadas para o site em produção. Um projeto Git pode fazer o deploy de um branch em staging e não mexer na produção. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
 - **Git.** Veja quantos commits o site está atrasado, refaça o deploy, troque de branch e acompanhe o log do deploy enquanto ele roda. Com o auto-deploy ligado, um push para o GitHub, GitLab ou Bitbucket refaz o deploy do site. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
-- **WordPress.** Entre no painel de controle sem senha, atualize o WordPress e o WooCommerce, instale plugins e temas pelo nome no wordpress.org, gerencie os usuários do WordPress e ative as atualizações automáticas. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
+- **WordPress.** Entre no painel do WordPress sem senha, atualize o WordPress e o WooCommerce, instale plugins e temas pelo nome no wordpress.org, gerencie os usuários do WordPress e ative as atualizações automáticas. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Arquivos, FTP e SFTP.** Edite, envie, compacte e descompacte arquivos no gerenciador de arquivos, ou dê a um programa como o FileZilla uma conta FTP ou SFTP. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Bancos de dados.** Crie bancos de dados e usuários MySQL, defina os privilégios deles e abra o phpMyAdmin pelo painel. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Estatísticas e logs.** Visitas por país, origem e dispositivo, largura de banda, CPU, RAM e disco do servidor inteiro, e os logs de PHP e do servidor web de cada site. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Estatísticas e logs.** Veja as visitas por país, origem e dispositivo, a largura de banda e a CPU, a RAM e o disco do servidor inteiro. Cada site também tem seus logs de PHP e do servidor web. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Conecte seu assistente de IA
 
@@ -189,7 +189,7 @@ Em um site Git ou de arquivos, **Show Logs** abre o log do deploy, ao vivo ou de
 <details>
 <summary><b>Preciso do PanelAlpha Engine?</b></summary>
 
-Sim. O painel é um projeto do engine, e toda operação de hospedagem passa pela API do engine. Ele precisa do Engine 2.3.0 ou mais recente: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Sim. O painel é um projeto do engine, e toda operação de hospedagem passa pela API do engine. Ele precisa do PanelAlpha Engine 2.3.0 ou mais recente: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
@@ -219,7 +219,7 @@ Faça o deploy da nova versão no projeto do painel, no servidor. Não existe bo
 <details>
 <summary><b>Posso mudar o painel para outro endereço?</b></summary>
 
-Sim. Aponte o novo domínio para o servidor e depois salve-o como **Application URL** em **Settings**. O painel adiciona o domínio, obtém um certificado e se muda para lá. O endereço antigo deixa de responder: [The panel address](https://www.panelalpha.com/documentation/single-server-edition/getting-started/panel-address).
+Sim. Aponte o novo domínio para o servidor e depois salve-o como **Application URL** em **Settings**. O painel adiciona o domínio, obtém um certificado e passa a funcionar nesse endereço. O endereço antigo deixa de responder: [The panel address](https://www.panelalpha.com/documentation/single-server-edition/getting-started/panel-address).
 </details>
 
 <details>

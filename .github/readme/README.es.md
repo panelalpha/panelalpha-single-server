@@ -38,7 +38,7 @@ Sitios, dominios, copias de seguridad y staging en tu navegador. Funciona sobre 
 <p>
 <a href="#paso-1-instala-el-panel-en-tu-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Requiere PanelAlpha Engine 2.3.0 o posterior"></a>
 <a href="#paso-1-instala-el-panel-en-tu-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Sistemas soportados"></a>
-<a href="#licencia"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licencia"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Unirse a Discord"></a>
 </p>
 
@@ -64,7 +64,7 @@ La edición Community es para una persona y no tiene límite de proyectos. En el
 
 ## Cómo funciona
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Recorrido por el panel: crear un proyecto desde PanelAlpha GO!, la página del proyecto, staging y Push To Live, y Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Ver el recorrido completo (2,5 min, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Recorrido por el panel: crear un proyecto desde PanelAlpha GO!, la página del proyecto, staging con Push To Live y Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Ver el recorrido completo (2,5 min, MP4)</a></div>
 
 El panel es un proyecto del engine, en su propio contenedor. Cuando creas un sitio, el panel pide a la API del engine que lo haga, y el engine da a ese sitio un proyecto propio. Si quitas el panel, solo se borra el proyecto del panel. Tus sitios siguen funcionando.
 
@@ -79,10 +79,10 @@ PanelAlpha Engine se maneja desde un asistente de IA o con el comando `pae` en e
 Necesitas un servidor nuevo con Debian 12/13 o Ubuntu 22.04/24.04/26.04, con 2 GB de RAM, acceso `root` por SSH y un dominio que apunte a él. **El puerto 80 debe estar abierto para todos**, porque Let's Encrypt lo usa.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-Todas las opciones y la versión de Engine que necesita el panel: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
+Todas las opciones y la versión del engine que necesita el panel: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
 
 ### Paso 2: Inicia sesión
 
@@ -123,10 +123,10 @@ Selecciona **Manage** en un proyecto para abrirlo. Sus pestañas son **Project D
 - **Copias de seguridad que puedes restaurar.** Haz copias a mano o cada día, semana o mes, en S3, SFTP, FTP, FTPS o una carpeta local. En un sitio WordPress puedes restaurar los archivos y la base de datos por separado. [Backups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
 - **Staging.** Haz una copia de un sitio, prueba tus cambios allí y luego pasa los archivos, la base de datos completa o tablas seleccionadas al sitio en producción. Un proyecto Git puede desplegar una rama en staging y dejar producción intacta. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
 - **Git.** Mira cuántos commits va por detrás el sitio, redespliega, cambia de rama y sigue el log del despliegue mientras se ejecuta. Con el auto-deploy activado, un push a GitHub, GitLab o Bitbucket redespliega el sitio. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
-- **WordPress.** Entra al escritorio sin contraseña, actualiza WordPress y WooCommerce, instala plugins y temas por su nombre en wordpress.org, gestiona los usuarios de WordPress y activa las actualizaciones automáticas. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
+- **WordPress.** Entra al panel de WordPress sin contraseña, actualiza WordPress y WooCommerce, instala plugins y temas por su nombre en wordpress.org, gestiona los usuarios de WordPress y activa las actualizaciones automáticas. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Archivos, FTP y SFTP.** Edita, sube, comprime y descomprime archivos en el gestor de archivos, o da a un programa como FileZilla una cuenta FTP o SFTP. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Bases de datos.** Crea bases de datos y usuarios MySQL, define sus privilegios y abre phpMyAdmin desde el panel. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Estadísticas y logs.** Visitas por país, origen y dispositivo, ancho de banda, la CPU, la RAM y el disco de todo el servidor, y los logs de PHP y del servidor web de cada sitio. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Estadísticas y logs.** Mira las visitas por país, origen y dispositivo, el ancho de banda y la CPU, la RAM y el disco de todo el servidor. Cada sitio también tiene sus logs de PHP y del servidor web. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Conecta tu asistente de IA
 
@@ -174,7 +174,7 @@ Mientras está conectado, el panel informa al Hub cada cinco minutos: el nombre,
 
 Cada sitio es su propio proyecto en el engine, con sus propios archivos, bases de datos, dominios y copias de seguridad. Los sitios creados desde Git o desde archivos se ejecutan en sus propios contenedores, así que una app rota no tumba a las demás.
 
-El panel también es un proyecto. Una vez protegido su proyecto, ni el panel ni ningún token pueden borrarlo, detenerlo o redesplegarlo. Solo puede `pae` en el servidor. Quitar el panel deja todos los sitios funcionando.
+El panel también es un proyecto. Una vez que su proyecto está protegido, ni el panel ni ningún token pueden borrarlo, detenerlo o redesplegarlo. Solo `pae` en el servidor puede hacerlo. Quitar el panel deja todos los sitios funcionando.
 
 Tu propio inicio de sesión puede tener verificación en dos pasos, y **Active Devices** te permite cerrar la sesión de un navegador que ya no usas: [Your account](https://www.panelalpha.com/documentation/single-server-edition/the-panel/your-account).
 
@@ -189,7 +189,7 @@ En un sitio de Git o de archivos, **Show Logs** abre el log del despliegue, en v
 <details>
 <summary><b>¿Necesito PanelAlpha Engine?</b></summary>
 
-Sí. El panel es un proyecto del engine, y cada operación de hosting pasa por la API del engine. Necesita Engine 2.3.0 o posterior: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Sí. El panel es un proyecto del engine, y cada operación de hosting pasa por la API del engine. Necesita PanelAlpha Engine 2.3.0 o posterior: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>

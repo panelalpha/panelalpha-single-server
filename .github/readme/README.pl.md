@@ -38,7 +38,7 @@ Strony, domeny, kopie zapasowe i staging w przeglądarce. Działa na PanelAlpha 
 <p>
 <a href="#krok-1-zainstaluj-panel-na-swoim-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Wymaga PanelAlpha Engine 2.3.0 lub nowszego"></a>
 <a href="#krok-1-zainstaluj-panel-na-swoim-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Wspierane systemy"></a>
-<a href="#licencja"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licencja"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Dołącz do Discorda"></a>
 </p>
 
@@ -64,7 +64,7 @@ Wersja Community jest dla jednej osoby i nie ma limitu projektów. W panelu moż
 
 ## Jak to działa
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Przegląd panelu: tworzenie projektu z PanelAlpha GO!, strona projektu, staging i Push To Live oraz Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Obejrzyj cały przegląd (2,5 min, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Przegląd panelu: tworzenie projektu z PanelAlpha GO!, strona projektu, staging z Push To Live i Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Obejrzyj cały przegląd (2,5 min, MP4)</a></div>
 
 Panel to jeden projekt w Engine, w osobnym kontenerze. Gdy tworzysz stronę, panel prosi o to API Engine, a Engine tworzy dla tej strony własny projekt. Usunięcie panelu kasuje tylko projekt panelu. Twoje strony działają dalej.
 
@@ -79,7 +79,7 @@ PanelAlpha Engine obsługujesz z asystenta AI albo poleceniem `pae` na serwerze.
 Potrzebujesz świeżego serwera z Debianem 12/13 lub Ubuntu 22.04/24.04/26.04, z 2 GB RAM, dostępu `root` przez SSH i domeny skierowanej na serwer. **Port 80 musi być otwarty dla wszystkich**, bo korzysta z niego Let's Encrypt.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
 Wszystkie opcje i wersja Engine wymagana przez panel: [Instalacja panelu](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
@@ -126,7 +126,7 @@ Wybierz **Manage** przy projekcie, aby go otworzyć. Ma karty **Project Details*
 - **WordPress.** Zaloguj się do kokpitu bez hasła, aktualizuj WordPress i WooCommerce, instaluj wtyczki i motywy po nazwie z wordpress.org, zarządzaj użytkownikami WordPress i włącz automatyczne aktualizacje. [Zarządzanie WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Pliki, FTP i SFTP.** Edytuj, wgrywaj, pakuj i rozpakowuj pliki w menedżerze plików albo daj programowi takiemu jak FileZilla konto FTP lub SFTP. [Pliki i dostęp](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Bazy danych.** Twórz bazy MySQL i użytkowników, ustawiaj ich uprawnienia i otwieraj phpMyAdmin z panelu. [Bazy danych](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Statystyki i logi.** Odwiedziny według kraju, źródła i urządzenia, transfer, CPU, RAM i dysk całego serwera oraz logi PHP i serwera WWW każdej strony. [Statystyki i logi](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Statystyki i logi.** Zobacz odwiedziny według kraju, źródła i urządzenia, transfer oraz CPU, RAM i dysk całego serwera. Każda strona ma też logi PHP i serwera WWW. [Statystyki i logi](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Połącz swojego asystenta AI
 
@@ -135,7 +135,7 @@ Asystenta łączysz z poziomu panelu, na stronie **Connect AI** w górnym menu.
 1. Otwórz **Connect AI** i wybierz swoje narzędzie w **Your tool**.
 2. W **Generate an MCP token** wybierz **Create Token**, nadaj mu nazwę, na przykład `Claude on my laptop`, i skopiuj go. **Token jest pokazywany tylko raz.**
 3. Następny krok pokazuje, co wpisać w swoim narzędziu, z już uzupełnionym adresem panelu. Wybierz **Copy**, wklej to w narzędziu i zamień `YOUR_TOKEN` na swój token.
-4. Wykonaj **Verify the connection** na tej samej stronie. W Claude Code uruchom go ponownie albo użyj `/mcp`.
+4. Przejdź do **Verify the connection** na tej samej stronie. W Claude Code uruchom go ponownie albo użyj `/mcp`.
 
 Potem zapytaj na czacie, na przykład `List my projects.`
 
@@ -170,17 +170,17 @@ Dopóki panel jest połączony, co pięć minut przesyła do Hub: nazwę, typ i 
 
 **Disconnect** w **Settings** usuwa serwer z Twojego konta i wyłącza **Sign in with PanelAlpha**. Jeśli PanelAlpha to Twój jedyny sposób logowania, najpierw ustaw hasło w **My Account**: [Ustawienia](https://www.panelalpha.com/documentation/single-server-edition/the-panel/settings#panelalpha-hub).
 
-## Jak oddzielone są Twoje strony
+## Jak izolowane są Twoje strony
 
-Każda strona to osobny projekt w Engine, z własnymi plikami, bazami danych, domenami i kopiami zapasowymi. Strony z Gita lub z plików działają we własnych kontenerach, więc jedna zepsuta aplikacja nie kładzie pozostałych.
+Każda strona to osobny projekt w Engine, z własnymi plikami, bazami danych, domenami i kopiami zapasowymi. Strony z Gita lub z plików działają we własnych kontenerach, więc jedna zepsuta aplikacja nie wyłącza pozostałych.
 
 Panel też jest projektem. Gdy jego projekt jest chroniony, ani panel, ani żaden token nie może go usunąć, zatrzymać ani wdrożyć ponownie. Może to zrobić tylko `pae` na serwerze. Usunięcie panelu zostawia wszystkie strony uruchomione.
 
-Twoje logowanie może mieć uwierzytelnianie dwuskładnikowe, a **Active Devices** pozwala wylogować przeglądarkę, której już nie używasz: [Twoje konto](https://www.panelalpha.com/documentation/single-server-edition/the-panel/your-account).
+Na swoim koncie możesz włączyć uwierzytelnianie dwuskładnikowe, a **Active Devices** pozwala wylogować przeglądarkę, której już nie używasz: [Twoje konto](https://www.panelalpha.com/documentation/single-server-edition/the-panel/your-account).
 
 ## Gdy coś nie działa
 
-Większość tego, co robi panel, dzieje się w tle: wdrożenia, kopie zapasowe, kopie stagingowe. **Tasks** w menu użytkownika wylicza każde z nich ze statusem i czasem trwania oraz pokazuje kropkę, gdy któreś trwa. Nieudane zadanie pokazuje pod nazwą pierwszą linię swojego błędu. Wybierz wiersz, aby przeczytać cały błąd: [Zadania](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
+Większość tego, co robi panel, dzieje się w tle: wdrożenia, kopie zapasowe, kopie stagingowe. **Tasks** w menu użytkownika wymienia każde z nich ze statusem i czasem trwania oraz pokazuje kropkę, gdy któreś trwa. Nieudane zadanie pokazuje pod nazwą pierwszą linię swojego błędu. Wybierz wiersz, aby przeczytać cały błąd: [Zadania](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
 
 Dla strony z Gita lub z plików **Show Logs** otwiera log wdrożenia, na żywo lub z wcześniejszych wdrożeń. **Advanced > Logs** zawiera logi PHP i serwera WWW, a **Advanced > Containers** może uruchomić, zatrzymać lub zrestartować pojedynczą usługę. Każda część dokumentacji ma stronę Troubleshooting z komunikatem, który widzisz, co oznacza i co zrobić: [Rozwiązywanie problemów](https://www.panelalpha.com/documentation/single-server-edition/troubleshooting/panel-and-account).
 
@@ -189,7 +189,7 @@ Dla strony z Gita lub z plików **Show Logs** otwiera log wdrożenia, na żywo l
 <details>
 <summary><b>Czy potrzebuję PanelAlpha Engine?</b></summary>
 
-Tak. Panel to projekt w Engine, a każda operacja hostingowa idzie przez API Engine. Wymaga Engine 2.3.0 lub nowszego: [Wymagania](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Tak. Panel to projekt w Engine, a każda operacja hostingowa idzie przez API Engine. Wymaga PanelAlpha Engine 2.3.0 lub nowszego: [Wymagania](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>

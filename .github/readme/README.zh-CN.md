@@ -38,7 +38,7 @@
 <p>
 <a href="#第-1-步在自己的-vps-上安装面板"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="需要 PanelAlpha Engine 2.3.0 或更高版本"></a>
 <a href="#第-1-步在自己的-vps-上安装面板"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="支持的系统"></a>
-<a href="#许可证"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#许可证"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="加入 Discord"></a>
 </p>
 
@@ -64,7 +64,7 @@ Community 版供一个人使用，项目数量没有上限。在面板中你可�
 
 ## 工作原理
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="面板导览：从 PanelAlpha GO! 创建项目、项目页面、staging 与 Push To Live，以及 Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">观看完整导览（2.5 分钟，MP4）</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="面板导览：从 PanelAlpha GO! 创建项目、项目页面、staging（含 Push To Live）和 Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">观看完整导览（2.5 分钟，MP4）</a></div>
 
 面板是引擎上的一个项目，运行在它自己的容器里。你创建站点时，面板请求引擎 API 去做，引擎再为该站点建立独立的项目。删除面板只会删除面板自己的项目。你的站点继续运行。
 
@@ -79,10 +79,10 @@ PanelAlpha Engine 可以通过 AI 助手，或服务器上的 `pae` 命令来操
 你需要一台全新的服务器，系统为 Debian 12/13 或 Ubuntu 22.04/24.04/26.04，内存 2 GB，可通过 SSH 使用 `root` 权限，并有一个指向它的域名。**端口 80 必须对所有人开放**，因为 Let's Encrypt 会使用它。
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-所有选项以及面板所需的 Engine 版本：[Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install)。
+所有选项以及面板所需的引擎版本：[Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install)。
 
 ### 第 2 步：登录
 
@@ -126,7 +126,7 @@ WordPress，或引擎能从 Git 仓库或文件夹构建的任何应用。
 - **WordPress。** 免密码登录后台，更新 WordPress 和 WooCommerce，按 wordpress.org 上的名称安装插件和主题，管理 WordPress 用户，并开启自动更新。[Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **文件、FTP 和 SFTP。** 在文件管理器中编辑、上传、压缩和解压文件，或给 FileZilla 这类程序一个 FTP 或 SFTP 账户。[Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **数据库。** 创建 MySQL 数据库和用户，设置权限，并直接从面板打开 phpMyAdmin。[Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **统计和日志。** 按国家、来源和设备统计的访问量，带宽，整台服务器的 CPU、内存和磁盘，以及每个站点的 PHP 和 Web 服务器日志。[Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **统计和日志。** 查看按国家、来源和设备统计的访问量、带宽，以及整台服务器的 CPU、内存和磁盘。每个站点还有自己的 PHP 和 Web 服务器日志。[Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## 连接你的 AI 助手
 
@@ -189,7 +189,7 @@ PanelAlpha Hub 是你在 [hub.panelalpha.com](https://hub.panelalpha.com) 上的
 <details>
 <summary><b>我需要 PanelAlpha Engine 吗？</b></summary>
 
-需要。面板是引擎上的一个项目，每一项托管操作都经过引擎 API。它需要 Engine 2.3.0 或更高版本：[Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements)。
+需要。面板是引擎上的一个项目，每一项托管操作都经过引擎 API。它需要 PanelAlpha Engine 2.3.0 或更高版本：[Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements)。
 </details>
 
 <details>

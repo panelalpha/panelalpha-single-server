@@ -38,7 +38,7 @@ Websites, Domains, Backups und Staging im Browser. Es läuft auf PanelAlpha Engi
 <p>
 <a href="#schritt-1-panel-auf-deinem-vps-installieren"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Benötigt PanelAlpha Engine 2.3.0 oder neuer"></a>
 <a href="#schritt-1-panel-auf-deinem-vps-installieren"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Unterstützte Systeme"></a>
-<a href="#lizenz"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#lizenz"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord beitreten"></a>
 </p>
 
@@ -64,7 +64,7 @@ Die Community-Edition ist für eine Person und hat kein Projektlimit. Im Panel k
 
 ## So funktioniert es
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Rundgang durch das Panel: ein Projekt aus PanelAlpha GO! anlegen, die Projektseite, Staging und Push To Live sowie Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Den ganzen Rundgang ansehen (2,5 Min., MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Rundgang durch das Panel: ein Projekt aus PanelAlpha GO! anlegen, die Projektseite, Staging mit Push To Live und Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Den ganzen Rundgang ansehen (2,5 Min., MP4)</a></div>
 
 Das Panel ist ein Projekt auf der Engine, in einem eigenen Container. Wenn du eine Website erstellst, bittet das Panel die Engine-API darum, und die Engine legt für diese Website ein eigenes Projekt an. Wenn du das Panel entfernst, wird nur das Projekt des Panels gelöscht. Deine Websites laufen weiter.
 
@@ -79,7 +79,7 @@ PanelAlpha Engine steuerst du mit einem KI-Assistenten oder mit dem Befehl `pae`
 Du brauchst einen frischen Server mit Debian 12/13 oder Ubuntu 22.04/24.04/26.04, 2 GB RAM, `root`-Zugang über SSH und einer Domain, die auf ihn zeigt. **Port 80 muss für alle offen sein**, weil Let's Encrypt ihn nutzt.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
 Alle Optionen und die Engine-Version, die das Panel braucht: [Das Panel installieren](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
@@ -119,14 +119,14 @@ Wähle bei einem Projekt **Manage**, um es zu öffnen. Es hat die Tabs **Project
 
 ## Alles, was eine Website braucht, im Panel
 
-- **Domains und HTTPS.** Richte deine eigene Domain auf eine Website aus, füge weitere Domains und Weiterleitungen hinzu und gib jeder ein Let's Encrypt-Zertifikat. Ohne eigene Domain nutzt du eine kostenlose Subdomain, wenn dein Server eine anbietet. [Domains und SSL](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/domains-and-ssl)
+- **Domains und HTTPS.** Lass deine eigene Domain auf eine Website zeigen, füge weitere Domains und Weiterleitungen hinzu und gib jeder ein Let's-Encrypt-Zertifikat. Ohne eigene Domain nutzt du eine kostenlose Subdomain, wenn dein Server eine anbietet. [Domains und SSL](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/domains-and-ssl)
 - **Backups, die sich wiederherstellen lassen.** Sichere von Hand oder täglich, wöchentlich oder monatlich auf S3, SFTP, FTP, FTPS oder einen lokalen Ordner. Bei einer WordPress-Website kannst du die Dateien und die Datenbank getrennt wiederherstellen. [Backups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
 - **Staging.** Mache eine Kopie einer Website, probiere dort deine Änderungen aus und übertrage dann die Dateien, die ganze Datenbank oder ausgewählte Tabellen auf die Live-Website. Ein Git-Projekt kann einen Branch auf Staging bereitstellen und die Produktion in Ruhe lassen. [Staging und Vorschau](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
 - **Git.** Sieh, wie viele Commits die Website zurückliegt, stelle neu bereit, wechsle den Branch und verfolge das Deploy-Log live. Bei aktivem Auto-Deploy stellt ein Push zu GitHub, GitLab oder Bitbucket die Website neu bereit. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
 - **WordPress.** Melde dich ohne Passwort im Dashboard an, aktualisiere WordPress und WooCommerce, installiere Plugins und Themes über ihren wordpress.org-Namen, verwalte WordPress-Benutzer und schalte automatische Updates ein. [WordPress verwalten](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Dateien, FTP und SFTP.** Bearbeite, lade hoch, packe und entpacke Dateien im Dateimanager, oder gib einem Programm wie FileZilla ein FTP- oder SFTP-Konto. [Dateien und Zugriff](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Datenbanken.** Lege MySQL-Datenbanken und Benutzer an, setze ihre Rechte und öffne phpMyAdmin aus dem Panel. [Datenbanken](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Statistiken und Logs.** Besuche nach Land, Referrer und Gerät, Bandbreite, CPU, RAM und Festplatte des ganzen Servers sowie die PHP- und Webserver-Logs jeder Website. [Statistiken und Logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Statistiken und Logs.** Sieh Besuche nach Land, Referrer und Gerät, die Bandbreite sowie CPU, RAM und Festplatte des ganzen Servers. Jede Website hat außerdem ihre PHP- und Webserver-Logs. [Statistiken und Logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Verbinde deinen KI-Assistenten
 
@@ -151,7 +151,7 @@ Frage dann im Chat, zum Beispiel `List my projects.`
 
 </div>
 
-Jedes dieser Tools hat in **Connect AI** eine eigene Seite, und **Other tool** deckt alles andere ab, was MCP spricht. Der Assistent erreicht deine Live- und Staging-Projekte. Er kann keine serverweiten Einstellungen ändern, keine Projektlimits ändern, kein Projekt sperren und das Projekt des Panels selbst nicht anfassen. **MCP URL & tokens** listet deine Tokens auf und lässt dich eines widerrufen, und **Activity Log** zeigt jede Anfrage: [Connect AI](https://www.panelalpha.com/documentation/single-server-edition/the-panel/connect-ai).
+Jedes dieser Tools hat in **Connect AI** eine eigene Seite, und **Other tool** deckt alles andere ab, was MCP unterstützt. Der Assistent erreicht deine Live- und Staging-Projekte. Er kann keine serverweiten Einstellungen ändern, keine Projektlimits ändern, kein Projekt sperren und das Projekt des Panels selbst nicht anfassen. **MCP URL & tokens** listet deine Tokens auf und lässt dich eines widerrufen, und **Activity Log** zeigt jede Anfrage: [Connect AI](https://www.panelalpha.com/documentation/single-server-edition/the-panel/connect-ai).
 
 ## PanelAlpha Hub
 
@@ -164,7 +164,7 @@ Mit verbundenem Panel:
 - Du kannst Apps aus dem Katalog PanelAlpha GO! installieren
 - Der Hub zeigt den Status jeder Website auf diesem Server
 
-Du verbindest an einer von zwei Stellen. Wähle beim ersten Login im Schritt **Sign in** des Einrichtungsassistenten **Connect with Hub** statt eines lokalen Kontos. Öffne bei einem bereits eingerichteten Panel **Settings** und wähle **Connect to PanelAlpha**. In beiden Fällen meldest du dich bei PanelAlpha an und kommst direkt zum Panel zurück.
+Du kannst das Panel an zwei Stellen verbinden. Wähle beim ersten Login im Schritt **Sign in** des Einrichtungsassistenten **Connect with Hub** statt eines lokalen Kontos. Öffne bei einem bereits eingerichteten Panel **Settings** und wähle **Connect to PanelAlpha**. In beiden Fällen meldest du dich bei PanelAlpha an und kommst direkt zum Panel zurück.
 
 Solange das Panel verbunden ist, meldet es dem Hub alle fünf Minuten: Name, Typ und Status jedes Projekts, die Version des Panels und seine Adresse. **Die Anmeldung über PanelAlpha überspringt die Zwei-Faktor-Prüfung des Panels.** Die Anmeldung über den Hub zählt als diese Prüfung.
 
@@ -180,7 +180,7 @@ Deine eigene Anmeldung kann Zwei-Faktor-Authentifizierung haben, und mit **Activ
 
 ## Wenn etwas nicht funktioniert
 
-Das meiste, was das Panel tut, läuft im Hintergrund: Deploys, Backups, Staging-Kopien. **Tasks** im Benutzermenü listet jeden Vorgang mit Status und Dauer auf und zeigt einen Punkt, solange einer läuft. Eine fehlgeschlagene Aufgabe zeigt unter ihrem Namen die erste Zeile ihres Fehlers. Wähle die Zeile aus, um den vollständigen Fehler zu lesen: [Aufgaben](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
+Das meiste, was das Panel tut, läuft im Hintergrund: Deploys, Backups, Staging-Kopien. **Tasks** im Benutzermenü listet jede Aufgabe mit Status und Dauer auf und zeigt einen Punkt, solange eine läuft. Eine fehlgeschlagene Aufgabe zeigt unter ihrem Namen die erste Zeile ihres Fehlers. Wähle die Zeile aus, um den vollständigen Fehler zu lesen: [Aufgaben](https://www.panelalpha.com/documentation/single-server-edition/the-panel/tasks).
 
 Bei einer Git- oder Datei-Website öffnet **Show Logs** das Deploy-Log, live oder von früheren Deploys. **Advanced > Logs** enthält die PHP- und Webserver-Logs, und mit **Advanced > Containers** kannst du einen einzelnen Dienst starten, stoppen oder neu starten. Jeder Teil der Dokumentation hat eine Troubleshooting-Seite mit der Meldung, die du siehst, was sie bedeutet und was zu tun ist: [Fehlerbehebung](https://www.panelalpha.com/documentation/single-server-edition/troubleshooting/panel-and-account).
 
@@ -189,7 +189,7 @@ Bei einer Git- oder Datei-Website öffnet **Show Logs** das Deploy-Log, live ode
 <details>
 <summary><b>Brauche ich PanelAlpha Engine?</b></summary>
 
-Ja. Das Panel ist ein Projekt auf der Engine, und jede Hosting-Aktion läuft über die Engine-API. Es braucht Engine 2.3.0 oder neuer: [Anforderungen](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Ja. Das Panel ist ein Projekt auf der Engine, und jede Hosting-Aktion läuft über die Engine-API. Es braucht PanelAlpha Engine 2.3.0 oder neuer: [Anforderungen](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
@@ -219,7 +219,7 @@ Stelle die neue Version im Projekt des Panels auf dem Server bereit. Es gibt kei
 <details>
 <summary><b>Kann ich das Panel auf eine andere Adresse umziehen?</b></summary>
 
-Ja. Richte die neue Domain auf den Server aus und speichere sie dann als **Application URL** in **Settings**. Das Panel fügt die Domain hinzu, holt ein Zertifikat und zieht dorthin um. Die alte Adresse antwortet nicht mehr: [Die Panel-Adresse](https://www.panelalpha.com/documentation/single-server-edition/getting-started/panel-address).
+Ja. Lass die neue Domain auf den Server zeigen und speichere sie dann als **Application URL** in **Settings**. Das Panel fügt die Domain hinzu, holt ein Zertifikat und zieht dorthin um. Die alte Adresse antwortet nicht mehr: [Die Panel-Adresse](https://www.panelalpha.com/documentation/single-server-edition/getting-started/panel-address).
 </details>
 
 <details>

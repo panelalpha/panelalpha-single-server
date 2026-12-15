@@ -38,7 +38,7 @@ Sites, domaines, sauvegardes et staging dans votre navigateur. Il tourne sur Pan
 <p>
 <a href="#étape-1--installez-le-panel-sur-votre-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Nécessite PanelAlpha Engine 2.3.0 ou une version ultérieure"></a>
 <a href="#étape-1--installez-le-panel-sur-votre-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Systèmes pris en charge"></a>
-<a href="#licence"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licence"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Rejoindre Discord"></a>
 </p>
 
@@ -64,7 +64,7 @@ L'édition Community est pour une seule personne et n'a pas de limite de projets
 
 ## Comment ça marche
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Visite du panel : créer un projet depuis PanelAlpha GO!, la page du projet, le staging et Push To Live, et Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Voir la visite complète (2,5 min, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Visite du panel : créer un projet depuis PanelAlpha GO!, la page du projet, le staging avec Push To Live et Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Voir la visite complète (2,5 min, MP4)</a></div>
 
 Le panel est un projet de l'engine, dans son propre conteneur. Quand vous créez un site, le panel demande à l'API de l'engine de le faire, et l'engine donne à ce site un projet à part. Retirer le panel supprime seulement le projet du panel. Vos sites continuent de tourner.
 
@@ -79,10 +79,10 @@ PanelAlpha Engine se pilote depuis un assistant IA ou avec la commande `pae` sur
 Il vous faut un serveur neuf sous Debian 12/13 ou Ubuntu 22.04/24.04/26.04, avec 2 Go de RAM, un accès `root` en SSH et un domaine qui pointe vers lui. **Le port 80 doit être ouvert à tout le monde**, car Let's Encrypt l'utilise.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-Toutes les options et la version d'Engine dont le panel a besoin : [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
+Toutes les options et la version de l'engine dont le panel a besoin : [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
 
 ### Étape 2 : Connectez-vous
 
@@ -126,7 +126,7 @@ Sélectionnez **Manage** sur un projet pour l'ouvrir. Ses onglets sont **Project
 - **WordPress.** Connectez-vous au tableau de bord sans mot de passe, mettez à jour WordPress et WooCommerce, installez des plugins et des thèmes par leur nom sur wordpress.org, gérez les utilisateurs WordPress et activez les mises à jour automatiques. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Fichiers, FTP et SFTP.** Modifiez, envoyez, compressez et décompressez des fichiers dans le gestionnaire de fichiers, ou donnez à un programme comme FileZilla un compte FTP ou SFTP. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Bases de données.** Créez des bases de données et des utilisateurs MySQL, réglez leurs privilèges et ouvrez phpMyAdmin depuis le panel. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Statistiques et logs.** Les visites par pays, provenance et appareil, la bande passante, le CPU, la RAM et le disque de tout le serveur, et les logs PHP et du serveur web de chaque site. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Statistiques et logs.** Consultez les visites par pays, provenance et appareil, la bande passante, ainsi que le CPU, la RAM et le disque de tout le serveur. Chaque site a aussi ses logs PHP et ses logs du serveur web. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Connectez votre assistant IA
 
@@ -164,17 +164,17 @@ Avec le panel connecté :
 - Vous pouvez installer des apps du catalogue PanelAlpha GO!
 - Le Hub montre l'état de chaque site de ce serveur
 
-Vous pouvez vous connecter à deux endroits. Lors de la première connexion, choisissez **Connect with Hub** à l'étape **Sign in** de l'assistant de configuration, au lieu d'un compte local. Sur un panel déjà configuré, ouvrez **Settings** et sélectionnez **Connect to PanelAlpha**. Dans les deux cas, vous vous connectez sur PanelAlpha et revenez directement au panel.
+Vous pouvez le connecter à deux endroits. Lors de la première connexion, choisissez **Connect with Hub** à l'étape **Sign in** de l'assistant de configuration, au lieu d'un compte local. Sur un panel déjà configuré, ouvrez **Settings** et sélectionnez **Connect to PanelAlpha**. Dans les deux cas, vous vous connectez sur PanelAlpha et revenez directement au panel.
 
-Tant qu'il est connecté, le panel fait un rapport au Hub toutes les cinq minutes : le nom, le type et l'état de chaque projet, la version du panel et son adresse. **Se connecter via PanelAlpha saute la vérification en deux étapes du panel.** La connexion au Hub compte comme cette vérification.
+Tant qu'il est connecté, le panel envoie un rapport au Hub toutes les cinq minutes : le nom, le type et l'état de chaque projet, la version du panel et son adresse. **Se connecter via PanelAlpha saute la vérification en deux étapes du panel.** La connexion au Hub compte comme cette vérification.
 
 **Disconnect** dans **Settings** retire le serveur de votre compte et désactive **Sign in with PanelAlpha**. Si PanelAlpha est votre seul moyen d'entrer, définissez d'abord un mot de passe dans **My Account** : [Settings](https://www.panelalpha.com/documentation/single-server-edition/the-panel/settings#panelalpha-hub).
 
 ## Comment vos sites restent séparés
 
-Chaque site est son propre projet sur l'engine, avec ses propres fichiers, bases de données, domaines et sauvegardes. Les sites créés depuis Git ou depuis des fichiers tournent dans leurs propres conteneurs, donc une app cassée n'entraîne pas les autres dans sa chute.
+Chaque site est son propre projet sur l'engine, avec ses propres fichiers, bases de données, domaines et sauvegardes. Les sites créés depuis Git ou depuis des fichiers tournent dans leurs propres conteneurs, donc une app défaillante n'arrête pas les autres.
 
-Le panel est aussi un projet. Une fois son projet protégé, ni le panel ni aucun token ne peut le supprimer, l'arrêter ou le redéployer. Seul `pae` sur le serveur le peut. Retirer le panel laisse tous les sites en marche.
+Le panel est aussi un projet. Une fois son projet protégé, ni le panel ni aucun token ne peuvent le supprimer, l'arrêter ou le redéployer. Seul `pae` sur le serveur le peut. Retirer le panel laisse tous les sites en marche.
 
 Votre propre connexion peut avoir la vérification en deux étapes, et **Active Devices** vous permet de déconnecter un navigateur que vous n'utilisez plus : [Your account](https://www.panelalpha.com/documentation/single-server-edition/the-panel/your-account).
 
@@ -189,7 +189,7 @@ Pour un site Git ou fichiers, **Show Logs** ouvre le log de déploiement, en dir
 <details>
 <summary><b>Ai-je besoin de PanelAlpha Engine ?</b></summary>
 
-Oui. Le panel est un projet de l'engine, et chaque opération d'hébergement passe par l'API de l'engine. Il faut Engine 2.3.0 ou une version ultérieure : [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Oui. Le panel est un projet de l'engine, et chaque opération d'hébergement passe par l'API de l'engine. Il faut PanelAlpha Engine 2.3.0 ou une version ultérieure : [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
@@ -201,7 +201,7 @@ Non. Un panel gère l'engine sur lequel il tourne. Gérer plusieurs engines depu
 <details>
 <summary><b>Que deviennent mes sites si je retire le panel ?</b></summary>
 
-Ils continuent de tourner. Retirer le panel supprime son propre projet et ses données : comptes, réglages, étiquettes de projets et journal d'activité. Chaque site est un projet séparé sur l'engine : [Removing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/removing).
+Ils continuent de tourner. Retirer le panel supprime son propre projet et ses données : comptes, réglages, étiquettes de projets et log d'activité. Chaque site est un projet séparé sur l'engine : [Removing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/removing).
 </details>
 
 <details>

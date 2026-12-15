@@ -38,7 +38,7 @@ Siti, domini, backup e staging nel tuo browser. Funziona su PanelAlpha Engine.
 <p>
 <a href="#passo-1-installa-il-pannello-sul-tuo-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Richiede PanelAlpha Engine 2.3.0 o successivo"></a>
 <a href="#passo-1-installa-il-pannello-sul-tuo-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Sistemi supportati"></a>
-<a href="#licenza"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licenza"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Unisciti a Discord"></a>
 </p>
 
@@ -48,7 +48,7 @@ Siti, domini, backup e staging nel tuo browser. Funziona su PanelAlpha Engine.
 
 ## Cos'è PanelAlpha Single Server Edition?
 
-PanelAlpha Single Server Edition è un pannello di web hosting che installi sul tuo VPS. Lo apri in un browser e da lì ti occupi dei tuoi siti: WordPress, app da Git, domini, backup e il resto. PanelAlpha Engine si occupa dell'hosting sotto, e il pannello ti dà una schermata per gestirlo.
+PanelAlpha Single Server Edition è un pannello di web hosting che installi sul tuo VPS. Lo apri in un browser e da lì ti occupi dei tuoi siti: WordPress, app da Git, domini, backup e il resto. L'hosting lo fa PanelAlpha Engine, e il pannello ti dà una schermata per gestirlo.
 
 L'edizione Community è per una persona e non ha limiti di progetti. Nel pannello puoi:
 
@@ -64,25 +64,25 @@ L'edizione Community è per una persona e non ha limiti di progetti. Nel pannell
 
 ## Come funziona
 
-<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Tour del pannello: creare un progetto da PanelAlpha GO!, la pagina del progetto, staging e Push To Live, e Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Guarda il tour completo (2,5 min, MP4)</a></div>
+<div align="center"><img src="../assets/panelalpha-tour.gif" alt="Tour del pannello: creare un progetto da PanelAlpha GO!, la pagina del progetto, lo staging con Push To Live e Connect AI" width="800"><br><a href="../assets/panelalpha-tour.mp4">Guarda il tour completo (2,5 min, MP4)</a></div>
 
 Il pannello è un progetto dell'engine, nel suo container. Quando crei un sito, il pannello chiede all'API dell'engine di farlo, e l'engine dà a quel sito un progetto tutto suo. Rimuovere il pannello elimina solo il progetto del pannello. I tuoi siti continuano a funzionare.
 
 ## Perché usare il pannello
 
-PanelAlpha Engine si gestisce da un assistente AI o con il comando `pae` sul server. Il pannello mette lo stesso lavoro su una schermata. Puoi aggiungere un dominio, ripristinare un backup o pubblicare una copia di staging con pochi clic, e vedere tutti i siti del server in un solo elenco. Quando vuoi l'aiuto di un assistente, lo colleghi al pannello e lavora sugli stessi progetti.
+PanelAlpha Engine si gestisce da un assistente AI o con il comando `pae` sul server. Il pannello porta lo stesso lavoro in una schermata. Puoi aggiungere un dominio, ripristinare un backup o pubblicare una copia di staging con pochi clic, e vedere tutti i siti del server in un solo elenco. Quando vuoi l'aiuto di un assistente, lo colleghi al pannello e lavora sugli stessi progetti.
 
 ## Metti in funzione il pannello
 
 ### Passo 1: Installa il pannello sul tuo VPS
 
-Ti serve un server nuovo con Debian 12/13 o Ubuntu 22.04/24.04/26.04, con 2 GB di RAM, accesso `root` via SSH e un dominio che punti ad esso. **La porta 80 deve essere aperta a tutti**, perché Let's Encrypt la usa.
+Ti serve un server nuovo con Debian 12/13 o Ubuntu 22.04/24.04/26.04, con 2 GB di RAM, accesso `root` via SSH e un dominio che punti al server. **La porta 80 deve essere aperta a tutti**, perché Let's Encrypt la usa.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-Tutte le opzioni e la versione di Engine che serve al pannello: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
+Tutte le opzioni e la versione dell'engine che serve al pannello: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
 
 ### Passo 2: Accedi
 
@@ -121,12 +121,12 @@ Seleziona **Manage** su un progetto per aprirlo. Le sue schede sono **Project De
 
 - **Domini e HTTPS.** Punta il tuo dominio a un sito, aggiungi altri domini e reindirizzamenti, e dai a ciascuno un certificato di Let's Encrypt. Se non hai ancora un dominio, usa un sottodominio gratuito quando il tuo server lo offre. [Domains and SSL](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/domains-and-ssl)
 - **Backup che puoi ripristinare.** Fai backup a mano o ogni giorno, settimana o mese, su S3, SFTP, FTP, FTPS o una cartella locale. Su un sito WordPress puoi ripristinare i file e il database separatamente. [Backups](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/backups)
-- **Staging.** Fai una copia di un sito, prova lì le tue modifiche, poi pubblica sul sito live i file, il database completo o alcune tabelle scelte. Un progetto Git può fare il deploy di un branch in staging e lasciare in pace la produzione. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
+- **Staging.** Fai una copia di un sito, prova lì le tue modifiche, poi pubblica sul sito live i file, il database completo o alcune tabelle scelte. Un progetto Git può fare il deploy di un branch in staging e lasciare invariata la produzione. [Staging and preview](https://www.panelalpha.com/documentation/single-server-edition/projects/staging-and-preview)
 - **Git.** Vedi di quanti commit il sito è indietro, rifai il deploy, cambia branch e segui il log del deploy mentre gira. Con l'auto-deploy attivo, un push su GitHub, GitLab o Bitbucket rifà il deploy del sito. [Git](https://www.panelalpha.com/documentation/single-server-edition/projects/git)
 - **WordPress.** Entra nella dashboard senza password, aggiorna WordPress e WooCommerce, installa plugin e temi con il loro nome su wordpress.org, gestisci gli utenti WordPress e attiva gli aggiornamenti automatici. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **File, FTP e SFTP.** Modifica, carica, comprimi e decomprimi file nel gestore file, oppure dai a un programma come FileZilla un account FTP o SFTP. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Database.** Crea database e utenti MySQL, imposta i loro privilegi e apri phpMyAdmin dal pannello. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Statistiche e log.** Visite per paese, provenienza e dispositivo, banda, CPU, RAM e disco dell'intero server, e i log di PHP e del web server di ogni sito. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Statistiche e log.** Guarda le visite per paese, provenienza e dispositivo, la banda e la CPU, la RAM e il disco dell'intero server. Ogni sito ha anche i suoi log di PHP e del web server. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Collega il tuo assistente AI
 
@@ -155,7 +155,7 @@ Ognuno di questi strumenti ha la sua pagina in **Connect AI**, e **Other tool** 
 
 ## PanelAlpha Hub
 
-PanelAlpha Hub è il tuo account PanelAlpha su [hub.panelalpha.com](https://hub.panelalpha.com). Collegarvi il pannello è gratuito e facoltativo. Il pannello continua a funzionare da solo in entrambi i casi.
+PanelAlpha Hub è il tuo account PanelAlpha su [hub.panelalpha.com](https://hub.panelalpha.com). Collegare il pannello all'Hub è gratuito e facoltativo. Il pannello continua a funzionare da solo in entrambi i casi.
 
 Con il pannello collegato:
 
@@ -164,15 +164,15 @@ Con il pannello collegato:
 - Puoi installare app dal catalogo PanelAlpha GO!
 - L'Hub mostra lo stato di ogni sito di questo server
 
-Puoi collegarti in due punti. Durante il primo accesso, scegli **Connect with Hub** nel passo **Sign in** della procedura guidata, al posto di un account locale. Su un pannello già configurato, apri **Settings** e seleziona **Connect to PanelAlpha**. In entrambi i casi accedi su PanelAlpha e torni subito al pannello.
+Puoi collegarlo in due punti. Durante il primo accesso, scegli **Connect with Hub** nel passo **Sign in** della procedura guidata, al posto di un account locale. Su un pannello già configurato, apri **Settings** e seleziona **Connect to PanelAlpha**. In entrambi i casi accedi su PanelAlpha e torni subito al pannello.
 
-Finché è collegato, il pannello riferisce all'Hub ogni cinque minuti: il nome, il tipo e lo stato di ogni progetto, la versione del pannello e il suo indirizzo. **Accedere tramite PanelAlpha salta la verifica in due passaggi del pannello.** L'accesso all'Hub vale come quella verifica.
+Finché è collegato, il pannello invia un report all'Hub ogni cinque minuti: il nome, il tipo e lo stato di ogni progetto, la versione del pannello e il suo indirizzo. **Accedere tramite PanelAlpha salta la verifica in due passaggi del pannello.** L'accesso all'Hub vale come quella verifica.
 
 **Disconnect** in **Settings** rimuove il server dal tuo account e disattiva **Sign in with PanelAlpha**. Se PanelAlpha è il tuo unico modo di entrare, imposta prima una password in **My Account**: [Settings](https://www.panelalpha.com/documentation/single-server-edition/the-panel/settings#panelalpha-hub).
 
 ## Come restano separati i tuoi siti
 
-Ogni sito è un progetto a sé sull'engine, con i suoi file, database, domini e backup. I siti creati da Git o da file girano nei loro container, quindi un'app rotta non butta giù le altre.
+Ogni sito è un progetto a sé sull'engine, con i suoi file, database, domini e backup. I siti creati da Git o da file girano nei loro container, quindi un'app difettosa non blocca le altre.
 
 Anche il pannello è un progetto. Una volta protetto il suo progetto, né il pannello né alcun token possono eliminarlo, fermarlo o rifare il deploy. Può farlo solo `pae` sul server. Rimuovere il pannello lascia in funzione tutti i siti.
 
@@ -189,7 +189,7 @@ Per un sito Git o da file, **Show Logs** apre il log del deploy, in diretta o de
 <details>
 <summary><b>Mi serve PanelAlpha Engine?</b></summary>
 
-Sì. Il pannello è un progetto dell'engine, e ogni operazione di hosting passa dall'API dell'engine. Serve Engine 2.3.0 o successivo: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Sì. Il pannello è un progetto dell'engine, e ogni operazione di hosting passa dall'API dell'engine. Serve PanelAlpha Engine 2.3.0 o successivo: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
@@ -201,7 +201,7 @@ No. Un pannello gestisce l'engine su cui gira. Gestire molti engine da un solo p
 <details>
 <summary><b>Cosa succede ai miei siti se rimuovo il pannello?</b></summary>
 
-Continuano a funzionare. Rimuovere il pannello elimina il suo progetto e i suoi dati: account, impostazioni, etichette dei progetti e registro attività. Ogni sito è un progetto separato sull'engine: [Removing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/removing).
+Continuano a funzionare. Rimuovere il pannello elimina il suo progetto e i suoi dati: account, impostazioni, etichette dei progetti e log delle attività. Ogni sito è un progetto separato sull'engine: [Removing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/removing).
 </details>
 
 <details>

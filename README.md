@@ -38,7 +38,7 @@ Sites, domains, backups and staging in your browser. It runs on PanelAlpha Engin
 <p>
 <a href="#step-1-install-the-panel-on-your-vps"><img src="https://img.shields.io/badge/PanelAlpha_Engine-2.3.0+-E65E12" alt="Requires PanelAlpha Engine 2.3.0 or later"></a>
 <a href="#step-1-install-the-panel-on-your-vps"><img src="https://img.shields.io/badge/Debian_12%2F13-Ubuntu_22.04%2F24.04%2F26.04-a80030" alt="Supported OS"></a>
-<a href="#licence"><img src="https://img.shields.io/badge/license-Apache_2.0-0b7285" alt="Apache 2.0"></a>
+<a href="#licence"><img src="https://img.shields.io/badge/licence-Apache_2.0-0b7285" alt="Apache 2.0"></a>
 <a href="https://discord.gg/9twHWR7xGX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join Discord"></a>
 </p>
 
@@ -64,7 +64,7 @@ The Community edition is for one person and has no project limit. In the panel y
 
 ## How it works
 
-<div align="center"><img src=".github/assets/panelalpha-tour.gif" alt="A tour of the panel: creating a project from PanelAlpha GO!, the project page, staging and Push To Live, and Connect AI" width="800"><br><a href=".github/assets/panelalpha-tour.mp4">Watch the full tour (2.5 min, MP4)</a></div>
+<div align="center"><img src=".github/assets/panelalpha-tour.gif" alt="A tour of the panel: creating a project from PanelAlpha GO!, the project page, staging with Push To Live and Connect AI" width="800"><br><a href=".github/assets/panelalpha-tour.mp4">Watch the full tour (2.5 min, MP4)</a></div>
 
 The panel is one project on the engine, in its own container. When you create a site, the panel asks the engine API to do it, and the engine gives that site a project of its own. Removing the panel deletes only the panel's project. Your sites keep running.
 
@@ -79,10 +79,10 @@ PanelAlpha Engine is run from an AI assistant or from the `pae` command on the s
 You need a fresh Debian 12/13 or Ubuntu 22.04/24.04/26.04 server with 2 GB of RAM, `root` access over SSH and a domain pointed at it. **Port 80 must be open to everyone**, because Let's Encrypt uses it.
 
 ```bash
-curl -fsSL get.panelalpha.com/single-server | sh
+curl --proto '=https' -fsSL https://get.panelalpha.com/single-server-community | sh
 ```
 
-Every option and the Engine version the panel needs: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
+Every option and the engine version the panel needs: [Installing the panel](https://www.panelalpha.com/documentation/single-server-edition/getting-started/install).
 
 ### Step 2: Sign in
 
@@ -126,7 +126,7 @@ Select **Manage** on a project to open it. Its tabs are **Project Details**, **M
 - **WordPress.** Sign in to the dashboard without a password, update WordPress and WooCommerce, install plugins and themes by their wordpress.org name, manage WordPress users and turn on automatic updates. [Managing WordPress](https://www.panelalpha.com/documentation/single-server-edition/projects/wordpress)
 - **Files, FTP and SFTP.** Edit, upload, zip and unzip files in the file manager, or give a program such as FileZilla an FTP or SFTP account. [Files and access](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/files-and-access)
 - **Databases.** Create MySQL databases and users, set their privileges and open phpMyAdmin from the panel. [Databases](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/databases)
-- **Statistics and logs.** Visits by country, referrer and device, bandwidth, the CPU, RAM and disk of the whole server, and the PHP and web server logs of each site. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
+- **Statistics and logs.** See visits by country, referrer and device, bandwidth and the CPU, RAM and disk of the whole server. Each site also has its PHP and web server logs. [Statistics and logs](https://www.panelalpha.com/documentation/single-server-edition/looking-after-a-project/statistics-and-logs)
 
 ## Connect your AI assistant
 
@@ -189,7 +189,7 @@ For a Git or files site, **Show Logs** opens the deploy log, live or from earlie
 <details>
 <summary><b>Do I need PanelAlpha Engine?</b></summary>
 
-Yes. The panel is a project on the engine, and every hosting operation goes through the engine API. It needs Engine 2.3.0 or later: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
+Yes. The panel is a project on the engine, and every hosting operation goes through the engine API. It needs PanelAlpha Engine 2.3.0 or later: [Requirements](https://www.panelalpha.com/documentation/single-server-edition/getting-started/requirements).
 </details>
 
 <details>
