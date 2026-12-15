@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Hosting;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -11,24 +12,37 @@ use PanelAlpha\EngineClient\Api\SystemApi;
 use PanelAlpha\EngineClient\EngineHealth;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\Payload;
+use Throwable;
 
 /**
- * Panel-side domain checks for the onboarding domain step (old
- * User\DomainController). Verifies syntax and that the domain is neither
- * already used by another project nor a base domain of one.
- *
- * The panel-side TLS/DNS probe that used to live here (`resolves`,
- * `addressFor`, `engineAddress`) moved to the legacy `Hosting\DomainProbe`;
- * this class keeps the Engine-free checks so the
- * controller still has no outbound-probe dependency.
+ * Panel-side domain checks for the onboarding domain step: syntax, and that
+ * the domain is neither already used by another project nor a base domain of
+ * one. The TLS/DNS probe lives in {@see DomainProbe}, so this class makes no
+ * outbound probes.
  */
 final class DomainValidation
 {
+    /** The domain grammar of {@see isValidName()} and the domain requests (at most 229 characters, as the Engine). */
+    public const string NAME = '/^(?!:\/\/)(?=.{1,229}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/iD';
+
     public function __construct(
         private readonly EngineResolver $engines,
         private readonly ApplicationRepository $applications,
         private readonly EngineHealth $health,
     ) {}
+
+    /** A name a project already has. */
+    public const string IN_USE = 'Domain is already in use.';
+
+    /** The shared base domain of the project's Engine. */
+    public const string PLATFORM_BASE = '%s is this server\'s shared base domain, under which projects get their free names, so no project can use it.';
+
+    /** A name above that base domain. */
+    public const string ABOVE_PLATFORM_BASE = '%s contains %s, this server\'s shared base domain under which projects get their free names, so no project can use it.';
+
+    /** How long the Engine's base domains are kept before `system/info` is read again. */
+    public const int BASES_TTL_SECONDS = 300;
 
     /**
      * @throws ValidationException
@@ -43,10 +57,15 @@ final class DomainValidation
         // The domains the asking user can see. In Community the user sees every
         // mirrored project, so the subdomain-of rule below never fires.
         $visible = [];
+        // Every name of the user's own projects (aliases and addon domains too,
+        // as domainsInUse() lists them): a subdomain of one is the user's own.
+        // The loop must not reuse `$name`, which holds the asked-for name.
         foreach ($this->applications->forUser($user, refresh: false) as $application) {
-            $known = $this->normalize((string) $application->domain);
-            if ($known !== '') {
-                $visible[$known] = true;
+            foreach ($application->hostNames() as $hostName) {
+                $known = $this->normalize($hostName);
+                if ($known !== '') {
+                    $visible[$known] = true;
+                }
             }
         }
 
@@ -60,18 +79,13 @@ final class DomainValidation
             }
 
             if ($known === $name) {
-                throw ValidationException::withMessages(['domain' => ['Domain is already in use.']]);
+                throw ValidationException::withMessages(['domain' => [self::IN_USE]]);
             }
 
-            // The old subdomain-of rule only looked at **other users'** domains
-            // (User\DomainController::check, packages/api/app/Http/Controllers/
-            // User/DomainController.php:411-423: Domain::where('user_id','<>',
-            // $service->user_id)), so a domain below one the asking user owns is
-            // fine. It also excluded the plan/server onboarding base domains via
-            // array_diff($domains, $onboardingDomains); those are the Engine's
-            // allocated bases and normally not project domains, so the mirror
-            // rarely carries one – `isAllocatedBase()` below keeps a platform row
-            // out of the rule all the same.
+            // As in the old panel, the subdomain-of rule only looks at other
+            // users' domains, so a domain below one the asking user owns is
+            // fine. The Engine's allocated base domains are kept out of the
+            // rule by `isAllocatedBase()` below.
             if (isset($visible[$known])) {
                 continue;
             }
@@ -92,18 +106,80 @@ final class DomainValidation
     }
 
     /**
-     * Whether the known domain is one of the Engines' allocated base domains
-     * (`sites_base_domain`): the old panel removed the plan/server onboarding
-     * domains from the subdomain-of list before testing
-     * (`array_diff($domains, $onboardingDomains)`, User\DomainController.php:
-     * 406-410). Those bases are normally not project domains, so this is only
-     * consulted for a domain the asking user cannot see. A failed read fails
-     * **closed**: it degrades to "not a base", so the name is refused instead of
-     * accepted, and the check never turns a typing request into a 503.
+     * Refuses the shared base domain of the project's Engine (`sites_base_domain`)
+     * and every name above it: once one client's project holds it, the Engine
+     * refuses every other project's free name below it and the client's vhost
+     * answers for the whole zone. A subdomain of the base stays allowed.
      *
-     * Every Engine has its own bases (Multi): each is read; with
-     * more than one Engine, one whose breaker is open is skipped without a call
-     * (its bases count as "not a base", the fail-closed answer).
+     * @throws ValidationException keyed `$field`
+     */
+    public function assertNotPlatformBase(Application $application, string $domain, string $field = 'domain'): void
+    {
+        $name = trim($this->normalize($domain), '.');
+        if ($name === '') {
+            return;
+        }
+
+        foreach ($this->basesOf($application) as $base) {
+            if ($name === $base) {
+                throw ValidationException::withMessages([$field => [sprintf(self::PLATFORM_BASE, $name)]]);
+            }
+            if (str_ends_with($base, '.'.$name)) {
+                throw ValidationException::withMessages([$field => [sprintf(self::ABOVE_PLATFORM_BASE, $name, $base)]]);
+            }
+        }
+    }
+
+    /**
+     * The base domains of the project's Engine, lower-case, read once per
+     * {@see BASES_TTL_SECONDS}. A failed read is reported, not cached, and gives
+     * no bases: this is only an early refusal and must not turn every domain
+     * write into a 500.
+     *
+     * @return list<string>
+     */
+    private function basesOf(Application $application): array
+    {
+        try {
+            $engine = $application->engine();
+            $connection = $engine->connection();
+            $key = 'client-area:engine-base-domains:'.$connection->id.':'.md5($connection->url);
+
+            $cached = Cache::get($key);
+            if (is_array($cached)) {
+                return Payload::strings($cached);
+            }
+
+            // Engine: core/app/Http/Controllers/SystemController.php:71 (info), :171 (`sites_base_domain`)
+            $info = (new SystemApi($engine))->info();
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+
+        $bases = [];
+        foreach (SystemApi::subdomainBasesFrom($info, '') as $base) {
+            $base = trim($this->normalize($base), '.');
+            if ($base !== '') {
+                $bases[] = $base;
+            }
+        }
+        $bases = array_values(array_unique($bases));
+        Cache::put($key, $bases, self::BASES_TTL_SECONDS);
+
+        return $bases;
+    }
+
+    /**
+     * Whether the known domain is one of the Engines' allocated base domains
+     * (`sites_base_domain`), which the old panel also left out of the
+     * subdomain-of rule. Only consulted for a domain the asking user cannot
+     * see. A failed read degrades to "not a base", so the name is refused
+     * rather than accepted and a typing request never becomes a 503.
+     *
+     * Every Engine has its own bases; with more than one Engine, one whose
+     * breaker is open is skipped without a call.
      */
     private function isAllocatedBase(string $known): bool
     {
@@ -163,7 +239,6 @@ final class DomainValidation
             throw ValidationException::withMessages(['domain' => ['Invalid domain name.']]);
         }
 
-        // Scoped to the user's applications.
         if (! in_array($name, array_map(fn (string $d) => $this->normalize($d), $knownDomains), true)) {
             throw ValidationException::withMessages(['domain' => ['Domain name is not available.']]);
         }
@@ -171,10 +246,15 @@ final class DomainValidation
         return $name;
     }
 
+    /**
+     * At most 229 characters and a TLD of at most 63 letters, as the Engine
+     * requires: it names the vhost file after the domain, staged as
+     * `<name>.conf.tmp-<16 hex>` in a 255-byte file name.
+     */
     private function isValidName(string $name): bool
     {
         return $name !== ''
-            && preg_match('/^(?!:\/\/)(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i', $name) === 1;
+            && preg_match(self::NAME, $name) === 1;
     }
 
     private function normalize(string $domain): string

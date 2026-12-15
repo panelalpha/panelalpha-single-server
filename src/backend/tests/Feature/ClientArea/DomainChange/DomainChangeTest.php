@@ -3,11 +3,18 @@
 namespace Tests\Feature\ClientArea\DomainChange;
 
 use App\Models\User;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Promise\RejectedPromise;
+use GuzzleHttp\Psr7\Request as Psr7Request;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Events\ProjectDomainChanged;
+use PanelAlpha\ClientArea\Hosting\EnginePrimaryDomainSwitch;
 use PanelAlpha\ClientArea\Hosting\PinnedProbe;
+use PanelAlpha\ClientArea\Models\ActivityLog;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -94,8 +101,8 @@ class DomainChangeTest extends TestCase
             'default_ipv4' => TestNetwork::public(10),
         ]])]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:578
-        // CA reads: src/components/modal/SetYourDomainModal.vue:579-590
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:120
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:565
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/change-domain/options")
             ->assertOk()
@@ -112,8 +119,7 @@ class DomainChangeTest extends TestCase
      * Without a sites base domain the bases are the Engine's own direct name
      * (`cert_domain`, else the dashed address under panelalpha.direct), never
      * panelalpha.online: the Engine refuses to rename a main domain into it
-     * (`domain_proxy_zone`), so offering it made every subdomain change fail
-     * (live API suite, 2026-11-04, Engine without `sites_base_domain`).
+     * (`domain_proxy_zone`).
      *
      * @return array<string, array{0: array<string, mixed>, 1: list<string>}>
      */
@@ -141,17 +147,17 @@ class DomainChangeTest extends TestCase
         Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => $info])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:578
+// CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:120
             ->getJson("/api/projects/{$application->id}/change-domain/options")
             ->assertOk()
-// CA reads: packages/client-area/src/components/modal/SetYourDomainModal.vue:582
+// CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:565
             ->assertJsonPath('data.subdomains', $bases);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/components/modal/SetYourDomainModal.vue:767
+// CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:140
             ->putJson("/api/projects/{$application->id}/change-domain/subdomain", ['subdomain' => 'blog', 'domain' => 'panelalpha.online'])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/components/modal/SetYourDomainModal.vue:767
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283
             ->assertJsonValidationErrors(['domain']);
         Http::assertNotSent(fn ($r) => $r->method() === 'PUT');
     }
@@ -167,33 +173,99 @@ class DomainChangeTest extends TestCase
             'id' => 10, 'username' => 'site1', 'domain' => 'shop.example.com',
         ]])]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751-752 (`response.data.data`, `dns_nameservers`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:247 (`response.data.data`, `dns_nameservers`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk()
             ->assertJsonPath('data.id', $application->id)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.domain)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.domain)
             ->assertJsonPath('data.domain', 'shop.example.com')
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.url)
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.url)
             ->assertJsonPath('data.url', 'https://shop.example.com')
             ->assertJsonPath('data.dns_nameservers', []);
 
         // The Engine answer is persisted: the row and a
         // follow-up GET show the new domain without waiting for a sync.
         $this->assertSame('shop.example.com', $application->fresh()->domain);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the CA reloads the instance)
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10 (the CA reloads the instance)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}")
             ->assertOk()
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.domain)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:177 (instance.domain)
             ->assertJsonPath('data.domain', 'shop.example.com')
-            // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.url)
+            // CA reads: src/frontend/client-area/src/entities/project/ui/ProjectLimitsModal.vue:177 (instance.url)
             ->assertJsonPath('data.url', 'https://shop.example.com');
 
         Http::assertSent(fn ($r) => $r->method() === 'PUT'
             && str_ends_with($r->url(), '/projects/site1')
             && $r['domain'] === 'shop.example.com');
+    }
+
+    /**
+     * While one main-domain change of the project runs (a rename or a primary-domain switch), another is
+     * refused with 409 before any Engine call; the lock is released after.
+     */
+    public function test_a_second_main_domain_change_while_one_runs_is_refused_with_409(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => [
+            'id' => 10, 'username' => 'site1', 'domain' => 'shop.example.com',
+        ]])]);
+
+        $before = $application->domain;
+        $running = Cache::lock(EnginePrimaryDomainSwitch::lockKey($application->id), 120);
+        $this->assertTrue($running->get());
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283 (the alert shows `errors`) via src/apis/Api.js:76-79
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertStatus(409)
+            ->assertJsonPath('errors.domain.0', EnginePrimaryDomainSwitch::BUSY_REFUSAL);
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && str_ends_with($r->url(), '/projects/site1'));
+        $this->assertSame($before, $application->fresh()->domain);
+
+        $running->release();
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertOk();
+        // The rename released the lock.
+        $this->assertTrue(Cache::lock(EnginePrimaryDomainSwitch::lockKey($application->id), 120)->get());
+    }
+
+    /**
+     * The activity entry carries the project as the old `InstanceResource::toPayload()`
+     * did: the Admin Area's logs render "#<id> <url> to <domain>". `url` is the
+     * address before the change.
+     */
+    public function test_change_to_domain_logs_the_project_with_its_id_url_and_new_domain(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => [
+            'id' => 10, 'username' => 'site1', 'domain' => 'shop.example.com',
+        ]])]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertOk();
+
+        $log = ActivityLog::query()->latest('id')->firstOrFail();
+        $this->assertSame('user.instance.domain.change_to_own_domain', $log->action);
+        $entry = $log->payload['App\\Models\\Application:'.$application->id] ?? null;
+        $this->assertSame($application->id, $entry['id'] ?? null);
+        $this->assertSame('https://site1.example.com', $entry['url'] ?? null);
+        $this->assertSame('shop.example.com', $entry['domain'] ?? null);
+        $this->assertArrayHasKey('name', $entry);
     }
 
     public function test_the_engine_rename_answer_is_persisted_when_it_differs(): void
@@ -209,8 +281,8 @@ class DomainChangeTest extends TestCase
             'id' => 10, 'username' => 'site1', 'domain' => 'normalised.example.com',
         ]])]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.domain)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.domain)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk()
@@ -236,8 +308,8 @@ class DomainChangeTest extends TestCase
             ]]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751-752 (`response.data.data`, `dns_nameservers`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:247 (`response.data.data`, `dns_nameservers`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk();
@@ -270,7 +342,7 @@ class DomainChangeTest extends TestCase
                 ->push(['data' => ['search' => 'site1.example.com', 'replacement' => 'shop.example.com', 'message' => 'ok']]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk();
@@ -299,7 +371,7 @@ class DomainChangeTest extends TestCase
                 ->push(['data' => ['search' => 'site1.example.com', 'replacement' => 'shop.example.com', 'message' => 'dry run']]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         // The old panel logged the dry run and swallowed the final failure, so
         // the rename still answers 200.
         $this->actingAs($user)
@@ -330,7 +402,7 @@ class DomainChangeTest extends TestCase
             ]]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:767 (the CA sends `{subdomain, domain}`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:140 (the CA sends `{subdomain, domain}`)
         // The old subdomain path also search-replaced the old domain (ChangeDomainController.php:323).
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/subdomain", [
@@ -347,9 +419,7 @@ class DomainChangeTest extends TestCase
     /**
      * The panel keeps no tunnel cache and the Engine's rename
      * replaces the main domain row, so a rename the Engine accepts needs no
-     * tunnel call at all – not even the list read the release makes. Reading it
-     * up front aborted renames the Engine would have accepted (a stale mirror, a
-     * 5xx on the list) and deleted the previews of renames that then failed.
+     * tunnel call at all – not even the list read the release makes.
      */
     public function test_change_to_domain_makes_no_tunnel_call(): void
     {
@@ -365,8 +435,8 @@ class DomainChangeTest extends TestCase
             ]]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751-752 (`response.data.data`, `dns_nameservers`)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/topbar/SetYourDomainModal.vue:247 (`response.data.data`, `dns_nameservers`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk()
@@ -378,10 +448,8 @@ class DomainChangeTest extends TestCase
     }
 
     /**
-     * A failed tunnel list is not the rename's business any more: the panel asks
-     * the Engine first and only looks for previews when the Engine refuses
-     * because of one. A 5xx on that read used to abort a rename the Engine would
-     * have accepted.
+     * The panel asks the Engine first and only looks for previews when the Engine
+     * refuses because of one.
      */
     public function test_a_failing_tunnel_list_cannot_abort_the_rename(): void
     {
@@ -396,8 +464,8 @@ class DomainChangeTest extends TestCase
             ]]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.domain)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.domain)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk()
@@ -410,7 +478,7 @@ class DomainChangeTest extends TestCase
      * The Engine refuses to rename a main domain a tunnel forwards to
      * (`domain_has_tunnels`); a preview is the panel's own disposable tunnel, so
      * it is deleted then and the rename retried once, while any other tunnel
-     * stays (live API suite, 2026-11-04).
+     * stays.
      */
     public function test_a_tunnel_refusal_deletes_the_previews_and_retries_the_rename(): void
     {
@@ -431,8 +499,8 @@ class DomainChangeTest extends TestCase
                 ->push(['data' => ['id' => 10, 'username' => 'site1', 'domain' => 'shop.example.com']]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751 (instance.domain)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.domain)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk()
@@ -475,8 +543,8 @@ class DomainChangeTest extends TestCase
             ], 422),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:747
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertStatus(422)
@@ -508,7 +576,7 @@ class DomainChangeTest extends TestCase
                 ->push(['data' => ['id' => 10, 'username' => 'site1', 'domain' => 'shop.example.com']]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk();
@@ -540,8 +608,8 @@ class DomainChangeTest extends TestCase
                 ->push($this->tunnelRefusal(['site1-live.panelalpha.online']), 422),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:747
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertStatus(422)
@@ -572,7 +640,7 @@ class DomainChangeTest extends TestCase
             ]]),
         ]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk();
@@ -587,9 +655,8 @@ class DomainChangeTest extends TestCase
 
     public function test_the_rename_requests_the_project_domain_changed_event(): void
     {
-        // DomainChangeService used to call
-        // deletePreviewTunnel()/searchReplace() directly; it now fires
-        // ProjectDomainChanged, which the controller provider delivers.
+        // DomainChangeService fires ProjectDomainChanged, which the controller
+        // provider delivers.
         $user = User::factory()->create();
         $application = $this->application($user);
 
@@ -600,7 +667,7 @@ class DomainChangeTest extends TestCase
 
         Event::fake([ProjectDomainChanged::class]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
             ->assertOk();
@@ -613,6 +680,64 @@ class DomainChangeTest extends TestCase
         );
     }
 
+    /**
+     * The Engine took the rename and did not answer in time (cURL 28 after
+     * connecting); its project then reads `$shown`.
+     */
+    private function fakeSlowRename(string $shown): void
+    {
+        Http::fake(function (HttpRequest $request) use ($shown) {
+            if (! str_ends_with($request->url(), '/api/projects/site1')) {
+                return null;
+            }
+            if ($request->method() === 'PUT') {
+                return new RejectedPromise(new ConnectException('cURL error 28: Operation timed out after 30002 milliseconds', new Psr7Request('PUT', $request->url()), null, ['errno' => 28, 'connect_time' => 0.002, 'primary_ip' => TestNetwork::PRIVATE_10]));
+            }
+
+            // Engine: core/app/Http/Controllers/UserController.php:1155 -> UserController::show
+            return Http::response(['data' => ['id' => 10, 'username' => 'site1', 'domain' => $shown]]);
+        });
+    }
+
+    /**
+     * Under load the Engine can finish a rename after the panel's 30 s; a project
+     * the Engine then shows on the new domain was renamed.
+     */
+    public function test_a_rename_the_engine_finished_after_the_timeout_answers_the_new_domain(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeSlowRename('shop.example.com');
+        Event::fake([ProjectDomainChanged::class]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.domain)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertOk()
+            ->assertJsonPath('data.domain', 'shop.example.com');
+
+        $this->assertSame('shop.example.com', $application->fresh()?->domain);
+        Event::assertDispatched(ProjectDomainChanged::class, fn (ProjectDomainChanged $event): bool => $event->oldDomain === 'site1.example.com'
+            && $event->newDomain === 'shop.example.com');
+    }
+
+    public function test_a_rename_the_engine_did_not_finish_keeps_the_timeout_answer(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeSlowRename('site1.example.com');
+        Event::fake([ProjectDomainChanged::class]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertStatus(503);
+
+        $this->assertSame('site1.example.com', $application->fresh()?->domain);
+        Event::assertNotDispatched(ProjectDomainChanged::class);
+    }
+
     public function test_change_to_domain_rejects_an_invalid_name(): void
     {
         $user = User::factory()->create();
@@ -621,8 +746,8 @@ class DomainChangeTest extends TestCase
         // Engine: core/app/Http/Controllers/SystemController.php:41 -> SystemController::info
         Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => []])]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
-        // CA reads: src/components/modal/SetYourDomainModal.vue:747
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'not a domain'])
             ->assertStatus(422)
@@ -648,8 +773,8 @@ class DomainChangeTest extends TestCase
         ]);
 
         // The CA sends `{subdomain, domain}` (SetYourDomainModal.vue:767).
-        // CA: src/components/modal/SetYourDomainModal.vue:767
-        // CA reads: src/components/modal/SetYourDomainModal.vue:773 (`response.data.data` instance)
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:140
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:140 (`response.data.data` instance)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/subdomain", [
                 'subdomain' => 'shop',
@@ -676,13 +801,12 @@ class DomainChangeTest extends TestCase
             'id' => 10, 'username' => 'site1', 'domain' => 'shop.sites.example.net',
         ]])]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.sites.example.net'])
             ->assertOk();
 
-        // A 2xx pinned probe makes the resolve check positive; while the mirror
-        // was stale it answered 422 "Domain name is not available.".
+        // A 2xx pinned probe makes the resolve check positive.
         $this->app->instance(PinnedProbe::class, new class implements PinnedProbe
         {
             public function httpsStatus(string $host, string $address): ?int
@@ -691,8 +815,8 @@ class DomainChangeTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:294
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=shop.sites.example.net')
             ->assertOk()
@@ -709,8 +833,8 @@ class DomainChangeTest extends TestCase
             'sites_base_domain' => 'sites.example.net',
         ]])]);
 
-        // CA: src/components/modal/SetYourDomainModal.vue:767
-        // CA reads: src/components/modal/SetYourDomainModal.vue:768
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:140
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/change-domain/subdomain", [
                 'subdomain' => 'shop',
@@ -735,8 +859,8 @@ class DomainChangeTest extends TestCase
             'public' => ['address' => TestNetwork::public(10), 'answered' => false, 'refused' => false, 'error' => 'Connection refused', 'certificate' => null],
         ])])]);
 
-        // CA: src/components/cards/SecurityInfoCard.vue:199
-        // CA reads: src/components/cards/SecurityInfoCard.vue:200-206
+        // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:100
+        // CA reads: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:100
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/ssl/certificate/detected-by-url")
             ->assertOk()
@@ -755,8 +879,8 @@ class DomainChangeTest extends TestCase
             'engine.example.com/api/projects/site1/domains/site1.example.com/installed-ssl-cert' => Http::response(['data' => $this->engineSslCertificate()]),
         ]);
 
-        // CA: src/components/cards/SecurityInfoCard.vue:199
-        // CA reads: src/components/cards/SecurityInfoCard.vue:200-206
+        // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:100
+        // CA reads: src/frontend/client-area/src/entities/ssl/security-ssl.ts:17
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/ssl/certificate/detected-by-url")
             ->assertOk()
@@ -766,7 +890,7 @@ class DomainChangeTest extends TestCase
 
     public function test_domain_change_requires_authentication(): void
     {
-        // CA: src/components/modal/SetYourDomainModal.vue:578
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:120
         $this->getJson('/api/projects/1/change-domain/options')->assertUnauthorized();
     }
 }

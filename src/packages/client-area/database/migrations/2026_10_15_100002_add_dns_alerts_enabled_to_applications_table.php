@@ -5,10 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * No Engine endpoint is needed: the CA's "DNS
- * alerts" switch is a dismiss flag the old panel only stored on the
- * application (`details.dns_alerts_enabled`, old DnsController::enableAlerts),
- * never an Engine alert, so the panel stores it itself.
+ * The CA's "DNS alerts" switch: a dismiss flag the old panel also stored on
+ * the application, never an Engine alert.
  */
 return new class extends Migration
 {

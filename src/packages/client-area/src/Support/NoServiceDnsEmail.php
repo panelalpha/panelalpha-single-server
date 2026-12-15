@@ -40,6 +40,8 @@ final class NoServiceDnsEmail implements ServiceDnsEmail
             'domain_zone' => null,
             'dns_nameservers' => [],
             'service_nameservers' => [],
+            // No plan, so a staging copy keeps the nested name.
+            'convert_nested_subdomains_for_staging' => false,
         ];
     }
 

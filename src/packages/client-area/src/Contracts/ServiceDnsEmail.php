@@ -7,15 +7,10 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Services\HostingService;
 
 /**
- * A service's DNS and e-mail servers as the Client Area sees them (old
- * `User\ServiceResource`, packages/api/app/Http/Resources/User/ServiceResource.php:58-95,
- * `InstanceResource`, packages/api/app/Http/Resources/InstanceResource.php:126-153, :209-210, and
- * `Service::getPrivilegesList()`, packages/api/app/Models/Service.php:1165-1188):
- * the flags the hosting pages are gated by (views/hosting/index.vue:138-160,
+ * A service's DNS and e-mail servers as the Client Area sees them: the flags
+ * the hosting pages are gated by (views/hosting/index.vue:138-160,
  * components/HostingPagesSidebar.vue:184-220) and the service's privilege list.
- * Community has no DNS or e-mail servers: the controller's default answers today's
- * values; the paid Admin Area binds the answer from the service's servers and
- * plan.
+ * Community has no DNS or e-mail servers.
  */
 interface ServiceDnsEmail
 {
@@ -35,18 +30,19 @@ interface ServiceDnsEmail
      * `dns_management_enabled`) and the Cloudflare page's gate and nameservers
      *`service_has_dns_cloudflare`, `domain_has_dns_zone`,
      * `domain_zone` (the old `DnsZoneResource` or null), `dns_nameservers`,
-     * `service_nameservers`.
+     * `service_nameservers`, and `plan_settings.convert_nested_subdomains_for_staging`
+     * (old `Plan::convertNestedSubdomainsForStagingEnabled()`: the plan's
+     * switch, or when the plan leaves it unset, whether the plan's DNS server
+     * cannot make a zone for a subdomain).
      *
-     * @return array{service_has_dns: bool, service_has_email: bool, dns_management_enabled: bool, service_has_dns_cloudflare: bool, domain_has_dns_zone: bool, domain_zone: array<string, mixed>|null, dns_nameservers: list<string>, service_nameservers: list<string>}
+     * @return array{service_has_dns: bool, service_has_email: bool, dns_management_enabled: bool, service_has_dns_cloudflare: bool, domain_has_dns_zone: bool, domain_zone: array<string, mixed>|null, dns_nameservers: list<string>, service_nameservers: list<string>, convert_nested_subdomains_for_staging: bool}
      */
     public function projectFields(Application $application, HostingService $service): array;
 
     /**
      * The `/home` `user.services[].dns_server` the onboarding's DNS
      * verification compares the domain's nameservers with
-     * (OnboardingDomainInstantVerificationModal.vue:154-185; old
-     * `Service::dnsServerEnabled()` and `getStaticNameservers()`,
-     * packages/api/app/Models/Service.php:225-228, :621-634).
+     * (OnboardingDomainInstantVerificationModal.vue:154-185).
      *
      * @return array{enabled: bool, nameservers: list<string>}
      */

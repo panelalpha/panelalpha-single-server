@@ -30,6 +30,13 @@ namespace PanelAlpha\ClientArea\Hosting {
         // as an AAAA lookup.
         \Tests\Feature\ClientArea\Hosting\DnsHostResolverTest::$recordTypes[] = $type;
 
+        // The resolver's "temporary server error" is a PHP warning, which the framework throws.
+        if (\Tests\Feature\ClientArea\Hosting\DnsHostResolverTest::$aaaaFailures > 0) {
+            \Tests\Feature\ClientArea\Hosting\DnsHostResolverTest::$aaaaFailures--;
+
+            throw new \ErrorException('dns_get_record(): A temporary server error occurred.', 0, E_WARNING);
+        }
+
         return \Tests\Feature\ClientArea\Hosting\DnsHostResolverTest::$aaaaRecords[$hostname] ?? [];
     }
 }
@@ -37,8 +44,11 @@ namespace PanelAlpha\ClientArea\Hosting {
 namespace Tests\Feature\ClientArea\Hosting {
 
     use Illuminate\Foundation\Testing\RefreshDatabase;
+    use Illuminate\Support\Sleep;
+    use Illuminate\Validation\ValidationException;
     use PanelAlpha\ClientArea\Hosting\DnsHostGuard;
     use PanelAlpha\ClientArea\Hosting\DnsHostResolver;
+    use PanelAlpha\ClientArea\Hosting\HostGuard;
     use PanelAlpha\ClientArea\Hosting\HostResolver;
     use Tests\Feature\ClientArea\EngineFixtures;
     use Tests\Support\TestNetwork;
@@ -64,6 +74,9 @@ namespace Tests\Feature\ClientArea\Hosting {
         /** @var list<int> the `$type` values the resolver asked `dns_get_record` for. */
         public static array $recordTypes = [];
 
+        /** How many AAAA lookups still fail with the resolver's temporary error. */
+        public static int $aaaaFailures = 0;
+
         protected function setUp(): void
         {
             parent::setUp();
@@ -72,6 +85,7 @@ namespace Tests\Feature\ClientArea\Hosting {
             self::$aRecords = [];
             self::$aaaaRecords = [];
             self::$recordTypes = [];
+            self::$aaaaFailures = 0;
         }
 
         protected function tearDown(): void
@@ -102,6 +116,36 @@ namespace Tests\Feature\ClientArea\Hosting {
             $guard = $this->app->make(DnsHostGuard::class);
 
             $this->assertTrue($guard->allows('v6only.example.com'));
+        }
+
+        public function test_a_temporary_aaaa_failure_is_asked_again(): void
+        {
+            Sleep::fake();
+            self::$aRecords = ['flaky.example.com' => [TestNetwork::public2(7)]];
+            self::$aaaaRecords = ['flaky.example.com' => [['ipv6' => '2606:4700:4700::1111']]];
+            self::$aaaaFailures = 1;
+
+            $this->assertSame(
+                [TestNetwork::public2(7), '2606:4700:4700::1111'],
+                (new DnsHostResolver)->addresses('flaky.example.com'),
+            );
+        }
+
+        public function test_an_aaaa_lookup_that_keeps_failing_is_the_host_refusal_not_an_error(): void
+        {
+            Sleep::fake();
+            self::$aRecords = ['down.example.com' => [TestNetwork::public2(7)]];
+            self::$aaaaFailures = 5;
+
+            $this->assertSame([], (new DnsHostResolver)->addresses('down.example.com'));
+
+            $this->app->instance(HostResolver::class, new DnsHostResolver);
+            try {
+                $this->app->make(DnsHostGuard::class)->assertAllowed('down.example.com');
+                $this->fail('A host whose lookup failed was allowed.');
+            } catch (ValidationException $e) {
+                $this->assertSame(['host' => [HostGuard::REFUSAL]], $e->errors());
+            }
         }
 
         public function test_the_guard_blocks_a_name_that_only_has_a_private_aaaa_record(): void

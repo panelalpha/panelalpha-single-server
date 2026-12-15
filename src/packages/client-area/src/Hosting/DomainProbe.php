@@ -11,32 +11,21 @@ use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\HostResolver;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * The panel-side domain probe the Engine cannot
- * serve. It absorbs `DomainValidation::resolves`, `addressFor` and
- * `engineAddress`, and is consumed by `DomainProbeController` and
- * `InstanceSslController`.
+ * The panel-side domain probe the Engine cannot serve, used by
+ * `DomainProbeController` and `InstanceSslController`.
  *
- * The certificate reads are **not** probed by the panel: they return the
- * Engine's live `ssl-check` (the certificate the domain's DNS address really
- * serves) and its validity verdict (`CertificateStatus` – expiry, self-signed,
- * issuer trust, wildcard-aware name match) through
+ * Certificates are not probed by the panel: the reads return the Engine's live
+ * `ssl-check` and its validity verdict through
  * {@see ServerAccountService::servedCertificate()}, so the panel never opens a
- * TLS socket or decides on its own whether a certificate is valid.
+ * TLS socket or judges a certificate itself.
  *
- * `resolves()` answers "does the domain answer on the Engine" the old way
- * (`CURLOPT_RESOLVE domain:443:<project-ip>` + `$response->successful()`): an
- * HTTPS GET to `https://<domain>/` pinned to the **project's own public IP**
- * with SNI = the domain, never the user's DNS, and only a 2xx means resolved
- * (old `DomainController::resolve` pinned to
- * `$domain->serverAccount->getIpAddress()`). The Engine host is
- * resolved once through the injected HostResolver as the fallback, so tests
- * never touch DNS.
- *
- * Permanent panel code: every certificate read is the Engine's `ssl-check`
- * and the reachability probe stays panel-side, so it moved from
- * client-area-legacy into the controller.
+ * `resolves()` answers "does the domain answer on the Engine" as the old panel
+ * did: an HTTPS GET to `https://<domain>/` pinned to the project's own public IP
+ * with SNI = the domain, never the user's DNS; only a 2xx means resolved. The
+ * Engine host is resolved through the injected HostResolver as the fallback.
  */
 final class DomainProbe
 {
@@ -88,8 +77,8 @@ final class DomainProbe
 
         $status = $this->probe->httpsStatus($name, $ip);
 
-        // The old panel's `$response->successful()`: 2xx only (a redirect means
-        // the domain answers, but not "resolved" on the Engine).
+        // 2xx only: a redirect means the domain answers, but is not "resolved"
+        // on the Engine.
         return $status !== null && $status >= 200 && $status < 300;
     }
 
@@ -105,9 +94,8 @@ final class DomainProbe
     }
 
     /**
-     * The certificate one of the project's Engine domains serves. The
-     * domain must be one of the project's Engine domains (old `findDomain`);
-     * otherwise the request is rejected before the Engine is asked.
+     * The certificate one of the project's Engine domains serves. A domain that
+     * is not one of the project's is rejected before the Engine is asked.
      *
      * @return array<string, mixed>|null
      *
@@ -117,12 +105,17 @@ final class DomainProbe
     {
         $domains = (new DomainsApi($application->engine()))->domains($application->engineProject());
 
-        // The CA sends the project's domain as it was shown, without `www.`
-        //A domain of exactly that name wins, otherwise the
-        // presented main domain is the mirrored one.
+        // The CA sends the project's domain as shown, without `www.`: an exact
+        // name wins, otherwise the presented main domain is the mirrored one.
         foreach ([$domain, $application->engineDomainName($domain)] as $name) {
             foreach ($domains as $candidate) {
                 if (($candidate['domain'] ?? null) === $name) {
+                    // A domain with SSL off has no HTTPS site: port 443 answers
+                    // with the host's fallback certificate, not this domain's.
+                    if ((bool) (Payload::object($candidate['details'] ?? null)['ssl_disabled'] ?? false)) {
+                        return null;
+                    }
+
                     return $this->accounts->servedCertificate($application, $name);
                 }
             }
@@ -146,9 +139,7 @@ final class DomainProbe
 
     /**
      * The IP a pinned probe of this application connects to: the project's own
-     * public IPv4 (`config.ip_addresses.ipv4[0]`, old
-     * `ServerAccount::getIpAddress()`), falling back to the Engine API host only
-     * when the mirror has none.
+     * public IPv4, falling back to the Engine API host only when the mirror has none.
      */
     public function addressFor(?Application $application): ?string
     {
@@ -157,11 +148,9 @@ final class DomainProbe
 
     /**
      * The Engine's IP the pinned probes connect to: the first address the
-     * application's **own** Engine host resolves to (the default Engine when no
-     * application is given), or the literal when the URL already uses one.
+     * application's own Engine host resolves to (the default Engine when no
+     * application is given), or the literal when the URL already uses one;
      * null when the Engine is not configured or its host does not resolve.
-     * Using the application's Engine matters once Pro/Multi host more than one
-     * Engine, where the default's address would pin to the wrong server.
      */
     public function engineAddress(?Application $application = null): ?string
     {

@@ -3,7 +3,6 @@
 namespace Tests\Feature\ClientArea\Hosting;
 
 use App\Models\User;
-use Carbon\CarbonInterval;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -18,10 +17,15 @@ use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\ClientArea\Hosting\HostResolver;
 use PanelAlpha\ClientArea\Hosting\PinnedProbe;
+use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
+use PanelAlpha\ClientArea\Jobs\Application\WatchApplicationTaskJob;
+use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Support\ProjectName;
 use PanelAlpha\ClientArea\Support\VirtualService;
+use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
@@ -38,15 +42,15 @@ class ServiceDomainTest extends TestCase
     {
         parent::setUp();
         Http::preventStrayRequests();
-        // The synchronous wait sleeps between polls; faked so no test waits 3 s
-        // and the pinned interval can be asserted.
+        // Nothing in the domain step may sleep; faked so a regression that
+        // waits again does not hold the suite.
         Sleep::fake();
     }
 
     /**
      * Fake the Engine side of the files-source domain step: the project list,
-     * the finished create task and the finished project the synchronous step
-     * mirrors. `$create` is the `POST /projects` stub (202 +
+     * the finished create task and the finished project the create follower
+     * mirrors (the test queue runs it at once). `$create` is the `POST /projects` stub (202 +
      * TaskResource) the caller controls.
      *
      * @param  mixed  $create  the `POST /projects` stub (202 + TaskResource)
@@ -81,11 +85,11 @@ class ServiceDomainTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:55
-        // CA reads: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:59
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains')
             ->assertOk()
@@ -102,20 +106,124 @@ class ServiceDomainTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=fresh.example.com')
             ->assertOk();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:606 (`error.response.data.errors.domain`)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=site1.example.com')
             ->assertStatus(422)
             ->assertJsonValidationErrors('domain');
+    }
+
+    /**
+     * An alias or addon domain of any project is taken, as a main
+     * domain and its automatic `www.` are.
+     */
+    public function test_validate_rejects_another_projects_alias_and_addon_domain(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll (`with_domain_names`: User::listAllDomainNames)
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
+            $this->engineProject(10, 'site1', ['domain_names' => [
+                'site1.example.com',
+                'www.site1.example.com',
+                'www.claimed.example.org',
+                'addon.example.net',
+            ]]),
+        ]])]);
+
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+
+        foreach (['claimed.example.org', 'www.claimed.example.org', 'addon.example.net'] as $taken) {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
+            $this->actingAs($user)
+                ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain='.$taken)
+                ->assertStatus(422)
+                ->assertJsonPath('errors.domain.0', 'Domain is already in use.');
+        }
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        $this->actingAs($user)
+            ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=fresh.example.org')
+            ->assertOk();
+    }
+
+    /**
+     * The check of the client's own host names leaves the asked-for name alone:
+     * a fresh name passes; the client's own alias stays taken.
+     */
+    public function test_a_client_with_a_project_can_validate_a_fresh_name(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll (`with_domain_names`: User::listAllDomainNames)
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
+            $this->engineProject(10, 'site1', ['domain_names' => [
+                'site1.example.com',
+                'www.site1.example.com',
+                'addon.example.net',
+            ]]),
+        ]])]);
+
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+
+        foreach (['fresh.example.org', 'another-fresh.example.com', 'www.fresh-too.example.net'] as $free) {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+            $this->actingAs($user)
+                ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain='.$free)
+                ->assertOk();
+        }
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
+        $this->actingAs($user)
+            ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=addon.example.net')
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain.0', 'Domain is already in use.');
+    }
+
+    /**
+     * The Engine takes at most 229 characters, so `validate` must not call a
+     * longer name available.
+     */
+    public function test_a_domain_over_229_characters_is_refused(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
+        $labels = str_repeat('a', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.';
+        $longest = $labels.str_repeat('d', 33).'.com';
+        $this->assertSame(229, strlen($longest));
+        $user = User::factory()->create();
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        $this->actingAs($user)
+            ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain='.$longest)
+            ->assertOk();
+        foreach ([$labels.str_repeat('d', 34).'.com', $labels.str_repeat('d', 57).'.com', $labels.str_repeat('d', 58).'.com', 'example.'.str_repeat('t', 64)] as $tooLong) {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
+            $this->actingAs($user)
+                ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain='.$tooLong)
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('domain');
+        }
+
+        $tooLong = $labels.str_repeat('d', 34).'.com';
+        foreach ([new \PanelAlpha\ClientArea\Http\Requests\Hosting\DomainStoreRequest, new \PanelAlpha\ClientArea\Http\Requests\Project\StagingRequest] as $request) {
+            $rules = ['domain' => $request->rules()['domain']];
+            $this->assertTrue(validator(['domain' => $longest, 'type' => 'addon'], $rules)->passes(), $request::class);
+            $this->assertTrue(validator(['domain' => $tooLong, 'type' => 'addon'], $rules)->fails(), $request::class);
+        }
     }
 
     public function test_validate_rejects_a_domain_taken_by_another_users_project(): void
@@ -167,8 +275,8 @@ class ServiceDomainTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:606 (`error.response.data.errors.domain`)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=taken.example.com')
             ->assertStatus(422)
@@ -188,10 +296,10 @@ class ServiceDomainTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=shop.base.example.com')
             ->assertOk();
@@ -239,7 +347,7 @@ class ServiceDomainTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=shop.panelalpha.online')
             ->assertOk();
@@ -247,9 +355,7 @@ class ServiceDomainTest extends TestCase
 
     public function test_validate_rejects_a_subdomain_of_an_existing_domain(): void
     {
-        // An earlier version of this test used a domain the user can see,
-        // which the old `user_id <> owner` rule never refused. The rule fires
-        // only for a domain the asking user cannot see (domainsInUse() minus
+        // The old `user_id <> owner` rule fires only for a domain the asking user cannot see (domainsInUse() minus
         // forUser()); this repository stands in for Pro/Multi.
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/SystemController.php:41 -> SystemController::info, `{data:{sites_base_domain}}`
@@ -287,8 +393,8 @@ class ServiceDomainTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:606 (`error.response.data.errors.domain`)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=shop.base.example.com')
             ->assertStatus(422)
@@ -339,7 +445,7 @@ class ServiceDomainTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=fresh.example.org')
             ->assertOk();
@@ -364,7 +470,7 @@ class ServiceDomainTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         // The Engine host is only the fallback; with a project IP it must not
@@ -399,8 +505,8 @@ class ServiceDomainTest extends TestCase
         };
         $this->app->instance(PinnedProbe::class, $probe);
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:294
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=site1.example.com')
             ->assertOk()
@@ -413,8 +519,8 @@ class ServiceDomainTest extends TestCase
         // `successful()`.
         foreach ([204, 301, 404, 500] as $status) {
             $probe->status = $status;
-            // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-            // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:294
             $this->actingAs($user)
                 ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=site1.example.com')
                 ->assertOk()
@@ -433,7 +539,7 @@ class ServiceDomainTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         $this->app->instance(HostResolver::class, new class implements HostResolver
@@ -458,8 +564,8 @@ class ServiceDomainTest extends TestCase
         };
         $this->app->instance(PinnedProbe::class, $probe);
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:294
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=site1.example.com')
             ->assertOk()
@@ -528,8 +634,8 @@ class ServiceDomainTest extends TestCase
         });
         $this->rememberNoSelfProject(app(EngineResolver::class)->forEngine(2));
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:294
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=site1.example.com')
             ->assertOk()
@@ -553,8 +659,7 @@ class ServiceDomainTest extends TestCase
         ]]];
         $this->assertSame(TestNetwork::public(10), $application->publicIp());
 
-        // `ipv4` is documented as a list; a scalar value must
-        // stay "no IP" as the removed `is_array` guard did.
+        // `ipv4` is documented as a list; a scalar value must stay "no IP".
         $application->engine_payload = ['config' => ['ip_addresses' => ['ipv4' => TestNetwork::public(10)]]];
         $this->assertNull($application->publicIp());
     }
@@ -567,8 +672,8 @@ class ServiceDomainTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81
         $this->actingAs(User::factory()->create())
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=not%20a%20domain')
             ->assertStatus(422)
@@ -579,8 +684,8 @@ class ServiceDomainTest extends TestCase
 
     public function test_verify_reports_no_transfer_required(): void
     {
-        // CA: packages/client-area/src/components/onboarding/OnboardingDomainTransferModal.vue:227
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDomainTransferModal.vue:231
+        // CA: src/frontend/client-area/src/entities/domain/domain-verification.api.ts:13
+        // CA reads: src/frontend/client-area/src/views/onboarding/install-sequence.ts:55
         $this->actingAs(User::factory()->create())
             ->getJson('/api/services/'.VirtualService::ID.'/domains/verify?domain=fresh.example.com')
             ->assertOk()
@@ -600,13 +705,32 @@ class ServiceDomainTest extends TestCase
         $this->configureEngine();
         Http::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1716-1723
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1730-1733 (the error alert)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310 (the error alert)
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['name' => 'My Blog'])
             ->assertStatus(422)
-            ->assertJsonPath('errors.domain.0', 'The domain field is required.');
+            ->assertJsonPath('errors.domain.0', "The domain field is required: this service does not generate one.");
         Http::assertNothingSent();
+    }
+
+    /**
+     * A `source_type` other than git or files (the MCP tool's own enum) is
+     * refused before the Engine is asked, not taken for the plain domain step.
+     */
+    public function test_an_unknown_source_type_is_refused_before_the_engine_is_asked(): void
+    {
+        $this->configureEngine();
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com', 'source_type' => 'invalid'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('source_type');
+        Http::assertNothingSent();
+        $this->assertSame(0, Application::query()->count());
     }
 
     public function test_store_provisions_a_classic_project_for_the_plain_domain(): void
@@ -623,8 +747,8 @@ class ServiceDomainTest extends TestCase
         // (OnboardingModalWrapper.vue:1561-1572), so the plain domain step is a
         // classic project – PHP settings, cron and the push diff keep their
         // target.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1575
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com'])
             ->assertStatus(202)
@@ -648,6 +772,51 @@ class ServiceDomainTest extends TestCase
         $this->assertNull($application->gitToken());
     }
 
+    /**
+     * A create beside another for the same name passes the panel's check and
+     * meets the Engine's refusal: it answers in the check's words, not the
+     * Engine's ("<name> is already on this engine.").
+     */
+    #[DataProvider('takenDomainCodes')]
+    public function test_store_words_the_engines_taken_domain_as_the_panels_own_check(string $code, string $sourceType): void
+    {
+        $this->configureEngine();
+        $message = 'shop.example.com is already on this engine.';
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll (the mirror has no project of the name yet)
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Lib/Project/ProjectCreator.php:571 -> ProblemException::one('domain', hostname_taken|domain_taken) (422)
+            'engine.example.com/api/projects' => Http::response([
+                'message' => $message,
+                'errors' => ['domain' => [$message]],
+                'problems' => [['field' => 'domain', 'code' => $code, 'message' => $message]],
+            ], 422),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', array_filter(['domain' => 'shop.example.com', 'source_type' => $sourceType]))
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310 (`error.response.data.errors.domain`)
+            ->assertJsonPath('errors.domain.0', 'Domain is already in use.')
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310 (`error.response.data.errors.domain`)
+            ->assertJsonPath('message', 'Domain is already in use.');
+
+        $this->assertSame(0, Application::query()->count());
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function takenDomainCodes(): array
+    {
+        return [
+            'hostname_taken, plain domain step' => ['hostname_taken', ''],
+            'domain_taken, plain domain step' => ['domain_taken', ''],
+            'hostname_taken, files source' => ['hostname_taken', 'files'],
+        ];
+    }
+
     public function test_plain_domain_step_stores_the_custom_type_at_creation(): void
     {
         $this->configureEngine();
@@ -660,7 +829,7 @@ class ServiceDomainTest extends TestCase
         // The panel knows it created a classic
         // custom project, so `applications.type` is written at creation. The
         // hourly WordPress probe only refines it later.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com'])
             ->assertStatus(202);
@@ -690,8 +859,8 @@ class ServiceDomainTest extends TestCase
         // without one, `OnboardingModalWrapper.vue:533`); `source_type` is the
         // mechanism the files domain step already sends (`:754`), so the panel
         // rule under test is that kind selection.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:754
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'domain' => 'shop.example.com',
@@ -746,8 +915,8 @@ class ServiceDomainTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1575
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs($user)
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com'])
             ->assertStatus(202);
@@ -769,7 +938,7 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/domains/shop.example.com/php-directives' => Http::response(['data' => []]),
         ]);
 
-        // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings/PhpSettingsModal.vue:319
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:91
         $this->actingAs($user)
             ->putJson("/api/server-accounts/{$application->id}/domains/shop.example.com/php-settings", [
                 ['directive' => 'memory_limit', 'value' => '512M'],
@@ -797,10 +966,10 @@ class ServiceDomainTest extends TestCase
         ]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $domainId = $this->actingAs($user)->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com'])->json('data.id');
         $sentByTheDomainStep = count(Http::recorded());
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1605 (POST /instances/install)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (POST /instances/install)
         $this->actingAs($user)
             ->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $domainId])
             ->assertCreated();
@@ -830,8 +999,8 @@ class ServiceDomainTest extends TestCase
 
         // The CA's files-source step sends `{source_type:"files", name}` with no
         // domain (OnboardingModalWrapper.vue:754).
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -873,7 +1042,7 @@ class ServiceDomainTest extends TestCase
         // name rule is `^[a-z][a-z0-9]{2,14}$` (Rules/ProjectName.php:18) and its
         // own suggestion strips non-alphanumerics and cuts to 15. The CA's
         // recovery slug does the same (OnboardingModalWrapper.vue:660-672).
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -903,8 +1072,8 @@ class ServiceDomainTest extends TestCase
 
         // ".." leaves nothing to suggest; the Engine generates the name rather
         // than the panel answering its own 422.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -924,8 +1093,8 @@ class ServiceDomainTest extends TestCase
         // 422 keyed `domain`, not the Engine exception's 503 the CA would read as
         // a lost response and adopt the half-created project. No configureEngine()
         // here: the resolver throws before any HTTP call.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => 'readmemd'])
             ->assertStatus(422)
@@ -938,7 +1107,7 @@ class ServiceDomainTest extends TestCase
      * `problems[]` code (ProblemException; Handler.php:159-170).
      */
     #[DataProvider('takenNameCodes')]
-    public function test_store_retries_the_files_source_without_a_taken_name(string $code): void
+    public function test_store_retries_a_taken_files_source_name_with_a_suffix_never_without_it(string $code): void
     {
         $this->configureEngine();
         $message = $code === 'name_taken'
@@ -963,8 +1132,8 @@ class ServiceDomainTest extends TestCase
             'readmemd1',
         );
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -980,7 +1149,9 @@ class ServiceDomainTest extends TestCase
 
         $this->assertCount(2, $attempts, 'A taken panel-derived name must be retried once.');
         $this->assertSame('readmemd', $attempts[0]['name']);
-        $this->assertArrayNotHasKey('name', $attempts[1]->data());
+        // Without `name` the Engine falls back to `app`/`app<NNNN>`, a
+        // hostname with nothing of the client's file in it.
+        $this->assertMatchesRegularExpression('/^readmemd\d{4}$/', (string) ($attempts[1]->data()['name'] ?? ''));
     }
 
     /**
@@ -994,13 +1165,13 @@ class ServiceDomainTest extends TestCase
         ];
     }
 
-    public function test_store_waits_for_the_files_create_task_and_mirrors_the_finished_project(): void
+    public function test_store_follows_the_files_create_task_and_mirrors_the_finished_project(): void
     {
         // The old panel's files create was synchronous (User\DomainController::
         // create, packages/api/app/Http/Controllers/User/DomainController.php:
-        // 108-140): the CA reads the finished `{id, domain}` from the response.
-        // `POST /projects` is async, so the step polls the task and mirrors the
-        // project before answering.
+        // 108-140). `POST /projects` is async, so the step answers once the
+        // Engine accepted it and the create follower polls the task and mirrors
+        // the project; the test queue runs the follower at once.
         $this->configureEngine();
         $this->fakeFilesCreate(
             // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
@@ -1014,8 +1185,8 @@ class ServiceDomainTest extends TestCase
             ['config' => ['ip_addresses' => ['ipv4' => [TestNetwork::public(10)]]]],
         );
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -1029,18 +1200,133 @@ class ServiceDomainTest extends TestCase
         $row = Application::query()->where('engine_username', 'readmemd')->sole();
         $this->assertSame('active', $row->status);
         $this->assertSame(TestNetwork::public(10), $row->publicIp());
-        // The step marks the project in files onboarding only after the create
-        // task finished.
+        // The project is marked in files onboarding only after the create task
+        // finished, and the follow is over.
         $this->assertNotNull($row->onboarding_files_at);
+        $this->assertFalse(FollowFilesCreateJob::following($row->id));
 
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/api/tasks/77'));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/api/projects/readmemd'));
     }
 
-    public function test_store_fails_when_the_files_create_task_fails(): void
+    /**
+     * The Engine queues a files create behind every other deploy, so waiting
+     * for its task held the domain step open for minutes on a busy server and
+     * created the project anyway. The step answers once the Engine accepted the
+     * create and a queued job follows the task: until it finished, the project
+     * is not in files onboarding and its installation reads `in_progress`,
+     * which the Client Area waits on before it uploads.
+     */
+    public function test_store_answers_the_files_source_at_once_while_the_create_task_queues(): void
     {
         $this->configureEngine();
-        // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource, status failed)
+        Queue::fake();
+        $polls = 0;
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 77,
+                'username' => 'readmemd',
+                'status' => 'queued',
+                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online', 'action' => 'deploy'],
+            ]], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (still queued)
+            'engine.example.com/api/tasks/77*' => function () use (&$polls) {
+                $polls++;
+                // A wait in the request would poll until its budget: the wall
+                // clock jumps past it, so a regression ends instead of hanging.
+                Carbon::setTestNow(Carbon::now()->addSeconds(EngineClient::LONG_TIMEOUT_SECONDS + 1));
+
+                // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
+                return Http::response(['data' => ['id' => 77, 'status' => 'queued']]);
+            },
+        ]);
+
+        try {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:478
+            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:387-388 (the created domain and its id)
+            $this->actingAs(User::factory()->create())
+                ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => 'readmemd'])
+                ->assertStatus(202)
+                ->assertJsonPath('data.id', Application::query()->where('engine_username', 'readmemd')->value('id'))
+                ->assertJsonPath('data.domain', 'readmemd.panelalpha.online');
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertSame(0, $polls, 'The request must not poll the create task.');
+        $row = Application::query()->where('engine_username', 'readmemd')->sole();
+        Queue::assertPushed(FollowFilesCreateJob::class, fn (FollowFilesCreateJob $job): bool => $job->applicationId === $row->id && $job->taskId === 77);
+        $this->assertSame('pending', $row->status);
+        $this->assertNull($row->onboarding_files_at);
+        $this->assertTrue(FollowFilesCreateJob::following($row->id));
+        $this->assertSame('in_progress', app(DeployState::class)->installation($row));
+    }
+
+    /**
+     * The follower polls once per dispatch: a create task still running is
+     * polled again 3 s later with the task's log cursor, and the wall-clock
+     * cap ends the follow without marking the project.
+     */
+    public function test_the_files_create_follower_polls_again_until_its_wall_clock_cap(): void
+    {
+        $this->configureEngine();
+        Queue::fake();
+        $start = Carbon::parse('2026-01-01T00:00:00Z');
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            'engine.example.com/api/projects' => Http::response(['data' => [
+                'id' => 77,
+                'username' => 'readmemd',
+                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
+            ]], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (still running)
+            'engine.example.com/api/tasks/77*' => Http::response(['data' => ['id' => 77, 'status' => 'running', 'next_after_id' => 5]]),
+        ]);
+
+        Carbon::setTestNow($start);
+
+        try {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:478
+            $this->actingAs(User::factory()->create())
+                ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => 'readmemd'])
+                ->assertStatus(202);
+
+            $first = Queue::pushed(FollowFilesCreateJob::class)->sole();
+            $this->assertInstanceOf(FollowFilesCreateJob::class, $first);
+            $first->handle(app(ApplicationSynchronizer::class));
+
+            Queue::assertPushed(FollowFilesCreateJob::class, 2);
+            $next = Queue::pushed(FollowFilesCreateJob::class)->last();
+            $this->assertInstanceOf(FollowFilesCreateJob::class, $next);
+            $this->assertSame($start->getTimestamp(), $next->startedAt);
+            $this->assertSame(5, $next->nextAfterId);
+            $this->assertSame(0, $next->hiccupAttempt);
+            $this->assertEquals($start->copy()->addSeconds(3), $next->delay);
+            $this->assertTrue(FollowFilesCreateJob::following($first->applicationId));
+
+            Carbon::setTestNow($start->copy()->addSeconds(3600));
+            $next->handle(app(ApplicationSynchronizer::class));
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        // No third poll, nothing marked, the follow is over.
+        Queue::assertPushed(FollowFilesCreateJob::class, 2);
+        $this->assertFalse(FollowFilesCreateJob::following($first->applicationId));
+        $this->assertNull(Application::query()->where('engine_username', 'readmemd')->value('onboarding_files_at'));
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/api/tasks/77') && str_contains($request->url(), 'after_id=5'));
+    }
+
+    public function test_a_failed_files_create_task_leaves_the_project_out_of_files_onboarding(): void
+    {
+        $this->configureEngine();
         Http::fake([
             // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
             'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
@@ -1058,139 +1344,28 @@ class ServiceDomainTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // The step answered once the Engine accepted the create; the follower
+        // (run at once by the test queue) meets the failed task.
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
                 'name' => 'readmemd',
             ])
-            // A definite Engine failure answers 422 keyed `domain` with the Engine
-            // message; 502/503/504 would make the CA treat it as a lost response
-            // and adopt the half-created project.
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('domain')
-            ->assertJsonPath('errors.domain.0', 'The deploy failed.');
+            ->assertStatus(202);
 
         Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/api/projects/readmemd'));
 
-        // A failed create never entered files onboarding.
-        $this->assertNull(Application::query()->where('engine_username', 'readmemd')->value('onboarding_files_at'));
+        // A failed create never entered files onboarding, and the follow is over.
+        $row = Application::query()->where('engine_username', 'readmemd')->sole();
+        $this->assertNull($row->onboarding_files_at);
+        $this->assertFalse(FollowFilesCreateJob::following($row->id));
     }
 
-    public function test_store_gives_up_on_the_files_create_task_at_the_long_budget(): void
+    public function test_a_cancelled_files_create_task_leaves_the_project_out_of_files_onboarding(): void
     {
-        // The synchronous wait is bounded by EngineClient::LONG_TIMEOUT_SECONDS
-        //Pinned at its literal.
-        $this->assertSame(1700, EngineClient::LONG_TIMEOUT_SECONDS);
-
-        $this->configureEngine();
-        Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
-            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
-            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
-            'engine.example.com/api/projects' => Http::response(['data' => [
-                'id' => 77,
-                'username' => 'readmemd',
-                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
-            ]], 202),
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (still running)
-            'engine.example.com/api/tasks/77' => function () {
-                // The task never becomes terminal: move the wall clock past the
-                // long-call budget so the waiter stops instead of looping.
-                Carbon::setTestNow(Carbon::now()->addSeconds(EngineClient::LONG_TIMEOUT_SECONDS + 1));
-
-                // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
-                return Http::response(['data' => ['id' => 77, 'status' => 'running']]);
-            },
-        ]);
-
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
-        $this->actingAs(User::factory()->create())
-            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
-                'source_type' => 'files',
-                'name' => 'readmemd',
-            ])
-            // An exhausted budget is a 422 with the "still being created" text,
-            // never a 502/503/504 the CA would read as a lost response.
-            ->assertStatus(422)
-            ->assertJsonPath('errors.domain.0', ProvisionWaiter::STILL_CREATING);
-
-        $this->assertSame('The project is still being created – try again in a minute.', ProvisionWaiter::STILL_CREATING);
-
-        // The budget guard runs before the marker is set: still null.
-        $this->assertNull(Application::query()->where('engine_username', 'readmemd')->value('onboarding_files_at'));
-        Carbon::setTestNow();
-    }
-
-    public function test_store_gives_up_only_at_the_long_budget(): void
-    {
-        // The boundary is pinned: at `LONG_TIMEOUT_SECONDS - 1` the
-        // waiter still polls, at `LONG_TIMEOUT_SECONDS` it ends.
-        $this->configureEngine();
-        $start = Carbon::parse('2026-01-01T00:00:00Z');
-        $polls = 0;
-
-        Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
-            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
-            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
-            'engine.example.com/api/projects' => Http::response(['data' => [
-                'id' => 77,
-                'username' => 'readmemd',
-                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
-            ]], 202),
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (never terminal)
-            'engine.example.com/api/tasks/77' => function () use (&$polls, $start) {
-                $polls++;
-                // The waiter's deadline is `$start + LONG`; the first poll is
-                // one second short and the second reaches it exactly. A larger
-                // budget keeps polling, so the fallback jumps past any budget
-                // instead of hanging the suite.
-                $offset = match ($polls) {
-                    1 => EngineClient::LONG_TIMEOUT_SECONDS - 1,
-                    2 => EngineClient::LONG_TIMEOUT_SECONDS,
-                    default => EngineClient::LONG_TIMEOUT_SECONDS * $polls,
-                };
-                Carbon::setTestNow($start->copy()->addSeconds($offset));
-
-                // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
-                return Http::response(['data' => ['id' => 77, 'status' => 'running']]);
-            },
-        ]);
-
-        Carbon::setTestNow($start);
-
-        try {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
-            $this->actingAs(User::factory()->create())
-                ->postJson('/api/services/'.VirtualService::ID.'/domains', [
-                    'source_type' => 'files',
-                    'name' => 'readmemd',
-                ])
-                ->assertStatus(422)
-                ->assertJsonPath('errors.domain.0', ProvisionWaiter::STILL_CREATING);
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        // Exactly two polls: cap - 1 continued, cap ended.
-        $this->assertSame(2, $polls);
-
-        // The poll interval is pinned at 3 s and the wait really used Sleep.
-        $this->assertSame(3, ProvisionWaiter::POLL_SECONDS);
-        Sleep::assertSlept(fn (CarbonInterval $duration): bool => (int) $duration->totalSeconds === 3, 1);
-
-        // The budget guard runs before the marker is set: still null.
-        $this->assertNull(Application::query()->where('engine_username', 'readmemd')->value('onboarding_files_at'));
-    }
-
-    public function test_store_fails_when_the_files_create_task_is_cancelled(): void
-    {
-        // The Engine can cancel a create as well as fail it; both are terminal
-        // and answer the Engine's message, never the budget text.
+        // The Engine can cancel a create as well as fail it; both are terminal.
         $this->configureEngine();
         $polls = 0;
 
@@ -1209,8 +1384,8 @@ class ServiceDomainTest extends TestCase
 
                 // A cancellation carries the same terminal handling as a
                 // failure; from the third poll it answers completed so a
-                // regression that ignores `cancelled` cannot loop to the real
-                // budget before the assertion runs.
+                // regression that ignores `cancelled` cannot loop before the
+                // assertion runs.
                 // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
                 return Http::response(['data' => [
                     'id' => 77,
@@ -1222,20 +1397,21 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/projects/readmemd' => Http::response(['data' => $this->engineProject(77, 'readmemd')]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
                 'name' => 'readmemd',
             ])
-            ->assertStatus(422)
-            ->assertJsonPath('errors.domain.0', 'The Engine cancelled the create.');
+            ->assertStatus(202);
 
         $this->assertSame(1, $polls);
 
         // A cancelled create never entered files onboarding.
-        $this->assertNull(Application::query()->where('engine_username', 'readmemd')->value('onboarding_files_at'));
+        $row = Application::query()->where('engine_username', 'readmemd')->sole();
+        $this->assertNull($row->onboarding_files_at);
+        $this->assertFalse(FollowFilesCreateJob::following($row->id));
     }
 
     /**
@@ -1254,8 +1430,8 @@ class ServiceDomainTest extends TestCase
     #[DataProvider('pollHiccups')]
     public function test_store_retries_a_poll_hiccup_inside_the_budget(\Closure $hiccup): void
     {
-        // A hiccup during the synchronous wait is not a failure: the step retries
-        // inside the budget instead of answering 503/502.
+        // A poll hiccup is not a failure: the create follower (run at once by
+        // the test queue) polls again.
         $this->configureEngine();
         $polls = 0;
 
@@ -1282,7 +1458,7 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/projects/readmemd' => Http::response(['data' => $this->engineProject(77, 'readmemd')]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -1290,63 +1466,8 @@ class ServiceDomainTest extends TestCase
             ])
             ->assertStatus(202);
 
-        $this->assertSame(2, $polls, 'The hiccup must be retried inside the budget.');
+        $this->assertSame(2, $polls, 'The hiccup must be polled again.');
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/api/projects/readmemd'));
-    }
-
-    public function test_store_measures_the_wait_budget_from_the_request_start(): void
-    {
-        // The budget starts at the request, not at the first poll: the project
-        // create and its retry-without-`name` count against it. A from-first-poll
-        // budget would keep polling here.
-        $this->configureEngine();
-        $start = Carbon::parse('2026-01-01T00:00:00Z');
-        $polls = 0;
-
-        Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
-            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
-            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
-            'engine.example.com/api/projects' => function () use ($start) {
-                // The create call itself consumes 5 s of the request.
-                Carbon::setTestNow($start->copy()->addSeconds(5));
-
-                // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
-                return Http::response(['data' => [
-                    'id' => 77,
-                    'username' => 'readmemd',
-                    'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
-                ]], 202);
-            },
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
-            'engine.example.com/api/tasks/77*' => function () use (&$polls, $start) {
-                $polls++;
-                Carbon::setTestNow($start->copy()->addSeconds(EngineClient::LONG_TIMEOUT_SECONDS + $polls));
-
-                // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
-                return Http::response(['data' => ['id' => 77, 'status' => 'running']]);
-            },
-        ]);
-
-        Carbon::setTestNow($start);
-
-        try {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
-            $this->actingAs(User::factory()->create())
-                ->postJson('/api/services/'.VirtualService::ID.'/domains', [
-                    'source_type' => 'files',
-                    'name' => 'readmemd',
-                ])
-                ->assertStatus(422)
-                ->assertJsonPath('errors.domain.0', ProvisionWaiter::STILL_CREATING);
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        // One poll: the wait was already past its deadline when the first poll
-        // returned, because the budget started at the request.
-        $this->assertSame(1, $polls);
     }
 
     public function test_store_carries_the_task_after_id_between_polls(): void
@@ -1381,7 +1502,7 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/projects/readmemd' => Http::response(['data' => $this->engineProject(77, 'readmemd')]),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -1445,8 +1566,8 @@ class ServiceDomainTest extends TestCase
             }
         });
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:606 (`error.response.data.errors.domain`)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`error.response.data.errors.domain`)
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=shop.base.example.com')
             ->assertStatus(422)
@@ -1455,13 +1576,12 @@ class ServiceDomainTest extends TestCase
 
     public function test_store_checks_the_create_instance_privilege_before_validation(): void
     {
-        // The old route's `privilege:` middleware ran before the FormRequest
-        //A denied user gets 403, never the 422 the empty body
-        // would produce.
+        // The old route's `privilege:` middleware ran before the FormRequest:
+        // a denied user gets 403, never the 422 the empty body would produce.
         $this->configureEngine();
         $this->denyPrivilege('service.create_instance');
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [])
             ->assertForbidden();
@@ -1471,8 +1591,8 @@ class ServiceDomainTest extends TestCase
 
     public function test_the_files_onboarding_domain_step_does_not_dispatch_an_install_watcher(): void
     {
-        // The no-watcher guard, for the files branch: the create task is followed inline
-        // by the domain step, so it must not push any watcher.
+        // The no-watcher guard, for the files branch: the create task is
+        // followed by the create follower only, never an install watcher.
         $this->configureEngine();
         $this->fakeFilesCreate(
             // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
@@ -1485,7 +1605,7 @@ class ServiceDomainTest extends TestCase
 
         Queue::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -1493,7 +1613,9 @@ class ServiceDomainTest extends TestCase
             ])
             ->assertStatus(202);
 
-        Queue::assertNothingPushed();
+        Queue::assertPushed(FollowFilesCreateJob::class, 1);
+        Queue::assertNotPushed(WatchDeployJob::class);
+        Queue::assertNotPushed(WatchApplicationTaskJob::class);
     }
 
     public function test_the_onboarding_domain_step_does_not_dispatch_an_install_watcher(): void
@@ -1510,7 +1632,7 @@ class ServiceDomainTest extends TestCase
 
         Queue::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'domain' => 'shop.example.com',
@@ -1542,7 +1664,7 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/projects' => Http::response(['data' => ['id' => 55, 'username' => 'shop']], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'domain' => 'shop.example.com',
@@ -1572,7 +1694,7 @@ class ServiceDomainTest extends TestCase
         // '...' leaves nothing to suggest, so the panel sends no `name`: there
         // is no panel-derived name to drop and a retry would repeat the same
         // request.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'source_type' => 'files',
@@ -1584,6 +1706,75 @@ class ServiceDomainTest extends TestCase
             ->filter(fn ($pair) => $pair[0]->method() === 'POST' && str_ends_with($pair[0]->url(), '/api/projects'));
 
         $this->assertCount(1, $attempts);
+    }
+
+    /**
+     * The CA's domain step of a plan that asks for a domain creates the files
+     * source's container project on the chosen domain (the CA names the
+     * source, `source_type: files`), and the step marks it in
+     * files onboarding, which the upload requires.
+     */
+    public function test_store_provisions_the_files_container_on_the_chosen_domain(): void
+    {
+        $this->configureEngine();
+        $this->fakeFilesCreate(
+            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
+            Http::response(['data' => [
+                'id' => 91,
+                'username' => 'ssbfiles1',
+                'details' => ['username' => 'ssbfiles1', 'domain' => 'ssbfiles1.example.com', 'action' => 'deploy'],
+            ]], 202),
+            'ssbfiles1',
+            ['domain' => 'ssbfiles1.example.com', 'details' => ['template' => 'dind', 'domain' => 'ssbfiles1.example.com']],
+            91,
+        );
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'domain' => 'ssbfiles1.example.com',
+                'source_type' => 'files',
+                'name' => 'site.zip',
+            ])
+            ->assertStatus(202)
+            ->assertJsonPath('data.domain', 'ssbfiles1.example.com')
+            ->assertJsonPath('data.id', Application::query()->where('engine_username', 'ssbfiles1')->value('id'));
+
+        // The container the uploads land in, on the user's own domain.
+        Http::assertSent(fn ($request) => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/api/projects')
+            && $request['template'] === 'dind'
+            && $request['domain'] === 'ssbfiles1.example.com');
+
+        // The marker the upload and the deploy gate on.
+        $this->assertNotNull(Application::query()->where('engine_username', 'ssbfiles1')->sole()->onboarding_files_at);
+    }
+
+    public function test_store_refuses_a_taken_files_domain(): void
+    {
+        $this->configureEngine();
+        // A project of the panel already holds the domain: `domainsInUse()`
+        // refuses it before the Engine is asked.
+        Application::query()->create([
+            'engine_id' => EngineConnection::DEFAULT_ID,
+            'engine_username' => 'takensite',
+            'domain' => 'ssbfiles1.example.com',
+            'status' => 'active',
+            'type' => Application::TYPE_CUSTOM,
+        ]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'domain' => 'ssbfiles1.example.com',
+                'source_type' => 'files',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['domain']);
+
+        $this->assertSame(1, Application::query()->count());
     }
 
     public function test_project_name_suggestion_strips_leading_digits(): void
@@ -1603,8 +1794,8 @@ class ServiceDomainTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['name' => 'My Site'])
             ->assertStatus(422)
@@ -1615,7 +1806,7 @@ class ServiceDomainTest extends TestCase
     {
         // A project created with `git_repo` makes the Engine clone a user URL;
         // a private host is refused before provisioning.
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'domain' => 'shop.example.com',
@@ -1635,13 +1826,13 @@ class ServiceDomainTest extends TestCase
         $user = User::factory()->create();
 
         for ($attempt = 0; $attempt < 10; $attempt++) {
-            // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
             $this->actingAs($user)
                 ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=not%20a%20domain')
                 ->assertStatus(422);
         }
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=not%20a%20domain')
             ->assertStatus(429);
@@ -1649,7 +1840,7 @@ class ServiceDomainTest extends TestCase
 
     public function test_service_domains_require_authentication(): void
     {
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:55
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
         $this->getJson('/api/services/'.VirtualService::ID.'/domains')->assertUnauthorized();
     }
 
@@ -1662,12 +1853,12 @@ class ServiceDomainTest extends TestCase
         ]])]);
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         // Never reached: the domain is unknown, so no outbound probe is made.
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=foreign.example.com')
             ->assertStatus(422)
@@ -1682,8 +1873,8 @@ class ServiceDomainTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
-        // CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:86
-        // CA reads: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:88
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:293
+        // CA reads: src/frontend/client-area/src/views/onboarding/use-onboarding-events.ts:81
         $this->actingAs(User::factory()->create())
             ->getJson('/api/services/'.VirtualService::ID.'/domains/resolve?domain=not%20a%20domain')
             ->assertStatus(422)
@@ -1703,14 +1894,14 @@ class ServiceDomainTest extends TestCase
         ]);
 
         // The CA calls this while the user types; the taken check reads the
-        // mirror only (`forUser(refresh: false)`), never an inline sync
-        //The TTL cache must be clear or the
+        // mirror only (`forUser(refresh: false)`), never an inline sync.
+        // The TTL cache must be clear or the
         // refreshing read would be a no-op and the assertNotSent below blind.
         cache()->flush();
         $this->rememberNoSelfProject();
 
         $user = User::factory()->create();
-        // CA: packages/client-area/src/components/onboarding/OnboardingChooseDomainModal.vue:632
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=fresh.example.com')
             ->assertOk();
@@ -1734,10 +1925,9 @@ class ServiceDomainTest extends TestCase
     #[DataProvider('mirrorHiccups')]
     public function test_store_retries_a_mirror_hiccup_after_the_completed_task(\Closure $hiccup): void
     {
-        // The create task completed, so the marker is set
-        // before the mirror read; a `show` hiccup is retried inside the budget and
-        // the step still answers 202. A 502/503 here would make the CA adopt the
-        // half-created project.
+        // The create task completed, so the marker is set before the mirror
+        // read; a `show` hiccup makes the follower (run at once by the test
+        // queue) poll again, and the mirror is read a second time.
         $this->configureEngine();
         $username = 'readmemd';
         $attempts = 0;
@@ -1770,29 +1960,27 @@ class ServiceDomainTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
             ->assertStatus(202)
             ->assertJsonPath('data.domain', $username.'.panelalpha.online');
 
-        $this->assertSame(2, $attempts, 'The mirror read must be retried inside the budget.');
+        $this->assertSame(2, $attempts, 'The mirror read must be retried.');
         $this->assertNotNull(
             Application::query()->where('engine_username', $username)->value('onboarding_files_at'),
         );
     }
 
     #[DataProvider('mirrorHiccups')]
-    public function test_store_sets_the_marker_and_ends_at_the_budget_when_the_mirror_never_answers(\Closure $hiccup): void
+    public function test_the_files_create_follower_marks_the_project_and_polls_again_when_the_mirror_hiccups(\Closure $hiccup): void
     {
-        // The marker is set before the mirror read, so an
-        // exhausted mirror budget still leaves the project in files onboarding
-        // and answers 422 keyed `domain`, never 502/503/504.
+        // The completed create task proves the project exists: the marker is
+        // set before the mirror read, and a mirror hiccup polls again later.
         $this->configureEngine();
+        Queue::fake();
         $username = 'readmemd';
-        $start = Carbon::parse('2026-01-01T00:00:00Z');
-        $attempts = 0;
 
         Http::fake([
             // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
@@ -1800,40 +1988,33 @@ class ServiceDomainTest extends TestCase
             // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
             'engine.example.com/api/projects' => Http::response(['data' => [
                 'id' => 77,
-                'username' => $username,
-                'details' => ['username' => $username, 'domain' => $username.'.panelalpha.online'],
+                'username' => 'readmemd',
+                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
             ]], 202),
             // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
             'engine.example.com/api/tasks/77' => Http::response(['data' => ['id' => 77, 'status' => 'completed']]),
             // Engine: core/app/Http/Controllers/UserController.php:1310 -> projects show
-            'engine.example.com/api/projects/'.$username => function () use (&$attempts, $hiccup, $start) {
-                $attempts++;
-                // The first mirror attempt is already past the deadline: the wait
-                // stops instead of looping.
-                Carbon::setTestNow($start->copy()->addSeconds(EngineClient::LONG_TIMEOUT_SECONDS + 1));
-
-                return $hiccup();
-            },
+            'engine.example.com/api/projects/'.$username => $hiccup,
         ]);
 
-        Carbon::setTestNow($start);
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:478
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
+            ->assertStatus(202);
 
-        try {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
-            $this->actingAs(User::factory()->create())
-                ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
-                ->assertStatus(422)
-                ->assertJsonPath('errors.domain.0', ProvisionWaiter::STILL_CREATING);
-        } finally {
-            Carbon::setTestNow();
-        }
+        $first = Queue::pushed(FollowFilesCreateJob::class)->sole();
+        $this->assertInstanceOf(FollowFilesCreateJob::class, $first);
+        $first->handle(app(ApplicationSynchronizer::class));
 
-        $this->assertSame(1, $attempts);
         $this->assertNotNull(
             Application::query()->where('engine_username', $username)->value('onboarding_files_at'),
             'The marker is set before the mirror read.',
         );
+        Queue::assertPushed(FollowFilesCreateJob::class, 2);
+        $next = Queue::pushed(FollowFilesCreateJob::class)->last();
+        $this->assertInstanceOf(FollowFilesCreateJob::class, $next);
+        $this->assertSame(1, $next->hiccupAttempt);
+        $this->assertTrue(FollowFilesCreateJob::following($first->applicationId));
     }
 
     /**
@@ -1863,8 +2044,8 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/projects' => $failure,
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => 'readmemd'])
             ->assertStatus(422)
@@ -1888,8 +2069,8 @@ class ServiceDomainTest extends TestCase
             ]], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => 'readmemd'])
             ->assertStatus(422)
@@ -1898,79 +2079,11 @@ class ServiceDomainTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: \Closure}>
+     * A 404 on the poll is definite: one poll ends the follow, nothing is
+     * marked.
      */
-    public static function persistentPollHiccups(): array
+    public function test_the_files_create_follower_treats_a_gone_task_as_definite(): void
     {
-        return [
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (connection error)
-            'connection error' => [fn () => throw new ConnectionException('down')],
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (5xx)
-            'engine 500' => [fn () => Http::response(['message' => 'boom'], 500)],
-        ];
-    }
-
-    #[DataProvider('persistentPollHiccups')]
-    public function test_store_ends_a_persistent_poll_hiccup_at_the_budget(\Closure $hiccup): void
-    {
-        // A hiccup that never clears must end at the budget
-        // with 422 keyed `domain` (STILL_CREATING), not answer 502/503/504 and not
-        // loop forever. The marker stays null because the task never completed.
-        $this->configureEngine();
-        $username = 'readmemd';
-        $start = Carbon::parse('2026-01-01T00:00:00Z');
-        $polls = 0;
-
-        Http::fake([
-            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
-            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
-            // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
-            'engine.example.com/api/projects' => Http::response(['data' => [
-                'id' => 77,
-                'username' => $username,
-                'details' => ['username' => $username, 'domain' => $username.'.panelalpha.online'],
-            ]], 202),
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show
-            'engine.example.com/api/tasks/77*' => function () use (&$polls, $hiccup, $start) {
-                $polls++;
-                Carbon::setTestNow($start->copy()->addSeconds(EngineClient::LONG_TIMEOUT_SECONDS + $polls));
-
-                return $hiccup();
-            },
-        ]);
-
-        Carbon::setTestNow($start);
-
-        try {
-            // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-            // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
-            $this->actingAs(User::factory()->create())
-                ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
-                ->assertStatus(422)
-                ->assertJsonPath('errors.domain.0', ProvisionWaiter::STILL_CREATING);
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $this->assertSame(1, $polls);
-        $this->assertNull(Application::query()->where('engine_username', $username)->value('onboarding_files_at'));
-    }
-
-    /**
-     * @return array<string, array{int, string}>
-     */
-    public static function definitePollFailures(): array
-    {
-        return [
-            'not found' => [404, 'The Engine task is gone.'],
-        ];
-    }
-
-    #[DataProvider('definitePollFailures')]
-    public function test_store_treats_a_poll_failure_as_definite(int $status, string $message): void
-    {
-        // A 404 on the poll is definite – one poll answers 422
-        // keyed `domain`, never a retry or a 502/503.
         $this->configureEngine();
         $username = 'readmemd';
         $polls = 0;
@@ -1981,34 +2094,37 @@ class ServiceDomainTest extends TestCase
             // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
             'engine.example.com/api/projects' => Http::response(['data' => [
                 'id' => 77,
-                'username' => $username,
-                'details' => ['username' => $username, 'domain' => $username.'.panelalpha.online'],
+                'username' => 'readmemd',
+                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
             ]], 202),
-            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (definite refusal)
-            'engine.example.com/api/tasks/77*' => function () use (&$polls, $status, $message) {
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (404 error resource)
+            'engine.example.com/api/tasks/77*' => function () use (&$polls) {
                 $polls++;
 
                 // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (404 error resource)
-                return Http::response(['message' => $message], $status);
+                return Http::response(['message' => 'The Engine task is gone.'], 404);
             },
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('domain');
+            ->assertStatus(202);
 
         $this->assertSame(1, $polls, 'A definite poll failure must not be retried.');
-        $this->assertNull(Application::query()->where('engine_username', $username)->value('onboarding_files_at'));
+        $row = Application::query()->where('engine_username', $username)->sole();
+        $this->assertNull($row->onboarding_files_at);
+        $this->assertFalse(FollowFilesCreateJob::following($row->id));
     }
 
-    public function test_store_treats_a_poll_422_as_definite(): void
+    /**
+     * A client error on the poll is definite too. The Engine's task show
+     * documents only 200/404, so the 422 is a defensive shape that must never
+     * be retried.
+     */
+    public function test_the_files_create_follower_treats_a_poll_422_as_definite(): void
     {
-        // A client error on the poll is definite too – one poll
-        // answers 422 keyed `domain`. The Engine's task show documents only
-        // 200/404, so the 422 is a defensive shape that must never be retried.
         $this->configureEngine();
         $username = 'readmemd';
         $polls = 0;
@@ -2019,8 +2135,8 @@ class ServiceDomainTest extends TestCase
             // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
             'engine.example.com/api/projects' => Http::response(['data' => [
                 'id' => 77,
-                'username' => $username,
-                'details' => ['username' => $username, 'domain' => $username.'.panelalpha.online'],
+                'username' => 'readmemd',
+                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
             ]], 202),
             'engine.example.com/api/tasks/77*' => function () use (&$polls) {
                 $polls++;
@@ -2030,15 +2146,16 @@ class ServiceDomainTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('domain');
+            ->assertStatus(202);
 
         $this->assertSame(1, $polls, 'A definite poll failure must not be retried.');
-        $this->assertNull(Application::query()->where('engine_username', $username)->value('onboarding_files_at'));
+        $row = Application::query()->where('engine_username', $username)->sole();
+        $this->assertNull($row->onboarding_files_at);
+        $this->assertFalse(FollowFilesCreateJob::following($row->id));
     }
 
     /**
@@ -2074,8 +2191,8 @@ class ServiceDomainTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
             ->assertStatus(422)
@@ -2084,11 +2201,10 @@ class ServiceDomainTest extends TestCase
         $this->assertSame(2, $attempts, 'The panel-derived name must be retried once.');
     }
 
-    public function test_store_maps_a_definite_mirror_failure_to_422_domain(): void
+    public function test_the_files_create_follower_keeps_the_marker_after_a_definite_mirror_failure(): void
     {
-        // The marker is already set from the completed task;
-        // a definite `show` failure (4xx, not a retryable hiccup) still answers 422
-        // keyed `domain` with the Engine message, never the Engine's own status.
+        // The marker is set from the completed task; a definite `show` failure
+        // (4xx, not a retryable hiccup) is reported and left to the next sync.
         $this->configureEngine();
         $username = 'readmemd';
 
@@ -2098,8 +2214,8 @@ class ServiceDomainTest extends TestCase
             // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync
             'engine.example.com/api/projects' => Http::response(['data' => [
                 'id' => 77,
-                'username' => $username,
-                'details' => ['username' => $username, 'domain' => $username.'.panelalpha.online'],
+                'username' => 'readmemd',
+                'details' => ['username' => 'readmemd', 'domain' => 'readmemd.panelalpha.online'],
             ]], 202),
             // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show (TaskResource)
             'engine.example.com/api/tasks/77' => Http::response(['data' => ['id' => 77, 'status' => 'completed']]),
@@ -2107,16 +2223,14 @@ class ServiceDomainTest extends TestCase
             'engine.example.com/api/projects/'.$username => Http::response(['message' => 'The project is gone.'], 404),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:766
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:769
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
         $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $username])
-            ->assertStatus(422)
-            ->assertJsonPath('errors.domain.0', 'The project is gone.');
+            ->assertStatus(202);
 
-        $this->assertNotNull(
-            Application::query()->where('engine_username', $username)->value('onboarding_files_at'),
-            'The marker is set before the mirror read.',
-        );
+        $row = Application::query()->where('engine_username', $username)->sole();
+        $this->assertNotNull($row->onboarding_files_at, 'The marker is set before the mirror read.');
+        $this->assertFalse(FollowFilesCreateJob::following($row->id));
     }
 }

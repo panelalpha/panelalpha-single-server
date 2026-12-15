@@ -5,7 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Project;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * PUT /projects/{id}/change-domain/subdomain – the CA sends `{subdomain, domain}` (SetYourDomainModal.vue:767). (section K)
+ * PUT /projects/{id}/change-domain/subdomain – the CA sends `{subdomain, domain}` (SetYourDomainModal.vue:767).
  */
 final class ChangeSubdomainRequest extends FormRequest
 {

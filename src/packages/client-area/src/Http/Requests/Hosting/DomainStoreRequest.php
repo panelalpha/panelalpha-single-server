@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use PanelAlpha\ClientArea\Hosting\DomainValidation;
 
 /**
  * POST /server-accounts/{id}/domains – the old ServerAccount\DomainStoreRequest.
@@ -12,19 +13,44 @@ use Illuminate\Validation\Rule;
  */
 final class DomainStoreRequest extends FormRequest
 {
+    /** The longest addon domain whose `www.` alias still fits DomainValidation::NAME (229). */
+    private const int MAX_WITH_WWW_ALIAS = 225;
+
+    /** `subdomain` is the Engine's documented name for its `sub` type, so a client sending it is not refused. */
+    protected function prepareForValidation(): void
+    {
+        if ($this->input('type') === 'subdomain') {
+            $this->merge(['type' => 'sub']);
+        }
+    }
+
+    /** The panel adds `www.<domain>` to an addon domain that does not start with `www.` itself. */
+    private function getsWwwAlias(): bool
+    {
+        $domain = $this->input('domain');
+
+        return $this->input('type') === 'addon'
+            && is_string($domain)
+            && ! str_starts_with(strtolower(trim($domain)), 'www.');
+    }
+
     /**
      * @return array<string, mixed>
      */
     public function rules(): array
     {
-        $domainRegex = '/^(?!:\/\/)(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i';
+        $domainRegex = DomainValidation::NAME;
 
         return [
-            'domain' => ['required', 'string', 'max:255', 'regex:'.$domainRegex],
+            // An addon domain gets its `www.` alias (AddonDomain), which must fit the 229-character
+            // name too: the longest such domain is 225, refused on `domain`, not on an alias the
+            // request never sent.
+            'domain' => ['required', 'string', 'max:'.($this->getsWwwAlias() ? self::MAX_WITH_WWW_ALIAS : 255), 'regex:'.$domainRegex],
             'parent_domain' => ['nullable', 'string', 'max:255', 'regex:'.$domainRegex],
             'type' => ['required', 'string', Rule::in(['addon', 'sub'])],
             'no_ssl' => ['sometimes', 'boolean'],
-            'aliases' => ['sometimes', 'array'],
+            // `list`: an object's values would replace the alias list and drop `www.`.
+            'aliases' => ['sometimes', 'array', 'list'],
             'aliases.*' => ['nullable', 'string'],
         ];
     }

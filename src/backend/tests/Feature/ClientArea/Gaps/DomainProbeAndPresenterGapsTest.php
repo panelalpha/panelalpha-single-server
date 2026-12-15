@@ -43,8 +43,6 @@ class DomainProbeAndPresenterGapsTest extends TestCase
         return app(DomainProbe::class);
     }
 
-    // ---- DomainProbe ------------------------------------------------------
-
     public function test_a_domain_does_not_resolve_when_the_engine_address_is_unknown(): void
     {
         $user = User::factory()->create();
@@ -80,8 +78,6 @@ class DomainProbeAndPresenterGapsTest extends TestCase
 
         $this->assertNull($this->probe([' ', ''])->engineAddress());
     }
-
-    // ---- ProjectPresenter -------------------------------------------------
 
     /**
      * @return array<string, array{string, ?string}>
@@ -132,8 +128,6 @@ class DomainProbeAndPresenterGapsTest extends TestCase
 
         $this->assertSame('in_progress', $item['async_status']['update']);
     }
-
-    // ---- WordPressService -------------------------------------------------
 
     public function test_auto_update_writes_the_plugin_and_theme_switches_that_changed(): void
     {

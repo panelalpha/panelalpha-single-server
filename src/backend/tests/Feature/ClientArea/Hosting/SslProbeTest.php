@@ -12,8 +12,7 @@ use Tests\TestCase;
 
 /**
  * The TLS probe's address side is injectable so a test asserts the pinned
- * target without a socket. The guarded
- * `forHostname()` variant had no production caller and was removed.
+ * target without a socket.
  */
 class SslProbeTest extends TestCase
 {
@@ -21,10 +20,8 @@ class SslProbeTest extends TestCase
 
     public function test_the_unused_ssl_prober_interface_is_gone(): void
     {
-        // The interface existed only for a guarded hostname probe
-        // that nothing called; deleting it is pinned here so dead code cannot
-        // creep back unnoticed. Check the file (not interface_exists, which
-        // would autoload a classmap entry pointing at the removed file).
+        // Pins the unused hostname-probe interface out. The file is checked, not
+        // interface_exists, which would autoload a stale classmap entry.
         $this->assertFileDoesNotExist(base_path('../packages/client-area/src/Hosting/SslProber.php'));
         $this->assertFileDoesNotExist(base_path('../packages/client-area-legacy/src/Hosting/SslProber.php'));
         $this->assertFalse(method_exists(SslProbe::class, 'forHostname'));

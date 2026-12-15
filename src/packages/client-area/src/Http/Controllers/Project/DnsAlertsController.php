@@ -7,12 +7,10 @@ use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * PUT /projects/{id}/dns/alerts/enable|disable (old DnsController::enableAlerts
- * / disableAlerts, packages/api/app/Http/Controllers/User/Instance/
- * DnsController.php:29-61, no privilege): the CA's DNS badge dismiss flag
- * (`DnsSslIndicator.vue:377`), stored on the project and presented as
- * `details.dns_alerts_enabled` (`Instances.js:441`). Panel-side on purpose:
- * the Engine needs no DNS alerting, as the old panel never alerted.
+ * PUT /projects/{id}/dns/alerts/enable|disable (old route privilege
+ * `general.change_domain`): the CA's DNS badge dismiss flag, stored on the
+ * project and presented as `details.dns_alerts_enabled`. Panel-side on
+ * purpose: the old panel never alerted either.
  */
 final class DnsAlertsController extends Controller
 {

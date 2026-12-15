@@ -74,21 +74,21 @@ class ServerIpv4FallbackTest extends TestCase
         $this->project(['ip_addresses' => ['ipv4' => [], 'ipv6' => []]]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs($user)->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', [TestNetwork::public(50)])
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.details.ip_address', TestNetwork::public(50));
 
         $id = Application::query()->firstOrFail()->id;
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$id}")
             ->assertOk()
-            // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140 (the A record address, host_ipv4_addresses)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:250 (the A record address, host_ipv4_addresses)
             ->assertJsonPath('data.host_ipv4_addresses', [TestNetwork::public(50)])
-            // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140 (the A record address, host_ipv4_addresses)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:250 (the A record address, host_ipv4_addresses)
             ->assertJsonPath('data.host_ip_address', TestNetwork::public(50));
     }
 
@@ -97,10 +97,10 @@ class ServerIpv4FallbackTest extends TestCase
         $this->serverAddress();
         $this->project([]);
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs(User::factory()->create())->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', [TestNetwork::public(50)]);
     }
 
@@ -110,17 +110,17 @@ class ServerIpv4FallbackTest extends TestCase
         $this->project(['ip_addresses' => ['ipv4' => [TestNetwork::public(10)], 'ipv6' => []]]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs($user)->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', [TestNetwork::public(10)]);
 
         $id = Application::query()->firstOrFail()->id;
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$id}")
             ->assertOk()
-            // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140 (the A record address, host_ipv4_addresses)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:250 (the A record address, host_ipv4_addresses)
             ->assertJsonPath('data.host_ipv4_addresses', [TestNetwork::public(10)]);
     }
 
@@ -129,10 +129,10 @@ class ServerIpv4FallbackTest extends TestCase
         $this->configureEngine();
         $this->project(['ip_addresses' => ['ipv4' => [], 'ipv6' => []]]);
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs(User::factory()->create())->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', []);
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/system/info'));
@@ -144,17 +144,17 @@ class ServerIpv4FallbackTest extends TestCase
         $this->project(['ip_addresses' => ['ipv4' => [TestNetwork::prefix(TestNetwork::public(0), 24)], 'ipv6' => []]]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs($user)->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', [TestNetwork::public(50)]);
 
         $id = Application::query()->firstOrFail()->id;
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$id}")
             ->assertOk()
-            // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140 (the A record address, host_ipv4_addresses)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:250 (the A record address, host_ipv4_addresses)
             ->assertJsonPath('data.host_ipv4_addresses', [TestNetwork::public(50)]);
     }
 
@@ -163,10 +163,10 @@ class ServerIpv4FallbackTest extends TestCase
         $this->serverAddress(['ipv4_nat_maps' => [['public' => TestNetwork::public(60), 'private' => TestNetwork::private(60)]]]);
         $this->project(['ip_addresses' => ['ipv4' => [], 'ipv6' => []]]);
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs(User::factory()->create())->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', [TestNetwork::public(60)]);
     }
 
@@ -175,10 +175,10 @@ class ServerIpv4FallbackTest extends TestCase
         $this->serverAddress(['default_ipv4' => 'not-an-ip', 'ipv4_nat_maps' => [['public' => TestNetwork::public(61)]]]);
         $this->project(['ip_addresses' => ['ipv4' => [], 'ipv6' => []]]);
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs(User::factory()->create())->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', [TestNetwork::public(61)]);
     }
 
@@ -189,17 +189,17 @@ class ServerIpv4FallbackTest extends TestCase
         $this->project(['ip_addresses' => ['ipv4' => [], 'ipv6' => []]]);
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs($user)->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:253 (ipv4_addresses, details.ip_address)
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21 (ipv4_addresses, details.ip_address)
             ->assertJsonPath('data.0.server_accounts.0.ipv4_addresses', []);
 
         $id = Application::query()->firstOrFail()->id;
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$id}")
             ->assertOk()
-            // CA reads: packages/client-area/src/components/DnsOptions.vue:100-140 (the A record address, host_ipv4_addresses)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:250 (the A record address, host_ipv4_addresses)
             ->assertJsonPath('data.host_ipv4_addresses', []);
     }
 

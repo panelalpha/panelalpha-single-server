@@ -8,12 +8,10 @@ use PanelAlpha\ClientArea\Models\Application;
 /**
  * A project domain was deleted on the Engine (the CA's
  * `ServerAccountService::deleteDomain()` or the admin
- * `ServiceDomainController::destroy()`). Dispatched after the Engine call;
- * the seam for the paid DNS and e-mail hooks, the old
- * `RemoteDomainDeleted` → `AutoDeleteDnsZone` / `AutoDeleteEmailDomain`.
- *
- * A paid seam: the paid edition listens for it to
- * create the domain's DNS zone and e-mail domain.
+ * `ServiceDomainController::destroy()`), or a project went with its main
+ * domain (`ProjectService::delete()`, type {@see ProjectDomainCreated::MAIN}).
+ * Dispatched after the Engine call; the paid edition listens to remove the
+ * domain's DNS zone and e-mail domain.
  */
 final class ProjectDomainDeleted
 {

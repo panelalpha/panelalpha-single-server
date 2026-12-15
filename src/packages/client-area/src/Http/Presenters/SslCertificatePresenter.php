@@ -24,8 +24,7 @@ use PanelAlpha\ClientArea\Support\Payload;
  * `CertificateStatus::of()` (Engine `core/app/Lib/Ssl/CertificateStatus.php`) –
  * `trusted`, `self_signed`, `untrusted_issuer`, `expired`, `not_yet_valid`,
  * `domain_mismatch` or `unreadable` – passed through with `chain_trusted`,
- * `expires_at` and `days_remaining`; `valid` is `status === trusted`. The old
- * panel never looked at the dates, so an expired certificate read as secure.
+ * `expires_at` and `days_remaining`; `valid` is `status === trusted`.
  */
 final class SslCertificatePresenter
 {
@@ -40,8 +39,7 @@ final class SslCertificatePresenter
 
     /**
      * The installed-certificate route's shape: the old `getInstalledCertificate`
-     * returned these six keys (ServerAccount/SslController.php:60-83) and never
-     * applied the "Self Signed" label; v1 adds the Engine's validity verdict.
+     * keys, without the "Self Signed" label, plus the Engine's validity verdict.
      *
      * @param  array<string, mixed>|null  $certificate  Engine `SslCertificateResource` data
      * @return array{id: string, issuer_name: string, not_before: mixed, not_after: mixed, self_signed: bool, name_match: bool, status: ?string, valid: bool, chain_trusted: ?bool, expires_at: ?string, days_remaining: ?int}|null

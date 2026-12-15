@@ -16,32 +16,25 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use Throwable;
 
 /**
- * A project's preview tunnel: a sibling PanelAlpha Online tunnel
- * on the project's main domain that the browser can reach before DNS points at
- * the server. The Engine lists a tunnel's `purpose` and `valid_until` and
- * expires a `preview` tunnel itself (`tunnels:expire`, Engine `08ea0992b`), so
- * the panel keeps no tunnel cache: it reads the live preview tunnel from
- * `GET …/tunnels` and creates one only when there is none (the panel's
- * `preview_tunnels` table is gone).
+ * A project's preview tunnel: a sibling PanelAlpha Online tunnel on the
+ * project's main domain that the browser can reach before DNS points at the
+ * server. The Engine expires `preview` tunnels itself, so the panel keeps no
+ * tunnel cache: it reads the live preview tunnel from `GET …/tunnels` and
+ * creates one only when there is none.
  *
- * Since Engine commit `f72fec570` a `preview` tunnel is
- * registered with the main domain as its target: the proxy forwards
+ * A `preview` tunnel targets the main domain: the proxy forwards
  * `Host: <domain>` and rewrites the domain back to the tunnel name in the
- * answer's body, `Location` and cookies, so any site – WordPress included –
- * answers as itself while the browser stays on the tunnel name. The Engine
- * keeps that target in the tunnel's `details.target_domain`; a preview created
- * before the change has none and still forwards its own name until it expires,
- * so the panel never reuses one.
+ * answer, so any site answers as itself while the browser stays on the tunnel
+ * name. A preview without `details.target_domain` forwards its own name, so
+ * the panel never reuses one.
  *
  * The preview SSOs swap the SSO URL's host for the tunnel's.
  */
 final class PreviewTunnelService
 {
     /**
-     * The preview tunnel's Engine lifetime in minutes. The old
-     * panel's default temporary-url duration was 15 minutes
-     * (`Lib/Apis/WithoutDns.php:190`), and the Engine's `ttl_minutes` minimum is
-     * 5; the Engine removes the tunnel when it expires.
+     * The preview tunnel's Engine lifetime in minutes: the old panel's
+     * temporary-url duration (the Engine's minimum is 5).
      */
     public const TTL_MINUTES = 15;
 
@@ -52,9 +45,8 @@ final class PreviewTunnelService
     public const LOCK_REFUSAL = 'A preview tunnel is already being created for this project. Try again in a moment.';
 
     /**
-     * The old `api/custom_validation.create_preview_site_failed` text (key 0,
-     * brief §7.5): the old controller answered it whenever the temporary domain
-     * could not be created.
+     * The old `create_preview_site_failed` text (key 0), answered whenever the
+     * temporary domain could not be created.
      */
     public const CREATE_FAILED = 'Could not create temporary site URL';
 
@@ -63,16 +55,14 @@ final class PreviewTunnelService
 
     /**
      * The Engine's 422 `problems[].code` while a tunnel forwards to the main
-     * domain a rename would leave behind (`Lib/Domains/MainDomainRename.php:291`).
+     * domain a rename would leave behind.
      */
     private const TUNNELS_REFUSAL = 'domain_has_tunnels';
 
     /**
-     * The project's live preview tunnel, created when it has none.
-     *
-     * A second request must not race the first into creating a second tunnel
-     *So the list check and the create run under a per-project
-     * lock; a concurrent request gets the old-style key-0 refusal.
+     * The project's live preview tunnel, created when it has none. The list
+     * check and the create run under a per-project lock, so a concurrent
+     * request gets a key-0 refusal instead of creating a second tunnel.
      *
      * @return array{hostname: string, valid_until: CarbonImmutable|null}
      *
@@ -82,7 +72,7 @@ final class PreviewTunnelService
     {
         $domain = (string) ($application->domain ?? '');
         if ($domain === '') {
-            // The old controller reached the same text when the account had no
+            // The old panel answered the same text when the account had no
             // main domain to attach the temporary domain to.
             throw ValidationException::withMessages([self::CREATE_FAILED]);
         }
@@ -93,10 +83,62 @@ final class PreviewTunnelService
         }
 
         try {
-            return $this->liveTunnel($application, $domain) ?? $this->createTunnel($application, $domain);
+            $tunnel = $this->liveTunnel($application, $domain) ?? $this->createTunnel($application, $domain);
         } finally {
             $lock->release();
         }
+        self::remember($application, $domain, $tunnel);
+
+        return $tunnel;
+    }
+
+    /**
+     * The preview the project page shows after a reload, so the dialog opens at
+     * the live URL as in the old panel. Kept until the Engine expires the
+     * tunnel, for the main domain it forwards; no Engine call when a project is listed.
+     *
+     * @return array{temp_host: string, valid_until: int, url: string}|null
+     */
+    public static function remembered(Application $application): ?array
+    {
+        $kept = Cache::get(self::rememberKey($application->id));
+        if (! is_array($kept)) {
+            return null;
+        }
+        $hostname = Payload::nullableString($kept['hostname'] ?? null) ?? '';
+        $validUntil = Payload::int($kept['valid_until'] ?? null) ?? 0;
+        if ($hostname === '' || $validUntil <= now()->getTimestamp()
+            || Payload::nullableString($kept['domain'] ?? null) !== (string) ($application->domain ?? '')) {
+            return null;
+        }
+
+        return [
+            'temp_host' => $hostname,
+            'valid_until' => $validUntil,
+            'url' => self::swapHost($application->url(), $hostname),
+        ];
+    }
+
+    /**
+     * @param  array{hostname: string, valid_until: CarbonImmutable|null}  $tunnel
+     */
+    private static function remember(Application $application, string $domain, array $tunnel): void
+    {
+        $validUntil = $tunnel['valid_until'];
+        if ($validUntil === null || ! $validUntil->isFuture()) {
+            return;
+        }
+
+        Cache::put(self::rememberKey($application->id), [
+            'hostname' => $tunnel['hostname'],
+            'valid_until' => $validUntil->getTimestamp(),
+            'domain' => $domain,
+        ], $validUntil);
+    }
+
+    private static function rememberKey(int $applicationId): string
+    {
+        return "user-application:preview-site:{$applicationId}";
     }
 
     /**
@@ -117,8 +159,7 @@ final class PreviewTunnelService
 
     /**
      * Swap a URL's host for the tunnel host the browser can reach before DNS
-     * points at the server (old `MysqlController::phpmyadminPreviewSsoUrl`, the
-     * old SSO previews' `Str::replace($originHost, $tempHost, $ssoUrl)`).
+     * points at the server.
      */
     public static function swapHost(string $url, string $host): string
     {
@@ -132,8 +173,7 @@ final class PreviewTunnelService
 
     /**
      * The per-application lock key that refuses a second concurrent preview
-     * tunnel create. Public so a test can hold the lock and prove
-     * the refusal.
+     * tunnel create.
      */
     public static function lockKey(int $applicationId): string
     {
@@ -141,11 +181,9 @@ final class PreviewTunnelService
     }
 
     /**
-     * The lock covers two Engine calls – the tunnel list and the create – each
-     * with `engine_timeout`, so it must outlast both with a margin or it could
-     * expire mid-call and let a second request create a second Engine tunnel.
-     * The Engine draws a free label and retries itself, so there is no panel
-     * retry loop to cover any more.
+     * The lock covers two Engine calls (the tunnel list and the create), each
+     * with `engine_timeout`, so it must outlast both with a margin or a second
+     * request could create a second Engine tunnel.
      */
     public static function lockSeconds(): int
     {
@@ -154,15 +192,10 @@ final class PreviewTunnelService
 
     /**
      * The newest-expiring `preview` tunnel on the main domain whose
-     * engine-enforced `valid_until` is still in the future and which forwards
-     * the main domain as Host. A `default` tunnel never expires and is never
-     * served as a temporary preview; the Engine already omits
-     * expired tunnels from the list. A preview whose `details.target_domain` is
-     * missing (created before Engine `f72fec570`, it forwards its own name, which
-     * WordPress canonical-redirects) or names another domain is stale and never
-     * reused; the Engine writes the target lower-cased, so it is
-     * compared without case. A failed list call is never treated as "none" – it
-     * bubbles, so an Engine hiccup cannot create a second tunnel.
+     * `valid_until` is still in the future and which forwards the main domain
+     * as Host (compared without case). A `default` tunnel is never served as a
+     * temporary preview; a preview without a matching target is stale. A failed
+     * list call bubbles, so an Engine hiccup cannot create a second tunnel.
      *
      * @return array{hostname: string, valid_until: CarbonImmutable}|null
      */
@@ -196,18 +229,12 @@ final class PreviewTunnelService
      * Rename the project's main domain, releasing the panel's preview tunnels
      * only when the Engine refuses the rename because of them.
      *
-     * The Engine checks the rename before it changes anything
-     * (`Rules/FreeMainDomain.php:28` → `Lib/Domains/MainDomainRename.php:260`)
-     * and answers 422 while a tunnel still forwards to the old name, with the
-     * stable `problems[].code` `domain_has_tunnels` (`MainDomainRename.php:291`,
-     * put in the body by `Exceptions/Handler.php:175-184`). Only that refusal
-     * releases the previews – the panel's own disposable tunnels – and retries
-     * the rename once. Sending the rename first is what makes a stale mirror or
-     * a failed tunnel list read unable to abort a rename the Engine accepts, and
-     * what keeps the preview link, the preview SSOs and phpMyAdmin of a project
-     * whose rename is refused for any other reason (a taken domain, a busy
-     * project, an Engine failure). A tunnel of another purpose stays, and the
-     * retry's refusal names it.
+     * The Engine answers 422 `domain_has_tunnels` while a tunnel still forwards
+     * to the old name. Only that refusal releases the previews and retries the
+     * rename once. Sending the rename first means a stale mirror or a failed
+     * tunnel read cannot abort a rename the Engine accepts, and a rename refused
+     * for any other reason keeps the preview link and SSOs. A tunnel of another
+     * purpose stays, and the retry's refusal names it.
      *
      * @return array<string, mixed> the Engine's rename answer `data`
      */
@@ -225,39 +252,27 @@ final class PreviewTunnelService
         }
 
         $this->releasePreviews($application, $oldDomain);
+        Cache::forget(self::rememberKey($application->id));
 
-        // The panel's previews are gone: the Engine now either accepts the
-        // rename or refuses it again over a tunnel of another purpose, whose
-        // own sentence names that tunnel for the user.
+        // The previews are gone: the Engine now accepts the rename or refuses
+        // it over a tunnel of another purpose, whose sentence names it.
         return $api->renameDomain($application->engineProject(), $domain);
     }
 
     /**
-     * Whether the Engine's 422 is the tunnel refusal – read from its stable
-     * `problems[].code` (`Exceptions/Handler.php:175-184`), never from the
-     * English sentence.
+     * Whether the Engine's 422 is the tunnel refusal, read from its stable
+     * `problems[].code`, never from the English sentence.
      */
     private static function refusesForTunnels(EngineValidationException $e): bool
     {
-        foreach ($e->problems as $problem) {
-            if (Payload::nullableString($problem['code'] ?? null) === self::TUNNELS_REFUSAL) {
-                return true;
-            }
-        }
-
-        return false;
+        return $e->hasProblem(self::TUNNELS_REFUSAL);
     }
 
     /**
-     * Delete the preview tunnels on `$domain`, the step `renameMainDomain()`
-     * runs when the Engine refused the rename because of them.
-     *
-     * A preview is the panel's own disposable tunnel – opened by the preview
-     * link or a preview SSO, never shown to the user as a tunnel – so it goes.
-     * A tunnel with any other purpose stays. An already-removed tunnel (404) is
-     * fine, and so is a domain the Engine does not have at all: it has no
-     * tunnels to release (`TunnelController.php:268` answers that 404). A failed
-     * list read is never "no tunnels" and still bubbles.
+     * Delete the preview tunnels on `$domain` (the panel's own disposable
+     * tunnels, never shown to the user as tunnels); a tunnel with any other
+     * purpose stays. A 404 for the tunnel or the domain is fine; a failed list
+     * read still bubbles.
      */
     public function releasePreviews(Application $application, string $domain): void
     {
@@ -294,8 +309,8 @@ final class PreviewTunnelService
     }
 
     /**
-     * Whether the tunnel's proxy forwards `$domain` as Host: its
-     * `details.target_domain` (`Models/Tunnel.php` `forwardedHost()`) names it.
+     * Whether the tunnel's proxy forwards `$domain` as Host
+     * (its `details.target_domain`).
      *
      * @param  array<string, mixed>  $tunnel
      */
@@ -309,9 +324,8 @@ final class PreviewTunnelService
 
     /**
      * Create a `preview` tunnel with the panel's TTL. The Engine allocates the
-     * `preview-<8>` label (no `hostname` sent) and draws again when one is
-     * taken; it answers 409 `tunnel_hostname_unavailable` after five, which the
-     * panel shows as the old "could not create" refusal.
+     * `preview-<8>` label and answers 409 `tunnel_hostname_unavailable` when it
+     * finds no free one, which the panel shows as the "could not create" refusal.
      *
      * @return array{hostname: string, valid_until: CarbonImmutable|null}
      */
@@ -342,9 +356,8 @@ final class PreviewTunnelService
     }
 
     /**
-     * The resource's top-level `valid_until` (ISO-8601, the engine-enforced
-     * expiry; `details.valid_until` is the proxy's own value the Engine does not
-     * act on), or null when it is missing or unreadable.
+     * The resource's top-level `valid_until` (the Engine-enforced expiry), or
+     * null when it is missing or unreadable.
      */
     private static function timestamp(mixed $value): ?CarbonImmutable
     {

@@ -7,15 +7,13 @@ use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
 
 /**
- * Default HostGuard: a host is allowed only when it resolves
- * to public addresses. Resolves A **and** AAAA and rejects private, loopback,
- * link-local, CGNAT, NAT64/6to4-embedded private and cloud-metadata ranges, and
- * any address that equals one of the **Engine's resolved IPs** (compared as
- * addresses – never hostnames).
+ * Default HostGuard: a host is allowed only when it resolves to public
+ * addresses. Resolves A and AAAA and rejects private, loopback, link-local,
+ * CGNAT, NAT64/6to4-embedded private and cloud-metadata ranges, and any
+ * address equal to one of the Engine's resolved IPs.
  *
- * The resolver is injected so tests never touch DNS. `validatedAddresses()`
- * resolves **once** and returns the addresses a probe may connect to with SNI
- * (no second lookup – no rebinding window).
+ * `validatedAddresses()` resolves once and returns the addresses a probe may
+ * connect to with SNI, so there is no rebinding window.
  */
 final class DnsHostGuard implements HostGuard
 {
@@ -171,20 +169,20 @@ final class DnsHostGuard implements HostGuard
             // Ranges PHP's FILTER_FLAG_NO_RES_RANGE does not cover:
             // 224.0.0.0/4 multicast, 198.18.0.0/15 benchmarking and
             // 192.0.0.0/24 IETF protocol assignments.
-            if ($this->inIpv4Range($address, '224.0.0.0', 4)
-                || $this->inIpv4Range($address, '198.18.0.0', 15)
-                || $this->inIpv4Range($address, '192.0.0.0', 24)
+            if ($this->inRange($address, '224.0.0.0', 4)
+                || $this->inRange($address, '198.18.0.0', 15)
+                || $this->inRange($address, '192.0.0.0', 24)
             ) {
                 return true;
             }
-        } elseif ($this->inIpv6Range($address, '64:ff9b:1::', 48)
-            || $this->inIpv6Range($address, '::', 96)
-            || $this->inIpv6Range($address, '2001::', 32)
-            || $this->inIpv6Range($address, 'ff00::', 8)
+        } elseif ($this->inRange($address, '64:ff9b:1::', 48)
+            || $this->inRange($address, '::', 96)
+            || $this->inRange($address, '2001::', 32)
+            || $this->inRange($address, 'ff00::', 8)
             // Deprecated site-local fec0::/10 and the documentation 2001:db8::/32
             // are global-unicast to PHP's reserved-range check.
-            || $this->inIpv6Range($address, 'fec0::', 10)
-            || $this->inIpv6Range($address, '2001:db8::', 32)
+            || $this->inRange($address, 'fec0::', 10)
+            || $this->inRange($address, '2001:db8::', 32)
         ) {
             // IPv6 ranges a global-unicast check must also refuse:
             // NAT64 local-use, IPv4-compatible, Teredo and multicast.
@@ -202,27 +200,14 @@ final class DnsHostGuard implements HostGuard
     }
 
     /**
-     * Whether an address is inside an IPv4 network with the given prefix length.
+     * Whether an address is inside a network of its own family with the given
+     * prefix length.
      */
-    private function inIpv4Range(string $address, string $network, int $prefix): bool
+    private function inRange(string $address, string $network, int $prefix): bool
     {
         $packed = @inet_pton($address);
         $base = @inet_pton($network);
-        if ($packed === false || $base === false || strlen($packed) !== 4) {
-            return false;
-        }
-
-        return $this->sharesPrefix($packed, $base, $prefix);
-    }
-
-    /**
-     * Whether an address is inside an IPv6 network with the given prefix length.
-     */
-    private function inIpv6Range(string $address, string $network, int $prefix): bool
-    {
-        $packed = @inet_pton($address);
-        $base = @inet_pton($network);
-        if ($packed === false || $base === false || strlen($packed) !== 16) {
+        if ($packed === false || $base === false || strlen($packed) !== strlen($base)) {
             return false;
         }
 
@@ -260,29 +245,27 @@ final class DnsHostGuard implements HostGuard
 
         // 64:ff9b::/96 → the last 32 bits are the IPv4 address.
         if (str_starts_with($hex, '0064ff9b0000000000000000')) {
-            $packed4 = hex2bin(substr($hex, 24, 8));
-            if ($packed4 === false) {
-                return null;
-            }
-
-            $ip = @inet_ntop($packed4);
-
-            return is_string($ip) ? $ip : null;
+            return self::ipv4FromHex(substr($hex, 24, 8));
         }
 
         // 2002::/16 → bits 16-47 are the IPv4 address.
         if (str_starts_with($hex, '2002')) {
-            $packed4 = hex2bin(substr($hex, 4, 8));
-            if ($packed4 === false) {
-                return null;
-            }
-
-            $ip = @inet_ntop($packed4);
-
-            return is_string($ip) ? $ip : null;
+            return self::ipv4FromHex(substr($hex, 4, 8));
         }
 
         return null;
+    }
+
+    private static function ipv4FromHex(string $hex): ?string
+    {
+        $packed = hex2bin($hex);
+        if ($packed === false) {
+            return null;
+        }
+
+        $ip = @inet_ntop($packed);
+
+        return is_string($ip) ? $ip : null;
     }
 
     /**

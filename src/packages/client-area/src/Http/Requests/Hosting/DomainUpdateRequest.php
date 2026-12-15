@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use PanelAlpha\ClientArea\Support\RedirectUrl;
 
 /**
  * PUT /server-accounts/{id}/domains/{domain} – the old ServerAccount\
@@ -11,6 +12,13 @@ use Illuminate\Validation\Rule;
  */
 final class DomainUpdateRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('redirect_url')) {
+            $this->merge(['redirect_url' => RedirectUrl::normalize($this->input('redirect_url'))]);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -28,12 +36,16 @@ final class DomainUpdateRequest extends FormRequest
             'redirect_url' => [
                 Rule::requiredIf(fn (): bool => $this->boolean('redirect_enabled')),
                 'nullable',
+                // Before `url`, so its message is the first: only an http(s)
+                // target is one a visitor's browser follows.
+                'regex:/^https?:\/\//i',
                 'url',
                 'max:2048',
                 'not_regex:/[\s"\'\\\\$;{}`]/',
             ],
             'force_https_redirect' => ['sometimes', 'boolean'],
-            'aliases' => ['sometimes', 'nullable', 'array'],
+            // `list`: an object's values would replace the alias list and drop `www.`.
+            'aliases' => ['sometimes', 'nullable', 'array', 'list'],
             'aliases.*' => ['nullable', 'string'],
         ];
     }
@@ -45,6 +57,7 @@ final class DomainUpdateRequest extends FormRequest
     {
         return [
             'redirect_url.required' => 'Enter the URL to redirect the domain to.',
+            'redirect_url.regex' => 'The redirect url must be an http or https URL.',
         ];
     }
 }

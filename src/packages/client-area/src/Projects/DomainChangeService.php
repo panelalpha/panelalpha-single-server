@@ -2,11 +2,18 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Facades\Cache;
+use PanelAlpha\ClientArea\Hosting\EnginePrimaryDomainSwitch;
+use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\PreviewTunnelService;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Api\SystemApi;
+use PanelAlpha\EngineClient\Exceptions\EngineException;
+use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
 use PanelAlpha\ClientArea\Events\ProjectDomainChanged;
 use PanelAlpha\ClientArea\Models\Application;
@@ -15,13 +22,22 @@ use PanelAlpha\ClientArea\Support\Payload;
 /**
  * Changing a project's main domain. The Engine renames the main domain itself
  * (`PUT /projects/{u} {domain}`); the panel only supplies the subdomain bases
- * and the IPs the CA shows, and runs the old checks first.
+ * and the IPs the CA shows, and runs the old checks first, the panel-wide
+ * ones of the domain step included ({@see DomainValidation}): an Engine only
+ * knows its own projects, not a domain held on another server.
  */
 final class DomainChangeService
 {
+    /** The look at the project after a rename the Engine did not answer in time: well inside the gateway's 60 s. */
+    public const int RENAME_LOOKUP_TIMEOUT_SECONDS = 10;
+
+    /** Longer than a rename the Engine answers slowly (30 s) plus the lookup after it. */
+    private const int RENAME_LOCK_SECONDS = 120;
+
     public function __construct(
         private readonly EngineResolver $engines,
         private readonly PreviewTunnelService $previews,
+        private readonly DomainValidation $validation,
     ) {}
 
     /**
@@ -54,8 +70,9 @@ final class DomainChangeService
      *
      * @throws ValidationException
      */
-    public function changeToDomain(Application $application, string $domain): string
+    public function changeToDomain(Application $application, string $domain, Authenticatable $user): string
     {
+        app(DeployState::class)->refuseWhileInstalling($application, 'domain');
         $domain = strtolower(trim($domain));
 
         if (! $this->isHostname($domain)) {
@@ -64,6 +81,9 @@ final class DomainChangeService
         if ($this->isBlocked($domain)) {
             throw ValidationException::withMessages(['domain' => ['Domain name is not available.']]);
         }
+        app(PlanDomainGuard::class)->assertProjectAllows($application, [$domain]);
+        app(PlanDomainGuard::class)->assertProjectZoneFree($application, $domain);
+        $this->assertAvailable($application, $domain, $user);
 
         $this->changeDomain($application, $domain);
 
@@ -75,8 +95,9 @@ final class DomainChangeService
      *
      * @throws ValidationException
      */
-    public function changeToSubdomain(Application $application, string $subdomain, string $domain): string
+    public function changeToSubdomain(Application $application, string $subdomain, string $domain, Authenticatable $user): string
     {
+        app(DeployState::class)->refuseWhileInstalling($application, 'domain');
         $subdomain = strtolower(trim($subdomain));
         $domain = strtolower(trim($domain));
 
@@ -95,13 +116,37 @@ final class DomainChangeService
         if (! $this->isHostname($full)) {
             throw ValidationException::withMessages(['subdomain' => ['Invalid domain name.']]);
         }
+        app(PlanDomainGuard::class)->assertProjectAllows($application, [$full], 'subdomain');
+        app(PlanDomainGuard::class)->assertProjectZoneFree($application, $full, 'subdomain');
+        $this->assertAvailable($application, $full, $user, 'subdomain');
 
         $this->changeDomain($application, $full);
 
         return $full;
     }
 
+    /**
+     * One main-domain change of a project at a time: two concurrent renames
+     * would leave several `type: main` rows on the Engine. The second is
+     * refused with 409, under the lock the primary-domain switch takes too.
+     *
+     * @throws ValidationException
+     */
     public function changeDomain(Application $application, string $domain): void
+    {
+        $lock = Cache::lock(EnginePrimaryDomainSwitch::lockKey($application->id), self::RENAME_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages(['domain' => [EnginePrimaryDomainSwitch::BUSY_REFUSAL]])->status(409);
+        }
+
+        try {
+            $this->changeDomainLocked($application, $domain);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function changeDomainLocked(Application $application, string $domain): void
     {
         // The Engine renames to the name as given and adds a `www` alias to it,
         // so a `www.` name would become the main domain with a `www.www.` alias.
@@ -118,15 +163,22 @@ final class DomainChangeService
         // The rename goes first: the Engine refuses it with
         // `domain_has_tunnels` while a preview tunnel forwards to the old main
         // domain, and only that refusal releases the panel's previews and
-        // retries once. Releasing them up front deleted the preview link for a
-        // rename that was then refused for another reason, and a stale mirror
-        // or a failed tunnel list aborted renames the Engine accepted.
-        $renamed = $this->previews->renameMainDomain($application, $domain, (string) $oldDomain);
+        // retries once, so a rename refused for another reason keeps them.
+        try {
+            $renamed = $this->previews->renameMainDomain($application, $domain, (string) $oldDomain);
+        } catch (EngineUnavailableException $e) {
+            // The Engine may finish a rename after the panel's 30 s timeout. A
+            // project it already shows on the new domain was renamed; anything
+            // else keeps the 503.
+            $renamed = $e->answeredTooSlowly() ? $this->renamedMeanwhile($application, $domain) : null;
+            if ($renamed === null) {
+                throw $e;
+            }
+        }
 
-        // The Engine rename is synchronous and its answer is authoritative
-        //Persist the new main domain, so the response, a
-        // follow-up GET /projects/{id} and the resolve mirror see it without
-        // waiting for the next sync. Never before the Engine confirmed.
+        // The Engine rename is synchronous and its answer is authoritative.
+        // Persist the new main domain now, so the response and follow-up reads
+        // see it without waiting for the next sync.
         $newDomain = Payload::nullableString($renamed['domain'] ?? null) ?? $domain;
         $application->domain = $newDomain;
         $application->save();
@@ -135,6 +187,44 @@ final class DomainChangeService
         // listener runs the search-replace. The old main domain's tunnels went with its Engine domain
         // row, so there is no tunnel cleanup.
         ProjectDomainChanged::dispatch($application, $oldDomain, $newDomain);
+    }
+
+    /**
+     * The Engine's project when it is on `$domain` now, else null (or when
+     * the look fails too).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function renamedMeanwhile(Application $application, string $domain): ?array
+    {
+        try {
+            // Engine: core/app/Http/Controllers/UserController.php -> UserController::show
+            $project = (new ProjectsApi($application->engine()->withTimeout(self::RENAME_LOOKUP_TIMEOUT_SECONDS)))->show($application->engineProject());
+        } catch (EngineException) {
+            return null;
+        }
+
+        return strtolower(Payload::nullableString($project['domain'] ?? null) ?? '') === $domain ? $project : null;
+    }
+
+    /**
+     * The domain step's checks (`GET …/domains/validate`, the create): taken by
+     * any project on any Engine, or below another user's domain. The project's
+     * own domain is left to the Engine.
+     *
+     * @throws ValidationException
+     */
+    private function assertAvailable(Application $application, string $domain, Authenticatable $user, string $field = 'domain'): void
+    {
+        if ($domain === strtolower(trim((string) $application->domain))) {
+            return;
+        }
+
+        try {
+            $this->validation->assertAvailable($user, $domain);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages([$field => $e->errors()['domain'] ?? ['Domain name is not available.']]);
+        }
     }
 
     private function isHostname(string $domain): bool

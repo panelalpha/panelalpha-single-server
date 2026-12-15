@@ -5,7 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Project;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * PUT /projects/{id}/change-domain/domain – the CA sends `{domain}`. (section K)
+ * PUT /projects/{id}/change-domain/domain – the CA sends `{domain}`.
  */
 final class ChangeDomainRequest extends FormRequest
 {

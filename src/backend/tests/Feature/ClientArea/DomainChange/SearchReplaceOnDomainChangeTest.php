@@ -9,12 +9,9 @@ use Tests\TestCase;
 
 /**
  * The WordPress URL rewrite after a committed domain rename is
- * `SearchReplaceOnDomainChange`. It used to run after legacy's preview-tunnel
- * cleanup; that listener is gone – the Engine's rename deletes the old main
- * domain's tunnels itself – so the search-replace is the only
- * `ProjectDomainChanged` listener. It moved from client-area-legacy into the
- * controller, which registers it once. The behaviour itself is pinned
- * end-to-end by `DomainChangeTest`.
+ * `SearchReplaceOnDomainChange`, the only `ProjectDomainChanged` listener (the
+ * Engine's rename deletes the old main domain's tunnels itself), registered once
+ * by the controller. `DomainChangeTest` pins the behaviour end-to-end.
  */
 final class SearchReplaceOnDomainChangeTest extends TestCase
 {

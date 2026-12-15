@@ -10,7 +10,7 @@ use PanelAlpha\ClientArea\Models\Application;
 use Tests\TestCase;
 
 /**
- * Two rows the gap audit settled (2026-10-14; re-marked 2026-10-15):
+ * Two panel-only routes:
  *
  * - No Engine call needed: `PUT /projects/{id}/dns/alerts/enable|disable` (old
  *   DnsController::enableAlerts/disableAlerts,
@@ -35,24 +35,24 @@ final class DnsAlertsAndFeaturedTest extends TestCase
         $application = $this->syncedApplication($user);
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $default = $this->actingAs($user)->getJson("/api/projects/{$application->id}")->assertOk();
-        // CA reads: packages/client-area/src/apis/Instances.js:441 (details.dns_alerts_enabled)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:754 (details.dns_alerts_enabled)
         $default->assertJsonPath('data.details.dns_alerts_enabled', true);
 
-        // CA: packages/client-area/src/components/security/DnsSslIndicator.vue:377-379
+        // CA: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9
         $off = $this->actingAs($user)->putJson("/api/projects/{$application->id}/dns/alerts/disable")->assertOk();
-        // CA reads: packages/client-area/src/components/security/DnsSslIndicator.vue:381 (response.data.data)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9 (response.data.data)
         $off->assertExactJson(['data' => false]);
         $this->assertFalse(Application::query()->findOrFail($application->id)->dns_alerts_enabled);
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $shown = $this->actingAs($user)->getJson("/api/projects/{$application->id}")->assertOk();
-        // CA reads: packages/client-area/src/components/security/DnsSslIndicator.vue:295 (details.dns_alerts_enabled)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:754 (details.dns_alerts_enabled)
         $shown->assertJsonPath('data.details.dns_alerts_enabled', false);
 
-        // CA: packages/client-area/src/components/security/DnsSslIndicator.vue:377-379
+        // CA: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9
         $on = $this->actingAs($user)->putJson("/api/projects/{$application->id}/dns/alerts/enable")->assertOk();
-        // CA reads: packages/client-area/src/components/security/DnsSslIndicator.vue:381 (response.data.data)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9 (response.data.data)
         $on->assertExactJson(['data' => true]);
 
         $this->assertSame(
@@ -64,12 +64,29 @@ final class DnsAlertsAndFeaturedTest extends TestCase
 
     public function test_the_dns_alerts_routes_need_a_visible_project_and_a_session(): void
     {
-        // CA: packages/client-area/src/components/security/DnsSslIndicator.vue:377-379
+        // CA: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9
         $this->putJson('/api/projects/1/dns/alerts/disable')->assertUnauthorized();
         $user = User::factory()->create();
         $this->syncedApplication($user);
-        // CA: packages/client-area/src/components/security/DnsSslIndicator.vue:377-379
+        // CA: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9
         $this->actingAs($user)->putJson('/api/projects/999/dns/alerts/disable')->assertNotFound();
+    }
+
+    /** A share without `general.change_domain` gets 403 and the flag stays, as on the old panel's route. */
+    public function test_the_dns_alerts_flag_needs_the_change_domain_privilege(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user);
+        Http::fake();
+        $this->denyPrivilege('general.change_domain');
+
+        foreach (['disable', 'enable'] as $action) {
+            // CA: src/frontend/client-area/src/entities/project/instance-dns.api.ts:9
+            $this->actingAs($user)->putJson("/api/projects/{$application->id}/dns/alerts/{$action}")
+                ->assertForbidden();
+        }
+        $this->assertNotFalse(Application::query()->findOrFail($application->id)->dns_alerts_enabled);
+        Http::assertNothingSent();
     }
 
     public function test_the_featured_lists_are_empty(): void
@@ -80,9 +97,9 @@ final class DnsAlertsAndFeaturedTest extends TestCase
         Http::fake();
 
         foreach (['plugins', 'themes'] as $kind) {
-            // CA: packages/client-area/src/router/fetchData.js:170 (plugins), :211 (themes)
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:56 (plugins), :211 (themes)
             $response = $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/{$kind}/new/featured")->assertOk();
-            // CA reads: packages/client-area/src/router/fetchData.js:171 (response.data.data)
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:56 (response.data.data)
             $response->assertExactJson(['data' => []]);
         }
         Http::assertNothingSent();

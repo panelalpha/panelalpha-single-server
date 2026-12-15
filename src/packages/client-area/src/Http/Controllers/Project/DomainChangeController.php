@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Requests\Project\ChangeDomainRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\ChangeSubdomainRequest;
 use PanelAlpha\ClientArea\Models\Application;
@@ -35,10 +36,11 @@ final class DomainChangeController extends Controller
     public function changeToDomain(ChangeDomainRequest $request, Application $application): JsonResponse
     {
         $params = $request->validated();
+        $from = $application->url();
 
-        $domain = $this->domains->changeToDomain($application, Payload::string($params['domain'] ?? ''));
+        $domain = $this->domains->changeToDomain($application, Payload::string($params['domain'] ?? ''), $this->authenticatedUser($request));
 
-        $this->logDomainChange($request, $application, $domain);
+        $this->logDomainChange($application, $from, $domain);
 
         return $this->renamed($request, $application);
     }
@@ -50,29 +52,35 @@ final class DomainChangeController extends Controller
     public function changeToSubdomain(ChangeSubdomainRequest $request, Application $application): JsonResponse
     {
         $params = $request->validated();
+        $from = $application->url();
 
         $domain = $this->domains->changeToSubdomain(
             $application,
             Payload::string($params['subdomain'] ?? ''),
             Payload::string($params['domain'] ?? ''),
+            $this->authenticatedUser($request),
         );
 
-        $this->logDomainChange($request, $application, $domain);
+        $this->logDomainChange($application, $from, $domain);
 
         return $this->renamed($request, $application);
     }
 
     /**
-     * The CA renders `payload["…Application:<id>"].domain` for the domain-change
-     * actions.
+     * The activity entry's project, in the old `InstanceResource::toPayload()`
+     * keys: the Admin Area's logs render "#<id> <url> to <domain>", so `id` and
+     * `url` (the address before the change) are needed too.
      */
-    private function logDomainChange(Request $request, Application $application, string $domain): void
+    private function logDomainChange(Application $application, string $from, string $domain): void
     {
-        // A FormRequest copies the attribute bag, so set it on the canonical
-        // request the middleware reads.
-        request()->attributes->set('activity', [
-            // The old payload carried the `www.`-less domain.
-            'App\\Models\\Application:'.$application->id => ['domain' => PresentedDomain::of($domain)],
+        RequestActivity::attach([
+            RequestActivity::projectKey($application->id) => [
+                'id' => $application->id,
+                'name' => $application->name,
+                'url' => $from,
+                // The old payload carried the `www.`-less domain.
+                'domain' => PresentedDomain::of($domain),
+            ],
         ]);
     }
 

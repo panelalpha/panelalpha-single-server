@@ -104,7 +104,7 @@ class DomainsTest extends DuskTestCase
                 ->waitForTextIn('@domain-first', 'test-domain.com')
                 ->waitForTextIn('@domain-second', $instance['domain']);
 
-            // Legacy: DomainsTest.php asserted the old `domains` table; v1 has no such table (the Domains page reads E:/domains).
+            // The panel has no `domains` table (the Domains page reads E:/domains).
             $this->assertDatabaseHas('domains', [
                 'user_id' => $user->id,
                 'server_account_id' => 1,
@@ -165,7 +165,7 @@ class DomainsTest extends DuskTestCase
                 ->waitForTextIn('@domain-first', 'subdomain.' . $instance['domain'])
                 ->waitForTextIn('@domain-second', $instance['domain']);
 
-            // Legacy: DomainsTest.php asserted the old `domains` table; v1 has no such table (the Domains page reads E:/domains).
+            // The panel has no `domains` table (the Domains page reads E:/domains).
             $this->assertDatabaseHas('domains', [
                 'user_id' => $user->id,
                 'server_account_id' => 1,
@@ -199,7 +199,7 @@ class DomainsTest extends DuskTestCase
                 ->addSubDomain(null)
                 ->errorValidation('@domain-subdomain-required', 'Domain Required.');
 
-            // Legacy: DomainsTest.php asserted the old `domains` table; v1 has no such table.
+            // The panel has no `domains` table.
             $this->assertDatabaseMissing('domains', [
                 'user_id' => $user->id,
                 'domain' => '.' . $instance['domain'],
@@ -238,7 +238,7 @@ class DomainsTest extends DuskTestCase
                 ->waitForTextIn('@domain-first', $instance['domain'])
                 ->waitForTextIn('@domain-first-ssl-status', "In Progress");
 
-            // Legacy: DomainsTest.php asserted the old `ssl_orders` table; v1 reads the Engine certificate.
+            // The panel has no `ssl_orders` table; it reads the Engine certificate.
             $this->assertDatabaseHas('ssl_orders', [
                 'user_id' => $user->id,
                 'user_domain' => $instance['domain'],
@@ -276,7 +276,7 @@ class DomainsTest extends DuskTestCase
                 ->waitForTextIn('@domain-first', $instance['domain'])
                 ->waitForTextIn('@domain-first-redirect-url', "redirect.example.com");
 
-            // Legacy: DomainsTest.php asserted the old `domains` table; v1 has no such table (the Domains page reads E:/domains).
+            // The panel has no `domains` table (the Domains page reads E:/domains).
             $this->assertDatabaseHas('domains', [
                 'user_id' => $user->id,
                 'domain' => $instance['domain'],
@@ -310,7 +310,7 @@ class DomainsTest extends DuskTestCase
                 ->visit(new DomainsPage())
                 ->waitUntilMissing('@delete-domain');
 
-            // Legacy: DomainsTest.php asserted the old `domains` table; v1 has no such table (the Domains page reads E:/domains).
+            // The panel has no `domains` table (the Domains page reads E:/domains).
             $this->assertDatabaseHas('domains', [
                 'user_id' => $user->id,
                 'domain' => $instance['domain'],
@@ -345,7 +345,7 @@ class DomainsTest extends DuskTestCase
                 ->deleteDomain()
                 ->successMessage('Success');
 
-            // Legacy: DomainsTest.php asserted the old `domains` table; v1 has no such table.
+            // The panel has no `domains` table.
             $this->assertDatabaseMissing('domains', [
                 'id' => 2,
                 'user_id' => $user->id,

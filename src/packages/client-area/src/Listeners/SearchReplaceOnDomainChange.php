@@ -12,13 +12,7 @@ use PanelAlpha\ClientArea\Models\Application;
  * After a committed main-domain rename of a
  * WordPress project, rewrite the site's URLs the way the old panel did.
  * The Engine's rename does not do it, so the panel runs the explicit
- * `wp/search-replace` itself. Moved out of `DomainChangeService` with the
- * listener, ported from the old panel's
- * `ChangeDomainController`.
- *
- * Permanent panel code: the Engine does not need to do it, so the listener
- * moved from client-area-legacy into the controller, which registers it for
- * `ProjectDomainChanged` itself.
+ * `wp/search-replace` itself.
  */
 final class SearchReplaceOnDomainChange
 {
@@ -31,11 +25,9 @@ final class SearchReplaceOnDomainChange
     }
 
     /**
-     * The old `ChangeDomainController::wordpressDatabaseSearchReplace`
-     * (`:425-448`): search the old domain, retry with `--precise`, and on that
-     * second failure run a `--dry-run` for the log. The old panel swallowed the
-     * final failure (its outer `HealthCheck::fromController` catch), so v1 does
-     * too – the domain rename already happened.
+     * As the old panel did: search the old domain, retry with `--precise`, and
+     * on that second failure run a `--dry-run` for the log. The final failure
+     * is swallowed: the domain rename already happened.
      */
     public function searchReplace(Application $application, string $oldDomain, string $newDomain): void
     {

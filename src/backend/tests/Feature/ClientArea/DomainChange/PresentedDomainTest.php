@@ -15,30 +15,9 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * A project whose Engine domain starts with `www.` is shown the
- * way the old panel stored it – `domain` without the prefix (old
- * `Helper::removeWwwPrefix`, packages/api/app/Lib/Helper.php:630-637, applied by
- * `ChangeDomainController.php:132` / `InstanceController.php:597`) and `url`
- * with the host the Engine serves – in every payload that shows the project
- * domain. The mirrored `applications.domain` and everything sent to the Engine
- * keep the Engine's name: a domain the CA sends back as it was shown is mapped
- * to the Engine's name before the Engine call.
- *
- * Contract:
- * - CA reads the project `domain`/`url`: packages/client-area/src/apis/Instances.js:112-113
- *   (`instanceResource`, list `:76`, show `:17`, notifications through Echo);
- *   `/home` `hosting_accounts[0].domain`: src/mixins/InstanceActionsMixin.js:601;
- *   `/services` `domain`: src/views/hosting/index.vue:280, `instances[0].domain`:
- *   src/components/dataIterator/tables/ServicesTable.vue:60, `server_accounts[].domain`:
- *   src/components/ActiveServerAccountSelector.vue:23 (compared with each other
- *   at src/components/cards/HostingNameserversCard.vue:74); the onboarding
- *   domain list: src/mixins/Onboarding/ServiceDomainsMixin.js:59.
- * - CA sends `instance.domain` back: PHP settings
- *   src/views/instance/advanced/DeveloperSettings/PhpSettingsCard.vue:89, SSL
- *   settings src/views/instance/advanced/Security.vue:342, installed and
- *   detected certificate src/apis/Hosting.js:30/:47, order/install from the
- *   instance src/mixins/EditSslMixin.js:24 → src/components/security/SslEditModal.vue:379/:403.
- * - Engine: the domain routes take the Engine's name (core/app/Http/Controllers/User/DomainController.php:46 list).
+ * A project whose Engine domain starts with `www.` is shown without the prefix, as the old panel
+ * stored it (`Helper::removeWwwPrefix`), with `url` on the host the Engine serves. The mirror and every
+ * Engine call keep the Engine's name; a domain the CA sends back as shown is mapped to it first.
  */
 class PresentedDomainTest extends TestCase
 {
@@ -81,17 +60,17 @@ class PresentedDomainTest extends TestCase
         // The mirror keeps the Engine's name.
         $this->assertSame(self::ENGINE_DOMAIN, $application->domain);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')
             ->assertOk()
-            // CA reads: packages/client-area/src/apis/Instances.js:113
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:492
             ->assertJsonPath('data.0.domain', self::PRESENTED)
             ->assertJsonPath('data.0.url', 'https://'.self::ENGINE_DOMAIN);
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$application->id}")
             ->assertOk()
-            // CA reads: packages/client-area/src/apis/Instances.js:112
+            // CA reads: src/frontend/client-area/src/views/account/services/ServiceLimitsButton.vue:56
             ->assertJsonPath('data.domain', self::PRESENTED)
             ->assertJsonPath('data.url', 'https://'.self::ENGINE_DOMAIN);
 
@@ -120,26 +99,26 @@ class PresentedDomainTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.get('/home')`)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
         $this->actingAs($user)->getJson('/api/home')
             ->assertOk()
-            // CA reads: packages/client-area/src/mixins/InstanceActionsMixin.js:601
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding-service.ts:28
             ->assertJsonPath('user.services.0.hosting_accounts.0.domain', self::PRESENTED);
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
         $this->actingAs($user)->getJson('/api/services')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/index.vue:280
+            // CA reads: src/frontend/client-area/src/views/account/services/ServicesView.vue:39
             ->assertJsonPath('data.0.domain', self::PRESENTED)
-            // CA reads: packages/client-area/src/components/dataIterator/tables/ServicesTable.vue:60
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:19
             ->assertJsonPath('data.0.instances.0.domain', self::PRESENTED)
-            // CA reads: packages/client-area/src/components/ActiveServerAccountSelector.vue:23
+            // CA reads: src/frontend/client-area/src/views/account/services/services.types.ts:21
             ->assertJsonPath('data.0.server_accounts.0.domain', self::PRESENTED);
 
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:55
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
         $this->actingAs($user)->getJson('/api/services/'.VirtualService::ID.'/domains?search_term=site1')
             ->assertOk()
-            // CA reads: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:59
+            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
             ->assertExactJson(['data' => [['id' => $application->id, 'domain' => self::PRESENTED]]]);
     }
 
@@ -152,11 +131,11 @@ class PresentedDomainTest extends TestCase
             'engine.example.com/api/projects' => Http::response(['data' => ['id' => 55, 'username' => 'shop']], 202),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1566
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $response = $this->actingAs(User::factory()->create())
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'www.shop.example.com'])
             ->assertStatus(202);
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1575
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
         $response->assertJsonPath('data.domain', 'shop.example.com');
 
         // The Engine creates the project with the requested name; the mirror keeps it.
@@ -168,8 +147,7 @@ class PresentedDomainTest extends TestCase
 
     /**
      * An activity payload carries the presented (prefix-free) domain of the
-     * project it names. Change Domain refuses a `www.` name since round 3
-     * (t3d-8), so the value that differs from the Engine's is covered on the
+     * project it names. Change Domain refuses a `www.` name, so the value that differs from the Engine's is covered on the
      * delete action of a project the Engine holds with `www.`.
      */
     public function test_the_activity_payloads_carry_the_domain_without_www(): void
@@ -180,12 +158,12 @@ class PresentedDomainTest extends TestCase
         $this->fakeHostResolver();
         $this->fakePinnedProbe();
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake([
             'engine.example.com/api/projects/site1' => Http::response(null, 204),
         ]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)->deleteJson("/api/projects/{$id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])->assertOk();
 
         $log = ActivityLog::query()->latest('id')->firstOrFail();
@@ -206,14 +184,14 @@ class PresentedDomainTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings/PhpSettingsCard.vue:89
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:85
             ->getJson("/api/server-accounts/{$application->id}/domains/".self::PRESENTED.'/php-settings')
             ->assertOk()
-            // CA reads: packages/client-area/src/views/instance/advanced/DeveloperSettings/PhpSettingsCard.vue:90
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/PhpSettingsCard.vue:89
             ->assertJsonPath('directives.0', ['directive' => 'memory_limit', 'value' => '256M']);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings/PhpSettingsModal.vue:319
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:91
             ->putJson("/api/server-accounts/{$application->id}/domains/".self::PRESENTED.'/php-settings', [
                 ['directive' => 'memory_limit', 'value' => '512M', 'type' => 'text', 'options' => [], 'editing' => false],
             ])
@@ -257,26 +235,26 @@ class PresentedDomainTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/apis/Hosting.js:30
+            // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:65
             ->getJson("/api/server-accounts/{$application->id}/ssl/certificate/installed?domain=".self::PRESENTED)
             ->assertOk()
-            // CA reads: packages/client-area/src/views/hosting/Domains.vue:181
+            // CA reads: src/frontend/client-area/src/entities/ssl/security-ssl.ts:17
             ->assertJsonPath('data.issuer_name', 'R11');
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/views/instance/advanced/Security.vue:342
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:25
             ->putJson("/api/server-accounts/{$application->id}/ssl/settings/".self::PRESENTED, ['force_https_redirect' => true])
             ->assertOk()
-            // CA reads: packages/client-area/src/views/instance/advanced/Security.vue:348
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/security/security.api.ts:14
             ->assertJsonPath('data.certificate_installed', true);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/components/security/SslEditModal.vue:379
+            // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:126
             ->postJson("/api/server-accounts/{$application->id}/ssl/certificates/order", ['domain' => self::PRESENTED, 'provider_id' => 1])
             ->assertOk();
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/components/security/SslEditModal.vue:403
+            // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:139
             ->putJson("/api/server-accounts/{$application->id}/ssl/certificates/install", [
                 'domain' => self::PRESENTED,
                 'certificate_id' => null,
@@ -311,7 +289,7 @@ class PresentedDomainTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/components/security/SslEditModal.vue:379
+            // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:126
             ->postJson("/api/server-accounts/{$application->id}/ssl/certificates/order", ['domain' => self::PRESENTED, 'provider_id' => 1])
             ->assertOk();
 
@@ -331,7 +309,7 @@ class PresentedDomainTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/components/security/SslEditModal.vue:379
+            // CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:126
             ->postJson("/api/server-accounts/{$application->id}/ssl/certificates/order", ['domain' => 'site1.example.com', 'provider_id' => 1])
             ->assertOk();
 
@@ -352,10 +330,10 @@ class PresentedDomainTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: packages/client-area/src/apis/Hosting.js:47
+            // CA: src/frontend/client-area/src/entities/project/instance-ssl.api.ts:11
             ->getJson("/api/server-accounts/{$application->id}/ssl/certificate/detected?domain=".self::PRESENTED)
             ->assertOk()
-            // CA reads: packages/client-area/src/components/dataIterator/tables/HostingDomainsTable.vue:131
+            // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:116
             ->assertJsonPath('data.issuer_name', "Let's Encrypt")
             ->assertJsonPath('data.status', 'trusted');
     }
