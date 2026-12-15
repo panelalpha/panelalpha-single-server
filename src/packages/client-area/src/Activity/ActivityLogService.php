@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Activity;
 
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use PanelAlpha\ApiLogs\ApiActivityQuery;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\ActivityLog;
 
@@ -12,8 +13,8 @@ use PanelAlpha\ClientArea\Models\ActivityLog;
  */
 final class ActivityLogService
 {
-    /** Sort keys the CA sends → column. */
-    private const SORTABLE = [
+    /** Sort keys the CA sends → column; the request takes only these. */
+    public const array SORTABLE = [
         'date' => 'created_at',
         'action' => 'action',
         'request_method' => 'request_method',
@@ -26,20 +27,26 @@ final class ActivityLogService
      */
     public function paginate(Application $application, array $params): array
     {
+        // The answer's `meta.sort_by` names the order applied, never an
+        // unknown key that fell back to the date.
         $sortBy = $params['sort_by'] ?? 'date';
-        $column = self::SORTABLE[$sortBy] ?? 'created_at';
+        if (! array_key_exists($sortBy, self::SORTABLE)) {
+            $sortBy = 'date';
+        }
+        $column = self::SORTABLE[$sortBy];
         $sortDir = ($params['sort_dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
 
         // What an admin did while signed in as a user is not the project's
-        // history (old `ActivityLogsController::index()`,
-        // packages/api/app/Http/Controllers/User/Instance/Logs/ActivityLogsController.php:44).
-        // Community has no admin, so it never marks an entry.
+        // history, as in the old panel. Community has no admin.
         $query = ActivityLog::query()->where('application_id', $application->id)->whereNull('admin_as_user');
 
         $needle = trim((string) ($params['search_term'] ?? ''));
         if ($needle !== '') {
-            $like = '%'.$needle.'%';
-            $query->whereRaw('(action LIKE ? OR request_uri LIKE ? OR payload LIKE ?)', [$like, $like, $like]);
+            // The term's own `%` and `_` match themselves, as in the API
+            // activity search.
+            $like = ApiActivityQuery::likePattern($needle);
+            $escape = "ESCAPE '".ApiActivityQuery::LIKE_ESCAPE."'";
+            $query->whereRaw("(action LIKE ? {$escape} OR request_uri LIKE ? {$escape} OR payload LIKE ? {$escape})", [$like, $like, $like]);
         }
 
         $logs = $query

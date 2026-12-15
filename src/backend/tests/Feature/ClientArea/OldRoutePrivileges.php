@@ -3,9 +3,8 @@
 namespace Tests\Feature\ClientArea;
 
 /**
- * The committed old→v1 path table and the old panel's route privileges
- *The expected privilege of every v1
- * package route is the old one (`OLD_PRIVILEGES`, a snapshot of
+ * The committed old→v1 path table and the old panel's route privileges.
+ * The expected privilege of every v1 package route is the old one (`OLD_PRIVILEGES`, a snapshot of
  * `packages/api/routes/api.php`), never a hand-maintained expectation: the
  * table below only bridges the paths.
  *
@@ -28,26 +27,24 @@ final class OldRoutePrivileges
         // single-user defaults; the old routes carried
         // only `auth`.
         'DELETE api/mcp-tokens/{id}' => 'DELETE /mcp-tokens/{id}',
-        'GET api/mcp-activity-logs' => 'GET /mcp-activity-logs',
         'GET api/mcp-tokens' => 'GET /mcp-tokens',
         'POST api/mcp-tokens' => 'POST /mcp-tokens',
         'PUT api/mcp-tokens/{id}/revoke' => 'PUT /mcp-tokens/{id}/revoke',
         // The Connect AI MCP transport, outside routes/api.php (OLD_ROUTE_FILE_PRIVILEGES).
         'POST mcp' => 'POST /mcp',
         'GET mcp/check' => 'GET /mcp',
-        // The user's labels, moved from the host into client-area-legacy
-        //The old routes carried only `auth`.
+        // The user's labels; the old routes carried only `auth`.
         'DELETE api/labels' => 'DELETE /labels',
         'GET api/labels' => 'GET /labels',
         'POST api/labels' => 'POST /labels',
-        // The Atarim collaboration link, moved from the host into
-        // client-area-legacy and on into the controller.
+        // The Atarim collaboration link.
         'GET api/projects/{application}/collaboration-link' => 'GET /projects/{id}/collaboration-link',
         'DELETE api/projects/{application}' => 'DELETE /projects/{id}',
         'DELETE api/projects/{application}/labels' => 'DELETE /projects/{id}/labels',
         'DELETE api/projects/{application}/users/{userId}' => 'DELETE /projects/{id}/users/{userId}',
         'DELETE api/projects/{application}/wordpress/backups/{backupId}' => 'DELETE /projects/{id}/wordpress/backups/{backupId}',
         'DELETE api/projects/{application}/wordpress/config/{name}' => 'DELETE /projects/{id}/wordpress/config/{name}',
+        'DELETE api/projects/{application}/wordpress/mcp' => 'DELETE /projects/{id}/wordpress/mcp',
         'DELETE api/projects/{application}/wordpress/plugins/{plugin}' => 'DELETE /projects/{id}/wordpress/plugins/{pluginName}',
         'DELETE api/projects/{application}/wordpress/themes/{theme}' => 'DELETE /projects/{id}/wordpress/themes/{themeName}',
         'DELETE api/projects/{application}/wordpress/users/{userId}' => 'DELETE /projects/{id}/wordpress/users/{userId}',
@@ -113,6 +110,7 @@ final class OldRoutePrivileges
         'GET api/projects/{application}/wordpress/logs' => 'GET /projects/{id}/wordpress/logs',
         'GET api/projects/{application}/wordpress/logs/download' => 'GET /projects/{id}/wordpress/logs/download',
         'GET api/projects/{application}/wordpress/maintenance-mode' => 'GET /projects/{id}/wordpress/maintenance-mode',
+        'GET api/projects/{application}/wordpress/mcp' => 'GET /projects/{id}/wordpress/mcp',
         'GET api/projects/{application}/wordpress/plugins' => 'GET /projects/{id}/wordpress/plugins',
         'GET api/projects/{application}/wordpress/plugins/new/search/{term}' => 'GET /projects/{id}/wordpress/plugins/new/search/{term}',
         'GET api/projects/{application}/wordpress/plugins/new/featured' => 'GET /projects/{id}/wordpress/plugins/new/featured',
@@ -177,8 +175,6 @@ final class OldRoutePrivileges
         'POST api/projects/install' => 'POST /projects/install',
         'GET api/projects/import/test-wordpress-url' => 'GET /projects/import/test-wordpress-url',
         'POST api/projects/import/test-wordpress-connection' => 'POST /projects/import/test-wordpress-connection',
-        'GET api/projects/import/download-plugin' => 'GET /projects/import/download-plugin',
-        'GET api/instances/import/download-plugin' => 'GET /instances/import/download-plugin',
         'POST api/projects/import/domain' => 'POST /projects/import/domain',
         'POST api/projects/import/import' => 'POST /projects/import/import',
         'PUT api/projects/{application}/import/quick-retry' => 'PUT /projects/{id}/import/quick-retry',
@@ -200,11 +196,12 @@ final class OldRoutePrivileges
         'POST api/projects/{application}/staging' => 'POST /projects/{id}/staging',
         'POST api/projects/{application}/users' => 'POST /projects/{id}/users',
         'POST api/projects/{application}/users/{userId}/sso-url' => 'POST /projects/{id}/users/{userId}/sso-url',
-        // The three preview routes, unregistered (a raw 404) until then.
+        // The three preview routes.
         'POST api/projects/{application}/preview' => 'POST /projects/{id}/preview',
         'POST api/projects/{application}/sso-preview-url' => 'POST /projects/{id}/sso-preview-url',
         'POST api/projects/{application}/users/{userId}/sso-preview-url' => 'POST /projects/{id}/users/{userId}/sso-preview-url',
         'POST api/projects/{application}/wordpress/config' => 'POST /projects/{id}/wordpress/config',
+        'POST api/projects/{application}/wordpress/mcp' => 'POST /projects/{id}/wordpress/mcp',
         'POST api/projects/{application}/wordpress/plugins/new/{name}/install' => 'POST /projects/{id}/wordpress/plugins/new/{pluginName}/install',
         'POST api/projects/{application}/wordpress/themes/new/{name}/install' => 'POST /projects/{id}/wordpress/themes/new/{themeName}/install',
         'POST api/projects/{application}/wordpress/users' => 'POST /projects/{id}/wordpress/users',
@@ -215,6 +212,7 @@ final class OldRoutePrivileges
         'POST api/server-accounts/{application}/mysql/databases' => 'POST /server-accounts/{id}/mysql/databases',
         'POST api/server-accounts/{application}/mysql/phpmyadmin-sso-url' => 'POST /server-accounts/{id}/mysql/phpmyadmin-sso-url',
         'POST api/server-accounts/{application}/mysql/phpmyadmin-preview-sso-url' => 'POST /server-accounts/{id}/mysql/phpmyadmin-preview-sso-url',
+        'POST api/server-accounts/{application}/control-panel-sso-url' => 'POST /server-accounts/{id}/control-panel-sso-url',
         'POST api/server-accounts/{application}/mysql/users' => 'POST /server-accounts/{id}/mysql/users',
         'POST api/server-accounts/{application}/sftp-accounts' => 'POST /server-accounts/{id}/sftp-accounts',
         'POST api/server-accounts/{application}/sftp-accounts/disconnect-all' => 'POST /server-accounts/{id}/sftp-accounts/disconnect-all',
@@ -300,8 +298,7 @@ final class OldRoutePrivileges
      * `packages/api/routes/mcp.php:6` (`Route::match(['GET', 'POST'], '/mcp')`),
      * mounted by `packages/api/app/Providers/RouteServiceProvider.php:62` with
      * `auth:api-user`, `throttle:mcp` and `mcp.auth` – no `privilege:`. v1 serves
-     * the GET as `/mcp/check`; the proxy controller is a
-     * controller-package route since the Community defaults moved into the controller.
+     * the GET as `/mcp/check`; the proxy controller is a controller-package route.
      *
      * @var array<string, string|null>
      */
@@ -318,32 +315,83 @@ final class OldRoutePrivileges
      *   application, for the deploy warnings next to the Project Details tab,
      *   which the CA showed fixed on every custom project (`AppHealthTest`). A
      *   read of the user's own project, so no privilege, as `GET /projects/{id}`.
+     * - `app-credentials`: the login the app's recipe had the Engine generate
+     *   (the access details, `AppCredentialsTest`). No `privilege:`: its
+     *   controller lets the owner always and a share with
+     *   `hosting.manage_env_file`, which a route privilege cannot say. Its
+     *   `dismiss` (POST): the popup's "Do not show again", under the same rule.
      * - `git/deploy-key` (POST and DELETE): the project's SSH deploy key for a
-     *   private Git repository, which the old panel only mocked in the CA (git-deploy-keys);
+     *   private Git repository, which the old panel only mocked in the CA;
      *   it changes the Git connection, so `general.manage_git` as `git/connect`.
      * - `git/deploy-key` (GET): the project's current deploy key for the Git tab,
      *   without creating one; it belongs to the key management, so
-     *   `general.manage_git` like the POST and DELETE (app-lite-source-containers-ux).
+     *   `general.manage_git` like the POST and DELETE.
      * - `git/env-example` (GET): the `.env.example` of the connected SSH checkout,
-     *   a read like `git/branches`, so no privilege (git-deploy-keys).
+     *   a read like `git/branches`, so no privilege.
      * - `git/deploy` (POST): the first deploy of the connected SSH checkout,
-     *   `general.manage_git` as `git/connect` (git-deploy-keys).
+     *   `general.manage_git` as `git/connect`.
      * - `projects|instances/deploy-key` (POST): the wizard's "Generate key"; the
      *   user-level `service.create_instance` is enforced by `privilege-user:`
      *   like `/projects/deploy`, so the `privilege:` middleware is null.
+     * - `backups/restorable` (GET) and `projects/from-backup` (POST): the
+     *   wizard's "Create from backup" (`ProjectFromBackupTest`), which the old
+     *   panel built on a branch it never merged. The list is the user's own
+     *   backups, so no privilege; the create checks the user-level
+     *   `service.create_instance` with `privilege-user:` like
+     *   `/projects/deploy`, so the `privilege:` middleware is null.
      * - `source`: the Engine's inspect and deploy history of a container project
      *   (stack, database, last deploy, deploy steps, deploy warnings) for the
      *   General page's Source card, the redeploy modals and the status alert
      *   (`ProjectSourceTest`). A read of the user's own project, so no privilege.
+     * - `projects|instances/{id}/refresh-thumbnail` (GET): how the queued
+     *   thumbnail refresh went, which the Client Area polls after the POST (the
+     *   old refresh answered after the Lighthouse run); the refresh's own
+     *   `general.refresh_thumbnail` (`ScreenshotTest`).
      * - `ssl/certificates/installed` (DELETE): putting a domain back on the
      *   certificate the server makes itself, which the old panel had no action
      *   for. It changes the certificate, so `hosting.manage_ssl` as the install
      *   and order routes (`DomainsTest::test_removing_a_certificate_...`).
+     * - `ssl/certificates/eligibility` (GET): whether the Engine would issue a
+     *   certificate for the domain (its `request-ssl-cert` dry run), asked by the
+     *   SSL dialog before Generate; the same `hosting.manage_ssl` as the order it
+     *   precedes (`DomainsTest::test_the_eligibility_reads_the_engines_dry_run_plan`).
+     * - `mcp-tokens/{id}/commands` and `mcp-tokens/{id}/projects` (PUT) and
+     *   `mcp-tokens/activity` (GET): a Connect AI token's tools or projects
+     *   changed after it was made (`EngineToolsTest`), and the panel's own
+     *   log of tool calls; the user's own tokens only, like the other
+     *   `mcp-tokens` routes, so no privilege (`McpTokenParityTest`,
+     *   `McpActivityTest`).
+     * - `community/mcp-oauth/authorization` (GET, POST): the OAuth consent
+     *   page's API, the signed-in user answering their own MCP client's request
+     *   for their own projects; no privilege, like `mcp-tokens`
+     *   (`McpOAuthTest`).
+     * - `community/tasks` (GET): the Tasks view's list, the user's own: the
+     *   Community owner's Engine list, elsewhere the tasks of the projects the
+     *   user sees (their reads need no privilege, as a project's `task_list`
+     *   read does not); no route privilege (`Community\TasksTest`). Its
+     *   `{task}/logs` reads the log of a task of that same list.
+     * - `user-api/*` and `v1/*`: the user API, mounted in every edition (the
+     *   Community panel too). The user's own keys, and the calls made with
+     *   them, which each operation checks against the privileges of its
+     *   project itself (`UserApiAccess`); no route privilege, like
+     *   `mcp-tokens` (`UserApiCommunityTest`).
      *
      * @var array<string, string|null>
      */
     public const V1_ONLY = [
+        // The env editor's confirmation and one-value reveal: the old editor showed every value.
+        'POST api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file/confirm' => 'hosting.manage_env_file',
+        'POST api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file/reveal' => 'hosting.manage_env_file',
+        'PUT api/mcp-tokens/{id}/commands' => null,
+        'PUT api/mcp-tokens/{id}/projects' => null,
+        'GET api/mcp-tokens/activity' => null,
+        'GET api/community/mcp-oauth/authorization' => null,
+        'POST api/community/mcp-oauth/authorization' => null,
+        'GET api/community/tasks' => null,
+        'GET api/community/tasks/{task}/logs' => null,
         'GET api/projects/{application}/app-health' => null,
+        'GET api/projects/{application}/app-credentials' => null,
+        'POST api/projects/{application}/app-credentials/dismiss' => null,
         // project-usage: the client changes the six limits of a project (the old panel let only the admin).
         'PUT api/projects/{application}/limits' => 'general.manage_limits',
         'GET api/projects/{application}/git/deploy-key' => 'general.manage_git',
@@ -353,20 +401,83 @@ final class OldRoutePrivileges
         'POST api/projects/{application}/git/deploy' => 'general.manage_git',
         'POST api/projects/deploy-key' => null,
         'POST api/instances/deploy-key' => null,
+        'GET api/backups/restorable' => null,
+        'POST api/projects/from-backup' => null,
         'GET api/projects/{application}/source' => null,
+        'GET api/projects/{application}/refresh-thumbnail' => 'general.refresh_thumbnail',
+        'GET api/instances/{application}/refresh-thumbnail' => 'general.refresh_thumbnail',
+        // "Restore Latest Backup": the old Client Area picked the backup from
+        // the list and restored it through the restore route; the panel does
+        // both, with the list's and the restore's privileges.
+        'GET api/projects/{application}/wordpress/backups/latest' => null,
+        'PUT api/projects/{application}/wordpress/backups/latest/restore' => 'wordpress.manage_backups',
         // Reading a masked project secret did not exist: the old panel sent the
         // database password and the wp-config keys in the config and installation
         // answers. The same privilege as the Installation Details card.
         'POST api/projects/{application}/secrets/reveal' => 'wordpress.view_installation_details',
         'DELETE api/server-accounts/{application}/ssl/certificates/installed' => 'hosting.manage_ssl',
+        'GET api/server-accounts/{application}/ssl/certificates/eligibility' => 'hosting.manage_ssl',
+        'GET api/user-api/status' => null,
+        'GET api/user-api/tokens' => null,
+        'POST api/user-api/tokens' => null,
+        'PUT api/user-api/tokens/{id}/permissions' => null,
+        'PUT api/user-api/tokens/{id}/projects' => null,
+        'GET api/user-api/projects' => null,
+        'PUT api/user-api/tokens/{id}/revoke' => null,
+        'DELETE api/user-api/tokens/{id}' => null,
+        'GET api/user-api/activity' => null,
+        'GET api/user-api/catalogue' => null,
+        'GET api/user-api/openapi.json' => null,
+        // Site protection did not exist: read like the Security page, changed with its privilege.
+        'GET api/projects/{application}/site-protection' => null,
+        'PUT api/projects/{application}/site-protection/password' => 'wordpress.manage_security',
+        'DELETE api/projects/{application}/site-protection/password' => 'wordpress.manage_security',
+        'POST api/projects/{application}/site-protection/ip-rules' => 'wordpress.manage_security',
+        'DELETE api/projects/{application}/site-protection/ip-rules/{rule}' => 'wordpress.manage_security',
+        // The Cloudflare Tunnel did not exist: read like the domain list, changed like a domain.
+        'GET api/projects/{application}/cloudflare-tunnel' => null,
+        'PUT api/projects/{application}/cloudflare-tunnel/token' => 'hosting.manage_domains',
+        'DELETE api/projects/{application}/cloudflare-tunnel/token' => 'hosting.manage_domains',
+        'POST api/projects/{application}/cloudflare-tunnel/tunnels' => 'hosting.manage_domains',
+        'DELETE api/projects/{application}/cloudflare-tunnel/tunnels/{hostname}' => 'hosting.manage_domains',
     ];
 
     /**
      * Old-panel bugs deliberately not copied: the old
      * PUT push-to-staging route had no privilege; the GET show route did.
+     * The plan's `wordpress.manage_security` only hid the old Security page
+     * (client-area AdvancedPagesSidebar.vue:69, Security.vue:214), its two
+     * writes still answered; v1 refuses them too.
      */
     public const OLD_BUG_FIXES = [
         'PUT api/projects/{application}/push-to-staging' => 'general.push_to_staging',
+        'PUT api/projects/{application}/wordpress/search-engine-indexing' => 'wordpress.manage_search_engine_indexing + wordpress.manage_security',
+        'PUT api/server-accounts/{application}/ssl/settings/{domain}' => 'hosting.manage_ssl + wordpress.manage_security',
+        // The old hosting lists were open to every collaborator, a view-only
+        // one too; each needs a privilege of a page that shows it.
+        'GET api/server-accounts/{application}/mysql/databases' => 'hosting.manage_mysql,hosting.phpmyadmin_sso',
+        'GET api/server-accounts/{application}/mysql/server-info' => 'hosting.manage_mysql,hosting.phpmyadmin_sso',
+        'GET api/server-accounts/{application}/mysql/users' => 'hosting.manage_mysql,hosting.phpmyadmin_sso',
+        'GET api/server-accounts/{application}/mysql/privileges/{user}/{database}' => 'hosting.manage_mysql,hosting.phpmyadmin_sso',
+        'GET api/server-accounts/{application}/ftp-accounts' => 'hosting.manage_ftp',
+        'GET api/server-accounts/{application}/ftp-accounts/server-info' => 'hosting.manage_ftp',
+        'GET api/server-accounts/{application}/domains/{domain}/php-settings' => 'hosting.manage_php_settings',
+        'GET api/server-accounts/{application}/sftp-accounts' => 'hosting.manage_sftp',
+        'GET api/server-accounts/{application}/sftp-accounts/server-info' => 'hosting.manage_sftp',
+        'GET api/server-accounts/{application}/cron-jobs' => 'hosting.manage_cron',
+        'GET api/server-accounts/{application}/domains' => 'hosting.manage_domains,hosting.manage_ftp,hosting.manage_containers',
+        // The snapshot below predates the old panel's own fix: the DNS alerts
+        // flag needs `general.change_domain`, so a view-only share cannot flip it.
+        'PUT api/projects/{application}/dns/alerts/enable' => 'general.change_domain',
+        'PUT api/projects/{application}/dns/alerts/disable' => 'general.change_domain',
+        // The old WordPress reads were open to every collaborator: a view-only
+        // share read wp-config.php and the users' e-mail addresses. Each now
+        // needs a privilege of a page that shows it; the users list also feeds
+        // the SSO picker and the share dialog's WordPress-user choice.
+        'GET api/projects/{application}/wordpress/config' => 'wordpress.manage_config',
+        'GET api/projects/{application}/wordpress/plugins' => 'wordpress.manage_plugins',
+        'GET api/projects/{application}/wordpress/themes' => 'wordpress.manage_themes',
+        'GET api/projects/{application}/wordpress/users' => 'wordpress.manage_users,wordpress.create_sso_link,general.manage_shared_access',
     ];
 
     /**

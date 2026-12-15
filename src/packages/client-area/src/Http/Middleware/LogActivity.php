@@ -3,13 +3,13 @@
 namespace PanelAlpha\ClientArea\Http\Middleware;
 
 use Closure;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
-use PanelAlpha\ClientArea\Contracts\ActingAdmin;
+use PanelAlpha\ClientArea\Activity\ActivityActionMap;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
-use PanelAlpha\ClientArea\Activity\ActivityActionMap;
-use PanelAlpha\ClientArea\Models\ActivityLog;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -18,14 +18,15 @@ use Symfony\Component\HttpFoundation\Response;
  * Logs tab; the Engine keeps no history.
  *
  * `action` is the route name; the CA translates it (or prettifies it). A
- * controller can attach extra data with `$request->attributes->set('activity',
- * [...])` (labels, plugin/theme names, changed values) – it becomes `payload`.
+ * controller can attach extra data with {@see RequestActivity::attach()}
+ * (labels, plugin/theme names, changed values) – it becomes `payload`.
  *
  * Read-only requests are skipped, and a failing log write never fails the
- * request it describes.
+ * request it describes. The user is the one signed in after the request, else
+ * the one signed in before it (a sign-out, old `user.logout`).
  *
- * The `activity` middleware alias: the activity log is a Client Area feature
- *So the controller registers it directly.
+ * The `activity` middleware alias: the activity log is a Client Area feature,
+ * so the controller registers it directly.
  *
  * An admin signed in as the user ("login as user", the paid edition's
  * `ActingAdmin`) is recorded with the entry – `admin_as_user` true and the
@@ -36,30 +37,33 @@ final class LogActivity
 {
     private const MUTATING = ['POST', 'PUT', 'PATCH', 'DELETE'];
 
-    public function __construct(private readonly ActingAdmin $actingAdmin) {}
+    public function __construct(private readonly RequestActivity $activity) {}
 
     /**
      * @param  Closure(Request): Response  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
+        // The user signed in before the request: a sign-out has none after it.
+        $before = $request->user();
+
         $response = $next($request);
 
         if (in_array($request->method(), self::MUTATING, true)
             && $response->getStatusCode() >= 200
             && $response->getStatusCode() < 300
         ) {
-            $this->record($request);
+            $this->record($request, $before);
         }
 
         return $response;
     }
 
-    private function record(Request $request): void
+    private function record(Request $request, mixed $before): void
     {
         /** @var mixed $route */
         $route = $request->route();
-        $user = $request->user();
+        $user = $request->user() ?? ($before instanceof Authenticatable ? $before : null);
 
         if (! $route instanceof Route || $user === null) {
             return;
@@ -93,7 +97,7 @@ final class LogActivity
             && ! Application::query()->whereKey($applicationId)->exists()
         ) {
             $payload = is_array($payload) ? $payload : [];
-            $payload['App\\Models\\Application:'.$applicationId] = [
+            $payload[RequestActivity::projectKey($applicationId)] = [
                 'id' => $applicationId,
                 'name' => $application->name,
                 'domain' => $application->presentedDomain(),
@@ -102,22 +106,6 @@ final class LogActivity
             $applicationId = null;
         }
 
-        $admin = $this->actingAdmin->of($request);
-
-        try {
-            ActivityLog::query()->create([
-                'admin_as_user' => $admin !== null ? true : null,
-                'admin_id' => $admin['admin_id'] ?? null,
-                'action' => $action,
-                'user_id' => $user->getAuthIdentifier(),
-                'application_id' => $applicationId,
-                'request_method' => $request->method(),
-                'request_uri' => mb_substr($request->getPathInfo(), 0, 255),
-                'ip_address' => $request->ip(),
-                'payload' => is_array($payload) ? $payload : null,
-            ]);
-        } catch (\Throwable $e) {
-            report($e);
-        }
+        $this->activity->record($request, $action, $user->getAuthIdentifier(), $applicationId, $payload);
     }
 }

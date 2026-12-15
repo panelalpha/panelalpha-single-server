@@ -12,17 +12,13 @@ use PanelAlpha\EngineClient\SingleEngineResolver;
 use PanelAlpha\ClientArea\Provisioning\SingleEngineProvisioner;
 
 /**
- * Single-user mode is all or nothing. The controller's
- * defaults answer the four edition questions for exactly one user on one
- * Engine; a multi-user edition must never run with one of those answers left
- * in place (a Pro `AccessResolver` next to the default
- * `SingleOwnerApplicationRepository` would show every user every project).
- *
- * Either all four contracts resolve to the controller's defaults (Community), or
- * none of the three single-user ones does (Pro, Multi); `EngineResolver` may
- * keep `SingleEngineResolver` in a multi-user edition with one Engine (Pro).
- * Anything else is a {@see SingleUserModeException}, thrown while the
- * controller boots, so a mixed install never serves a request.
+ * Single-user mode is all or nothing: a multi-user edition must never run with
+ * one of the controller's single-user defaults left in place (a Pro
+ * `AccessResolver` next to the default `SingleOwnerApplicationRepository`
+ * would show every user every project). Either all four contracts resolve to
+ * the defaults (Community) or none of the three single-user ones does;
+ * `EngineResolver` may stay `SingleEngineResolver` with one Engine (Pro).
+ * A mix throws {@see SingleUserModeException} while the controller boots.
  */
 final class SingleUserMode
 {
@@ -83,7 +79,7 @@ final class SingleUserMode
 
         // Looking must not build the answer early: drop the shared instance this
         // check created, so the first real use resolves it after every provider
-        // has booted, as before the check existed.
+        // has booted.
         if (! $wasResolved && $container instanceof ConcreteContainer) {
             $container->forgetInstance($contract);
         }

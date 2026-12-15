@@ -6,8 +6,8 @@ use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Models\ActivityLog;
 
 /**
- * Shapes one activity-log row the way the Client Area reads it (migration
- * section C, old ActivityLogResource).
+ * Shapes one activity-log row the way the Client Area reads it (old
+ * ActivityLogResource).
  */
 final class ActivityLogPresenter
 {

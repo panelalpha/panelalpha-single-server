@@ -25,8 +25,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * The Community answers to the four edition questions are the controller's own defaults, bound with `bindIf()` and the
- * singleton lifetime the removed `panelalpha/edition-free` package gave them.
+ * The Community answers to the four edition questions are the controller's own defaults, bound as
+ * singletons with `bindIf()`.
  * An edition package that binds a contract with `singleton()` replaces the
  * default whatever the provider order: registered before the controller (the
  * controller's `bindIf()` then keeps it) or after it (its `singleton()`
@@ -53,7 +53,6 @@ final class SingleUserDefaultsTest extends TestCase
         'mcp.tokens.store',
         'mcp.tokens.revoke',
         'mcp.tokens.destroy',
-        'mcp.activity_logs.index',
     ];
 
     /** Contract => the controller's Community default. */
@@ -82,7 +81,7 @@ final class SingleUserDefaultsTest extends TestCase
     {
         foreach ([
             'PanelAlpha\\Edition\\Free\\FreeEditionServiceProvider',
-            // The Community package's name until 2026-11-19.
+            // An earlier name of the Community package.
             'PanelAlpha\\EditionFree\\EditionFreeServiceProvider',
             'PanelAlpha\\Edition\\Free\\SingleOwnerApplicationRepository',
             'PanelAlpha\\Edition\\Free\\SingleUserAccessResolver',

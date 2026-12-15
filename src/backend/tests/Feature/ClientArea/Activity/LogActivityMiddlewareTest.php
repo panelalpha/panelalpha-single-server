@@ -31,7 +31,7 @@ final class LogActivityMiddlewareTest extends TestCase
             ->post('/api/test/failing-activity', fn () => response()->json(['message' => 'No'], 422))
             ->defaults('activity', 'user.instance.test_thing');
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)->postJson('/api/test/failing-activity')->assertStatus(422);
 
         $this->assertDatabaseCount('activity_logs', 0);
@@ -48,7 +48,7 @@ final class LogActivityMiddlewareTest extends TestCase
             })
             ->defaults('activity', 'user.instance.test_default');
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)->postJson('/api/test/overridden-activity')->assertOk();
 
         $this->assertDatabaseHas('activity_logs', ['action' => 'user.instance.test_override', 'user_id' => $user->id]);
@@ -66,7 +66,7 @@ final class LogActivityMiddlewareTest extends TestCase
             })
             ->defaults('activity', 'user.instance.test_default');
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)->postJson('/api/test/empty-override-activity')->assertOk();
 
         $this->assertDatabaseHas('activity_logs', ['action' => 'user.instance.test_default']);
@@ -79,7 +79,7 @@ final class LogActivityMiddlewareTest extends TestCase
             ->post('/api/test/long-uri/{tail}', fn () => response()->json(['ok' => true]))
             ->defaults('activity', 'user.instance.test_thing');
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)->postJson('/api/test/long-uri/'.str_repeat('a', 400))->assertOk();
 
         $this->assertSame(255, mb_strlen((string) ActivityLog::query()->firstOrFail()->request_uri));
@@ -96,9 +96,9 @@ final class LogActivityMiddlewareTest extends TestCase
             throw new RuntimeException('log table is gone');
         });
 
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
-            // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->postJson('/api/test/unwritable-activity')
             ->assertOk();
 

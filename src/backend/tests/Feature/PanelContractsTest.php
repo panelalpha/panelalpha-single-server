@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Setting;
-use App\Support\HomePayload;
+use App\Support\PanelLanguageList;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PanelAlpha\ClientArea\Contracts\HomeAdminBlock;
 use PanelAlpha\ClientArea\Contracts\PanelLanguages;
@@ -33,9 +33,9 @@ final class PanelContractsTest extends TestCase
     {
         $languages = app(PanelLanguages::class);
 
-        $this->assertSame(HomePayload::languages(), $languages->codes());
+        $this->assertSame(PanelLanguageList::all(), $languages->codes());
         $this->assertContains('en', $languages->codes());
-        $this->assertSame(HomePayload::languageFlags(HomePayload::languages()), $languages->flags());
+        $this->assertSame(PanelLanguageList::flagsOf(PanelLanguageList::all()), $languages->flags());
     }
 
     public function test_community_has_no_home_admin_block(): void

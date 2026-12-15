@@ -10,6 +10,8 @@ use PanelAlpha\ClientArea\Activity\ActivityActionMap;
 use PanelAlpha\ClientArea\Activity\ActivityLogService;
 use PanelAlpha\ClientArea\Http\Controllers\Project\ActivityLogController;
 use PanelAlpha\ClientArea\Http\Middleware\LogActivity;
+use PanelAlpha\ClientArea\Http\Middleware\ForgetAppHealthAfterWrites;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseInactiveServiceWrites;
 use PanelAlpha\ClientArea\Http\Presenters\Activity\ActivityLogPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Project\ActivityLogListRequest;
 use PanelAlpha\ClientArea\Models\ActivityLog;
@@ -17,17 +19,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * The activity log is a Client Area feature, so its code moved
- * from client-area-legacy into the controller: the
- * action map, the service, the list controller, request and presenter, the
- * recording `LogActivity` middleware, the `ActivityLog` model and
- * `routes/activity.php`. The `ActivityContext` seam and its no-op
- * `NullActivityContext` are gone – the `activity` alias is the recording
- * middleware itself, with or without legacy. The retention key
- * (`client-area.activity_retention_days`, same env name and default) and the
- * `model:prune` of `ActivityLog` moved with it; legacy keeps pruning its own
- * `GitOperation`. Only the route name and class names change: method, URI,
- * middleware and the recorded actions stay (`ActivityLogTest`).
+ * The activity log lives in the Client Area: the `activity` alias is the recording
+ * middleware itself, and the retention key (`client-area.activity_retention_days`)
+ * and the `model:prune` of `ActivityLog` come with it. Method, URI, middleware and
+ * the recorded actions are the old route's (`ActivityLogTest`).
  *
  * Contract:
  * - CA: `packages/client-area/src/router/fetchData.js:15` (`GET /projects/{id}/logs`);
@@ -56,16 +51,14 @@ final class ActivityLogMoveTest extends TestCase
         $this->assertSame(ActivityLogController::class.'@index', $route->getActionName());
         // `ClientAreaRoutes::group()`'s stack plus the old route's privilege, as
         // under legacy.
-        $this->assertSame(['api', 'auth', 'activity', 'privilege:general.view_logs'], $route->gatherMiddleware());
+        $this->assertSame(['api', 'auth', 'activity', 'user-action', RefuseInactiveServiceWrites::class, ForgetAppHealthAfterWrites::class, 'privilege:general.view_logs'], $route->gatherMiddleware());
         $this->assertSame(['application' => '[0-9]+'], $route->wheres);
         $this->assertNull(Route::getRoutes()->getByName('client-area-legacy.projects.logs'));
     }
 
     /**
-     * The map named the route legacy registered, so its recorded action did not
-     * change; the auto-deploy route has since moved into the controller, so
-     * the same action is mapped under its `client-area.*` name and the legacy
-     * name maps nothing. The phpMyAdmin preview SSO keeps its action under its
+     * The auto-deploy route keeps its action under its `client-area.*` name and the
+     * legacy name maps nothing; the phpMyAdmin preview SSO keeps its action under its
      * controller name.
      */
     public function test_the_map_names_the_moved_routes_with_the_same_action(): void
@@ -89,8 +82,8 @@ final class ActivityLogMoveTest extends TestCase
         $this->assertSame('0 0 * * *', $events[0]->expression);
         // As the combined legacy entry was: no overlap guard.
         $this->assertFalse($events[0]->withoutOverlapping);
-        // The git operation log moved in from client-area-legacy
-        // and is pruned by the same entry.
+        // The git operation log is pruned by the same entry; the API activity log is
+        // panelalpha/api-logs' own entry.
         $this->assertSame(
             Artisan::formatCommandString("model:prune --model='PanelAlpha\\ClientArea\\Models\\ActivityLog' --model='PanelAlpha\\ClientArea\\Models\\GitOperation'"),
             $events[0]->command,

@@ -11,10 +11,10 @@ use PanelAlpha\ClientArea\Models\Application;
  *
  * Names come from the old panel (EnsureUserHasPrivilege::$rolePrivileges).
  *
- * ALL is what an owner gets in a multi-user edition; single-user editions
- * (Community) grant ALL minus MULTI_USER. Privileges for features the Engine cannot back
- * yet are listed in
- * ENGINE_UNSUPPORTED and left out of ALL so the CA hides those buttons.
+ * Single-user editions (Community) grant ALL minus MULTI_USER; the paid
+ * product's owner gets PAID. Every privilege of the old list is granted as the
+ * old panel granted it, except the two it took from every Engine project
+ * (ENGINE_UNSUPPORTED, NOT_APPLICABLE).
  */
 final class Privileges
 {
@@ -38,8 +38,17 @@ final class Privileges
         'general.manage_git',
         'general.redeploy',
         'general.manage_users',
-        // project-usage: the first privilege with no old-panel counterpart (the
-        // old panel let only the admin change a project's limits).
+    ];
+
+    /**
+     * Only for a user who owns the server (Community's one user): changing a
+     * project's limits. With an Admin Area the administrator sets the limits on
+     * the plan and the hosting account, as in the old panel, so the paid
+     * product never grants it and its clients see the limits read-only.
+     *
+     * @var list<string>
+     */
+    public const SERVER_OWNER = [
         'general.manage_limits',
     ];
 
@@ -63,7 +72,16 @@ final class Privileges
         'wordpress.manage_plugins',
         'wordpress.manage_config',
         'wordpress.manage_users',
+        // The Edge Cache page: the old panel offered it only on a WP Cloud
+        // server, and an Engine project never is one, so the page stays hidden.
+        'wordpress.manage_edge_cache',
         'wordpress.manage_search_engine_indexing',
+        // The Security page: a plan's `other.disabled_privileges` takes it away
+        // to hide the page, and the forced HTTPS redirect and search engine
+        // indexing need it besides their own privilege. Not in WORDPRESS_ONLY:
+        // the page also carries the certificate and forced HTTPS cards every
+        // project type has.
+        'wordpress.manage_security',
         'wordpress.view_logs',
         'wordpress.view_installation_details',
         'wordpress.manage_mcp',
@@ -71,15 +89,11 @@ final class Privileges
 
     /**
      * The WordPress privileges whose endpoints answer only for a detected
-     * WordPress project: `WordPressController` refuses every other project
-     * with 422 "This project is not a WordPress installation."
-     * A project of another type is not given them, so the CA does not
-     * call those endpoints for it – it loads maintenance and debug mode on
-     * every project page (views/instance/index.vue:297-298) when the
-     * privileges are there. Backups have their own controller and stay. The
-     * WordPress error log is withheld too, as the old panel did
-     * (`Application::getDisabledPrivileges`): its tab is meaningless on a
-     * project that is not WordPress (app-lite#1).
+     * WordPress project (`WordPressController` refuses others with 422), so the
+     * CA does not call them for another project type; it loads maintenance and
+     * debug mode on every project page when the privileges are there. The
+     * WordPress error log is withheld too, as the old panel did. Not
+     * `wordpress.update_site_name`: every project has a panel name.
      *
      * @var list<string>
      */
@@ -87,7 +101,6 @@ final class Privileges
         'wordpress.create_sso_link',
         'wordpress.update',
         'wordpress.manage_auto_update',
-        'wordpress.update_site_name',
         'wordpress.clear_cache',
         'wordpress.manage_maintenance_mode',
         'wordpress.manage_debug_mode',
@@ -103,9 +116,7 @@ final class Privileges
 
     /**
      * Withheld from a container project: the Engine's PHP error log is the
-     * host PHP-FPM's (`LogService::phpLogText`), which a project running in
-     * its own containers never writes, so the tab could only stay empty
-     * (app-lite#1). A classic project, WordPress or not, keeps it.
+     * host PHP-FPM's, which a project in its own containers never writes.
      *
      * @var list<string>
      */
@@ -142,24 +153,20 @@ final class Privileges
     ];
 
     /**
-     * Known to the CA, but the Engine has no API behind them (single-server CA
-     * would show a button that cannot work). Re-add to ALL when the gap closes.
+     * Known to the CA, but the Engine has no API behind them: there is no
+     * end-user control panel to sign in to (the old panel took it from every
+     * such project too).
      *
      * @var list<string>
      */
     public const ENGINE_UNSUPPORTED = [
-        'general.manage_cdn',          // no CDN integration
-        'hosting.control_panel_sso',   // no end-user control panel
+        'hosting.control_panel_sso',
     ];
 
     /**
-     * The service's DNS and e-mail pages (`/services/{id}/dns/*`,
-     * `/services/{id}/email/*`) and the project's Cloudflare page
-     * (`/projects/{id}/wordpress/cloudflare/*`): they need the service's DNS
-     * or e-mail server, which only the paid product has (the Admin Area's DNS
-     * and e-mail servers). The paid access resolver grants them as the old
-     * panel did; Community never has a server,
-     * so it does not.
+     * The service's DNS and e-mail pages and the project's Cloudflare page:
+     * they need the service's DNS or e-mail server, which only the paid
+     * product's Admin Area has, so Community never grants them.
      *
      * @var list<string>
      */
@@ -170,13 +177,37 @@ final class Privileges
     ];
 
     /**
-     * Hidden in single-server mode anyway (WP Cloud only). Not granted by any
-     * edition today.
+     * Granted by no edition: `wordpress.manage_multisite` needs a WordPress
+     * on a WP Cloud server (as in the old panel), and an Engine project never
+     * is one.
      *
      * @var list<string>
      */
     public const NOT_APPLICABLE = [
-        'wordpress.manage_edge_cache',
+        'wordpress.manage_multisite',
+    ];
+
+    /**
+     * The project's CDN page (`general.manage_cdn`): only the paid product has
+     * a CDN provider (Fastly in the Admin Area), so only it grants the
+     * privilege, to every owner and the developer and full-access roles. The
+     * Client Area offers the page only for a project with `cdn_enabled`.
+     *
+     * @var list<string>
+     */
+    public const CDN_PROVIDER = [
+        'general.manage_cdn',
+    ];
+
+    /**
+     * The project's report provider tag opt-out (`PUT /projects/{id}/reporting/tag`):
+     * only the paid product has a report provider (Google Analytics in the
+     * Admin Area), so only it grants the privilege.
+     *
+     * @var list<string>
+     */
+    public const REPORT_PROVIDER = [
+        'general.manage_reporting',
     ];
 
     /**
@@ -184,15 +215,19 @@ final class Privileges
      *
      * @var list<string>
      */
-    public const ALL = [...self::GENERAL, ...self::SERVICE, ...self::WORDPRESS, ...self::HOSTING];
+    public const ALL = [...self::GENERAL, ...self::SERVER_OWNER, ...self::SERVICE, ...self::WORDPRESS, ...self::HOSTING];
 
     /**
-     * Everything an owner can have in the paid product: `ALL` plus the DNS,
-     * e-mail and Cloudflare privileges.
+     * Everything an owner can have in the paid product: `ALL` without
+     * SERVER_OWNER, plus the DNS, e-mail and Cloudflare privileges, the CDN's
+     * and the report provider's.
      *
      * @var list<string>
      */
-    public const PAID = [...self::ALL, ...self::SERVICE_SERVERS];
+    public const PAID = [
+        ...self::GENERAL, ...self::SERVICE, ...self::WORDPRESS, ...self::HOSTING,
+        ...self::SERVICE_SERVERS, ...self::CDN_PROVIDER, ...self::REPORT_PROVIDER,
+    ];
 
     /**
      * The privileges the project payload carries: a project that is not a
@@ -214,4 +249,24 @@ final class Privileges
 
         return array_values($privileges);
     }
+
+    /**
+     * What turning a domain's forced HTTPS redirect on or off needs, wherever
+     * it is changed: the SSL settings route the Security page calls, and a
+     * domain update that carries `force_https_redirect`. Besides the
+     * certificate privilege it needs the Security page's own, which a plan
+     * can switch off.
+     *
+     * @var list<string>
+     */
+    public const FORCED_HTTPS = ['hosting.manage_ssl', 'wordpress.manage_security'];
+
+    /**
+     * What turning search engine indexing on or off needs, wherever it is
+     * changed: the indexing route the Security page calls, and a write of
+     * the WordPress `blog_public` option it stands for.
+     *
+     * @var list<string>
+     */
+    public const SEARCH_ENGINE_INDEXING = ['wordpress.manage_search_engine_indexing', 'wordpress.manage_security'];
 }

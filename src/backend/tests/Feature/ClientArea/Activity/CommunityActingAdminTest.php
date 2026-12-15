@@ -30,17 +30,17 @@ final class CommunityActingAdminTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/router/fetchData.js:263 (`Api.post('/labels', label)`)
+        // CA: src/frontend/client-area/src/entities/label/labels.api.ts:26
         $this->actingAs($user)->withSession(['adminloggedasuser' => true])->postJson('/api/labels', ['title' => 'Prod', 'color' => '#ff0000'])->assertOk();
-        // CA: packages/client-area/src/router/fetchData.js:236 (`Api.post('/instances/{id}/labels', label)`, rewritten to /projects)
+        // CA: src/frontend/client-area/src/entities/label/labels.api.ts:32 (`Api.post('/instances/{id}/labels', label)`, rewritten to /projects)
         $this->actingAs($user)->withSession(['adminloggedasuser' => true])->postJson("/api/projects/{$application->id}/labels", ['title' => 'Prod'])->assertOk();
 
         $entry = ActivityLog::query()->where('action', 'user.instance.assign_label')->sole();
         $this->assertNull($entry->admin_as_user);
         $this->assertNull($entry->admin_id);
 
-        // CA: packages/client-area/src/router/fetchData.js:15
-        // CA reads: packages/client-area/src/router/fetchData.js:16-19 (`meta`, `data`); packages/client-area/src/components/logs/LogItem.vue:65 (`action`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:530 (`meta`, `data`)
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/logs")
             ->assertOk()
             ->assertJsonPath('meta.total', 1)

@@ -46,7 +46,7 @@ class ActivityLogTest extends TestCase
             // a route outside the package supplies its own.
             ->defaults('activity', 'user.instance.test_thing');
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->postJson("/api/test/projects/{$application->id}/thing?from=test")
             ->assertOk();
@@ -60,8 +60,8 @@ class ActivityLogTest extends TestCase
             'request_uri' => "/api/test/projects/{$application->id}/thing",
         ]);
 
-        // CA: src/router/fetchData.js:15
-        // CA reads: src/router/fetchData.js:16-19 (`meta`, `data`); components/logs/LogItem.vue:51-106 (action/payload/request_method/user)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
+        // CA reads: src/frontend/client-area/src/entities/project/ui/logs/LogItem.vue:12 (`meta`, `data`); components/logs/LogItem.vue:51-106 (action/payload/request_method/user)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/logs")
             ->assertOk()
@@ -87,7 +87,7 @@ class ActivityLogTest extends TestCase
 
         // A real package route: the map turns the v1 name into the old CA action
         // and the controller attaches the label payload.
-        // CA: src/router/fetchData.js:236
+        // CA: src/frontend/client-area/src/entities/label/labels.api.ts:32
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/labels", ['title' => 'Prod'])
             ->assertOk();
@@ -167,8 +167,8 @@ class ActivityLogTest extends TestCase
             ],
         ]);
 
-        // CA: src/router/fetchData.js:15
-        // CA reads: src/router/fetchData.js:16-19
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/logs")
             ->assertOk();
@@ -191,7 +191,7 @@ class ActivityLogTest extends TestCase
             ->post('/api/test/unmapped-activity', fn () => response()->json(['ok' => true]))
             ->name('client-area.test.unmapped');
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->postJson('/api/test/unmapped-activity')
             ->assertOk();
@@ -215,8 +215,8 @@ class ActivityLogTest extends TestCase
         // A second user views the same project's log.
         $other = User::factory()->create();
 
-        // CA: src/router/fetchData.js:15
-        // CA reads: components/logs/LogItem.vue:65 (the CA translates `data.0.action`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
+        // CA reads: src/frontend/client-area/src/entities/project/ui/logs/UserItem.vue:3 (the CA translates `data.0.action`)
         $this->actingAs($other)
             ->getJson("/api/projects/{$application->id}/logs")
             ->assertOk()
@@ -236,8 +236,8 @@ class ActivityLogTest extends TestCase
         ]);
         $log->user()->getRelated()->newQuery()->whereKey($user->id)->forceDelete();
 
-        // CA: src/router/fetchData.js:15
-        // CA reads: components/logs/LogItem.vue:65
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
+        // CA reads: src/frontend/client-area/src/entities/project/ui/logs/UserItem.vue:3
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/logs")
             ->assertOk()
@@ -250,10 +250,10 @@ class ActivityLogTest extends TestCase
         $application = $this->application($user);
         $id = $application->id;
 
-        // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
@@ -274,7 +274,7 @@ class ActivityLogTest extends TestCase
             ->get('/api/test2/projects/{application}/thing', fn () => response()->json(['ok' => true]))
             ->name('user.instance.test_read');
 
-        // CA: src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
         $this->actingAs($user)->getJson("/api/test2/projects/{$application->id}/thing")->assertOk();
 
         $this->assertSame(0, ActivityLog::query()->count());
@@ -288,21 +288,57 @@ class ActivityLogTest extends TestCase
         ActivityLog::query()->create(['application_id' => $application->id, 'action' => 'mine', 'request_method' => 'POST']);
         ActivityLog::query()->create(['application_id' => null, 'action' => 'other', 'request_method' => 'POST']);
 
-        // CA: src/router/fetchData.js:15
-        // CA reads: src/router/fetchData.js:16 (`meta.total`, `data.0.action`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:530 (`meta.total`, `data.0.action`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/logs")
             ->assertOk()
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('data.0.action', 'mine');
 
-        // CA: src/router/fetchData.js:15
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
         $this->actingAs($user)->getJson('/api/projects/999/logs')->assertNotFound();
+    }
+
+    /** The term is escaped for LIKE, so `user_hosting` does not list `user.hosting…` rows. */
+    public function test_an_underscore_or_percent_sign_in_the_search_matches_itself_only(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        ActivityLog::query()->create(['application_id' => $application->id, 'action' => 'user_hosting.update', 'request_method' => 'PUT']);
+        ActivityLog::query()->create(['application_id' => $application->id, 'action' => 'user.hosting.update', 'request_method' => 'PUT']);
+        ActivityLog::query()->create(['application_id' => $application->id, 'action' => 'a', 'request_method' => 'POST', 'request_uri' => '/api/x?discount=50%']);
+        ActivityLog::query()->create(['application_id' => $application->id, 'action' => 'b', 'request_method' => 'POST', 'request_uri' => '/api/x?discount=500']);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48 (`&search_term=`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:530 (`meta`, `data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/logs?search_term=user_hosting")
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.action', 'user_hosting.update');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48 (`&search_term=`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:530 (`meta`, `data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/logs?search_term=".rawurlencode('50%'))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.action', 'a');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48 (`&search_term=`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:530 (`meta`, `data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/logs?search_term=user.hosting")
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.action', 'user.hosting.update');
     }
 
     public function test_logs_require_authentication(): void
     {
-        // CA: src/router/fetchData.js:15
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:48
         $this->getJson('/api/projects/1/logs')->assertUnauthorized();
     }
 }

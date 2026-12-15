@@ -3,26 +3,20 @@
 namespace PanelAlpha\ClientArea\Activity;
 
 /**
- * The old Client Area action name for each migrated route (review R10 / S13).
+ * The old Client Area action name for each route.
  *
  * The CA translates `activityLog.action.<action>` and switches on `action` to
- * render a payload; the v1 route names would not match, so the panel writes the
- * old names (`user.instance.*`, `user.hosting.*` – the keys of the old
- * `packages/api/routes/api.php`). A route can override this with
+ * render a payload, so the panel writes the old names (`user.instance.*`,
+ * `user.hosting.*`). A route can override this with
  * `->defaults('activity', '…')`; this map is the fallback so the routes stay
- * readable. It mapped the routes client-area-legacy registered
- * (`client-area-legacy.*` names) while the map lived there; the last one, the
- * auto-deploy toggle, moved into the controller and is mapped under its `client-area.*` name to the same action.
+ * readable.
  */
 final class ActivityActionMap
 {
-    /** v1 route name → old CA action name. @var array<string, string> */
+    /** Route name → old CA action name. @var array<string, string> */
     private const MAP = [
-        // The user's labels (moved from the host into the controller).
-        // Their routes carry no `activity`
-        // middleware, as on the host, so nothing is recorded; the entries name
-        // the old actions (`label.create`, `label.delete`) the renamed routes
-        // stand for.
+        // The user's labels: their routes carry no `activity` middleware, so
+        // nothing is recorded; the entries name the old actions.
         'client-area.labels.store' => 'user.label.create',
         'client-area.labels.destroy' => 'user.label.delete',
 
@@ -37,10 +31,10 @@ final class ActivityActionMap
         'client-area.projects.deploy_key' => 'user.instance.deploy_key',
         'client-area.instances.deploy_key' => 'user.instance.deploy_key',
         'client-area.projects.install' => 'user.instance.install',
+        // "Create from backup" was the old install's `backup` type.
+        'client-area.projects.from_backup' => 'user.instance.install',
         'client-area.projects.import.test_url' => 'user.instance.import.test_wordpress_url',
         'client-area.projects.import.test_connection' => 'user.instance.import.test_wordpress_connection',
-        'client-area.projects.import.download_plugin' => 'user.instance.import.download_plugin',
-        'client-area.instances.import.download_plugin' => 'user.instance.import.download_plugin',
         'client-area.projects.import.domain' => 'user.instance.import.create_domain',
         'client-area.projects.import.store' => 'user.instance.import.import_wordpress',
         'client-area.projects.import.quick_retry' => 'user.instance.import.quick_retry_import_wordpress',
@@ -49,12 +43,24 @@ final class ActivityActionMap
         'client-area.projects.deploy.upload' => 'user.instance.deploy.upload',
         'client-area.projects.redeploy' => 'user.instance.redeploy',
         'client-area.projects.retry_install' => 'user.instance.retry_install',
-        // project-usage: no old route; the action is in `OldRouteNames::V1_ONLY`.
+        // Project limits: no old route; the action is in `OldRouteNames::V1_ONLY`.
         'client-area.projects.limits.update' => 'user.instance.update_limits',
+        // Site protection: no old route; the actions are in `OldRouteNames::V1_ONLY`.
+        'client-area.projects.site_protection.password.update' => 'user.instance.site_password.update',
+        'client-area.projects.site_protection.password.destroy' => 'user.instance.site_password.delete',
+        'client-area.projects.site_protection.ip_rules.store' => 'user.instance.ip_access_rule.create',
+        'client-area.projects.site_protection.ip_rules.destroy' => 'user.instance.ip_access_rule.delete',
+        // The Cloudflare Tunnel: no old route; the actions are in `OldRouteNames::V1_ONLY`.
+        'client-area.projects.cloudflare_tunnel.token.update' => 'user.instance.cloudflare_tunnel.token.update',
+        'client-area.projects.cloudflare_tunnel.token.destroy' => 'user.instance.cloudflare_tunnel.token.delete',
+        'client-area.projects.cloudflare_tunnel.store' => 'user.instance.cloudflare_tunnel.create',
+        'client-area.projects.cloudflare_tunnel.destroy' => 'user.instance.cloudflare_tunnel.delete',
         'client-area.projects.destroy' => 'user.instance.delete',
         // The masked project secrets: the old panel never had a reveal route
         // (it sent the values in the config and installation answers).
         'client-area.projects.wordpress.secrets_reveal' => 'user.instance.secret.reveal',
+        // The access details popup's "Do not show again" (no old route either).
+        'client-area.projects.app_credentials.dismiss' => 'user.instance.app_credentials.dismiss',
         'client-area.projects.deploy_cancel' => 'user.instance.deploy_cancel',
         'client-area.projects.refresh_thumbnail' => 'user.instance.refresh_thumbnail',
         'client-area.projects.copy' => 'user.instance.wordpress.copy',
@@ -123,10 +129,13 @@ final class ActivityActionMap
         'client-area.hosting.mysql.privileges.destroy' => 'user.hosting.mysql_user_privileges.delete',
         'client-area.hosting.mysql.phpmyadmin_sso' => 'user.hosting.mysql.create_phpmyadmin_sso_url',
         'client-area.hosting.mysql.phpmyadmin_preview_sso' => 'user.hosting.mysql.create_phpmyadmin_preview_sso_url',
+        'client-area.hosting.control_panel_sso' => 'user.hosting.create_control_panel_sso_url',
         'client-area.hosting.cron.store' => 'user.hosting.cron_job.create',
         'client-area.hosting.cron.update' => 'user.hosting.cron_job.update',
         'client-area.hosting.cron.destroy' => 'user.hosting.cron_job.delete',
         'client-area.hosting.env_file.update' => 'user.hosting.env_file.update',
+        'client-area.hosting.env_file.reveal' => 'user.hosting.env_file.reveal',
+        'client-area.hosting.env_file.confirm' => 'user.hosting.env_file.confirm',
         'client-area.hosting.services.containers.action' => 'user.hosting.service_container.project_action',
         'client-area.hosting.services.containers.service_action' => 'user.hosting.service_container.service_action',
         'client-area.hosting.services.proxy_rules.store' => 'user.hosting.proxy_rule.create',
@@ -155,6 +164,8 @@ final class ActivityActionMap
         'client-area.projects.wordpress.debug.update' => 'user.instance.debug_mode.update',
         'client-area.projects.wordpress.indexing.update' => 'user.instance.search_engine_indexing.update',
         'client-area.projects.wordpress.maintenance.update' => 'user.instance.maintenance_mode.update',
+        'client-area.projects.wordpress.mcp.enable' => 'user.instance.mcp.enable',
+        'client-area.projects.wordpress.mcp.disable' => 'user.instance.mcp.disable',
         'client-area.projects.wordpress.plugins.install' => 'user.instance.plugin.install',
         'client-area.projects.wordpress.plugins.activate' => 'user.instance.plugin.activate',
         'client-area.projects.wordpress.plugins.deactivate' => 'user.instance.plugin.deactivate',
@@ -172,6 +183,7 @@ final class ActivityActionMap
         // Backups (old BackupController/AutomaticBackupController routes).
         'client-area.projects.wordpress.backups.store' => 'user.instance.backup.create',
         'client-area.projects.wordpress.backups.restore' => 'user.instance.backup.restore',
+        'client-area.projects.wordpress.backups.restore_latest' => 'user.instance.backup.restore',
         'client-area.projects.wordpress.backups.destroy' => 'user.instance.backup.delete',
         'client-area.projects.wordpress.automatic_backup.update' => 'user.instance.backup.update_automatic',
     ];

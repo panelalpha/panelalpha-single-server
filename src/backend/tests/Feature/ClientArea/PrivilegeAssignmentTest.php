@@ -9,6 +9,7 @@ use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\VirtualService;
+use PanelAlpha\ClientArea\UserApi\Tools\ProjectToolRoutes;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -43,14 +44,23 @@ class PrivilegeAssignmentTest extends TestCase
             if (! self::isPackageRoute($route->getActionName())) {
                 continue;
             }
+            // A project tool's own route checks the tool's area in its
+            // controller, as MCP does (ApiPrivilegeMap), and a server tool's is
+            // the single-user panel's owner's; EngineToolsTest covers both.
+            if (str_starts_with((string) $route->getName(), ProjectToolRoutes::NAME_PREFIX)
+                || str_starts_with((string) $route->getName(), ProjectToolRoutes::SERVER_NAME_PREFIX)) {
+                continue;
+            }
 
-            $privilege = null;
+            // Every `privilege:` of the route, in order: a route needing two
+            // (the Security page's writes) reads `a + b`.
+            $privileges = [];
             foreach ($route->gatherMiddleware() as $middleware) {
                 if (is_string($middleware) && str_starts_with($middleware, 'privilege:')) {
-                    $privilege = substr($middleware, strlen('privilege:'));
-                    break;
+                    $privileges[] = substr($middleware, strlen('privilege:'));
                 }
             }
+            $privilege = $privileges === [] ? null : implode(' + ', $privileges);
 
             foreach (array_diff($route->methods(), ['HEAD']) as $method) {
                 $key = $method.' '.$route->uri();
@@ -119,7 +129,7 @@ class PrivilegeAssignmentTest extends TestCase
         $this->assertGreaterThan(100, count(self::packageRoutePrivileges()), 'Expected the generated check to cover every package route.');
     }
 
-    // ---- Execution: the middleware answers before the controller ----------
+    // Execution: the middleware answers before the controller
 
     private function syncedApplication(): Application
     {
@@ -132,7 +142,7 @@ class PrivilegeAssignmentTest extends TestCase
         ]);
 
         $user = User::factory()->create();
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -144,17 +154,17 @@ class PrivilegeAssignmentTest extends TestCase
         $this->denyAllPrivileges();
         $id = $application->id;
 
-        // CA: src/views/instance/advanced/DeveloperSettings.vue:442
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:80
         $this->putJson("/api/server-accounts/{$id}/domains/site1.example.com/php-version", ['php_version' => '8.2'])->assertForbidden();
-        // CA: src/views/hosting/Ftp.vue:379
+        // CA: src/frontend/client-area/src/views/hosting/ftp/ftp.api.ts:52
         $this->postJson("/api/server-accounts/{$id}/ftp-accounts", ['user' => 'x', 'password' => 'y'])->assertForbidden();
-        // CA: src/views/hosting/Databases.vue:712
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:47
         $this->postJson("/api/server-accounts/{$id}/mysql/databases", ['name' => 'x'])->assertForbidden();
-        // CA: src/mixins/PluginsActionsMixin.js:161
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:76
         $this->putJson("/api/projects/{$id}/wordpress/plugins/akismet/activate")->assertForbidden();
-        // CA: src/components/modal/FilesUploadVersionModal.vue:518
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
         $this->postJson("/api/projects/{$id}/redeploy")->assertForbidden();
-        // CA: src/components/modal/SetYourDomainModal.vue:746
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $this->putJson("/api/projects/{$id}/change-domain/domain", ['domain' => 'site1.example.com'])->assertForbidden();
     }
 
@@ -165,12 +175,12 @@ class PrivilegeAssignmentTest extends TestCase
 
         // POST /services/{id}/domains -> user-level service.create_instance.
         $this->denyPrivilege('service.create_instance');
-        // CA: src/components/onboarding/OnboardingModalWrapper.vue:766
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->postJson("/api/services/{$service}/domains", ['domain' => 'new.example.com'])->assertForbidden();
 
         // Proxy-rule create derives the owner from upstream_host.
         $this->denyPrivilege('hosting.manage_proxy_routing');
-        // CA: src/apis/Hosting.js:62
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
         $this->postJson("/api/services/{$service}/proxy-rules", [
             'transport' => 'http',
             'listen_port' => 8080,
@@ -182,16 +192,17 @@ class PrivilegeAssignmentTest extends TestCase
 
         // Container actions check the privilege on the account's application.
         $this->denyPrivilege('hosting.manage_containers');
-        // CA: src/apis/Hosting.js:83
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:100
         $this->postJson("/api/services/{$service}/containers/{$application->id}/action", ['action' => 'restart'])->assertForbidden();
-        // CA: src/apis/Hosting.js:83
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:105
         $this->postJson("/api/services/{$service}/containers/{$application->id}/c1/action", ['action' => 'restart'])->assertForbidden();
     }
 
     /**
-     * Exhaustive, one case per route carrying `privilege:`: without *its own*
-     * privilege each route answers 403 before the controller. The provider reads
-     * the real router; deny-all would hide a wrong privilege name.
+     * Exhaustive, one case per route carrying `privilege:` (per privilege when
+     * it carries two): without *its own* privilege each route answers 403
+     * before the controller. The provider reads the real router; deny-all
+     * would hide a wrong privilege name.
      *
      * @return array<string, array{string, string, string}>
      */
@@ -203,20 +214,21 @@ class PrivilegeAssignmentTest extends TestCase
                 continue;
             }
 
-            $privilege = null;
+            // Every `privilege:` of the route: a route needing two (the
+            // Security page's writes) is refused without either, one case
+            // each.
+            $privileges = [];
             foreach ($route->gatherMiddleware() as $middleware) {
                 if (is_string($middleware) && str_starts_with($middleware, 'privilege:')) {
-                    $privilege = substr($middleware, strlen('privilege:'));
-                    break;
+                    $privileges[] = substr($middleware, strlen('privilege:'));
                 }
             }
 
-            if ($privilege === null) {
-                continue;
-            }
-
             foreach (array_diff($route->methods(), ['HEAD']) as $method) {
-                $cases[$method.' /'.$route->uri()] = [$method, $route->uri(), $privilege];
+                foreach ($privileges as $privilege) {
+                    $suffix = count($privileges) > 1 ? ' ('.$privilege.')' : '';
+                    $cases[$method.' /'.$route->uri().$suffix] = [$method, $route->uri(), $privilege];
+                }
             }
         }
 
@@ -225,8 +237,8 @@ class PrivilegeAssignmentTest extends TestCase
 
     /**
      * The Client Area routes the exhaustive guards cover: the controller's own
-     * and every route a legacy stream moved to `client-area-legacy` – the route list stays identical, so the privilege/403 coverage must
-     * follow the controller FQCN to the legacy package.
+     * and every `client-area-legacy` route, so the privilege/403 coverage follows
+     * a route into the legacy package.
      */
     private static function isPackageRoute(string $actionName): bool
     {
@@ -267,7 +279,8 @@ class PrivilegeAssignmentTest extends TestCase
     {
         $application = $this->syncedApplication();
         $user = User::query()->firstOrFail();
-        $this->denyPrivilege($privilege);
+        // `a,b` lets either in: the route is refused only without both.
+        $this->denyPrivilege(...explode(',', $privilege));
 
         $uri = strtr($uriTemplate, [
             '{application}' => (string) $application->id,
@@ -282,18 +295,21 @@ class PrivilegeAssignmentTest extends TestCase
 
         $this->assertSame(
             403,
-        // CA: src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             $this->actingAs($user)->json($method, '/'.$uri)->status(),
             "{$method} /{$uri} ({$privilege}) did not answer 403.",
         );
     }
 
-    public function test_reads_the_old_panel_left_open_stay_reachable_without_the_privilege(): void
+    /**
+     * Unlike the old panel, a view-only collaborator does not read the hosting
+     * lists the Client Area does not show it; one privilege of a showing page is enough.
+     */
+    public function test_a_hosting_list_needs_a_privilege_of_a_page_that_shows_it(): void
     {
         $application = $this->syncedApplication();
-        $this->denyAllPrivileges();
+        $user = User::query()->firstOrFail();
         $id = $application->id;
-
         Http::fake([
             // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> DomainCollection
             'engine.example.com/api/projects/site1/domains' => Http::response(['data' => []]),
@@ -301,9 +317,19 @@ class PrivilegeAssignmentTest extends TestCase
             'engine.example.com/api/projects/site1/mysql/users' => Http::response(['data' => []]),
         ]);
 
-        // CA: src/views/hosting/Ftp.vue:265
-        $this->getJson("/api/server-accounts/{$id}/domains")->assertOk();
-        // CA: src/views/hosting/Databases.vue:1534
-        $this->getJson("/api/server-accounts/{$id}/mysql/users")->assertOk();
+        // The FTP page's Add dialog lists the domains without the Domains page.
+        $this->denyPrivilege('hosting.manage_domains', 'hosting.manage_containers');
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:147
+        $this->actingAs($user)->getJson("/api/server-accounts/{$id}/domains")->assertOk();
+        // The Databases page opens with phpMyAdmin SSO alone (denials add up).
+        $this->denyPrivilege('hosting.manage_mysql');
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:18
+        $this->actingAs($user)->getJson("/api/server-accounts/{$id}/mysql/users")->assertOk();
+
+        $this->denyAllPrivileges();
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:147
+        $this->actingAs($user)->getJson("/api/server-accounts/{$id}/domains")->assertForbidden();
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:18
+        $this->actingAs($user)->getJson("/api/server-accounts/{$id}/mysql/users")->assertForbidden();
     }
 }

@@ -14,7 +14,7 @@ final class ActivityLogSchema
     public const TABLE = 'activity_logs';
 
     /**
-     * Architecture §5 "Schema rules": an audit table – both FKs `nullOnDelete`
+     * An audit table: both FKs `nullOnDelete`
      * so the history survives the project and the user, the user FK
      * on the users table – and no `tags` column.
      */

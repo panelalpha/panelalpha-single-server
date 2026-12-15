@@ -536,9 +536,29 @@ final class OldRouteNames
         'user.instance.deploy_key',
         // Reading a masked secret did not exist in the old panel.
         'user.instance.secret.reveal',
+        // Nor did an app's generated login (the access details).
+        'user.instance.app_credentials.reveal',
+        'user.instance.app_credentials.dismiss',
+        // Nor reading one env value, or the confirmation in front of it: the old editor showed every value.
+        'user.hosting.env_file.reveal',
+        'user.hosting.env_file.confirm',
         // The old panel had no certificate removal.
         'user.hosting.ssl_certificate.remove',
         // The old panel let only the admin change a project's limits.
         'user.instance.update_limits',
+        // The old panel had no route for an Engine operation or a task (ProjectToolRoutes).
+        'user.instance.tool',
+        // Nor for the server's own Engine operations, the Free owner's (ProjectToolRoutes).
+        'user.server.tool',
+        // The old panel had no site password or IP rules.
+        'user.instance.site_password.update',
+        'user.instance.site_password.delete',
+        'user.instance.ip_access_rule.create',
+        'user.instance.ip_access_rule.delete',
+        // The old panel had no Cloudflare Tunnel.
+        'user.instance.cloudflare_tunnel.token.update',
+        'user.instance.cloudflare_tunnel.token.delete',
+        'user.instance.cloudflare_tunnel.create',
+        'user.instance.cloudflare_tunnel.delete',
     ];
 }
