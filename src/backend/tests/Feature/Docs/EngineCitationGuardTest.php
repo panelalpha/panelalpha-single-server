@@ -22,13 +22,15 @@ use Tests\TestCase;
  * that file, {@see engine-paths.txt}) or `// External: <source>` on a stub whose
  * `Http::fake` host key is not an Engine host.
  *
- * Uncited stubs that already existed at `ea7c307` are grandfathered in
+ * Known uncited stubs are listed in
  * {@see EngineCitationBaseline}, keyed by file and normalised stub text so a
  * file can neither trade one fake for another nor hide behind a line shift. The
  * baseline may only shrink.
  */
 class EngineCitationGuardTest extends TestCase
 {
+    use PackageSuites;
+
     /** The guard's own code carries the patterns it scans for. */
     private const SKIP = [
         'tests/Feature/Docs/EngineCitationBaseline.php',
@@ -77,8 +79,7 @@ class EngineCitationGuardTest extends TestCase
 
     /**
      * Every stub shape the scanner claims to catch must be caught, and a real
-     * `// Engine:` citation (an existing path and line) must clear it. One case
-     * per hole the scanner once had.
+     * `// Engine:` citation (an existing path and line) must clear it.
      *
      * @param  list<string>  $lines
      * @param  int  $expected
@@ -192,7 +193,7 @@ class EngineCitationGuardTest extends TestCase
                 "Http::response(['data' => []]);",
             ], 1],
 
-            // The remaining stub shapes the scanner let through.
+            // Host, alias and array shapes.
             'a scheme-prefixed engine host needs an Engine citation' => [[
                 '// External: api.wordpress.org',
                 "Http::fake(['https://engine.example.com/*' => ['data' => []]]);",
@@ -265,9 +266,27 @@ class EngineCitationGuardTest extends TestCase
      */
     private function offenders(): array
     {
-        $root = base_path('tests');
         $engine = EngineCitationScanner::pathIndex($this->enginePaths());
 
+        $offenders = [];
+        foreach (['tests' => base_path('tests'), ...self::packageTestRoots()] as $label => $root) {
+            $offenders += $this->offendersUnder($label, $root, $engine);
+        }
+
+        ksort($offenders);
+
+        return $offenders;
+    }
+
+    /**
+     * The uncited stubs under one tests directory (src/backend's, or a
+     * package's with its own suite, PackageSuites).
+     *
+     * @param  array<string, int|false>  $engine
+     * @return array<string, array<string, int>>
+     */
+    private function offendersUnder(string $label, string $root, array $engine): array
+    {
         $offenders = [];
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root));
         foreach ($files as $file) {
@@ -275,7 +294,7 @@ class EngineCitationGuardTest extends TestCase
                 continue;
             }
 
-            $relative = 'tests'.substr($file->getPathname(), strlen($root));
+            $relative = $label.substr($file->getPathname(), strlen($root));
             if (in_array($relative, self::SKIP, true)) {
                 continue;
             }

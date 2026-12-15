@@ -10,7 +10,7 @@ namespace Tests\Feature\Docs;
 trait PaidPackages
 {
     /** @var list<string> */
-    private static array $paidPackages = ['admin-area-controller', 'edition-multi', 'edition-pro'];
+    private static array $paidPackages = ['admin-area-controller', 'edition-guard', 'edition-multi', 'edition-pro'];
 
     private static function paidPackageCheckedOut(string $package): bool
     {

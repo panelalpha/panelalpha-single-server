@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use Tests\Feature\Docs\PackageSuites;
 use Tests\Support\TestNetwork;
 
 /**
@@ -14,6 +15,8 @@ use Tests\Support\TestNetwork;
  */
 class TestNetworkLiteralsTest extends TestCase
 {
+    use PackageSuites;
+
     /** Also right after an escape such as `\n`, before a full stop and with regex-escaped dots; not inside a longer dotted number, a name like `net45.1.1.11` or a `1.2.3.4-rc` version. */
     private const IPV4 = '~(?:(?<![\w.-])|(?<=\\[nrtv0])|(?<=\\x[0-9a-fA-F]{2}))(\d{1,3}(?:\\\\?\.\d{1,3}){3})(?!\.?\d)(?![-\w])~';
 
@@ -61,9 +64,11 @@ class TestNetworkLiteralsTest extends TestCase
     /** @return list<string> */
     private function testFiles(): array
     {
-        $files = array_merge(
-            $this->filesUnder('tests', '~\.php\z~', ['tests/Support/TestNetwork.php']),
-        );
+        $files = $this->filesUnder('tests', '~\.php\z~', ['tests/Support/TestNetwork.php']);
+        // The packages with their own suite (PackageSuites).
+        foreach (array_keys(self::packageTestRoots()) as $root) {
+            $files = array_merge($files, $this->filesUnder($root, '~\.php\z~', []));
+        }
         sort($files);
 
         return $files;

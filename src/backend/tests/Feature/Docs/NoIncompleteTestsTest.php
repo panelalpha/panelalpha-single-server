@@ -6,21 +6,22 @@ use Symfony\Component\Finder\Finder;
 use Tests\TestCase;
 
 /**
- * `php artisan test` reports 0 incomplete. A ported test where v1
- * deliberately differs asserts the v1 contract and documents the old one; a
- * real difference is fixed – neither is parked as incomplete any more. This guard fails on any test code that can
- * mark a test incomplete: a `markTestIncomplete` call (method names are
- * case-insensitive in PHP) or an `IncompleteTestError`.
+ * `php artisan test` reports 0 incomplete: a test asserts the panel's
+ * contract or is fixed, never parked as incomplete. This guard fails on any
+ * test code that can mark a test incomplete: a `markTestIncomplete` call
+ * (method names are case-insensitive in PHP) or an `IncompleteTestError`.
  *
  * Out of scope: the Dusk browser suite (`tests/Browser`, and
- * `DuskTestCase::markLegacySelectorMismatch`), which is
- * decided separately and `php artisan test` does not run. The scan walks every
+ * `DuskTestCase::markLegacySelectorMismatch`), which `php artisan test` does
+ * not run. The scan walks every
  * PHP file under `tests/` with that **pinned exclusion list** (asserted
  * literally) and reads identifiers only, so comments and
  * strings may name the method.
  */
 class NoIncompleteTestsTest extends TestCase
 {
+    use PackageSuites;
+
     /**
      * Paths under `tests/` the scan skips: the Dusk suite and its base class.
      *
@@ -97,6 +98,11 @@ PHP;
     public function test_no_test_outside_the_dusk_suite_can_be_marked_incomplete(): void
     {
         $this->assertSame([], $this->scan(base_path('tests')), 'Assert the v1 contract or fix the code instead.');
+
+        // The packages with their own suite (PackageSuites).
+        foreach (self::packageTestRoots() as $label => $root) {
+            $this->assertSame([], $this->scan($root), "{$label}: assert the v1 contract or fix the code instead.");
+        }
     }
 
     /**

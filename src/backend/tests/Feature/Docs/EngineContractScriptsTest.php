@@ -6,18 +6,12 @@ use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
 /**
- * The two Engine contract generators were first pinned to the deployed
- * ref `gitlab-develop-29ae50bc0` unioned with `origin/feat/wordpress`; the
- * deployed contract then moved to `origin/GITHUB/develop` (`daf4ad737`): the route
- * generator reads it, the paths generator unions it with the two older refs. The
- * generators are shell fragments that read a read-only Engine checkout, so this
- * test builds a throwaway git repo that carries every branch name and runs each
- * script against it, then asserts the
- * generated files.
- *
- * The paths generator's default parameter expansion once carried a stray `}`
- * that corrupted the branch name even when `ENGINE_BRANCHES` was set, so the
- * script failed before writing anything; running it proves the default works.
+ * The route generator reads the deployed contract (`origin/GITHUB/develop`);
+ * the paths generator unions it with `gitlab-develop-29ae50bc0` and
+ * `origin/feat/wordpress`. The generators are shell fragments that read a
+ * read-only Engine checkout, so this test builds a throwaway git repo that
+ * carries every branch name, runs each script against it with its defaults,
+ * and asserts the generated files.
  *
  * @see src/backend/scripts/generate-engine-develop-routes.sh
  * @see src/backend/scripts/generate-engine-paths.sh

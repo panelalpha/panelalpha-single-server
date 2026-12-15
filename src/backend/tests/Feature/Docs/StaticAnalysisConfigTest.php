@@ -31,10 +31,10 @@ use Tests\TestCase;
  */
 class StaticAnalysisConfigTest extends TestCase
 {
-    /** PHPStan runs at level 9 (level 8 was the first requirement). */
+    /** PHPStan runs at level 9. */
     private const PHPSTAN_LEVEL = 9;
 
-    /** Psalm runs at errorLevel 1, the strictest (errorLevel 3 was the first requirement). */
+    /** Psalm runs at errorLevel 1, the strictest. */
     private const PSALM_ERROR_LEVEL = 1;
 
     /** The exact `issueHandlers` list psalm.xml may carry. */
@@ -79,6 +79,8 @@ class StaticAnalysisConfigTest extends TestCase
         'app',
         '../packages/engine-client/src',
         '../packages/hub/src',
+        '../packages/api-keys/src',
+        '../packages/api-logs/src',
         '../packages/client-area/src',
         '../packages/community/src',
         'bootstrap',
@@ -216,7 +218,7 @@ class StaticAnalysisConfigTest extends TestCase
     }
 
     /**
-     * One bypass fixture per effective-parameter hole (B1-B5), so the guard
+     * One bypass fixture per effective-parameter hole, so the guard
      * cannot silently lose a check.
      */
     public function test_the_effective_phpstan_config_guard_catches_each_bypass(): void
@@ -316,8 +318,8 @@ class StaticAnalysisConfigTest extends TestCase
     }
 
     /**
-     * B6 (a second `<issueHandlers>`) and B7 (a changed `<ignoreFiles>`), plus a
-     * lowered root level, each fail.
+     * A second `<issueHandlers>`, a changed `<ignoreFiles>` and a lowered root
+     * level each fail.
      */
     public function test_the_psalm_config_guard_catches_each_bypass(): void
     {
@@ -520,8 +522,8 @@ class StaticAnalysisConfigTest extends TestCase
     }
 
     /**
-     * The **effective** PHPStan parameters from `phpstan dump-parameters --json`
-     *So an `includes:` file cannot weaken the config silently.
+     * The **effective** PHPStan parameters from `phpstan dump-parameters --json`,
+     * so an `includes:` file cannot weaken the config silently.
      *
      * @return array<string, mixed>
      */
@@ -699,8 +701,8 @@ class StaticAnalysisConfigTest extends TestCase
     }
 
     /**
-     * The top-level keys phpstan.neon may carry and the single `rules:` entry
-     *Parsed as real NEON with PHPStan's bundled decoder, so a
+     * The top-level keys phpstan.neon may carry and the single `rules:` entry,
+     * parsed as real NEON with PHPStan's bundled decoder, so a
      * quoted key, a flow map or a reordered file cannot slip past a line regex,
      * and `array_keys` is compared directly.
      *

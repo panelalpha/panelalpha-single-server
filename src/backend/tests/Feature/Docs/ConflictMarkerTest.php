@@ -6,10 +6,9 @@ use Symfony\Component\Finder\Finder;
 use Tests\TestCase;
 
 /**
- * A merge once left conflict markers in a migration document while the suite
- * stayed green, so a docs guard
- * must fail on them. This test walks every `*.md` and `*.php` file under `src/`
- * and fails on `<<<<<<<`, `>>>>>>>` or a line that is exactly `=======`.
+ * Conflict markers left by a merge must fail the suite. This test walks every
+ * `*.md` and `*.php` file under `src/` and fails on `<<<<<<<`, `>>>>>>>` or a
+ * line that is exactly `=======`.
  *
  * The container has no `.git` (the worktree root is not mounted), so the guard
  * walks the tree with a **pinned exclusion list** – generated/vendored
@@ -66,10 +65,9 @@ class ConflictMarkerTest extends TestCase
     }
 
     /**
-     * Review-fix: the guard's Finder must scan dot-paths (a tracked
-     * `v1/.hidden/x.md` is in scope) and skip exactly the pinned exclusion
-     * directories. `ignoreDotFiles(true)` silently dropped dot-paths, which
-     * `test_the_exclusion_list_is_pinned_literally` could not catch.
+     * The guard's Finder must scan dot-paths (a tracked `v1/.hidden/x.md` is in
+     * scope) and skip exactly the pinned exclusion directories:
+     * `ignoreDotFiles(true)` would drop dot-paths silently.
      */
     public function test_the_scan_covers_dot_directories_and_skips_only_the_pinned_exclusions(): void
     {

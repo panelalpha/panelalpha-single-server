@@ -4,18 +4,28 @@
 # source paths and their line counts the citation guard checks
 # `// Engine: <path>:<line>` against.
 #
-# The list is the union of three refs:
-#   * `origin/feat/wordpress` – the WordPress endpoints;
-#   * the deployed Engine `origin/GITHUB/develop` (`daf4ad737`) – the
-#     contract outside WordPress;
-#   * the former deploy pin `gitlab-develop-29ae50bc0`, kept
-#     so a citation written against it still resolves.
-# The committed list also holds `origin/develop-2-3-0` (2026-11-03), for the
-# Engine 2.3.0 calls the panel makes behind a feature check (`EngineFeatures`):
-# add it to ENGINE_BRANCHES when regenerating.
-# A citation may name a file on any of them; a path that exists on several keeps
-# the largest line count, so a line from any branch resolves. Run it whenever a
-# ref moves and commit the result.
+# The committed list is the Engine 2.5.0 the panel ships with, and nothing
+# else: `origin/develop-2-5-0` at `9fa6cc8919`. A file that
+# release no longer has is not in the list and a line past the end of a file is
+# not a line, so a citation written against older Engine code fails the guard
+# until it names the code as it is now. Regenerate it with
+#
+#   ENGINE_BRANCHES="origin/develop-2-5-0" scripts/generate-engine-paths.sh
+#
+# whenever that branch moves, fix the citations the guard then reports, and
+# commit both.
+#
+# Two files of the site IP access feature are added by hand until it is in that
+# branch (engine `feat/site-protection-ip-access`): ProjectIpAccessController.php
+# and System/Project/SiteIpAccess.php. Regenerating drops them; add them back
+# until the branch is merged.
+#
+# So is System/Project/FileLogins.php (a project's FTP and SFTP logins off and
+# on, Engine 2.5.1), until that is in the committed branch.
+#
+# The script can still union several refs (ENGINE_BRANCHES, space-separated; a
+# path on several keeps the largest line count): its default names the three
+# refs the list was first built from. Use one ref for the committed list.
 #
 # The format is one `core/<path>\t<lineCount>` per line, so a citation can be
 # validated against both the path and the line it names.

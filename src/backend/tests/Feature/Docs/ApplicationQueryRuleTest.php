@@ -8,12 +8,11 @@ use PHPStan\Testing\RuleTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * The application-query guard is an AST PHPStan rule, not the regex scanner that lived in
- * `ApplicationQueryGuardTest`.
+ * The application-query guard is an AST PHPStan rule.
  *
- * Every bypass shape the gate reported is a provider case with its own fixture,
- * so one failing shape cannot hide the others. The legitimate
- * shapes the regex guard flagged stay clean, the pinned path-exclusion and
+ * Every known bypass shape is a provider case with its own fixture, so one
+ * failing shape cannot hide the others. Legitimate shapes a text scan would
+ * flag stay clean, the pinned path-exclusion and
  * call-site allow-lists are asserted literally, the package namespaces are in
  * scope, and the real request/mirror files prove the exclusions and the
  * allow-lists end to end.
@@ -121,7 +120,7 @@ final class ApplicationQueryRuleTest extends RuleTestCase
             ],
             'a new Application' => ["<?php\n{$use}\n\$application = new Application(); /*MARK*/\n", self::NEW],
 
-            // The shapes the gate report left unflagged.
+            // Shapes a simpler scan would miss.
             'a first-class callable on the model' => ["<?php\n{$use}Application::query(...); /*MARK*/\n", self::FIRST_CLASS],
             'an instance first-class callable' => [
                 "<?php\n{$use}\nfunction build(Application \$application): void\n{\n    \$application->query(...); /*MARK*/\n}\n",
@@ -241,10 +240,15 @@ final class ApplicationQueryRuleTest extends RuleTestCase
             'PanelAlpha\\AdminAreaController\\Queries\\HostingCounts',
             'PanelAlpha\\AdminAreaController\\Hosting\\ServiceProjects',
             'PanelAlpha\\AdminAreaController\\Projects\\AdminProjects',
+            'PanelAlpha\\AdminAreaController\\Projects\\ProjectTemplateCopies',
             'PanelAlpha\\AdminAreaController\\Engine\\ProjectServices',
             'PanelAlpha\\AdminAreaController\\Billing\\TrialAccountFactory',
             'PanelAlpha\\AdminAreaController\\Reseller\\ResellerProjects',
             'PanelAlpha\\EditionMulti\\Engines\\EngineProjects',
+            'PanelAlpha\\EditionPro\\Engines\\EngineCapacity',
+            'PanelAlpha\\AdminAreaController\\Projects\\ProjectUsageQueries',
+            'PanelAlpha\\AdminAreaController\\Monitoring\\MonitoredProjects',
+            'App\\Support\\Import1x\\Importer',
         ], ApplicationQueryRule::EXCLUDED_CLASSES);
 
         $this->assertSame([

@@ -7,16 +7,16 @@ use PanelAlpha\ClientArea\Contracts\PanelUser;
 use Tests\TestCase;
 
 /**
- * The V20 typing pass left two `use` statements with no
- * reference in their file. A runtime test cannot see an unused import, so this
- * static guard pins the exact `use` lines that must not come back.
+ * Two `use` statements with no reference in their file must not come back. A
+ * runtime test cannot see an unused import, so this static guard pins the
+ * exact `use` lines.
  */
 class StaleImportTest extends TestCase
 {
     public function test_the_typing_pass_left_no_stale_imports(): void
     {
         // The import would be live if the class were referenced, so the guard
-        // is scoped to these two files the review names.
+        // is scoped to these two files.
         $stale = [
             base_path('../packages/client-area/src/Notifications/ApplicationNotifier.php') => PanelUser::class,
             base_path('tests/Feature/Account/DeviceTest.php') => ValidateCsrfToken::class,

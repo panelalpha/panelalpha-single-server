@@ -7,7 +7,7 @@ use Tests\TestCase;
 
 /**
  * Dusk is a dev-only dependency and its suite lives outside the
- * hermetic gate. `php artisan test` reads phpunit.xml, which must not contain a
+ * hermetic test run. `php artisan test` reads phpunit.xml, which must not contain a
  * Browser testsuite, while `php artisan dusk` reads phpunit.dusk.xml.
  */
 final class DuskConfigurationTest extends TestCase

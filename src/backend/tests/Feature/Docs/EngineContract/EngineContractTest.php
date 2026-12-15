@@ -6,10 +6,11 @@ use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
+use Tests\Feature\Docs\PackageSuites;
 use Tests\Feature\ClientArea\EngineFixtures;
 
 /**
- * Engine fakes against Engine 2.3.0 (stage 3, area 10). Every Engine answer a
+ * Engine fakes against Engine 2.3.0. Every Engine answer a
  * test fakes is placed on its operation in `openapi-2.3.0.json` by method and
  * path, and its status and body are checked against the documented answer.
  * A difference is allowed only when `known-gaps.php` lists it, and a listed
@@ -17,6 +18,8 @@ use Tests\Feature\ClientArea\EngineFixtures;
  */
 final class EngineContractTest extends TestCase
 {
+    use PackageSuites;
+
     private const CATEGORIES = ['fake-outdated', 'spec-gap', 'intended'];
 
     /** @var array{checked: int, operations: array<string, true>, differences: array<string, list<string>>, skipped: array<string, int>}|null */
@@ -99,19 +102,21 @@ final class EngineContractTest extends TestCase
         $fakes = FixtureCatalog::fakes();
         $skipped = [];
         $extractor = new FakeExtractor();
-        $root = dirname(__DIR__, 3);
-        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS));
         $paths = [];
-        foreach ($files as $file) {
-            $path = $file->getPathname();
-            if (! str_ends_with($path, '.php') || str_contains($path, '/Feature/Docs/')) {
-                continue;
+        // src/backend's tests and those of the packages with their own suite (PackageSuites).
+        foreach (['' => dirname(__DIR__, 3), ...self::packageTestRoots()] as $label => $root) {
+            $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS));
+            foreach ($files as $file) {
+                $path = $file->getPathname();
+                if (! str_ends_with($path, '.php') || str_contains($path, '/Feature/Docs/')) {
+                    continue;
+                }
+                $paths[$path] = ($label === '' ? '' : $label.'/').substr($path, strlen($root) + 1);
             }
-            $paths[] = $path;
         }
-        sort($paths);
-        foreach ($paths as $path) {
-            $found = $extractor->extract($path, substr($path, strlen($root) + 1));
+        ksort($paths);
+        foreach ($paths as $path => $relative) {
+            $found = $extractor->extract($path, $relative);
             $fakes = array_merge($fakes, $found['fakes']);
             foreach ($found['skipped'] as $reason => $count) {
                 $skipped[$reason] = ($skipped[$reason] ?? 0) + $count;

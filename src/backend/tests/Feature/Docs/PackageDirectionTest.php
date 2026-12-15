@@ -10,8 +10,9 @@ use Tests\TestCase;
  * this test pins the other two halves – the Composer requirements and a text
  * scan of the controller package – plus the edition boundary.
  *
- * Every `edition-*` package depends on the controller alone; `engine-client` requires no `panelalpha/*` package
- *The Community answers are the controller's own defaults.
+ * Every `edition-*` package depends on the controller alone; `engine-client`
+ * requires no `panelalpha/*` package. The Community answers are the
+ * controller's own defaults.
  *
  * The paid packages: `edition-pro`
  * is an edition; `admin-area-controller` requires the controller, the Engine
@@ -29,8 +30,7 @@ final class PackageDirectionTest extends TestCase
      * client (Multi implements its `EngineResolver`). Multi also builds on the
      * paid edition's `engines`, `plans` and `services` (`edition-multi`
      * depends on `edition-pro`), so `edition-pro` is the
-     * one edition an edition may require. Never legacy or another edition (the
-     * rule was extended when Multi was built).
+     * one edition an edition may require. Never legacy or another edition.
      */
     private const EDITION_REQUIRES = [
         ['panelalpha/client-area'],
@@ -63,6 +63,62 @@ final class PackageDirectionTest extends TestCase
         }
         sort($requirers);
         $this->assertSame(array_values(array_filter(['admin-area-controller', 'community'], static fn (string $package): bool => ! in_array($package, self::$paidPackages, true) || self::paidPackageCheckedOut($package))), $requirers);
+    }
+
+    /**
+     * `panelalpha/api-logs` knows its table and nothing about the panel (the
+     * writers hand it the row), so it requires no `panelalpha/*` package, not
+     * even another shared library.
+     */
+    public function test_the_api_logs_package_requires_no_panel_package(): void
+    {
+        $this->assertSame([], $this->sharedLibraryOffenders(base_path('../packages'), 'api-logs'));
+    }
+
+    /**
+     * `panelalpha/api-keys` is the keys of every PanelAlpha API, the Engine's
+     * too: it knows Sanctum and nothing about the panel (an application says
+     * what it needs through a key policy), so it requires no `panelalpha/*`
+     * package.
+     */
+    public function test_the_api_keys_package_requires_no_panel_package(): void
+    {
+        $this->assertSame([], $this->sharedLibraryOffenders(base_path('../packages'), 'api-keys'));
+    }
+
+    /**
+     * The API log boundary on a fixture packages root: a requirement of the
+     * controller, another shared library or an edition, in `require` or
+     * `require-dev`, and a missing or unreadable `composer.json` are reported;
+     * Laravel alone is not.
+     */
+    public function test_the_api_logs_boundary_catches_a_bypass(): void
+    {
+        $cases = [
+            'controller' => [['require' => ['panelalpha/client-area' => '*', 'laravel/framework' => '^13.0']], ['panelalpha/client-area']],
+            'shared library' => [['require' => ['panelalpha/engine-client' => '*']], ['panelalpha/engine-client']],
+            'edition in require-dev' => [['require-dev' => ['panelalpha/edition-pro' => '*']], ['panelalpha/edition-pro']],
+            'laravel only' => [['require' => ['php' => '^8.4', 'laravel/framework' => '^13.0']], []],
+            'unreadable' => ['{not json', ['composer.json is not readable']],
+            'missing' => [null, ['composer.json is not readable']],
+        ];
+
+        foreach ($cases as $case => [$composer, $expected]) {
+            $root = sys_get_temp_dir().'/api-logs-direction-'.bin2hex(random_bytes(6));
+            mkdir($root.'/api-logs', 0777, true);
+
+            try {
+                if (is_array($composer)) {
+                    file_put_contents($root.'/api-logs/composer.json', (string) json_encode(['name' => 'panelalpha/api-logs', ...$composer]));
+                } elseif (is_string($composer)) {
+                    file_put_contents($root.'/api-logs/composer.json', $composer);
+                }
+
+                $this->assertSame($expected, $this->sharedLibraryOffenders($root, 'api-logs'), $case);
+            } finally {
+                File::deleteDirectory($root);
+            }
+        }
     }
 
     /**
@@ -109,7 +165,7 @@ final class PackageDirectionTest extends TestCase
         $composer = $this->composer('../packages/admin-area-controller/composer.json');
 
         $this->assertSame(
-            ['panelalpha/client-area', 'panelalpha/edition-pro', 'panelalpha/engine-client', 'panelalpha/hub'],
+            ['panelalpha/api-keys', 'panelalpha/api-logs', 'panelalpha/client-area', 'panelalpha/edition-pro', 'panelalpha/engine-client', 'panelalpha/hub'],
             $this->panelalphaRequires($composer),
         );
     }
@@ -124,6 +180,8 @@ final class PackageDirectionTest extends TestCase
         $roots = [
             '../packages/client-area',
             '../packages/engine-client',
+            '../packages/api-keys',
+            '../packages/api-logs',
             'app',
             'bootstrap',
             'config',
@@ -190,7 +248,7 @@ final class PackageDirectionTest extends TestCase
         $cases = [
             'legacy' => [['panelalpha/client-area' => '*', 'panelalpha/client-area-legacy' => '*'], ['panelalpha/client-area-legacy']],
             'edition' => [['panelalpha/edition-pro' => '*'], ['panelalpha/edition-pro']],
-            'clean' => [['panelalpha/client-area' => '*', 'panelalpha/engine-client' => '*'], []],
+            'clean' => [['panelalpha/api-logs' => '*', 'panelalpha/client-area' => '*', 'panelalpha/engine-client' => '*'], []],
             'unreadable' => ['{not json', ['composer.json is not readable']],
             'missing' => [null, ['composer.json is not readable']],
         ];
@@ -227,8 +285,8 @@ final class PackageDirectionTest extends TestCase
     /**
      * The Community answers are the controller's defaults, and the
      * only paid edition packages are Pro and Multi, so the edition boundary is
-     * proven on a fixture
-     * packages root: a future Pro package that requires legacy, another edition
+     * proven on a fixture packages root: a future Pro package that requires
+     * legacy, another edition
      * or nothing readable is reported; one that requires the controller only,
      * and a non-edition package, are not.
      */
@@ -280,6 +338,11 @@ final class PackageDirectionTest extends TestCase
             if (basename($directory) === 'community') {
                 continue;
             }
+            // `edition-guard` is no edition: the paid image's licence check, a
+            // standalone library that requires no `panelalpha/*` package.
+            if (basename($directory) === 'edition-guard') {
+                continue;
+            }
             $file = $directory.'/composer.json';
             $decoded = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
             if (! is_array($decoded) || ! in_array($this->panelalphaRequires($decoded), self::EDITION_REQUIRES, true)) {
@@ -310,7 +373,7 @@ final class PackageDirectionTest extends TestCase
 
         return array_values(array_diff(
             $this->panelalphaRequires($decoded),
-            ['panelalpha/client-area', 'panelalpha/engine-client', 'panelalpha/hub'],
+            ['panelalpha/api-logs', 'panelalpha/client-area', 'panelalpha/engine-client', 'panelalpha/hub'],
         ));
     }
 
@@ -327,6 +390,24 @@ final class PackageDirectionTest extends TestCase
         if (! is_array($decoded)) {
             return ['composer.json is not readable'];
         }
+
+        return $this->panelalphaRequires($decoded);
+    }
+
+    /**
+     * The `panelalpha/*` packages a shared library requires, `require-dev`
+     * included, or a note that its `composer.json` cannot be read.
+     *
+     * @return list<string>
+     */
+    private function sharedLibraryOffenders(string $packagesRoot, string $package): array
+    {
+        $file = $packagesRoot.'/'.$package.'/composer.json';
+        $decoded = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (! is_array($decoded)) {
+            return ['composer.json is not readable'];
+        }
+        $decoded['require'] = array_merge($decoded['require'] ?? [], $decoded['require-dev'] ?? []);
 
         return $this->panelalphaRequires($decoded);
     }

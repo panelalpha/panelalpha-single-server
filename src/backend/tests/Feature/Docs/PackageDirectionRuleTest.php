@@ -47,6 +47,7 @@ final class PackageDirectionRuleTest extends RuleTestCase
         mkdir($this->root.'/packages/engine-client/src', 0777, true);
         mkdir($this->root.'/packages/community/src', 0777, true);
         mkdir($this->root.'/packages/hub/src', 0777, true);
+        mkdir($this->root.'/packages/api-logs/src', 0777, true);
         mkdir($this->root.'/app', 0777, true);
     }
 
@@ -262,7 +263,7 @@ final class PackageDirectionRuleTest extends RuleTestCase
     {
         $this->assertSame(['/packages/community/'], PackageDirectionRule::COMMUNITY_PATH_SEGMENTS);
         $this->assertSame(
-            ['PanelAlpha\\Community', 'PanelAlpha\\ClientArea', 'PanelAlpha\\EngineClient', 'PanelAlpha\\Hub'],
+            ['PanelAlpha\\Community', 'PanelAlpha\\ClientArea', 'PanelAlpha\\EngineClient', 'PanelAlpha\\Hub', 'PanelAlpha\\ApiLogs'],
             PackageDirectionRule::COMMUNITY_ALLOWED_NAMESPACES,
         );
     }
@@ -288,6 +289,40 @@ final class PackageDirectionRuleTest extends RuleTestCase
         $this->analyse([$this->fileAt('packages/hub/src/Fixture.php', $code)], $expected);
         $this->assertSame(['/packages/hub/'], PackageDirectionRule::HUB_PATH_SEGMENTS);
         $this->assertSame('PanelAlpha\\Hub', PackageDirectionRule::HUB_NAMESPACE);
+    }
+
+    /**
+     * The API log package is a shared library: a controller, Community,
+     * Engine client, Hub, edition or host name is reported in every shape
+     * (an import, `::class`, a string, a docblock type); its own names are not.
+     */
+    public function test_the_api_logs_package_names_no_panel_or_host_class(): void
+    {
+        $code = "<?php\n\nnamespace PanelAlpha\\ApiLogs;\n\n"
+            ."use PanelAlpha\\ApiLogs\\ApiActivityLog;\n"
+            ."use PanelAlpha\\ClientArea\\Models\\UserApiToken; /*MARK*/\n"
+            ."use PanelAlpha\\Hub\\HubClient; /*MARK*/\n\n"
+            ."final class Fixture\n{\n"
+            ."    /** @param \\App\\Models\\Admin \$admin */\n"
+            ."    public function run(ApiActivityLog \$row, mixed \$admin): string /*MARK*/\n    {\n"
+            ."        \$class = \\PanelAlpha\\Community\\ApiAccess\\EngineApiToken::class; /*MARK*/\n"
+            ."        return 'PanelAlpha\\Edition\\Pro\\Plans\\Plan'; /*MARK*/\n"
+            ."    }\n}\n";
+        $classes = [
+            'PanelAlpha\\ClientArea\\Models\\UserApiToken',
+            'PanelAlpha\\Hub\\HubClient',
+            'App\\Models\\Admin',
+            'PanelAlpha\\Community\\ApiAccess\\EngineApiToken',
+            'PanelAlpha\\Edition\\Pro\\Plans\\Plan',
+        ];
+        $expected = [];
+        foreach ($this->markedLines($code) as $index => $line) {
+            $expected[] = [sprintf(PackageDirectionRule::API_LOGS_MESSAGE, $classes[$index]), $line];
+        }
+
+        $this->analyse([$this->fileAt('packages/api-logs/src/Fixture.php', $code)], $expected);
+        $this->assertSame(['/packages/api-logs/'], PackageDirectionRule::API_LOGS_PATH_SEGMENTS);
+        $this->assertSame('PanelAlpha\\ApiLogs', PackageDirectionRule::API_LOGS_NAMESPACE);
     }
 
     private function communityFile(string $code): string

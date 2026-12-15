@@ -10,7 +10,7 @@ use Tests\TestCase;
 /**
  * `run-dusk.sh` is the only supported way to start the Chrome container and the
  * ported Dusk suite. The host needs only Docker: Chrome runs in selenium/standalone-chrome and the suite itself
- * runs in the composer:2 image the hermetic gate already uses. The test
+ * runs in the composer:2 image the hermetic test run already uses. The test
  * executes the real script with a stubbed `docker` binary, so it never touches
  * a browser or a container.
  */

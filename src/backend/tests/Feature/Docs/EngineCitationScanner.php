@@ -37,10 +37,9 @@ namespace Tests\Feature\Docs;
  * `// Defensive (not an Engine shape): <reason>` counts as the stub's citation
  * and an `// Engine:` in the same window is then an error.
  *
- * Existing uncited stubs are listed in {@see EngineCitationBaseline}; the guard
- * test compares per file and per normalised stub text. The baseline is the
- * offender set of the `ea7c307` snapshot rescanned with this scanner and may
- * only shrink.
+ * Known uncited stubs are listed in {@see EngineCitationBaseline}; the guard
+ * test compares per file and per normalised stub text. The baseline may only
+ * shrink.
  *
  * A Defensive+Engine conflict in an entry's window is final (it is
  * never rescued by an ancestor citation); a Defensive marker needs a non-empty

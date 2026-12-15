@@ -23,7 +23,7 @@ if (! is_dir($root)) {
     exit(1);
 }
 
-$client = CACitationScanner::pathIndex(
+$client = CACitationScanner::clientPathIndex(
     array_values(array_filter(array_map('trim', file(__DIR__.'/../tests/Feature/Docs/client-area-paths.txt') ?: [])))
 );
 

@@ -22,13 +22,16 @@ final class PlanFeatureCallSitesTest extends TestCase
      */
     private const array SITES = [
         'packages/client-area/src/Access/PlanFeature.php' => 'The table of what each plan offers.',
+        'packages/client-area/src/Support/LicenceTypeName.php' => 'Reads an older numbered licence type as its edition name.',
         'packages/edition-pro/src/Edition/LicensedPlanFeatures.php' => 'The paid plan is the licence type.',
         'packages/edition-pro/src/Edition/LicenceOverride.php' => "A source build's licence type.",
         'packages/edition-pro/src/EditionProServiceProvider.php' => "Binds a source build's licence type.",
+        'packages/edition-guard/src/EditionGuardServiceProvider.php' => "Binds a release build's licence type: the signed licence.",
         'packages/admin-area-controller/src/AdminAreaControllerServiceProvider.php' => 'Binds the licensedata licence type.',
         'packages/admin-area-controller/src/Licensing/LicensedataLicenceType.php' => "The licence server's answer.",
         'packages/admin-area-controller/src/Licensing/LicenceTier.php' => 'The tier constants.',
         'packages/admin-area-controller/src/Licensing/LicenceData.php' => 'Reports the tier to the Admin Area SPA.',
+        'packages/admin-area-controller/src/Support/AdminTranslations.php' => 'Picks the Admin Area text overlay of the licence tier.',
         'packages/admin-area-controller/src/Licensing/PlanTierRules.php' => 'The per-tier project limits (values, not features).',
     ];
 
