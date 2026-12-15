@@ -64,8 +64,8 @@ final class ServiceDirectoryTest extends TestCase
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1')]])]);
 
-        // CA: packages/client-area/src/views/Services.vue:166 (Api.get("/services"))
-        // CA reads: packages/client-area/src/views/Services.vue:168 (response.data.data)
+        // CA: src/frontend/client-area/src/views/account/services/services.api.ts:8 (Api.get("/services"))
+        // CA reads: src/frontend/client-area/src/views/account/services/CancelServiceButton.vue:151 (response.data.data)
         $this->actingAs($user)->getJson('/api/services')
             ->assertOk()
             ->assertJsonPath('data.0.id', 7)
@@ -73,17 +73,17 @@ final class ServiceDirectoryTest extends TestCase
             ->assertJsonPath('data.0.plan_settings.instance_limit', 3)
             ->assertJsonPath('data.0.is_trial', true);
 
-        // CA: packages/client-area/src/apis/Auth.js:50 (`Api.cached(...).get('/home')`)
-        // CA reads: packages/client-area/src/views/Services.vue:168 (the services the CA lists)
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:247
+        // CA reads: src/frontend/client-area/src/app/shell/navbar/user-menu-rules.ts:12 (the services the CA lists)
         $this->actingAs($user)->getJson('/api/home')
             ->assertOk()
             ->assertJsonPath('user.services.0.id', 7)
             ->assertJsonPath('user.services.0.plan_name', 'Business')
             ->assertJsonPath('user.services.0.instance_limit', 3);
 
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:36
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
         $this->actingAs($user)->getJson('/api/services/7/domains')->assertOk();
-        // CA: packages/client-area/src/mixins/Onboarding/ServiceDomainsMixin.js:36
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:124
         $this->actingAs($user)->getJson('/api/services/'.VirtualService::ID.'/domains')->assertNotFound();
     }
 }

@@ -1,15 +1,17 @@
 <?php
 
 /*
-| Hosting routes. The CA's "server account" is the same
-| id as the project in single-server mode, so `{application}` is bound through
-| ApplicationRepository (ownership already checked). Read routes keep the old
-| privilege names too.
+| Hosting routes. The CA's "server account" is the project id in single-server
+| mode, so `{application}` is bound through ApplicationRepository (ownership
+| already checked). A hosting page's lists need that page's privilege, as its
+| writes do, so a view-only collaborator cannot read databases, FTP/SFTP
+| accounts, cron jobs or domains (the Client Area hides those pages from it).
 */
 
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\AccountsController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\ContainerController;
+use PanelAlpha\ClientArea\Http\Controllers\Hosting\ControlPanelSsoController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\DomainsController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\EnvFileController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\FileManagerController;
@@ -17,6 +19,7 @@ use PanelAlpha\ClientArea\Http\Controllers\Hosting\HostingInfoController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\MysqlController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\ServiceController;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\ServiceDomainController;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseWhileProjectReplaced;
 
 // Services. One virtual service; `{service}` must be its id.
 Route::get('/services', [ServiceController::class, 'index'])
@@ -30,13 +33,11 @@ Route::get('/services/{service}/instance-options', [ServiceController::class, 'i
 Route::get('/services/{service}/domains', [ServiceDomainController::class, 'index'])
     ->whereNumber('service')
     ->name('client-area.hosting.services.domains.index');
-// The old route used `privilege:service.create_instance` (a user-level check);
-// v1's `privilege:` middleware is application-scoped and no project exists yet,
-// so the user-level `privilege-user:` middleware checks it **before** the
-// FormRequest validates (old middleware order).
+// The old route checked the user-level `service.create_instance`; no project
+// exists yet, so `privilege-user:` checks it before FormRequest validation.
 Route::post('/services/{service}/domains', [ServiceDomainController::class, 'store'])
     ->whereNumber('service')
-    ->middleware('privilege-user:service.create_instance')
+    ->middleware(['privilege-user:service.create_instance', 'refuse-in-demo'])
     ->name('client-area.hosting.services.domains.store');
 Route::get('/services/{service}/domains/validate', [ServiceDomainController::class, 'validate'])
     ->whereNumber('service')
@@ -88,8 +89,17 @@ Route::prefix('server-accounts/{application}/{resourceSegment}/{instanceId}/env-
             ->name('client-area.hosting.env_file.meta');
         Route::get('/', [EnvFileController::class, 'show'])
             ->name('client-area.hosting.env_file.show');
+        // A browser's save and reveal need a recent password or 2FA
+        // confirmation; the confirmation itself is throttled per user.
         Route::put('/', [EnvFileController::class, 'update'])
+            ->middleware('env-file.confirmed')
             ->name('client-area.hosting.env_file.update');
+        Route::post('/confirm', [EnvFileController::class, 'confirm'])
+            ->middleware('throttle:env-file-confirm')
+            ->name('client-area.hosting.env_file.confirm');
+        Route::post('/reveal', [EnvFileController::class, 'reveal'])
+            ->middleware(['env-file.confirmed', 'throttle:env-file-reveal'])
+            ->name('client-area.hosting.env_file.reveal');
     });
 
 // File manager. The `fm` SPA calls /api/file-manager/*/{id} with the
@@ -103,22 +113,31 @@ Route::prefix('file-manager')
         Route::get('/content/{application}', [FileManagerController::class, 'content'])
             ->name('client-area.file_manager.content');
         Route::post('/upload/{application}', [FileManagerController::class, 'upload'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.upload');
         Route::post('/create-directory/{application}', [FileManagerController::class, 'createDirectory'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.create_directory');
         Route::post('/create-file/{application}', [FileManagerController::class, 'createFile'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.create_file');
         Route::post('/update-file/{application}', [FileManagerController::class, 'updateFile'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.update_file');
         Route::post('/delete/{application}', [FileManagerController::class, 'delete'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.delete');
         Route::post('/rename/{application}', [FileManagerController::class, 'rename'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.rename');
         Route::post('/paste/{application}', [FileManagerController::class, 'paste'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.paste');
         Route::post('/zip/{application}', [FileManagerController::class, 'zip'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.zip');
         Route::post('/unzip/{application}', [FileManagerController::class, 'unzip'])
+            ->middleware(RefuseWhileProjectReplaced::class)
             ->name('client-area.file_manager.unzip');
         Route::get('/download/{application}', [FileManagerController::class, 'download'])
             ->name('client-area.file_manager.download');
@@ -145,9 +164,10 @@ Route::get('/server/metrics/{period}', [HostingInfoController::class, 'metrics']
 Route::prefix('server-accounts/{application}')
     ->whereNumber('application')
     ->group(function (): void {
-        // MySQL. The old reads were unprivileged; the writes keep
-        // `hosting.manage_mysql`.
+        // MySQL. The writes need `hosting.manage_mysql`; the reads that or
+        // `hosting.phpmyadmin_sso`, either of which opens the Databases page.
         Route::get('/mysql/databases', [MysqlController::class, 'databases'])
+            ->middleware('privilege:hosting.manage_mysql,hosting.phpmyadmin_sso')
             ->name('client-area.hosting.mysql.databases.index');
         Route::post('/mysql/databases', [MysqlController::class, 'createDatabase'])
             ->middleware('privilege:hosting.manage_mysql')
@@ -161,9 +181,11 @@ Route::prefix('server-accounts/{application}')
             ->middleware('privilege:hosting.manage_mysql')
             ->name('client-area.hosting.mysql.databases.rename');
         Route::get('/mysql/server-info', [MysqlController::class, 'serverInfo'])
+            ->middleware('privilege:hosting.manage_mysql,hosting.phpmyadmin_sso')
             ->name('client-area.hosting.mysql.server_info');
 
         Route::get('/mysql/users', [MysqlController::class, 'users'])
+            ->middleware('privilege:hosting.manage_mysql,hosting.phpmyadmin_sso')
             ->name('client-area.hosting.mysql.users.index');
         Route::post('/mysql/users', [MysqlController::class, 'createUser'])
             ->middleware('privilege:hosting.manage_mysql')
@@ -176,6 +198,7 @@ Route::prefix('server-accounts/{application}')
             ->name('client-area.hosting.mysql.users.destroy');
 
         Route::get('/mysql/privileges/{user}/{database}', [MysqlController::class, 'privileges'])
+            ->middleware('privilege:hosting.manage_mysql,hosting.phpmyadmin_sso')
             ->name('client-area.hosting.mysql.privileges.show');
         Route::put('/mysql/privileges/{user}/{database}', [MysqlController::class, 'updatePrivileges'])
             ->middleware('privilege:hosting.manage_mysql')
@@ -185,17 +208,21 @@ Route::prefix('server-accounts/{application}')
             ->name('client-area.hosting.mysql.privileges.destroy');
 
         Route::post('/mysql/phpmyadmin-sso-url', [MysqlController::class, 'phpmyadminSso'])
-            ->middleware('privilege:hosting.phpmyadmin_sso')
+            ->middleware(['refuse-in-demo', 'privilege:hosting.phpmyadmin_sso'])
             ->name('client-area.hosting.mysql.phpmyadmin_sso');
+        Route::post('/control-panel-sso-url', ControlPanelSsoController::class)
+            ->middleware(['refuse-in-demo', 'privilege:hosting.control_panel_sso'])
+            ->name('client-area.hosting.control_panel_sso');
 
-        // FTP accounts. The old reads were unprivileged; the writes
-        // keep `hosting.manage_ftp`.
+        // FTP accounts: `hosting.manage_ftp`, reads too.
         Route::get('/ftp-accounts', [AccountsController::class, 'ftpAccounts'])
+            ->middleware('privilege:hosting.manage_ftp')
             ->name('client-area.hosting.ftp.index');
         Route::post('/ftp-accounts', [AccountsController::class, 'createFtpAccount'])
             ->middleware('privilege:hosting.manage_ftp')
             ->name('client-area.hosting.ftp.store');
         Route::get('/ftp-accounts/server-info', [AccountsController::class, 'ftpServerInfo'])
+            ->middleware('privilege:hosting.manage_ftp')
             ->name('client-area.hosting.ftp.server_info');
         Route::put('/ftp-accounts/{user}', [AccountsController::class, 'updateFtpAccount'])
             ->where('user', '[^/]+')
@@ -206,19 +233,20 @@ Route::prefix('server-accounts/{application}')
             ->middleware('privilege:hosting.manage_ftp')
             ->name('client-area.hosting.ftp.destroy');
 
-        // SFTP accounts. access_type is always sftp. The
-        // old reads were unprivileged; the writes keep `hosting.manage_sftp`.
+        // SFTP accounts: `hosting.manage_sftp`, reads too. access_type is
+        // always sftp.
         Route::get('/sftp-accounts', [AccountsController::class, 'sftpAccounts'])
+            ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.index');
         Route::post('/sftp-accounts', [AccountsController::class, 'createSftpAccount'])
             ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.store');
         Route::get('/sftp-accounts/server-info', [AccountsController::class, 'sftpServerInfo'])
+            ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.server_info');
         // The Engine kills a project's sessions natively
-        // (`sftp-accounts/kill-sessions`) but has no per-account
-        // access type, so only that action answers a documented 422 instead of
-        // 405. Same old privilege as the old routes.
+        // (`sftp-accounts/kill-sessions`) but has no per-account access type, so only
+        // that action answers a documented 422 instead of 405. Old privileges.
         Route::post('/sftp-accounts/disconnect-all', [AccountsController::class, 'disconnectAllSftpSessions'])
             ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.disconnect_all');
@@ -232,8 +260,9 @@ Route::prefix('server-accounts/{application}')
             ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.destroy');
 
-        // Cron jobs. The list read was unprivileged.
+        // Cron jobs: `hosting.manage_cron`, the list too.
         Route::get('/cron-jobs', [AccountsController::class, 'cronJobs'])
+            ->middleware('privilege:hosting.manage_cron')
             ->name('client-area.hosting.cron.index');
         Route::post('/cron-jobs', [AccountsController::class, 'createCronJob'])
             ->middleware('privilege:hosting.manage_cron')
@@ -254,8 +283,10 @@ Route::prefix('server-accounts/{application}')
         Route::get('/php-versions', [DomainsController::class, 'phpVersions'])
             ->name('client-area.hosting.php.versions');
 
-        // Domains. The list read was unprivileged in the old panel.
+        // Domains. The list is read by the Domains page, the FTP page's Add
+        // dialog and the Containers page, so any of their privileges opens it.
         Route::get('/domains', [DomainsController::class, 'index'])
+            ->middleware('privilege:hosting.manage_domains,hosting.manage_ftp,hosting.manage_containers')
             ->name('client-area.hosting.domains.index');
         Route::post('/domains', [DomainsController::class, 'store'])
             ->middleware('privilege:hosting.manage_domains')
@@ -273,8 +304,9 @@ Route::prefix('server-accounts/{application}')
             ->middleware('privilege:hosting.manage_domains')
             ->name('client-area.hosting.domains.set_as_primary');
 
-        // Domain PHP version + settings. The reads were unprivileged; the writes
-        // keep their old privileges.
+        // Domain PHP version + settings. The writes keep their old privileges; the
+        // version read stays open, the settings read needs the privilege that
+        // changes them, as the Client Area shows them only behind it.
         Route::get('/domains/{domain}/php-version', [DomainsController::class, 'phpVersion'])
             ->where('domain', '[A-Za-z0-9.-]+')
             ->name('client-area.hosting.domains.php_version.show');
@@ -284,6 +316,7 @@ Route::prefix('server-accounts/{application}')
             ->name('client-area.hosting.domains.php_version.update');
         Route::get('/domains/{domain}/php-settings', [DomainsController::class, 'phpSettings'])
             ->where('domain', '[A-Za-z0-9.-]+')
+            ->middleware('privilege:hosting.manage_php_settings')
             ->name('client-area.hosting.domains.php_settings.show');
         Route::put('/domains/{domain}/php-settings', [DomainsController::class, 'setPhpSettings'])
             ->where('domain', '[A-Za-z0-9.-]+')
@@ -302,6 +335,10 @@ Route::prefix('server-accounts/{application}')
         Route::post('/ssl/certificates/order', [DomainsController::class, 'orderSslCert'])
             ->middleware('privilege:hosting.manage_ssl')
             ->name('client-area.hosting.ssl.order');
+        // Whether the Engine would issue one: the dialog says why not before Generate.
+        Route::get('/ssl/certificates/eligibility', [DomainsController::class, 'sslEligibility'])
+            ->middleware('privilege:hosting.manage_ssl')
+            ->name('client-area.hosting.ssl.eligibility');
         Route::post('/ssl/certificates/retry', [DomainsController::class, 'orderSslCert'])
             ->middleware('privilege:hosting.manage_ssl')
             ->name('client-area.hosting.ssl.retry');
@@ -309,8 +346,11 @@ Route::prefix('server-accounts/{application}')
         Route::get('/ssl/settings/{domain}', [DomainsController::class, 'sslSettings'])
             ->where('domain', '[A-Za-z0-9.-]+')
             ->name('client-area.hosting.ssl.settings.show');
+        // The forced HTTPS redirect is a write of the Security page only, so it
+        // also needs `wordpress.manage_security`, which a plan can switch off
+        // (Privileges::FORCED_HTTPS; the old API took it anyway).
         Route::put('/ssl/settings/{domain}', [DomainsController::class, 'setSslSettings'])
             ->where('domain', '[A-Za-z0-9.-]+')
-            ->middleware('privilege:hosting.manage_ssl')
+            ->middleware(['privilege:hosting.manage_ssl', 'privilege:wordpress.manage_security'])
             ->name('client-area.hosting.ssl.settings.update');
     });

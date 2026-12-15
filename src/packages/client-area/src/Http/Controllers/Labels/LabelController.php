@@ -8,6 +8,7 @@ use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Http\Presenters\LabelPresenter;
+use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
 use PanelAlpha\ClientArea\Labels\LabelService;
 use PanelAlpha\ClientArea\Models\Label;
 
@@ -15,10 +16,6 @@ use PanelAlpha\ClientArea\Models\Label;
  * The user's project labels. Labels are panel-only; the
  * Engine knows nothing about them. Rules live in LabelService, shape in
  * LabelPresenter.
- *
- * Moved from the host app (`App\Http\Controllers\LabelController`) into
- * client-area-legacy (the host names no legacy class), and then into the
- * controller: labels are a Client Area feature.
  */
 final class LabelController extends Controller
 {
@@ -42,7 +39,11 @@ final class LabelController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'title' => ['required', 'string', 'max:255'],
+            // A control or bidi character is stored as sent but the label can
+            // then not be named again (delete and assign compare titles), and
+            // it misleads where it is shown. Only creation refuses it, so a
+            // label stored before stays deletable.
+            'title' => ['required', 'string', 'max:255', 'not_regex:'.UserApiTokenStoreRequest::UNSHOWABLE],
             'color' => ['required', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
         ]);
 

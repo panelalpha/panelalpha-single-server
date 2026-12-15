@@ -5,7 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Project;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * POST/DELETE /projects/{id}/labels – labels are identified by title. (section B)
+ * POST/DELETE /projects/{id}/labels – labels are identified by title.
  */
 final class ProjectLabelRequest extends FormRequest
 {

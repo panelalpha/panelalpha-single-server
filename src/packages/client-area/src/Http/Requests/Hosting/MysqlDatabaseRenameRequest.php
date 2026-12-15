@@ -17,7 +17,7 @@ final class MysqlDatabaseRenameRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'regex:/^[A-Za-z_-][A-Za-z0-9_-]*$/', 'min:1', 'max:64'],
+            'name' => MysqlDatabaseRequest::NAME_RULES,
         ];
     }
 }

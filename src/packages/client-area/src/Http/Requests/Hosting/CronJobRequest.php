@@ -2,15 +2,17 @@
 
 namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 
+use Cron\CronExpression;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 /**
  * POST /server-accounts/{id}/cron-jobs and PUT .../{line} – the old
  * CronJobStoreRequest. Each schedule field is a single-line cron expression
  * fragment (the Engine validates the grammar).
  *
- * `service` is new: on a container project the Engine 2.3.0 runs a job
- * in one Compose service and requires its name; on PHP hosting it refuses one.
+ * `service`: on a container project the Engine runs a job in one Compose
+ * service and requires its name; on PHP hosting it refuses one.
  * The panel checks only the name's shape and leaves that choice to the Engine
  * (`ValidatesCronJobFields`), so a project's kind is never decided twice.
  */
@@ -33,5 +35,30 @@ final class CronJobRequest extends FormRequest
             'month' => $oneLine,
             'day_of_week' => $oneLine,
         ];
+    }
+
+    /**
+     * The Engine checks each field alone, so a day no chosen month has (31 February) would be stored and never run.
+     * An expression this check cannot read is left to the Engine.
+     *
+     * @return list<\Closure(Validator): void>
+     */
+    public function after(): array
+    {
+        return [function (Validator $validator): void {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+            $fields = array_map(fn (string $field): string => $this->string($field)->trim()->value(), ['minute', 'hour', 'day_of_month', 'month', 'day_of_week']);
+            $expression = implode(' ', $fields);
+            if (! CronExpression::isValidExpression($expression)) {
+                return;
+            }
+            try {
+                (new CronExpression($expression))->getNextRunDate('now', 0, false, 'UTC');
+            } catch (\RuntimeException) {
+                $validator->errors()->add('day_of_month', 'This schedule never runs: none of the chosen months has that day of the month.');
+            }
+        }];
     }
 }

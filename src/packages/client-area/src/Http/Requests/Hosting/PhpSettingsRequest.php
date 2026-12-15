@@ -3,13 +3,14 @@
 namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * PUT /server-accounts/{id}/domains/{domain}/php-settings – the CA posts its
  * whole `phpSettings` list of `{directive, value}` rows
- * (PhpSettingsModal.vue:319-320), exactly as the old panel validated with
- * `*.directive` / `*.value` (ServerAccount/DomainController.php:481-483).
+ * (PhpSettingsModal.vue:319-320), validated with `*.directive` / `*.value`
+ * as the old panel did.
  */
 final class PhpSettingsRequest extends FormRequest
 {
@@ -22,6 +23,23 @@ final class PhpSettingsRequest extends FormRequest
             '*.directive' => ['required', 'string', 'max:255'],
             '*.value' => ['sometimes', 'nullable', 'string', 'max:4096', 'not_regex:/[\r\n\x00]/'],
         ];
+    }
+
+    /**
+     * Only a list is a list of rows: a body that is not JSON (cut off in
+     * transit) or a JSON object would read as no rows, and the Engine takes an
+     * empty map as "remove every directive". An empty list still clears them.
+     *
+     * @return list<callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [function (Validator $validator): void {
+            $rows = $this->isJson() ? json_decode($this->getContent(), true) : $this->all();
+            if (! is_array($rows) || ! array_is_list($rows)) {
+                $validator->errors()->add('settings', 'The PHP settings must be a list of directive rows.');
+            }
+        }];
     }
 
     /**

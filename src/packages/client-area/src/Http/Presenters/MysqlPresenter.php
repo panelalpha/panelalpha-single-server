@@ -3,8 +3,8 @@
 namespace PanelAlpha\ClientArea\Http\Presenters;
 
 /**
- * Shapes Engine MySQL payloads the way the Client Area reads them (migration
- * section L, old User\ServerAccount\Mysql resources).
+ * Shapes Engine MySQL payloads the way the Client Area reads them (old
+ * User\ServerAccount\Mysql resources).
  *
  * The Engine names the size `size_bytes`; the CA reads `disk_usage`.
  */

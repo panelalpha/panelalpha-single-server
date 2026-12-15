@@ -7,8 +7,9 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
-use PanelAlpha\ClientArea\Http\Presenters\ServicePresenter;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
+use PanelAlpha\ClientArea\Http\Concerns\ResolvesUserService;
+use PanelAlpha\ClientArea\Http\Presenters\ServicePresenter;
 
 /**
  * The hosting services: `/services` answers the user's
@@ -19,6 +20,7 @@ use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 final class ServiceController extends Controller
 {
     use ResolvesAuthenticatedUser;
+    use ResolvesUserService;
 
     public function __construct(
         private readonly ApplicationRepository $applications,
@@ -41,7 +43,7 @@ final class ServiceController extends Controller
 
     public function instanceOptions(Request $request, int $service): JsonResponse
     {
-        abort_if($this->services->findForUser($this->authenticatedUser($request), $service) === null, 404);
+        $this->userService($request, $service);
 
         return response()->json(['data' => ['user_configurable_options' => []]]);
     }

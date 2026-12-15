@@ -75,7 +75,7 @@ class CronPage extends Page
     public function empty(Browser $browser): void
     {
         $browser->waitForTextIn('@empty-title', 'No CRON Jobs Created')
-            ->waitForTextIn('@empty-description', 'No Cron Jobs available.')
+            ->waitForTextIn('@empty-description', 'No cron jobs available.')
             ->waitFor('@add-cron-job');
     }
 

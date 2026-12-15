@@ -58,8 +58,7 @@ final class MysqlPrivilegesRequest extends FormRequest
             $trimmed = trim($privilege);
             if (! in_array($trimmed, self::AVAILABLE, true)) {
                 // Name the offending privilege, as the old panel's
-                // `invalid_value_with_item` did (old api/custom_validation.php:17);
-                // the old `The privileges field is required.` hid it.
+                // `invalid_value_with_item` did.
                 throw ValidationException::withMessages([
                     'privileges' => ['Invalid value '.$trimmed],
                 ]);

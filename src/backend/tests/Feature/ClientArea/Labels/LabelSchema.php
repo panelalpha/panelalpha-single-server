@@ -14,7 +14,7 @@ final class LabelSchema
     public const TABLES = ['labels', 'application_labels'];
 
     /**
-     * Architecture §5 "Schema rules": the old panel's natural unique keys, the
+     * The old panel's natural unique keys, the
      * `label_id` FK (`nullOnDelete`), `application_id` cascading, and
      * `labels.user_id` on the users table.
      */

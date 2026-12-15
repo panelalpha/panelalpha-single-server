@@ -5,14 +5,17 @@ namespace Tests\Feature\ClientArea\Hosting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\DemoMode;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineHealth;
+use PanelAlpha\EngineClient\EngineWriteGuard;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -52,8 +55,7 @@ class HostingRouteMatrixTest extends TestCase
 
     /**
      * Matrix keys of the routes client-area-legacy registers, named
-     * `client-area-legacy.…`. The preview SSO and the probes (`ssl.detected`,
-     * `services.domains.resolve`) moved on into the controller, so none is left.
+     * `client-area-legacy.…`; none is left.
      *
      * @var list<string>
      */
@@ -67,7 +69,7 @@ class HostingRouteMatrixTest extends TestCase
 
     private function application(User $user): Application
     {
-        // CA: packages/client-area/src/apis/Instances.js:76 (the project list the CA loads first)
+        // CA: src/frontend/client-area/src/views/projects/instances.api.ts:70 (the project list the CA loads first)
         return $this->syncedApplication($user);
     }
 
@@ -119,6 +121,7 @@ class HostingRouteMatrixTest extends TestCase
             'mysql.databases.destroy' => ['DELETE', 'api/server-accounts/{application}/mysql/databases/{name}', 'app', 'deleteDatabase'],
             'mysql.databases.rename' => ['PUT', 'api/server-accounts/{application}/mysql/databases/{name}/name', 'app', 'renameDatabase'],
             'mysql.phpmyadmin_sso' => ['POST', 'api/server-accounts/{application}/mysql/phpmyadmin-sso-url', 'app', 'phpmyadminSso'],
+            'control_panel_sso' => ['POST', 'api/server-accounts/{application}/control-panel-sso-url', 'app', 'controlPanelSso'],
         'mysql.phpmyadmin_preview_sso' => ['POST', 'api/server-accounts/{application}/mysql/phpmyadmin-preview-sso-url', 'app', 'phpmyadminPreviewSso'],
             'mysql.privileges.show' => ['GET', 'api/server-accounts/{application}/mysql/privileges/{user}/{database}', 'app', 'privileges'],
             'mysql.privileges.update' => ['PUT', 'api/server-accounts/{application}/mysql/privileges/{user}/{database}', 'app', 'updatePrivileges'],
@@ -142,12 +145,15 @@ class HostingRouteMatrixTest extends TestCase
             'ssl.remove' => ['DELETE', 'api/server-accounts/{application}/ssl/certificates/installed', 'app', 'removeSslCert'],
             'ssl.order' => ['POST', 'api/server-accounts/{application}/ssl/certificates/order', 'app', 'orderSslCert'],
             'ssl.retry' => ['POST', 'api/server-accounts/{application}/ssl/certificates/retry', 'app', 'orderSslCert'],
+            'ssl.eligibility' => ['GET', 'api/server-accounts/{application}/ssl/certificates/eligibility', 'app', 'sslEligibility'],
             'ssl.settings.show' => ['GET', 'api/server-accounts/{application}/ssl/settings/{domain}', 'app', 'sslSettings'],
             'ssl.settings.update' => ['PUT', 'api/server-accounts/{application}/ssl/settings/{domain}', 'app', 'setSslSettings'],
             'usage' => ['GET', 'api/server-accounts/{application}/usage', 'app', 'usage'],
             'env_file.show' => ['GET', 'api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file', 'app', 'show'],
             'env_file.update' => ['PUT', 'api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file', 'app', 'update'],
             'env_file.meta' => ['GET', 'api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file/meta', 'app', 'meta'],
+            'env_file.confirm' => ['POST', 'api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file/confirm', 'app', 'confirm'],
+            'env_file.reveal' => ['POST', 'api/server-accounts/{application}/{resourceSegment}/{instanceId}/env-file/reveal', 'app', 'reveal'],
             'metrics' => ['GET', 'api/server/metrics/{period}', 'none', 'metrics'],
             'services.index' => ['GET', 'api/services', 'none', 'index'],
             'ssl_offer' => ['GET', 'api/ssl-offer', 'none', 'sslOffer'],
@@ -171,7 +177,7 @@ class HostingRouteMatrixTest extends TestCase
     #[DataProvider('hostingRoutes')]
     public function test_a_hosting_route_requires_authentication(string $method, string $uri, string $binding, string $action): void
     {
-        // CA: packages/client-area/src/views/hosting/index.vue:1 (hosting routes are only reached behind the SPA session)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:86 (hosting routes are only reached behind the SPA session)
         $this->json($method, $this->uriFor($method, $uri, 1, VirtualService::ID), $this->bodyFor($action))->assertUnauthorized();
     }
 
@@ -192,7 +198,7 @@ class HostingRouteMatrixTest extends TestCase
         $user = User::factory()->create();
         $this->application($user);
 
-        // CA: packages/client-area/src/apis/Instances.js:76 (a stale application / service id the CA no longer sees)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:86 (a stale application / service id the CA no longer sees)
         $this->actingAs($user)
             ->json($method, $this->uriFor($method, $uri, 999999, 999999), $this->bodyFor($action))
             ->assertNotFound();
@@ -251,7 +257,7 @@ class HostingRouteMatrixTest extends TestCase
 
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/apis/Api.js:1 (the CA surfaces the error status through `Api.getErrorMessage`)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:113 (the CA surfaces the error status through `Api.getErrorMessage`)
         $response = $this->actingAs($user)
             ->json($method, $this->uriFor($method, $uri, $application->id, VirtualService::ID), $this->bodyFor($action));
 
@@ -269,11 +275,50 @@ class HostingRouteMatrixTest extends TestCase
 
         // A 5xx is the Engine's fault, not the user's: `EngineRequestException`
         // renders it 502.
-        // CA: packages/client-area/src/apis/Api.js:1 (the CA surfaces the error status through `Api.getErrorMessage`)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:113 (the CA surfaces the error status through `Api.getErrorMessage`)
         $response = $this->actingAs($user)
             ->json($method, $this->uriFor($method, $uri, $application->id, VirtualService::ID), $this->bodyFor($action));
 
         $this->assertSame(502, $response->status(), "{$method} {$uri} did not answer 502 on an Engine 5xx.");
+    }
+
+    #[DataProvider('engineCallingHostingRoutes')]
+    public function test_a_demo_panel_reads_through_an_engine_calling_route_and_sends_no_change(string $method, string $uri, string $action): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        config(['client-area.demo_mode' => true]);
+
+        // Defensive (not an Engine shape): any answer; the test is about what the panel sends.
+        Http::fake(['engine.example.com/*' => Http::response(['data' => []])]);
+
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:113 (the CA surfaces the refusal through `Api.getErrorMessage`)
+        $response = $this->actingAs($user)
+            ->json($method, $this->uriFor($method, $uri, $application->id, VirtualService::ID), $this->bodyFor($action));
+
+        // A demo panel sends the Engine no change, whatever the route.
+        Http::assertNotSent(static fn (ClientRequest $request): bool => EngineWriteGuard::changes($request->method(), (string) parse_url($request->url(), PHP_URL_PATH)));
+        if ($method === 'GET') {
+            $this->assertNotSame(DemoMode::message(), $response->json('message'), "{$method} {$uri} was refused on a demo panel.");
+            Http::assertSent(static fn (ClientRequest $request): bool => $request->method() === 'GET');
+
+            return;
+        }
+        // These routes read the Engine before they change it, and the empty
+        // answers here end them before the change (a missing domain, rule or
+        // file); the change itself was never sent.
+        if (in_array($this->dataName(), [
+            'file_manager.create_file', 'file_manager.create_directory', 'file_manager.rename', 'domains.php_settings.update', 'domains.php_version.update',
+            'domains.set_as_primary', 'ssl.remove', 'ssl.settings.update',
+            'services.proxy_rules.update', 'services.proxy_rules.destroy',
+        ], true)) {
+            $this->assertNotSame(500, $response->status());
+
+            return;
+        }
+        $this->assertSame(403, $response->status(), "{$method} {$uri} did not answer the demo's 403.");
+        // CA reads: src/frontend/client-area/src/views/hosting/file-manager/fm-response.ts:59 (`message`)
+        $response->assertExactJson(['message' => DemoMode::message()]);
     }
 
     public function test_the_file_manager_uploads_answer_503_when_the_engine_is_down(): void
@@ -283,8 +328,8 @@ class HostingRouteMatrixTest extends TestCase
 
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/fm/src/http/post.js:44 (`HTTP.post('api/file-manager/upload/...', data, config)`)
-        // CA reads: packages/client-area/fm/src/FileManager.vue:157 (`result.status` / `result.message`)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:137 (`HTTP.post('api/file-manager/upload/...', data, config)`)
+        // CA reads: src/frontend/client-area/src/views/hosting/file-manager/file-manager.store.ts:132 (`result.status` / `result.message`)
         $this->actingAs($user)
             ->post("/api/file-manager/upload/{$application->id}", [
                 'files' => [UploadedFile::fake()->create('notes.txt', 1)],
@@ -292,8 +337,8 @@ class HostingRouteMatrixTest extends TestCase
             ], ['Accept' => 'application/json'])
             ->assertStatus(503);
 
-        // CA: packages/client-area/fm/src/http/post.js:23 (`HTTP.post('api/file-manager/update-file/...', formData)`)
-        // CA reads: packages/client-area/fm/src/FileManager.vue:157 (`result.status` / `result.message`)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:151 (`HTTP.post('api/file-manager/update-file/...', formData)`)
+        // CA reads: src/frontend/client-area/src/views/hosting/file-manager/file-manager.store.ts:132 (`result.status` / `result.message`)
         $this->actingAs($user)
             ->post("/api/file-manager/update-file/{$application->id}", [
                 'name' => 'notes.txt',
@@ -306,15 +351,15 @@ class HostingRouteMatrixTest extends TestCase
     {
         // The non-2xx listing answer becomes the fm `danger`
         // envelope, but a transport failure (the Engine down) is neither a 4xx
-        // nor a 5xx and must still answer 503. `content` was
-        // dropped from `engineCallingHostingRoutes`, so this pins it directly.
+        // nor a 5xx and must still answer 503. `content` is not in
+        // `engineCallingHostingRoutes`, so this pins it directly.
         $user = User::factory()->create();
         $application = $this->application($user);
 
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/fm/src/http/get.js:43
-        // CA reads: packages/client-area/fm/src/FileManager.vue:157
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:86
+        // CA reads: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:86
         $this->actingAs($user)
             ->getJson("/api/file-manager/content/{$application->id}?disk=home&path=public_html")
             ->assertStatus(503);
@@ -336,7 +381,7 @@ class HostingRouteMatrixTest extends TestCase
 
         // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => $projects])]);
-        // CA: packages/client-area/src/apis/Instances.js:76 (the project list the CA loads first)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the project list the CA loads first)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
     }
 
@@ -353,7 +398,7 @@ class HostingRouteMatrixTest extends TestCase
             throw new ConnectionException('down');
         }]);
 
-        // CA: packages/client-area/src/apis/Hosting.js:81 (`allContainers().list()`)
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (`allContainers().list()`)
         $response = $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/containers')
             ->assertStatus(503);
@@ -371,7 +416,7 @@ class HostingRouteMatrixTest extends TestCase
         app(EngineHealth::class)->open(EngineConnection::DEFAULT_ID);
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Hosting.js:81 (`allContainers().list()`)
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (`allContainers().list()`)
         $response = $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/containers')
             ->assertStatus(503);
@@ -389,8 +434,8 @@ class HostingRouteMatrixTest extends TestCase
         config(['client-area.sync_ttl' => 0]);
         Http::fake();
 
-        // CA: packages/client-area/src/apis/Hosting.js:81 (`allContainers().list()`)
-        // CA reads: packages/client-area/src/views/hosting/Containers.vue:719 (`response.data.data`)
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (`allContainers().list()`)
+        // CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (`response.data.data`)
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/containers')
             ->assertOk()
@@ -487,9 +532,9 @@ class HostingRouteMatrixTest extends TestCase
     private function bodyFor(string $action): array
     {
         return match ($action) {
-            // CA: packages/client-area/src/mixins/DomainsActionsMixin.js:269 (`{domain, type}`)
+            // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:71 (`{domain, type}`)
             'store' => ['domain' => 'new.example.com', 'type' => 'addon'],
-            // CA: packages/client-area/src/mixins/DomainsActionsMixin.js:391 (`{document_root, ...}`)
+            // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:80 (`{document_root, ...}`)
             // `domains.update` and `env_file.update` share the `update` action; each
             // route's FormRequest ignores the other route's keys.
             'update' => [
@@ -498,13 +543,13 @@ class HostingRouteMatrixTest extends TestCase
                 'mode' => 'raw', 'contents' => 'APP_ENV=local', 'restart' => false,
             ],
             'setPhpVersion' => ['php_version' => '8.3'],
-            // CA: packages/client-area/src/views/instance/advanced/DeveloperSettings/PhpSettingsModal.vue:319
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:91
             // (the CA posts its whole row list).
             'setPhpSettings' => [['directive' => 'memory_limit', 'value' => '512M']],
             'createFtpAccount' => ['user' => 'site1', 'domain' => 'site1.example.com', 'password' => 'Secret-Password1!'],
             'updateFtpAccount' => ['password' => 'New-Password1!'],
             'createDatabase' => ['name' => 'app'],
-            // CA: packages/client-area/src/views/hosting/databases/databases.api.ts:59 (`{ data: { confirm: true } }`, the dialog's box)
+            // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:59 (`{ data: { confirm: true } }`, the dialog's box)
             'deleteDatabase' => ['confirm' => true],
             'createUser' => ['name' => 'site1_app', 'password' => 'Str0ng!Passw0rd'],
             'updateUser' => ['password' => 'Str0ng!Passw0rd'],
@@ -523,7 +568,7 @@ class HostingRouteMatrixTest extends TestCase
             'zip' => ['name' => 'archive.zip', 'path' => 'project', 'elements' => ['files' => ['notes.txt']], 'disk' => 'home'],
             'unzip' => ['path' => 'project/archive.zip', 'disk' => 'home'],
             'containerAction', 'serviceAction' => ['action' => 'restart'],
-            // CA: packages/client-area/src/apis/Hosting.js:62 (`{transport, listen_port, server_name, username, upstream_host, upstream_port}`)
+            // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119 (`{transport, listen_port, server_name, username, upstream_host, upstream_port}`)
             'createProxyRule', 'updateProxyRule' => [
                 'transport' => 'http', 'listen_port' => 8080, 'server_name' => 'site1.example.com',
                 'username' => 'site1', 'upstream_host' => 'site1', 'upstream_port' => 80,

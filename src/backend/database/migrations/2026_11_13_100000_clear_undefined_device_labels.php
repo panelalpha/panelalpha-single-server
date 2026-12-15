@@ -4,10 +4,8 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /*
- * The user-agent parser wrote the string "Undefined" into `devices.browser` and
- * `devices.device` when it recognised neither; the Client Area printed it as
- * the browser and the system. The parser now stores null for that, so the old
- * rows must match it: they are listed until the user forgets them.
+ * Replace the "Undefined" label of an unrecognised browser or device with null,
+ * which the user-agent parser stores for it, so the Client Area shows no such label.
  */
 return new class extends Migration
 {

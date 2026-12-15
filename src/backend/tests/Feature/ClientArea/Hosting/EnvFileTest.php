@@ -18,28 +18,10 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * The project .env editor. A container project reads and
- * writes the Engine's stored `env-vars`; a classic
- * project's real .env is read through files/download (the Engine does not own
- * it; the controller's own code) and saved with the file manager's
- * files/upload, a user-driven write.
+ * The project .env editor. A container project reads and writes the Engine's stored `env-vars`; a
+ * classic project's .env (which the Engine does not own) is read through files/download and saved raw,
+ * with no parse check as the old panel did, through the file manager's files/upload.
  *
- * Contract of the classic save:
- * - CA: `EnvFile.vue:420-428` PUTs JSON `{path, mode, contents, restart}` with
- *   `contents` = the raw editor text in both modes and `restart` =
- *   `restartChecked && meta.supports_restart`; it reads `restarted` (`:403`)
- *   and shows a failure through `Api.getErrorMessage` (`:413`).
- * - Old: `ServerAccount/Instance/EnvFileController.php:76-112` – the same
- *   rules, `validatedAbsolutePath()`, `saveFileContents()` of the raw contents
- *   (create or replace, no parse check), `restarted` only for a dind service,
- *   `{success, path (absolute), restarted}`; privilege
- *   `hosting.manage_env_file`, activity `user.hosting.env_file.update[.project]`
- *   (`packages/api/routes/api.php:643-648`).
- * - Engine: `POST E:/files/upload` multipart `{path (directory), file}`
- *   (`FileController.php:665`, `UploadRequest`), 200 `{success: true}`, 400
- *   `{message}` when the write fails (`:682`); the file manager's save
- *   (`FileManagerService::updateFile`) makes this call.
- * @see packages/client-area/src/views/instance/advanced/EnvFile.vue:326 – the CA call site
  * @see Engine core/routes/api.php:146-147 (env-vars) – container projects; :231-241 (files/*) – the classic read and save
  */
 class EnvFileTest extends TestCase
@@ -80,14 +62,14 @@ class EnvFileTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('project/.env'))
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:360
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:499
             ->assertJsonPath('exists', true)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:360
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:499
             ->assertJsonPath('contents', "APP_ENV=production\nGREETING=\"hello world\"\n")
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:363
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:23
             ->assertJsonPath('parsed.0.key', 'APP_ENV');
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/projects/site1/env-vars')
@@ -104,7 +86,7 @@ class EnvFileTest extends TestCase
 
         // The same text the read renders, so the round trip is exact.
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'kv',
@@ -112,7 +94,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:403
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585
             ->assertJsonPath('restarted', false);
 
         Http::assertSent(fn ($request) => $request->method() === 'PUT'
@@ -133,7 +115,7 @@ class EnvFileTest extends TestCase
         ]], 202)]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -141,7 +123,7 @@ class EnvFileTest extends TestCase
                 'restart' => true,
             ])
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:403
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585
             ->assertJsonPath('restarted', true);
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/projects/site1/env-vars')
@@ -158,10 +140,10 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355 (the path comes from the editable field)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51 (the path comes from the editable field)
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode($path))
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:367
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('errors.path.0', 'Only the project environment file project/.env can be edited.');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/env-vars'));
@@ -177,7 +159,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420 (the path comes from the editable field)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59 (the path comes from the editable field)
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => $path,
                 'mode' => 'raw',
@@ -185,16 +167,15 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('errors.path.0', 'Only the project environment file project/.env can be edited.');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/env-vars'));
     }
 
     /**
-     * The paths a user can type that must not reach the Engine's stored env vars
-     *An absolute system path, a traversal, and another file in
-     * the project home.
+     * The paths a user can type that must not reach the Engine's stored env vars:
+     * an absolute system path, a traversal, and another file in the project home.
      *
      * @return array<string, array{string}>
      */
@@ -216,7 +197,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -224,7 +205,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('errors.contents.0', 'Line 2 is not a KEY=value setting.');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/env-vars'));
@@ -239,7 +220,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -255,19 +236,19 @@ class EnvFileTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:326
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:45
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file/meta")
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:329
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:376
             // A classic project opens its site directory (the old panel's
             // `$application->path`); its home has no `project/` to write into.
             ->assertJsonPath('default_env_path', $application->domain.'/.env')
             ->assertJsonPath('default_env_dir', $application->domain)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:328
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:167
             ->assertJsonPath('is_dind', false)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:330
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:377
             ->assertJsonPath('app_type', 'custom')
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:426
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:374
             ->assertJsonPath('supports_restart', false);
     }
 
@@ -277,13 +258,13 @@ class EnvFileTest extends TestCase
         $application = $this->containerApplication($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:326
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:45
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file/meta")
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:329
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:376
             ->assertJsonPath('default_env_path', 'project/.env')
             ->assertJsonPath('default_env_dir', 'project')
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:328
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:167
             ->assertJsonPath('is_dind', true);
     }
 
@@ -299,14 +280,14 @@ class EnvFileTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('project/.env'))
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:360
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:499
             ->assertJsonPath('exists', true)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:363
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:23
             ->assertJsonPath('parsed.0.key', 'APP_KEY')
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:363
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:23
             ->assertJsonPath('parsed.0.value', 'abc');
     }
 
@@ -323,10 +304,10 @@ class EnvFileTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('project/.env'))
             ->assertStatus(502)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:367
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('message', 'The Engine did not answer whether the file exists.');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/files/download'));
@@ -346,10 +327,10 @@ class EnvFileTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('project/.env'))
             ->assertStatus(502)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:367
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('message', 'The Engine did not answer whether the file exists.');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/files/download'));
@@ -381,7 +362,7 @@ class EnvFileTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => $path,
                 'mode' => 'raw',
@@ -392,7 +373,7 @@ class EnvFileTest extends TestCase
             ])
             ->assertOk();
 
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:403
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585
         $response->assertJsonPath('restarted', false);
         // The old update() answered `{success, path, restarted}` with the
         // absolute path (ServerAccount/Instance/EnvFileController.php:107-110).
@@ -428,7 +409,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/*' => Http::response(['success' => true])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420 (the path comes from the editable field)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59 (the path comes from the editable field)
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => $path,
                 'mode' => 'raw',
@@ -436,7 +417,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('errors.path.0', 'Invalid file path.');
 
         Http::assertNothingSent();
@@ -470,7 +451,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/files/upload' => Http::response(['message' => 'Permission denied'], 400)]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -481,7 +462,7 @@ class EnvFileTest extends TestCase
             // The file manager's save answers the old "Cannot update file."
             // for an Engine 400 (FileManagerService::updateFile); the env
             // editor shows it as the key-0 alert.
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('errors.0.0', 'Cannot update file.');
 
         $this->assertSame(0, ActivityLog::query()->count());
@@ -496,7 +477,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/files/upload' => fn () => throw new ConnectionException('down')]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -515,7 +496,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/files/upload' => Http::response(['message' => 'Server Error'], 500)]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -544,12 +525,12 @@ class EnvFileTest extends TestCase
         // logged `user.hosting.env_file.update`, `/projects`
         // `…update.project` (packages/api/routes/api.php:643-648).
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", $body)
             ->assertOk();
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file", $body)
             ->assertOk();
 
@@ -580,22 +561,21 @@ class EnvFileTest extends TestCase
 
         // CA always sends all four (`views/instance/advanced/EnvFile.vue:419-428`);
         // the old PUT validated `mode`/`contents`/`restart` as required
-        // (ServerAccount/Instance/EnvFileController.php:81-86). A PUT with only
-        // `path` used to hit an undefined `contents` key and answer 500.
+        // (ServerAccount/Instance/EnvFileController.php:81-86).
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonValidationErrors(['mode', 'contents', 'restart']);
     }
 
     /**
      * The table editor saves the whole file. Deleting the last variable sends
-     * `contents: ""`, which the global ConvertEmptyStringsToNull used to turn
-     * into null (422); the env-file PUT is exempt, and an empty map clears the vars.
+     * `contents: ""`, which the global ConvertEmptyStringsToNull would turn
+     * into null; the env-file PUT is exempt, and an empty map clears the vars.
      */
     public function test_a_container_save_of_empty_contents_clears_the_engine_env_vars(): void
     {
@@ -606,7 +586,7 @@ class EnvFileTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/env-vars' => Http::response(['data' => ['keys' => []]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:500-505 (`Api.put(envFileUrl, {path, mode: 'raw', contents, restart})`; deleting the last variable, :478, sends `contents: ""`)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59 (`Api.put(envFileUrl, {path, mode: 'raw', contents, restart})`; deleting the last variable, :478, sends `contents: ""`)
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -614,7 +594,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertOk()
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:512 (`response.data.restarted`)
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585 (`response.data.restarted`)
             ->assertJsonPath('restarted', false);
 
         Http::assertSent(fn ($request) => $request->method() === 'PUT'
@@ -645,7 +625,7 @@ class EnvFileTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:500-505 (`Api.put(envFileUrl, {path, mode: 'raw', contents, restart})`; the CA's URL uses the `instances` segment)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59 (`Api.put(envFileUrl, {path, mode: 'raw', contents, restart})`; the CA's URL uses the `instances` segment)
             ->putJson("/api/server-accounts/{$application->id}/{$segment}/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'raw',
@@ -671,7 +651,7 @@ class EnvFileTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'xml',
@@ -679,7 +659,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonValidationErrors('mode');
     }
 
@@ -692,7 +672,7 @@ class EnvFileTest extends TestCase
         // Old text (ServerAccount/Instance/EnvFileController.php:148-150); the CA
         // shows `app_type` errors next to the editor.
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:420
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59
             ->putJson("/api/server-accounts/{$application->id}/projects/{$application->id}/env-file", [
                 'path' => 'project/.env',
                 'mode' => 'kv',
@@ -700,7 +680,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:413
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             ->assertJsonPath('errors.app_type.0', 'Environment file editing is not available for WordPress instances.');
 
         Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/files/put-contents'));
@@ -715,7 +695,7 @@ class EnvFileTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('../../etc/passwd'))
             ->assertStatus(422);
     }
@@ -732,14 +712,14 @@ class EnvFileTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('/home/site1/project/.env'))
             ->assertOk()
             // The Engine takes home-relative paths; the answer keeps the
             // absolute path the old show() returned.
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:359
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:52
             ->assertJsonPath('path', '/home/site1/project/.env')
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:363
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:23
             ->assertJsonPath('parsed.0.value', 'B');
 
         Http::assertSent(fn ($r) => str_contains($r->url(), '/files/exists') && $r['path'] === 'project/.env');
@@ -751,7 +731,7 @@ class EnvFileTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('/etc/passwd'))
             ->assertStatus(422);
 
@@ -768,8 +748,7 @@ class EnvFileTest extends TestCase
 
     public function test_the_env_file_update_returns_the_old_ca_shape(): void
     {
-        // A container save returns the old
-        // `{success, path, restarted}` shape, so the method no longer `never`s.
+        // A container save returns the old `{success, path, restarted}` shape.
         $returnType = (new \ReflectionMethod(EnvFileService::class, 'update'))->getReturnType();
 
         $this->assertInstanceOf(\ReflectionNamedType::class, $returnType);
@@ -789,12 +768,12 @@ class EnvFileTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:355
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:51
             ->getJson("/api/server-accounts/{$application->id}/instances/{$application->id}/env-file?path=".urlencode('project/.env'))
             ->assertStatus($status);
 
         if ($status === 422) {
-// CA reads: packages/client-area/src/views/instance/advanced/EnvFile.vue:367
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvConfirmModal.vue:186
             $response->assertJsonPath('errors.path.0', 'File is too large to edit.');
         }
     }
@@ -814,10 +793,8 @@ class EnvFileTest extends TestCase
     }
 
     /**
-     * The classic read and the `.env` parser left
-     * client-area-legacy – the Engine does not own a classic `.env`,
-     * so they are the env editor's own code, without `@legacy`
-     * markers, and the `ClassicEnvFileReader`/`EnvFileFormat` seams are gone.
+     * The Engine does not own a classic `.env`, so its read and parser are the
+     * env editor's own code, without `@legacy` markers.
      */
     public function test_the_env_file_code_is_controller_code(): void
     {
@@ -833,7 +810,7 @@ class EnvFileTest extends TestCase
 
     public function test_env_file_requires_authentication(): void
     {
-// CA: packages/client-area/src/views/instance/advanced/EnvFile.vue:326
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:45
         $this->getJson('/api/server-accounts/1/instances/1/env-file/meta')->assertUnauthorized();
     }
 }

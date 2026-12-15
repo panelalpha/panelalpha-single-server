@@ -18,7 +18,7 @@ final class MysqlUserRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'regex:/^[A-Za-z_-][A-Za-z0-9_-]*$/', 'min:1', 'max:'.self::NAME_MAX_LENGTH],
+            'name' => ['required', 'string', 'regex:'.MysqlDatabaseRequest::NAME_PATTERN, 'min:1', 'max:'.self::NAME_MAX_LENGTH],
             'password' => ['required', 'string', 'min:8', 'max:255'],
         ];
     }

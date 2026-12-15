@@ -122,11 +122,23 @@ final class LabelService
      * Returns the unassigned row (it carries the title and colour the activity
      * log needs); a missing label is rejected, never returned as null.
      *
-     * @throws ValidationException when the application has no such label
+     * Only the user's own label comes off: a collaborator with label rights
+     * could otherwise take the owner's labels off the owner's project.
+     *
+     * @throws ValidationException when the application has no such label of the user's
      */
-    public function unassign(Application $application, string $title): ApplicationLabel
+    public function unassign(Application $application, Authenticatable $user, string $title): ApplicationLabel
     {
-        $row = $application->applicationLabels()->where('title', $title)->first();
+        $label = Label::query()
+            ->where('user_id', $user->getAuthIdentifier())
+            ->where('title', $title)
+            ->first();
+
+        // A copy attached before `label_id` existed matches by title, as on delete.
+        $row = $label === null ? null : $application->applicationLabels()
+            ->where('title', $title)
+            ->where(fn ($query) => $query->where('label_id', $label->id)->orWhereNull('label_id'))
+            ->first();
 
         if ($row === null) {
             throw ValidationException::withMessages(['title' => ['Label not found.']]);

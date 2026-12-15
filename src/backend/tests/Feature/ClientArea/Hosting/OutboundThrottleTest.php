@@ -46,10 +46,10 @@ class OutboundThrottleTest extends TestCase
     private function exhaustOutbound(User $user): void
     {
         for ($i = 0; $i < 10; $i++) {
-// CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456
             $this->actingAs($user)->postJson('/api/projects/git-branches', [])->assertStatus(422);
         }
-// CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456
         $this->actingAs($user)->postJson('/api/projects/git-branches', [])->assertStatus(429);
     }
 
@@ -58,9 +58,9 @@ class OutboundThrottleTest extends TestCase
         $user = User::factory()->create();
 
         $this->requestsUntilThrottled($user, fn (int $i) => $i % 2 === 0
-// CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456
             ? $this->postJson('/api/projects/git-branches', [])
-// CA: packages/client-area/src/components/onboarding/OnboardingEnvVarsModal.vue:239
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:462
             : $this->postJson('/api/projects/preview-env-example', []));
     }
 
@@ -71,9 +71,9 @@ class OutboundThrottleTest extends TestCase
         // Both spellings share the bucket; an unknown domain is a 422 that never
         // opens a socket.
         $this->requestsUntilThrottled($user, fn (int $i) => $i % 2 === 0
-// CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287
             ? $this->getJson('/api/projects/onboarding/ssl-certificate?domain=foreign.example.com')
-// CA: packages/client-area/src/mixins/Onboarding/SuperQuickOnboardingMixin.js:72
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:287
             : $this->getJson('/api/instances/onboarding/ssl-certificate?domain=foreign.example.com'));
     }
 
@@ -88,7 +88,7 @@ class OutboundThrottleTest extends TestCase
         $this->exhaustOutbound($user);
 
         // A foreign domain is refused before the Engine certificate is read.
-// CA: packages/client-area/src/apis/Hosting.js:47
+// CA: src/frontend/client-area/src/entities/project/instance-ssl.api.ts:11
         $this->requestsUntilThrottled($user, fn () => $this->getJson(
             "/api/server-accounts/{$application->id}/ssl/certificate/detected?domain=foreign.example.com",
         ), 120);
@@ -105,9 +105,9 @@ class OutboundThrottleTest extends TestCase
         $this->exhaustOutbound($user);
 
         $this->requestsUntilThrottled($user, fn (int $i) => $i % 2 === 0
-// CA: packages/client-area/src/components/cards/SecurityInfoCard.vue:199
+// CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:100
             ? $this->getJson("/api/projects/{$application->id}/ssl/certificate/detected-by-url")
-// CA: packages/client-area/src/components/cards/SecurityInfoCard.vue:199
+// CA: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:100
             : $this->getJson("/api/instances/{$application->id}/ssl/certificate/detected-by-url"), 120);
     }
 
@@ -118,9 +118,9 @@ class OutboundThrottleTest extends TestCase
 
         // Missing fields → 422 before the service (and thus before any host guard).
         $this->requestsUntilThrottled($user, fn (int $i) => $i % 2 === 0
-// CA: packages/client-area/src/views/instance/advanced/Git.vue:1199
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533
             ? $this->postJson("/api/projects/{$application->id}/git/connect", [])
-// CA: packages/client-area/src/mixins/GitActionsMixin.js:464
+// CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:114
             : $this->putJson("/api/projects/{$application->id}/git/credentials", []));
     }
 
@@ -130,10 +130,8 @@ class OutboundThrottleTest extends TestCase
         Http::fake(['api.wordpress.org/*' => Http::response(['offers' => [], 'themes' => [], 'info' => []])]);
         $user = User::factory()->create();
 
-        // 11 calls to each spelling (the whole outbound bucket) still answer,
-        // because the fixed third-party host keeps the old route's (absent)
-        // throttle. Re-adding `throttle:outbound` makes that spelling's 11th
-        // call a 429 and fails here.
+        // 11 calls to each spelling (the whole outbound bucket) still answer:
+        // the fixed third-party host keeps the old route's (absent) throttle.
         for ($i = 0; $i < 11; $i++) {
             foreach ([
                 '/api/projects/wordpress-versions',
@@ -141,7 +139,7 @@ class OutboundThrottleTest extends TestCase
                 '/api/projects/onboarding/themes',
                 '/api/instances/onboarding/themes',
             ] as $path) {
-// CA: packages/client-area/src/components/onboarding/OnboardingStandardFormModal.vue:1003
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:250
                 $this->actingAs($user)->getJson($path)->assertOk();
             }
         }

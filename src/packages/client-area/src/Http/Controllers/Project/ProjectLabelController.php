@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Http\Requests\Project\ProjectLabelRequest;
@@ -27,9 +28,8 @@ final class ProjectLabelController extends Controller
 
         $label = $this->labels->assign($application, $this->authenticatedUser($request), Payload::string($validated['title'] ?? ''));
 
-        // The CA renders `payload["…Label:<id>"]`. A FormRequest
-        // copies the attribute bag, so set it on the canonical request.
-        request()->attributes->set('activity', [
+        // The CA renders `payload["…Label:<id>"]`.
+        RequestActivity::attach([
             'App\\Models\\Label:'.$label->id => ['title' => $label->title, 'color' => $label->color],
         ]);
 
@@ -40,9 +40,9 @@ final class ProjectLabelController extends Controller
     {
         $validated = $request->validated();
 
-        $row = $this->labels->unassign($application, Payload::string($validated['title'] ?? ''));
+        $row = $this->labels->unassign($application, $this->authenticatedUser($request), Payload::string($validated['title'] ?? ''));
 
-        request()->attributes->set('activity', [
+        RequestActivity::attach([
             'App\\Models\\Label:'.($row->label_id ?? '') => ['title' => $row->title, 'color' => $row->color],
         ]);
 

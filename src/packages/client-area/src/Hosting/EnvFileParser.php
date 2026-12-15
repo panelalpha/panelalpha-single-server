@@ -3,9 +3,7 @@
 namespace PanelAlpha\ClientArea\Hosting;
 
 /**
- * Ported verbatim from the old panel's `App\Lib\Helpers\EnvFileParser`.
- * The env editor's one `.env` parser: it moved here from client-area-legacy
- * with the classic read, which is no longer an Engine-gap workaround.
+ * The env editor's `.env` parser, ported from the old panel.
  *
  * Parse a .env file into a list of rows. Each row is one of:
  *   - ['type' => 'variable', 'key' => 'KEY', 'value' => 'value']

@@ -11,6 +11,7 @@ use PanelAlpha\ClientArea\Http\Requests\Hosting\MysqlDatabaseRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\MysqlPrivilegesRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\MysqlUpdateUserRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\MysqlUserRequest;
+use PanelAlpha\ClientArea\Http\Requests\Hosting\PhpmyadminSsoRequest;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -100,7 +101,7 @@ final class MysqlController extends Controller
         return response()->json($this->service->serverInfo($application));
     }
 
-    public function phpmyadminSso(Application $application): JsonResponse
+    public function phpmyadminSso(PhpmyadminSsoRequest $request, Application $application): JsonResponse
     {
         return response()->json($this->service->phpmyadminSso($application));
     }

@@ -5,8 +5,8 @@ namespace PanelAlpha\ClientArea\Http\Presenters;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * Shapes the application-user SSO answer the Client Area reads (migration
- * section J): `{data: {sso_url}}`. The Engine names the URL `url` in one build
+ * Shapes the application-user SSO answer the Client Area reads:
+ * `{data: {sso_url}}`. The Engine names the URL `url` in one build
  * and `sso_url` in another, so both are accepted.
  */
 final class AppUserPresenter

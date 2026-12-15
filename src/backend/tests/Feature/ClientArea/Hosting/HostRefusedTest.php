@@ -116,22 +116,22 @@ final class HostRefusedTest extends TestCase
             'engine.example.com/api/source/inspect' => Http::response(self::refusal('source'), 422),
         ]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:230 (POST /instances/test-git-url)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:235 / :237 (result.success / result.error_message)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:450 (POST /instances/test-git-url)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 / :237 (result.success / result.error_message)
         $this->actingAs($user)
             ->postJson('/api/projects/test-git-url', ['repo_url' => self::REPO])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => self::PANEL_REFUSAL]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:248 (POST /instances/git-branches)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:254 / :255 (branches / default_branch)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:456 (POST /instances/git-branches)
+        // CA reads: src/frontend/client-area/src/views/onboarding/env-vars.ts:82 / :255 (branches / default_branch)
         $this->actingAs($user)
             ->postJson('/api/projects/git-branches', ['repo_url' => self::REPO])
             ->assertOk()
             ->assertJson(['success' => false, 'error_message' => 'Could not read the repository.', 'branches' => []]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingDeployFromGitModal.vue:268 (POST /instances/preview-env-example)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingEnvVarsModal.vue:241 (has_example / variables)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:462 (POST /instances/preview-env-example)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60 (has_example / variables)
         $this->actingAs($user)
             ->postJson('/api/projects/preview-env-example', ['repo_url' => self::REPO])
             ->assertOk()
@@ -148,7 +148,7 @@ final class HostRefusedTest extends TestCase
         // Engine: core/app/Lib/Project/ProjectCreator.php:326-331 -> assertRepositoryReachable() (field git_repo)
         Http::fake(['engine.example.com/api/projects' => Http::response(self::refusal('git_repo'), 422)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -156,7 +156,7 @@ final class HostRefusedTest extends TestCase
                 'repo_url' => self::REPO,
                 'branch' => 'main',
             ])
-            // CA reads: packages/client-area/src/apis/Api.js:80 (`host: <message>`, as the panel guard's refusal)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519 (`host: <message>`, as the panel guard's refusal)
             ->assertStatus(422)
             ->assertExactJson(['message' => self::PANEL_REFUSAL, 'errors' => ['host' => [self::PANEL_REFUSAL]]]);
     }
@@ -167,14 +167,14 @@ final class HostRefusedTest extends TestCase
         // Engine: core/app/Lib/Project/ProjectCreator.php:326-331 -> assertRepositoryReachable() (field git_repo)
         Http::fake(['engine.example.com/api/projects' => Http::response(self::refusal('git_repo'), 422)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1561
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
         $this->actingAs($user)
             ->postJson('/api/services/'.VirtualService::ID.'/domains', [
                 'domain' => 'shop.example.com',
                 'source_type' => 'git',
                 'repo_url' => self::REPO,
             ])
-            // CA reads: packages/client-area/src/apis/Api.js:80 (`host: <message>`)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310 (`host: <message>`)
             ->assertStatus(422)
             ->assertJsonPath('errors.host.0', self::PANEL_REFUSAL)
             ->assertJsonMissingPath('errors.git_repo');
@@ -190,7 +190,7 @@ final class HostRefusedTest extends TestCase
         // Engine: core/app/Lib/Project/ProjectCreator.php:289-293 -> resolvedSource() (SourceAttacher.php:38, field git_repo)
         Http::fake(['engine.example.com/api/projects/site1/source' => Http::response(self::refusal('git_repo'), 422)]);
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:612
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
         $this->actingAs($user)
             ->postJson('/api/projects/deploy', [
                 'service_id' => VirtualService::ID,
@@ -199,7 +199,7 @@ final class HostRefusedTest extends TestCase
                 'repo_url' => self::REPO,
                 'branch' => 'main',
             ])
-            // CA reads: packages/client-area/src/apis/Api.js:80 (`host: <message>`)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:519 (`host: <message>`)
             ->assertStatus(422)
             ->assertJsonPath('errors.host.0', self::PANEL_REFUSAL);
     }
@@ -211,7 +211,7 @@ final class HostRefusedTest extends TestCase
         // Engine: core/app/Lib/Git/GitActions.php:185-190 -> EgressGuard::problem() (field repo_url)
         Http::fake(['engine.example.com/api/projects/site1/git/connect' => Http::response(self::refusal('repo_url'), 422)]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Git.vue:1199 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:533 (`Api.post('/instances/{id}/git/connect', buildConnectPayload())`; body Git.vue:1142-1148)
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/connect", [
                 'repo_url' => self::REPO,
@@ -219,7 +219,7 @@ final class HostRefusedTest extends TestCase
                 'auth_type' => null,
                 'token' => null,
             ])
-            // CA reads: packages/client-area/src/apis/Api.js:80 (`host: <message>`)
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (`host: <message>`)
             ->assertStatus(422)
             ->assertJsonPath('errors.host.0', self::PANEL_REFUSAL)
             ->assertJsonMissingPath('errors.repo_url');

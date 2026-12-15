@@ -41,7 +41,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1', ['details' => ['template' => 'dind']]),
         ]])]);
-// CA: packages/client-area/src/apis/Instances.js:76
+// CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -61,28 +61,27 @@ class ProxyRuleContainerTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:61
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:94
             ->getJson('/api/services/'.VirtualService::ID.'/proxy-rules')
             ->assertOk()
-// CA reads: packages/client-area/src/apis/Hosting.js:61
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:94
             ->assertJsonCount(1, 'data')
-// CA reads: packages/client-area/src/apis/Hosting.js:61
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:70
             ->assertJsonPath('data.0.username', 'site1')
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:63
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.ts:312
             ->assertJsonPath('data.0.listen_ip', '*')
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:63
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.ts:114
             ->assertJsonPath('data.0.listen_port', 80)
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:66
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.ts:150
             ->assertJsonPath('data.0.server_name', 'site1.example.com')
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:69
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.ts:143
             ->assertJsonPath('data.0.upstream_protocol', 'http')
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:69
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.ts:183
             ->assertJsonPath('data.0.upstream_host', 'site1')
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:69
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.ts:114
             ->assertJsonPath('data.0.upstream_port', 8080)
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:117
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:510
             ->assertJsonPath('data.0.transport', 'http')
-// CA reads: packages/client-area/src/views/hosting/ProxyRules.vue:89
             ->assertJsonPath('data.0.is_generated', false);
     }
 
@@ -95,7 +94,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules' => Http::response(['data' => ['id' => 3]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -109,6 +108,55 @@ class ProxyRuleContainerTest extends TestCase
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/api/proxy-rules')
             && $request['owner_scope'] === 'user'
             && $request['username'] === 'site1');
+    }
+
+    public function test_create_a_tcp_rule_without_a_server_name(): void
+    {
+        $user = User::factory()->create();
+        $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/ProxyRuleController.php:132 -> store (a tcp or udp rule has no server name)
+        Http::fake(['engine.example.com/api/proxy-rules' => Http::response(['data' => ['id' => 4]])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119 (same route; a tcp rule without `server_name` is sent only by client-area-next)
+            ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
+                'transport' => 'tcp',
+                'listen_port' => 9091,
+                'server_name' => null,
+                'upstream_host' => 'site1',
+                'upstream_port' => 9090,
+                'upstream_protocol' => null,
+            ])
+            ->assertStatus(201);
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/api/proxy-rules')
+            && $request['transport'] === 'tcp'
+            && $request['listen_port'] === 9091
+            && $request['upstream_port'] === 9090
+            && ! array_key_exists('server_name', $request->data())
+            && $request['username'] === 'site1');
+    }
+
+    public function test_an_http_rule_needs_a_server_name(): void
+    {
+        $user = User::factory()->create();
+        $this->application($user);
+        Http::fake();
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
+            ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
+                'transport' => 'http',
+                'listen_port' => 8080,
+                'upstream_host' => 'site1',
+                'upstream_port' => 8080,
+            ])
+            ->assertStatus(422)
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096 (errors)
+            ->assertJsonValidationErrors(['server_name']);
+
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/api/proxy-rules'));
     }
 
     /**
@@ -139,17 +187,17 @@ class ProxyRuleContainerTest extends TestCase
         ];
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', $body)
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Containers.vue:885 (`Api.getErrorMessage(e)`)
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonPath('errors.listen_port', ['site1.example.com already has a public URL on port 8080. Choose another port, or remove that URL first.']);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', $body)
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Containers.vue:885 (`Api.getErrorMessage(e)`)
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonPath('errors.listen_port', ['The listen port field must be at least 1.']);
     }
 
@@ -159,7 +207,7 @@ class ProxyRuleContainerTest extends TestCase
         $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -179,7 +227,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules/2' => Http::response(['data' => ['id' => 2, 'username' => 'someone-else']])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:64
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:137
             ->deleteJson('/api/services/'.VirtualService::ID.'/proxy-rules/2')
             ->assertNotFound();
     }
@@ -195,7 +243,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules/2' => Http::response(['data' => ['id' => 2, 'username' => 'someone-else', 'server_name' => 'foreign.example.com']])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/2', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
@@ -220,7 +268,7 @@ class ProxyRuleContainerTest extends TestCase
         $this->denyPrivilege('hosting.manage_proxy_routing');
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
@@ -241,14 +289,14 @@ class ProxyRuleContainerTest extends TestCase
         // Old store() refused an IP listen address with a keyed 422 and this
         // exact text (old ProxyRuleController::store: `server_name`).
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
                 'server_name' => TestNetwork::public(7),
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:63
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonPath('errors.server_name.0', 'Select a domain; IP listen addresses are not allowed in Client Area.');
 
         Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && str_contains($r->url(), '/proxy-rules/1'));
@@ -263,14 +311,14 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules/1' => Http::response(['data' => ['id' => 1, 'username' => 'site1', 'server_name' => 'site1.example.com']])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
                 'server_name' => 'other.example.com',
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:63
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonValidationErrors(['server_name']);
 
         Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && str_contains($r->url(), '/proxy-rules/1'));
@@ -288,14 +336,14 @@ class ProxyRuleContainerTest extends TestCase
         // than the rule's own username (Engine ProxyRuleUpstream.php:16-24); the
         // panel answers that 422 up front instead of writing.
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'someone-else',
                 'upstream_port' => 8080,
                 'server_name' => 'site1.example.com',
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:63
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonPath(
                 'errors.upstream_host.0',
                 "The upstream must be the project's own app, 'site1': a project's rule cannot reach another project, the engine's services or the host.",
@@ -355,7 +403,7 @@ class ProxyRuleContainerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
@@ -413,7 +461,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules' => Http::response(['data' => ['id' => 3]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -480,12 +528,12 @@ class ProxyRuleContainerTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:61
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:94
             ->getJson('/api/services/'.VirtualService::ID.'/proxy-rules')
             ->assertOk()
-// CA reads: packages/client-area/src/apis/Hosting.js:61
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:94
             ->assertJsonCount(1, 'data')
-// CA reads: packages/client-area/src/apis/Hosting.js:61
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:70
             ->assertJsonPath('data.0.username', 'site1');
     }
 
@@ -499,7 +547,7 @@ class ProxyRuleContainerTest extends TestCase
         $this->denyPrivilege('hosting.manage_proxy_routing');
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -517,10 +565,9 @@ class ProxyRuleContainerTest extends TestCase
         $user = User::factory()->create();
         $this->application($user);
 
-        // The missing ValidationException import turned this into a 500;
-        // it must be the old keyed 422.
+        // The old keyed 422.
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -529,7 +576,7 @@ class ProxyRuleContainerTest extends TestCase
                 'upstream_port' => 8080,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:62
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonPath('errors.server_name.0', 'Select a domain; IP listen addresses are not allowed in Client Area.');
     }
 
@@ -539,7 +586,7 @@ class ProxyRuleContainerTest extends TestCase
         $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -548,7 +595,7 @@ class ProxyRuleContainerTest extends TestCase
                 'upstream_port' => 8080,
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:62
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonValidationErrors(['server_name']);
     }
 
@@ -557,7 +604,7 @@ class ProxyRuleContainerTest extends TestCase
      * panel (packages/api ProxyRuleController.php:141, `required|string`, an IP
      * refused). v1 takes the Engine's rule: only one of the project's own names,
      * exactly – a subdomain or a wildcard of it is refused before the Engine is
-     * called, like the Engine itself would (live suite, ProxyRuleTest).
+     * called, like the Engine itself would.
      */
     public function test_create_proxy_rule_refuses_a_subdomain_of_the_projects_domain(): void
     {
@@ -568,7 +615,7 @@ class ProxyRuleContainerTest extends TestCase
 
         foreach (['proxy.site1.example.com', '*.site1.example.com'] as $name) {
             $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
                 ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                     'transport' => 'http',
                     'listen_port' => 80,
@@ -577,7 +624,7 @@ class ProxyRuleContainerTest extends TestCase
                     'upstream_port' => 8080,
                 ])
                 ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:62
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
                 ->assertJsonPath('errors.server_name.0', 'The server name is not a domain of this project.');
         }
 
@@ -589,22 +636,104 @@ class ProxyRuleContainerTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/User/ContainerController.php:80 -> containers index
-        // Engine: core/app/System/Project/Dind/ContainerOperations.php:52 -> `docker compose ps --format json`
+        // Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index
         Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
-            ['Service' => 'web', 'State' => 'running', 'Status' => 'Up', 'Image' => 'nginx'],
+            ['name' => 'site1-web-1', 'service' => 'web', 'status' => 'running', 'status_text' => 'Up 5 hours (healthy)', 'health' => 'healthy', 'image' => 'nginx', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0],
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:81
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72
             ->getJson('/api/services/'.VirtualService::ID.'/containers')
             ->assertOk()
-// CA reads: packages/client-area/src/apis/Hosting.js:81
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:70
             ->assertJsonPath('data.0.account.username', 'site1')
-// CA reads: packages/client-area/src/views/hosting/Containers.vue:520
-            ->assertJsonPath('data.0.containers.0.Service', 'web')
-// CA reads: packages/client-area/src/views/hosting/Containers.vue:522
-            ->assertJsonPath('data.0.containers.0.State', 'running');
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:39 (each container as the Engine documents it)
+            ->assertExactJson(['data' => [[
+                'account' => ['id' => $application->id, 'username' => 'site1', 'domain' => $application->domain],
+                'containers' => [['name' => 'site1-web-1', 'service' => 'web', 'status' => 'running', 'status_text' => 'Up 5 hours (healthy)', 'health' => 'healthy', 'image' => 'nginx', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0]],
+            ]]]);
+    }
+
+    public function test_containers_of_one_project_ask_the_engine_only_about_it(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:177 -> projects listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [
+                $this->engineProject(10, 'site1', ['details' => ['template' => 'dind']]),
+                $this->engineProject(11, 'site2', ['details' => ['template' => 'dind']]),
+            ]]),
+            // Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index
+            'engine.example.com/api/projects/site2/containers' => Http::response(['data' => []]),
+        ]);
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        $application = Application::query()->where('engine_username', 'site2')->firstOrFail();
+        $url = '/api/services/'.VirtualService::ID.'/containers?account=';
+
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (the new Client Area adds `?account=` for one project)
+        $this->actingAs($user)->getJson($url.$application->id)
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (one group per account)
+            ->assertJsonCount(1, 'data')
+            // CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:56
+            ->assertJsonPath('data.0.account.id', $application->id);
+        Http::assertNotSent(fn ($request): bool => str_ends_with($request->url(), '/api/projects/site1/containers'));
+
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72
+        // CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72 (no group)
+        $this->actingAs($user)->getJson($url.'999999')->assertOk()->assertExactJson(['data' => []]);
+    }
+
+    public function test_containers_carry_their_ports_when_the_engine_sends_publishers(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Lib/Deploy/Compose/ComposePsRow.php:58 -> `Publishers`, built at :79-97
+        Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
+            ['Name' => 'site1-web-1', 'Service' => 'web', 'State' => 'running', 'Status' => 'Up 5 hours', 'Health' => '', 'Image' => 'nginx', 'CreatedAt' => '2026-11-20 10:00:00 +0000 UTC', 'ExitCode' => 0, 'Publishers' => [
+                ['URL' => TestNetwork::ANY, 'TargetPort' => 80, 'PublishedPort' => 8080, 'Protocol' => 'tcp'],
+                ['URL' => '', 'TargetPort' => 9000, 'PublishedPort' => 0, 'Protocol' => 'tcp'],
+            ]],
+        ]])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72
+            ->getJson('/api/services/'.VirtualService::ID.'/containers')
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:56 (`containers[].ports`, the ContainerPort type of the new Client Area's containers.api.ts:13-18,40-41)
+            ->assertJsonPath('data.0.account.id', $application->id)
+            ->assertJsonPath('data.0.containers.0.ports', [
+                ['target_port' => 80, 'published_port' => 8080, 'protocol' => 'tcp', 'host_ip' => TestNetwork::ANY],
+                ['target_port' => 9000, 'published_port' => 0, 'protocol' => 'tcp', 'host_ip' => null],
+            ]);
+    }
+
+    /**
+     * An Engine before 2.5.0 answers compose's `ps --format json` rows: the
+     * Client Area still receives the documented keys, without the ports.
+     */
+    public function test_an_older_engines_compose_rows_reach_the_client_area_in_the_documented_shape(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/System/Project/Dind/ContainerOperations.php:58 -> getContainers, `docker compose ps --format json` rows (the containers list before 2.5.0)
+        Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
+            ['Name' => 'site1-web-1', 'Service' => 'web', 'State' => 'exited', 'Status' => 'Exited (137) 3 minutes ago', 'Health' => '', 'Image' => 'nginx', 'CreatedAt' => '2026-11-20 10:00:00 +0000 UTC', 'ExitCode' => 137, 'Ports' => '80/tcp', 'Labels' => 'a=b'],
+        ]])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72
+            ->getJson('/api/services/'.VirtualService::ID.'/containers')
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:39
+            ->assertExactJson(['data' => [[
+                'account' => ['id' => $application->id, 'username' => 'site1', 'domain' => $application->domain],
+                'containers' => [['name' => 'site1-web-1', 'service' => 'web', 'status' => 'exited', 'status_text' => 'Exited (137) 3 minutes ago', 'health' => null, 'image' => 'nginx', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 137]],
+            ]]]);
     }
 
     /**
@@ -620,25 +749,25 @@ class ProxyRuleContainerTest extends TestCase
             $this->engineProject(10, 'site1', ['details' => ['template' => 'dind']]),
             $this->engineProject(11, 'site2', ['details' => ['template' => 'dind']]),
         ]])]);
-// CA: packages/client-area/src/apis/Instances.js:76
+// CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         Http::fake([
-            // Engine: core/app/Http/Controllers/User/ContainerController.php:80 -> containers index
+            // Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index
             'engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
-                ['Service' => 'web', 'State' => 'running'],
+                ['name' => 'site1-web-1', 'service' => 'web', 'status' => 'running', 'status_text' => 'Up 2 hours', 'health' => null, 'image' => 'nginx', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0],
             ]]),
             // Engine: core/app/Exceptions/Handler.php:186 -> a 5xx answer for one project
             'engine.example.com/api/projects/site2/containers' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: packages/client-area/src/apis/Hosting.js:81
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:72
         $response = $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/containers')
             ->assertOk();
 
         $groups = collect($response->json('data'))->keyBy('account.username');
-        $this->assertSame(['web'], array_column($groups['site1']['containers'], 'Service'));
+        $this->assertSame(['web'], array_column($groups['site1']['containers'], 'service'));
         $this->assertSame([], $groups['site2']['containers']);
     }
 
@@ -656,7 +785,7 @@ class ProxyRuleContainerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:83
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:100
             ->postJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/action', ['action' => 'restart'])
             ->assertOk();
 
@@ -664,7 +793,7 @@ class ProxyRuleContainerTest extends TestCase
         $this->assertSame('user.hosting.service_container.project_action', ActivityLog::query()->latest('id')->value('action'));
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:84
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:105
             ->postJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/action', ['action' => 'restart'])
             ->assertOk();
 
@@ -672,16 +801,16 @@ class ProxyRuleContainerTest extends TestCase
         $this->assertSame('user.hosting.service_container.service_action', ActivityLog::query()->latest('id')->value('action'));
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines=10')
             ->assertOk()
-// CA reads: packages/client-area/src/apis/Hosting.js:85
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->assertJsonPath('data', 'line1');
     }
 
     /**
      * The old panel accepted `down` (compose down: stop and remove every
-     * container); v1 offers no Down any more and refuses it before the Engine.
+     * container); v1 offers no Down and refuses it before the Engine.
      */
     public function test_the_down_project_action_is_refused(): void
     {
@@ -689,13 +818,33 @@ class ProxyRuleContainerTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:83 (the old Down sent `{action: 'down'}`, Containers.vue:765)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:100 (the old Down sent `{action: 'down'}`, Containers.vue:765)
             ->postJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/action', ['action' => 'down'])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Containers.vue:771 (`Api.getErrorMessage(e)`)
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonValidationErrors(['action']);
 
         Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/containers/action'));
+    }
+
+    /**
+     * `start` is what the per-service action and the MCP tool call it; the
+     * Engine starts a whole project with `up`. The account route refused
+     * `start`, so a script could stop a project there but not start it.
+     */
+    public function test_the_project_start_action_starts_it_as_up(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/User/ContainerController.php:106 -> containers projectAction (action up|stop|restart|down|pull)
+        Http::fake(['engine.example.com/api/projects/site1/containers/action' => Http::response(['exit_code' => 0, 'stdout' => '', 'stderr' => ''])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:100 (the page sends `up`; `start` is the per-service action's name, :105)
+            ->postJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/action', ['action' => 'start'])
+            ->assertOk();
+
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/containers/action') && $request['action'] === 'up');
     }
 
     public function test_container_logs_cap_the_lines_and_reject_a_bad_service_name(): void
@@ -711,20 +860,20 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/containers/web/logs*' => Http::response(['data' => 'line1'])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines=900')
             ->assertOk()
-// CA reads: packages/client-area/src/apis/Hosting.js:85
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->assertJsonPath('data', 'line1');
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/containers/web/logs')
             && $request['lines'] === 500);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web%20bad/logs')
             ->assertStatus(422)
-// CA reads: packages/client-area/src/apis/Hosting.js:85
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
             ->assertJsonPath('message', 'Invalid service name');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'bad/logs'));
@@ -737,13 +886,12 @@ class ProxyRuleContainerTest extends TestCase
 
         // The old route cast the raw query with `(int)`
         // (ServiceContainerController::logs:219), so a non-numeric value reads as
-        // 0 and a numeric prefix keeps its digits; a later typing pass replaced
-        // that with an `is_numeric` default of 200.
+        // 0 and a numeric prefix keeps its digits.
         // Engine: core/app/Http/Controllers/User/ContainerController.php:209 → {data: <log string>}
         Http::fake(['engine.example.com/api/projects/site1/containers/web/logs*' => Http::response(['data' => 'line1'])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines=abc')
             ->assertOk();
 
@@ -751,7 +899,7 @@ class ProxyRuleContainerTest extends TestCase
             && $request['lines'] === 0);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines=12abc')
             ->assertOk();
 
@@ -770,7 +918,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/containers/web/logs*' => Http::response(['data' => 'line1'])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines[]=5')
             ->assertOk();
 
@@ -790,10 +938,10 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/containers/web/logs*' => Http::response(['data' => 'line1'])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:85
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs')
             ->assertOk()
-// CA reads: packages/client-area/src/apis/Hosting.js:85
+// CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->assertJsonPath('data', 'line1');
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/containers/web/logs')
@@ -807,7 +955,7 @@ class ProxyRuleContainerTest extends TestCase
 
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/apis/Hosting.js:85
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines=10')
             ->assertStatus(503);
@@ -821,7 +969,7 @@ class ProxyRuleContainerTest extends TestCase
         // Engine: core/app/Http/Controllers/User/ContainerController.php:197 -> containers logs
         Http::fake(['engine.example.com/*' => Http::response(['message' => 'boom'], 500)]);
 
-        // CA: packages/client-area/src/apis/Hosting.js:85
+        // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs?lines=10')
             ->assertStatus(502);
@@ -829,9 +977,8 @@ class ProxyRuleContainerTest extends TestCase
 
     public function test_proxy_rule_request_has_no_no_op_prepare_for_validation(): void
     {
-        // The empty prepareForValidation() was dead code; the IP refusal lives
-        // in the service with the old text. The base FormRequest
-        // declares the hook, so the test checks the declaring class.
+        // The IP refusal lives in the service with the old text. The base
+        // FormRequest declares the hook, so the test checks the declaring class.
         $method = new \ReflectionMethod(ProxyRuleRequest::class, 'prepareForValidation');
 
         $this->assertNotSame(ProxyRuleRequest::class, $method->getDeclaringClass()->getName());
@@ -839,7 +986,7 @@ class ProxyRuleContainerTest extends TestCase
 
     public function test_proxy_rules_require_authentication(): void
     {
-// CA: packages/client-area/src/apis/Hosting.js:61
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:94
         $this->getJson('/api/services/'.VirtualService::ID.'/proxy-rules')->assertUnauthorized();
     }
 
@@ -857,7 +1004,7 @@ class ProxyRuleContainerTest extends TestCase
         $this->denyPrivilege('hosting.manage_proxy_routing');
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:64
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:137
             ->deleteJson('/api/services/'.VirtualService::ID.'/proxy-rules/1')
             ->assertForbidden();
 
@@ -872,7 +1019,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules' => fn () => throw new ConnectionException('down')]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:62
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119
             ->postJson('/api/services/'.VirtualService::ID.'/proxy-rules', [
                 'transport' => 'http',
                 'listen_port' => 80,
@@ -896,7 +1043,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules/1' => fn () => throw new ConnectionException('down')]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
@@ -915,7 +1062,7 @@ class ProxyRuleContainerTest extends TestCase
         Http::fake(['engine.example.com/api/proxy-rules/1' => fn () => throw new ConnectionException('down')]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:64
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:137
             ->deleteJson('/api/services/'.VirtualService::ID.'/proxy-rules/1')
             ->assertStatus(503);
 
@@ -959,7 +1106,7 @@ class ProxyRuleContainerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:63
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132
             ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
                 'upstream_host' => 'site1',
                 'upstream_port' => 8080,
@@ -994,7 +1141,7 @@ class ProxyRuleContainerTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/apis/Hosting.js:64
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:137
             ->deleteJson('/api/services/'.VirtualService::ID.'/proxy-rules/1')
             ->assertStatus($status);
 
@@ -1026,7 +1173,7 @@ class ProxyRuleContainerTest extends TestCase
             $path .= '/1';
         }
 
-// CA: packages/client-area/src/apis/Hosting.js:61
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:94
         $this->json($method, $path, $payload)->assertUnauthorized();
     }
 }

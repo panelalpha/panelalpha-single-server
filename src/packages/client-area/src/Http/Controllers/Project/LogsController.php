@@ -4,12 +4,11 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
-use PanelAlpha\EngineClient\Api\FilesApi;
 use PanelAlpha\ClientArea\Hosting\LogService;
+use PanelAlpha\ClientArea\Http\EngineStream;
 use PanelAlpha\ClientArea\Http\Requests\Project\LogPageRequest;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
-use Psr\Http\Message\StreamInterface;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -18,6 +17,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 final class LogsController extends Controller
 {
+    /** A log download's type: the default `text/html` could be rendered, and access logs hold request URLs. */
+    private const TEXT_LOG = 'text/plain; charset=UTF-8';
+
     public function __construct(private readonly LogService $logs) {}
 
     public function webserverIndex(Application $application): JsonResponse
@@ -49,10 +51,12 @@ final class LogsController extends Controller
     public function webserverDownload(Application $application, string $filename): StreamedResponse
     {
         // Open the Engine stream before the response is sent: a down Engine then
-        // still answers 503/404 instead of an empty 200 (S4g).
+        // still answers 503/404 instead of an empty 200.
         $body = $this->logs->openWebserverLogStream($application, $filename);
 
-        return response()->streamDownload(fn () => $this->pump($body), $filename);
+        // Any file of the list (a rotated `.gz` too): never the default
+        // `text/html`, which a browser could render.
+        return response()->streamDownload(static fn () => EngineStream::pump($body), $filename, ['Content-Type' => 'application/octet-stream']);
     }
 
     /**
@@ -78,12 +82,12 @@ final class LogsController extends Controller
     public function phpDownload(Application $application): StreamedResponse
     {
         // Read before the response is sent: a down Engine still answers 503/404
-        // instead of an empty 200 (S4g).
+        // instead of an empty 200.
         $contents = $this->logs->phpLogDownload($application);
 
         return response()->streamDownload(static function () use ($contents): void {
             echo $contents;
-        }, 'php_error.log');
+        }, 'php_error.log', ['Content-Type' => self::TEXT_LOG]);
     }
 
     public function wordpressShow(Application $application): JsonResponse
@@ -95,17 +99,6 @@ final class LogsController extends Controller
     {
         $body = $this->logs->openWordpressLogStream($application);
 
-        return response()->streamDownload(fn () => $this->pump($body), 'debug.log');
-    }
-
-    private function pump(?StreamInterface $body): void
-    {
-        if ($body === null) {
-            return;
-        }
-
-        while (! $body->eof()) {
-            echo $body->read(8192);
-        }
+        return response()->streamDownload(static fn () => EngineStream::pump($body), 'debug.log', ['Content-Type' => self::TEXT_LOG]);
     }
 }

@@ -5,7 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * Container service action – the CA sends `{action}` (section O).
+ * Container service action – the CA sends `{action}`.
  */
 final class ContainerServiceActionRequest extends FormRequest
 {

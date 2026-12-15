@@ -7,8 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The .env parser is ported verbatim from the old panel; these
- * tests pin its row shape and its parse/serialise round-trip. The parser
- * (and these tests) moved from client-area-legacy into the controller.
+ * tests pin its row shape and its parse/serialise round-trip.
  * @see packages/api/app/Lib/Helpers/EnvFileParser.php (ported verbatim)
  */
 class EnvFileParserTest extends TestCase

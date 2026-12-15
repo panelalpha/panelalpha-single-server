@@ -29,12 +29,12 @@ Route::prefix('projects/{application}')
             ->name('client-area.projects.users.reset_password');
         Route::post('/users/{userId}/sso-url', [AppUserController::class, 'ssoUrl'])
             ->where('userId', '[^/]+')
-            ->middleware('privilege:general.manage_users')
+            ->middleware(['refuse-in-demo', 'privilege:general.manage_users'])
             ->name('client-area.projects.users.sso_url');
-        // The app-user SSO served through the project's preview tunnel
-        //Which forwards the main domain as Host.
+        // The app-user SSO served through the project's preview tunnel, which
+        // forwards the main domain as Host.
         Route::post('/users/{userId}/sso-preview-url', [AppUserController::class, 'ssoPreviewUrl'])
             ->where('userId', '[^/]+')
-            ->middleware('privilege:general.manage_users')
+            ->middleware(['refuse-in-demo', 'privilege:general.manage_users'])
             ->name('client-area.projects.users.sso_preview_url');
     });

@@ -12,12 +12,9 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Labels are a Client Area feature. `Application` has a real
- * `applicationLabels()` relation (legacy's registrar keeps only the
- * deploy-log relations), and `ProjectPresenter` reads it directly instead of
- * through `ProjectFacets::labels()` (a removed seam), with the
- * same eager loading: the project list runs one label query whatever the
- * number of rows.
+ * Labels are a Client Area feature: `Application` has a real
+ * `applicationLabels()` relation and `ProjectPresenter` eager-loads it, so the
+ * project list runs one label query whatever the number of rows.
  *
  * Contract:
  * - CA: `packages/client-area/src/apis/Instances.js:76` (list), `:17` (show);
@@ -38,8 +35,7 @@ final class ProjectLabelsTest extends TestCase
 
         $this->assertInstanceOf(HasMany::class, $application->applicationLabels());
         $this->assertSame(ApplicationLabel::class, $application->applicationLabels()->getRelated()::class);
-        // Legacy registers no label relation any more, and no deploy-log ones
-        // either.
+        // Legacy registers no label or deploy-log relation.
         $this->assertNull($application->relationResolver(Application::class, 'applicationLabels'));
         $this->assertNull($application->relationResolver(Application::class, 'latestDeployLog'));
     }
@@ -50,20 +46,20 @@ final class ProjectLabelsTest extends TestCase
         $application = $this->syncedApplication($user);
         $application->applicationLabels()->create(['title' => 'Prod', 'color' => '#ff0000']);
 
-        // CA: packages/client-area/src/apis/Instances.js:17
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $item = $this->actingAs($user)
             ->getJson('/api/projects/'.$application->id)
             ->assertOk()
             ->json('data');
-        // CA reads: packages/client-area/src/apis/Instances.js:140
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->assertSame([['title' => 'Prod', 'color' => '#ff0000']], $item['labels']);
 
-        // CA: packages/client-area/src/apis/Instances.js:76 (`labels=a,b` filter)
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (`labels=a,b` filter)
         $list = $this->actingAs($user)
             ->getJson('/api/projects?labels=Prod')
             ->assertOk()
             ->json('data');
-        // CA reads: packages/client-area/src/apis/Instances.js:140
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->assertSame([['title' => 'Prod', 'color' => '#ff0000']], $list[0]['labels']);
     }
 
@@ -83,12 +79,12 @@ final class ProjectLabelsTest extends TestCase
         }
 
         // Warm the sync TTL so the measured request does not sync the mirror.
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         DB::flushQueryLog();
         DB::enableQueryLog();
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $items = $this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data');
         $labelQueries = array_filter(
             array_column(DB::getQueryLog(), 'query'),
@@ -97,7 +93,7 @@ final class ProjectLabelsTest extends TestCase
         DB::disableQueryLog();
 
         $this->assertCount(1, $labelQueries);
-        // CA reads: packages/client-area/src/apis/Instances.js:140
+        // CA reads: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->assertCount(3, $items);
         $titles = [];
         foreach ($items as $item) {

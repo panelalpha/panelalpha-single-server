@@ -77,9 +77,8 @@ final class AppUserController extends Controller
     }
 
     /**
-     * The app-user SSO served through the project's preview tunnel:
-     * the old `UserController::ssoPreviewUrl` swapped the SSO
-     * URL's host for the temporary domain, which the tunnel host now is.
+     * The app-user SSO served through the project's preview tunnel, whose host
+     * takes the place of the old panel's temporary domain.
      */
     public function ssoPreviewUrl(Application $application, string $userId): JsonResponse
     {

@@ -33,7 +33,7 @@ class AppUserTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'site1', ['details' => ['template' => 'dind']]),
         ]])]);
-        // CA: src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', 'site1')->firstOrFail();
@@ -54,8 +54,8 @@ class AppUserTest extends TestCase
             'engine.example.com/api/projects/site1/app/roles' => Http::response(['data' => ['admin', 'user']]),
         ]);
 
-        // CA: src/views/instance/advanced/Users.vue:175
-        // CA reads: src/views/instance/advanced/Users.vue:131,137,143 (`username`, `email`, `role`)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:125
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:125,137,143 (`username`, `email`, `role`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/users")
             ->assertOk()
@@ -64,8 +64,8 @@ class AppUserTest extends TestCase
             ->assertJsonPath('data.0.email', 'admin@example.com')
             ->assertJsonPath('data.0.role', 'administrator');
 
-        // CA: src/views/instance/advanced/Users.vue:256
-        // CA reads: src/views/instance/advanced/Users.vue:257
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/users/users.api.ts:23
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/users/users.api.ts:23
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/users-roles")
             ->assertOk()
@@ -80,8 +80,8 @@ class AppUserTest extends TestCase
         // Engine: core/app/Http/Controllers/User/AppUserController.php:117 -> AppUserController::store
         Http::fake(['engine.example.com/api/projects/site1/app/users' => Http::response(['data' => ['id' => '2']], 201)]);
 
-        // CA: src/views/instance/advanced/Users.vue:364
-        // CA reads: src/views/instance/advanced/Users.vue:365
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/users/users.api.ts:32
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/users/users.api.ts:32
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/users", [
                 'username' => 'editor',
@@ -109,13 +109,13 @@ class AppUserTest extends TestCase
             'engine.example.com/api/projects/site1/app/users/2/sso*' => Http::response(['url' => 'https://app.example.com/sso/token']),
         ]);
 
-        // CA: src/views/instance/advanced/Users.vue:494
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/users/users.api.ts:46
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/users/2")
             ->assertOk();
 
-        // CA: src/components/modal/AppSsoModal.vue:269
-        // CA reads: src/components/modal/AppSsoModal.vue:272
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:131
+        // CA reads: src/frontend/client-area/src/entities/project/ui/WpAdminSsoModal.vue:328
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/users/2/sso-url")
             ->assertOk()
@@ -132,7 +132,7 @@ class AppUserTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/app/users/2/password' => Http::response(null, 204)]);
 
         // The CA's reset modal posts the new password (Users.vue:436).
-        // CA: src/views/instance/advanced/Users.vue:436 (`{password}`)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/users/users.api.ts:41 (`{password}`)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/users/2/reset-password", ['password' => 'NewSecret1!'])
             ->assertOk();
@@ -144,7 +144,7 @@ class AppUserTest extends TestCase
 
     public function test_app_users_require_authentication(): void
     {
-        // CA: src/views/instance/advanced/Users.vue:175
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:125
         $this->getJson('/api/projects/1/users')->assertUnauthorized();
     }
 }

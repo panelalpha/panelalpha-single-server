@@ -8,24 +8,27 @@ use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Containers\ContainerService;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
+use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Hosting\ProxyRuleService;
 use PanelAlpha\ClientArea\Http\Presenters\ContainerPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ContainerActionRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ContainerServiceActionRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ProxyRuleRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ProxyRuleUpdateRequest;
-use PanelAlpha\ClientArea\Models\Application;
-use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
+use PanelAlpha\ClientArea\Http\Concerns\ResolvesUserService;
+use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Services\HostingService;
 
 /**
- * Service-level proxy rules and containers for the virtual service (migration
- * section O). In single-server the service's accounts are the user's projects,
+ * Service-level proxy rules and containers for the virtual service. In
+ * single-server the service's accounts are the user's projects,
  * so the `{accountId}` path segment is the project id.
  */
 final class ContainerController extends Controller
 {
     use ResolvesAuthenticatedUser;
+    use ResolvesUserService;
 
     public function __construct(
         private readonly ProxyRuleService $proxyRules,
@@ -35,66 +38,63 @@ final class ContainerController extends Controller
         private readonly AccessResolver $access,
     ) {}
 
-    // Proxy rules ---------------------------------------------------------
-
     public function proxyRules(Request $request, int $service): JsonResponse
     {
-        $this->assertService($request, $service);
+        $hostingService = $this->userService($request, $service);
 
-        return response()->json(['data' => $this->proxyRules->list($this->authenticatedUser($request))]);
+        return response()->json(['data' => $this->proxyRules->list($this->authenticatedUser($request), $hostingService)]);
     }
 
     public function createProxyRule(ProxyRuleRequest $request, int $service): JsonResponse
     {
-        $this->assertService($request, $service);
-        $this->proxyRules->create($this->authenticatedUser($request), $request->validated());
+        $hostingService = $this->userService($request, $service);
+        $this->proxyRules->create($this->authenticatedUser($request), $request->validated(), $hostingService);
 
         return response()->json(['success' => true], 201);
     }
 
     public function updateProxyRule(ProxyRuleUpdateRequest $request, int $service, int $ruleId): JsonResponse
     {
-        $this->assertService($request, $service);
-        $this->proxyRules->update($this->authenticatedUser($request), $ruleId, $request->validated());
+        $hostingService = $this->userService($request, $service);
+        $this->proxyRules->update($this->authenticatedUser($request), $ruleId, $request->validated(), $hostingService);
 
         return response()->json(['success' => true]);
     }
 
     public function deleteProxyRule(Request $request, int $service, int $ruleId): JsonResponse
     {
-        $this->assertService($request, $service);
-        $this->proxyRules->delete($this->authenticatedUser($request), $ruleId);
+        $hostingService = $this->userService($request, $service);
+        $this->proxyRules->delete($this->authenticatedUser($request), $ruleId, $hostingService);
 
         return response()->json(['success' => true]);
     }
 
-    // Containers ----------------------------------------------------------
-
     public function containers(Request $request, int $service): JsonResponse
     {
-        $this->assertService($request, $service);
+        $hostingService = $this->userService($request, $service);
 
         // Containers only exist for container (DinD) projects; a broken project
         // never fails the list and an Engine that does not answer answers the
         // panel's 503 (ContainerService fan-out).
-        return response()->json(['data' => $this->presenter->groups($this->containers->groupsFor($this->authenticatedUser($request)))]);
+        $accountId = $request->filled('account') ? $request->integer('account') : null;
+
+        // Only the projects of the service in the path.
+        return response()->json(['data' => $this->presenter->groups($this->containers->groupsFor($this->authenticatedUser($request), $accountId, $hostingService))]);
     }
 
     public function containerAction(ContainerActionRequest $request, int $service, int $accountId): JsonResponse
     {
-        $this->assertService($request, $service);
-        $application = $this->resolvedContainerApplication($request, $accountId);
+        $application = $this->resolvedContainerApplication($request, $this->userService($request, $service), $accountId);
 
         // The Engine answers bare `{exit_code, stdout, stderr}`; proxy it.
-        $result = $this->containers->projectAction($application, $request->validated());
+        $result = $this->containers->projectAction($application, $request->engineParams());
 
         return response()->json($result->json(), $result->status());
     }
 
     public function serviceAction(ContainerServiceActionRequest $request, int $service, int $accountId, string $container): JsonResponse
     {
-        $this->assertService($request, $service);
-        $application = $this->resolvedContainerApplication($request, $accountId);
+        $application = $this->resolvedContainerApplication($request, $this->userService($request, $service), $accountId);
 
         $result = $this->containers->serviceAction($application, $container, $request->validated());
 
@@ -103,8 +103,7 @@ final class ContainerController extends Controller
 
     public function containerLogs(Request $request, int $service, int $accountId, string $container): JsonResponse
     {
-        $this->assertService($request, $service);
-        $application = $this->applications->findForUser($this->authenticatedUser($request), $accountId);
+        $application = $this->serviceApplication($request, $this->userService($request, $service), $accountId);
 
         // Old service-name guard and 500-line cap
         // (ServiceContainerController::logs:215-219).
@@ -113,10 +112,8 @@ final class ContainerController extends Controller
         // Container logs are DinD-only.
         abort_if(! $application->isContainer(), 422, 'Container logs are available for container projects only.');
 
-        // The old `(int)` cast, not `is_numeric`: a non-numeric query reads as
-        // 0, a numeric prefix keeps its digits, and an array reads as 0 empty /
-        // 1 non-empty (ServiceContainerController::logs:219). The
-        // array branch spells PHP's cast out, so Psalm's RiskyCast stays quiet.
+        // The old panel's `(int)` cast, not `is_numeric`; the array branch spells
+        // the cast out so Psalm's RiskyCast stays quiet.
         $linesQuery = $request->query('lines', 200);
         $lines = min(is_array($linesQuery) ? (int) ($linesQuery !== []) : (int) $linesQuery, 500);
 
@@ -127,12 +124,13 @@ final class ContainerController extends Controller
      * Resolve the {accountId} project and enforce the old
      * `hosting.manage_containers` privilege on it.
      */
-    private function resolvedContainerApplication(Request $request, int $accountId): Application
+    private function resolvedContainerApplication(Request $request, HostingService $service, int $accountId): Application
     {
-        $application = $this->applications->findForUser($this->authenticatedUser($request), $accountId);
+        $user = $this->authenticatedUser($request);
+        $application = $this->serviceApplication($request, $service, $accountId);
 
         abort_unless(
-            $this->access->allows($this->authenticatedUser($request), $application, 'hosting.manage_containers'),
+            $this->access->allows($user, $application, 'hosting.manage_containers'),
             403,
             'You do not have permission to perform this action.',
         );
@@ -141,10 +139,14 @@ final class ContainerController extends Controller
     }
 
     /**
-     * One of the user's services, or 404 (Community: only the virtual service).
+     * The {accountId} project, one of the {service}'s own: a project of the
+     * user's other service answers 404 as a foreign one does.
      */
-    private function assertService(Request $request, int $service): void
+    private function serviceApplication(Request $request, HostingService $service, int $accountId): Application
     {
-        abort_if(app(ServiceDirectory::class)->findForUser($this->authenticatedUser($request), $service) === null, 404);
+        $application = $this->applications->findForUser($this->authenticatedUser($request), $accountId);
+        abort_if(app(ServiceDirectory::class)->applicationsOf($service, [$application]) === [], 404);
+
+        return $application;
     }
 }

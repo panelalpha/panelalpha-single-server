@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use PanelAlpha\ClientArea\Hosting\PreviewTunnelService;
 use PanelAlpha\ClientArea\Http\Controllers\Hosting\PreviewSsoController;
+use PanelAlpha\ClientArea\Http\Middleware\ForgetAppHealthAfterWrites;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseInactiveServiceWrites;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\PhpmyadminPreviewSsoRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -18,14 +20,14 @@ use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
- * phpMyAdmin preview SSO, served from the Engine's preview tunnels (it moved
- * out of client-area-legacy, and the panel's `preview_tunnels` cache is retired).
+ * phpMyAdmin preview SSO, served from the Engine's preview tunnels (the panel
+ * keeps no `preview_tunnels` cache).
  *
  * Contract:
  * - CA: `PhpMyAdminSsoModal.vue:148-152` picks the preview endpoint when the
  *   phpMyAdmin host does not resolve (`PHPMyAdminMixin.js:152-159`), posts
  *   `{database_id?}` (`:160-164`) and reads `response.data.data.url` (`:165`);
- *   a refusal is an alert through `apis/Api.js:80` (key 0 shows the message).
+ *   a refusal is an alert through `apis/Api.js:79` (key 0 shows the message).
  * - Old: `packages/api/routes/api.php:571-572` (`hosting.phpmyadmin_sso`),
  *   `ServerAccount/MysqlController.php:90-143`, `Models/Domain.php:1377-1458`
  *   (15 min temporary domain, cached while `valid_until` is in the future).
@@ -39,7 +41,7 @@ use Tests\TestCase;
  *   `MysqlController::createPhpmyadminSsoToken` (`{data:{url}}`).
  * - Engine `f72fec570`: a `preview` tunnel forwards
  *   `Host: <main domain>` (`Integrations/Tunnels/PanelAlphaConnect.php:296`,
- *   target in `details.target_domain`, `:322-324`) and is no longer one of the
+ *   target in `details.target_domain`, `:322-324`) and is not one of the
  *   domain's vhost names (`Models/Domain.php:315`). The token URL is
  *   `https://<main domain>/phpmyadmin/signon.php?pmassotoken=…`
  *   (`MysqlController.php:72`) and every domain's vhost serves `/phpmyadmin`
@@ -85,11 +87,11 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         $application = $this->syncedApplication($user);
         $this->fakePreviewEngine();
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $response = $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url");
 
-        // CA reads: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:165
+        // CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $response->assertOk()->assertJsonPath(
             'data.url',
             'https://preview-a1b2c3d4.panelalpha.online/phpmyadmin/signon.php?pmassotoken=xyz',
@@ -102,7 +104,7 @@ final class PhpmyadminPreviewSsoTest extends TestCase
             && $request->data() === ['provider' => 'panelalpha', 'purpose' => 'preview', 'ttl_minutes' => 15]);
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), '/projects/site1/mysql/phpmyadmin-sso-token'));
 
-        // The panel keeps no tunnel cache any more.
+        // The panel keeps no tunnel cache.
         $this->assertFalse(Schema::hasTable('preview_tunnels'));
     }
 
@@ -115,11 +117,11 @@ final class PhpmyadminPreviewSsoTest extends TestCase
             $this->engineTunnel(['hostname' => 'preview-yyyyyyyy.panelalpha.online', 'valid_until' => now()->addMinutes(12)->toIso8601String()]),
         ]);
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url")
             ->assertOk()
-            // CA reads: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:165
+            // CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
             ->assertJsonPath('data.url', 'https://preview-yyyyyyyy.panelalpha.online/phpmyadmin/signon.php?pmassotoken=xyz');
 
         // The list answered: no second tunnel is created – the list and the
@@ -150,11 +152,11 @@ final class PhpmyadminPreviewSsoTest extends TestCase
             ]),
         ]);
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $response = $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url");
 
-        // CA reads: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:165
+        // CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $response->assertOk()->assertJsonPath(
             'data.url',
             'https://preview-newnewne.panelalpha.online/phpmyadmin/signon.php?pmassotoken=xyz',
@@ -190,11 +192,11 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         // Defensive (not an Engine shape): the Engine omits an expired tunnel from its list; the others are real.
         $this->fakePreviewEngine([$this->engineTunnel(['hostname' => 'preview-00000000.panelalpha.online'] + $overrides)]);
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url")
             ->assertOk()
-            // CA reads: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:165
+            // CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
             ->assertJsonPath('data.url', 'https://preview-a1b2c3d4.panelalpha.online/phpmyadmin/signon.php?pmassotoken=xyz');
 
         Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/tunnels'));
@@ -220,11 +222,11 @@ final class PhpmyadminPreviewSsoTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $response = $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url");
 
-        // CA reads: packages/client-area/src/apis/Api.js:80 (key-0 errors show the bare message)
+        // CA reads: src/frontend/client-area/src/entities/sso/ui/PhpMyAdminSsoModal.vue:242 (key-0 errors show the bare message)
         $response->assertStatus(422)->assertJsonPath('errors.0.0', 'Could not create temporary site URL');
         Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), '/phpmyadmin-sso-token'));
     }
@@ -255,7 +257,7 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         // Engine: core/app/Http/Controllers/User/TunnelController.php:55 -> index() unreachable or failing (listHiccups)
         Http::fake([self::TUNNELS => $answer]);
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url")
             ->assertStatus($status);
@@ -274,11 +276,11 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         $this->assertTrue($lock->get());
 
         try {
-            // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+            // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
             $response = $this->actingAs($user)
                 ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url");
 
-            // CA reads: packages/client-area/src/apis/Api.js:80 (key 0 shows the message alone)
+            // CA reads: src/frontend/client-area/src/entities/sso/ui/PhpMyAdminSsoModal.vue:242 (key 0 shows the message alone)
             $response->assertStatus(422)
                 ->assertJsonPath('errors.0.0', 'A preview tunnel is already being created for this project. Try again in a moment.');
 
@@ -308,10 +310,10 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         $application->forceFill(['domain' => ''])->save();
         Http::fake();
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url")
-            // CA reads: packages/client-area/src/apis/Api.js:80 (key-0 errors show the bare message)
+            // CA reads: src/frontend/client-area/src/entities/sso/ui/PhpMyAdminSsoModal.vue:242 (key-0 errors show the bare message)
             ->assertStatus(422)->assertJsonPath('errors.0.0', 'Could not create temporary site URL');
 
         Http::assertNothingSent();
@@ -323,7 +325,7 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         $application = $this->syncedApplication($user);
         $this->denyPrivilege('hosting.phpmyadmin_sso');
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url")
             ->assertForbidden();
@@ -331,7 +333,7 @@ final class PhpmyadminPreviewSsoTest extends TestCase
 
     public function test_preview_sso_requires_authentication(): void
     {
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->postJson('/api/server-accounts/1/mysql/phpmyadmin-preview-sso-url')->assertUnauthorized();
     }
 
@@ -340,7 +342,7 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         $user = User::factory()->create();
         $this->syncedApplication($user);
 
-        // CA: packages/client-area/src/components/modal/PhpMyAdminSsoModal.vue:164
+        // CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
         $this->actingAs($user)->postJson('/api/server-accounts/999/mysql/phpmyadmin-preview-sso-url')->assertNotFound();
     }
 
@@ -354,7 +356,7 @@ final class PhpmyadminPreviewSsoTest extends TestCase
 
         $this->assertNotNull($route);
         $this->assertSame(PreviewSsoController::class.'@phpmyadminPreviewSso', $route->getActionName());
-        $this->assertSame(['api', 'auth', 'activity', 'privilege:hosting.phpmyadmin_sso'], $route->gatherMiddleware());
+        $this->assertSame(['api', 'auth', 'activity', 'user-action', RefuseInactiveServiceWrites::class, ForgetAppHealthAfterWrites::class, 'refuse-in-demo', 'privilege:hosting.phpmyadmin_sso'], $route->gatherMiddleware());
         $this->assertSame('api/server-accounts/{application}/mysql/phpmyadmin-preview-sso-url', $route->uri());
 
         foreach ([PreviewTunnelService::class, PreviewSsoController::class, PhpmyadminPreviewSsoRequest::class] as $class) {

@@ -7,7 +7,9 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ApiKeys\Gate\ApiKeyGate;
 use PanelAlpha\ClientArea\Hosting\FileManagerService;
+use PanelAlpha\ClientArea\Http\EngineStream;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FileManagerClipboardRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FileManagerItemsRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FileManagerPathRequest;
@@ -19,6 +21,7 @@ use PanelAlpha\ClientArea\Http\Requests\Hosting\FileManagerUploadRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FileManagerZipRequest;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\UserApi\ClientAreaRouteCall;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -26,7 +29,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * File manager for the `fm` SPA under
  * `/api/file-manager/*`. `{application}` is the project id (ownership already
  * checked); the SPA sends `disk`/`path` query parameters. Payloads and
- * responses match the fm SPA 1:1.
+ * responses match the fm SPA 1:1, which reads a refusal as a 200 with
+ * `result.status: "error"`; a REST key's call gets the same body with 422,
+ * as the API answers every refusal ({@see answer()}).
  */
 final class FileManagerController extends Controller
 {
@@ -39,7 +44,7 @@ final class FileManagerController extends Controller
 
     public function content(FileManagerPathRequest $request, Application $application): JsonResponse
     {
-        return response()->json($this->files->content($application, $this->path($request)));
+        return $this->answer($request, $this->files->content($application, $this->path($request)));
     }
 
     public function upload(FileManagerUploadRequest $request, Application $application): JsonResponse
@@ -55,6 +60,10 @@ final class FileManagerController extends Controller
         if (in_array('', $named, true)) {
             throw ValidationException::withMessages(['names' => ['The name of every uploaded file is required.']]);
         }
+        // A name without its file: a part the client lost, or one PHP dropped past `max_file_uploads`.
+        if (array_diff_key($names, $files) !== []) {
+            throw ValidationException::withMessages(['names' => ['Every name needs its uploaded file.']]);
+        }
 
         $uploads = [];
         foreach ($files as $key => $file) {
@@ -67,7 +76,7 @@ final class FileManagerController extends Controller
         }
 
         try {
-            return response()->json($this->files->upload(
+            return $this->answer($request, $this->files->upload(
                 $application,
                 $this->path($request),
                 $uploads,
@@ -86,7 +95,7 @@ final class FileManagerController extends Controller
     {
         $params = $request->validated();
 
-        return response()->json($this->files->createDirectory(
+        return $this->answer($request, $this->files->createDirectory(
             $application,
             Payload::string($params['path'] ?? ''),
             Payload::string($params['name'] ?? ''),
@@ -97,7 +106,7 @@ final class FileManagerController extends Controller
     {
         $params = $request->validated();
 
-        return response()->json($this->files->createFile(
+        return $this->answer($request, $this->files->createFile(
             $application,
             Payload::string($params['path'] ?? ''),
             Payload::string($params['name'] ?? ''),
@@ -116,13 +125,17 @@ final class FileManagerController extends Controller
             throw ValidationException::withMessages(['file' => ['The file could not be read.']]);
         }
 
-        return response()->json($this->files->updateFile(
+        return $this->answer($request, $this->files->updateFile(
             $application,
             Payload::string($request->input('path', '')),
             $stream,
             Payload::string($request->input('name', '')),
             (int) $file->getSize(),
-        ));
+            // The editor saves a file it opened, so a deleted one is not written back. The MCP
+            // tool `file_write` writes a file and makes it when it is not there (FileWriteTool).
+            mustExist: $request->attributes->get(ClientAreaRouteCall::ATTRIBUTE) !== true,
+            loadedMtime: Payload::int($request->input('mtime')),
+        ), FileManagerService::TEXT_FILE_CHANGED);
     }
 
     public function delete(FileManagerItemsRequest $request, Application $application): JsonResponse
@@ -130,14 +143,20 @@ final class FileManagerController extends Controller
         /** @var list<array<string, mixed>> $items */
         $items = $request->validated()['items'];
 
-        return response()->json($this->files->delete($application, $items));
+        // The browser deletes what its listing shows; an MCP tool call names the
+        // paths itself and is told which of them were not there (file_delete).
+        return $this->answer($request, $this->files->delete(
+            $application,
+            $items,
+            reportMissing: $request->attributes->get(ClientAreaRouteCall::ATTRIBUTE) === true,
+        ));
     }
 
     public function rename(FileManagerRenameRequest $request, Application $application): JsonResponse
     {
         $params = $request->validated();
 
-        return response()->json($this->files->rename(
+        return $this->answer($request, $this->files->rename(
             $application,
             Payload::string($params['oldName'] ?? ''),
             Payload::string($params['newName'] ?? ''),
@@ -148,7 +167,7 @@ final class FileManagerController extends Controller
     {
         $params = $request->validated();
 
-        return response()->json($this->files->paste(
+        return $this->answer($request, $this->files->paste(
             $application,
             Payload::string($params['path'] ?? ''),
             Payload::object($params['clipboard'] ?? null),
@@ -159,7 +178,7 @@ final class FileManagerController extends Controller
     {
         $params = $request->validated();
 
-        return response()->json($this->files->zip(
+        return $this->answer($request, $this->files->zip(
             $application,
             Payload::string($params['path'] ?? ''),
             Payload::string($params['name'] ?? ''),
@@ -171,7 +190,7 @@ final class FileManagerController extends Controller
     {
         $params = $request->validated();
 
-        return response()->json($this->files->unzip(
+        return $this->answer($request, $this->files->unzip(
             $application,
             Payload::string($params['path'] ?? ''),
             Payload::nullableString($params['folder'] ?? null),
@@ -203,7 +222,7 @@ final class FileManagerController extends Controller
      */
     public function preview(FileManagerPathRequest $request, Application $application): JsonResponse
     {
-        return response()->json($this->files->preview($application, $this->path($request)));
+        return $this->answer($request, $this->files->preview($application, $this->path($request)));
     }
 
     /**
@@ -211,7 +230,7 @@ final class FileManagerController extends Controller
      */
     public function thumbnails(FileManagerPathRequest $request, Application $application): JsonResponse
     {
-        return response()->json($this->files->thumbnails($application, $this->path($request)));
+        return $this->answer($request, $this->files->thumbnails($application, $this->path($request)));
     }
 
     private function stream(Request $request, Application $application, string $path, bool $download): StreamedResponse
@@ -223,20 +242,22 @@ final class FileManagerController extends Controller
         // instead of opening as an empty file; copy the status (206) and range
         // headers.
         $response = $this->files->openDownload($application, $path, is_string($range) ? $range : null);
-
-        $headers = [];
-        foreach (['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges'] as $name) {
-            $value = $response->header($name);
-            if ($value !== '') {
-                $headers[$name] = $value;
-            }
-        }
+        $headers = EngineStream::headers($response);
 
         if ($download) {
-            // The old panel used Laravel's `streamDownload`, whose
-            // Content-Disposition is built with HeaderUtils – non-ASCII
-            // filenames get an encoded `filename*` and an ASCII fallback.
+            // HeaderUtils, as Laravel's `streamDownload`: non-ASCII filenames
+            // get an encoded `filename*` and an ASCII fallback.
             $filename = basename($path);
+            $headers['Content-Disposition'] = HeaderUtils::makeDisposition(
+                HeaderUtils::DISPOSITION_ATTACHMENT,
+                $filename,
+                (string) preg_replace('/[^\x20-\x7e]|%/', '_', $filename),
+            );
+        } elseif (! self::isMedia($headers['Content-Type'] ?? '')) {
+            // Only audio and video play inline: any other file (an uploaded HTML
+            // or SVG) would run its scripts on the panel's origin.
+            $filename = basename($path);
+            $headers['Content-Type'] = 'application/octet-stream';
             $headers['Content-Disposition'] = HeaderUtils::makeDisposition(
                 HeaderUtils::DISPOSITION_ATTACHMENT,
                 $filename,
@@ -244,13 +265,42 @@ final class FileManagerController extends Controller
             );
         }
 
-        $body = $response->toPsrResponse()->getBody();
+        // A client's file is never a document of the panel: no scripts, no
+        // sniffing it into one.
+        $headers['Content-Security-Policy'] = 'sandbox';
+        $headers['X-Content-Type-Options'] = 'nosniff';
 
-        return response()->stream(function () use ($body): void {
-            while (! $body->eof()) {
-                echo $body->read(8192);
-            }
-        }, $response->status(), $headers);
+        return EngineStream::response($response, $headers);
+    }
+
+    /** An audio or video type, the only ones the media players stream inline. */
+    private static function isMedia(string $contentType): bool
+    {
+        return preg_match('~^\s*(audio|video)/[a-z0-9.+-]+\s*(;|$)~i', $contentType) === 1;
+    }
+
+    /**
+     * The file manager's answer: a 200 for the fm SPA whatever its
+     * `result.status`, a 422 for a REST key's call it refused. `$conflict`
+     * is the refusal that is a 409 for every caller: a save refused because
+     * the file changed in the meantime is a conflict, not a handled fm error.
+     *
+     * @param  array<string, mixed>  $result
+     */
+    private function answer(Request $request, array $result, ?string $conflict = null): JsonResponse
+    {
+        $outcome = Payload::object($result['result'] ?? null);
+        $message = Payload::nullableString($outcome['message'] ?? null);
+        if ($conflict !== null && $message === $conflict) {
+            return response()->json(['message' => $message, ...$result], 409);
+        }
+        $refused = in_array(Payload::nullableString($outcome['status'] ?? null), ['error', 'danger'], true)
+            && ApiKeyGate::callOf($request) !== null;
+        if (! $refused) {
+            return response()->json($result);
+        }
+
+        return response()->json(['message' => $message ?? 'The file manager refused the call.', ...$result], 422);
     }
 
     private function path(Request $request): string

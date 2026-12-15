@@ -9,16 +9,13 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * The container project's `.env` editor.
+ * The project's `.env` editor.
  *
- * For a **container** project the Engine stores the env vars (since Engine
- * `29ae50bc0`): the read renders them as `KEY=value` lines and the
- * save replaces the stored map, applying on restart.
- * A **classic** project's real `.env` is read through `files/download`
- * (`FilesClassicEnvFileReader`) and saved with the file manager's `files/upload`
- * (`FileManagerService::updateFile()`): the Engine does not own that file, so
- * the user's edit is a user-driven file write like the file manager's. Only
- * files inside the project home are readable or writable.
+ * A container project's env vars are stored by the Engine: the read renders
+ * them as `KEY=value` lines and the save replaces the stored map, applying on
+ * restart. A classic project's real `.env` is read through `files/download`
+ * and saved with the file manager's upload, since the Engine does not own that
+ * file. Only files inside the project home are readable or writable.
  */
 final class EnvFileService
 {
@@ -26,9 +23,8 @@ final class EnvFileService
     private const MAX_PATH_LENGTH = 4096;
 
     /**
-     * The CA's default container env-file path. The CA loads it from
-     * `meta.default_env_path` and sends it on read and save (`EnvFile.vue:329`,
-     * `:356`, `:423`).
+     * The CA's default container env-file path, which it loads from
+     * `meta.default_env_path` and sends on read and save.
      */
     public const DEFAULT_ENV_PATH = 'project/.env';
 
@@ -60,11 +56,10 @@ final class EnvFileService
 
     /**
      * The directory the CA opens first. A container project's env file is the
-     * Engine-stored `project/.env`. A classic project has no `~/project`, and
-     * its home is root-owned, so nothing can create one there: the old panel
-     * opened the site's own directory (`$application->path`), which on the
-     * Engine is the main domain's directory above `public_html` (the app root
-     * of a custom PHP app). The Engine's domain name, never the presented one.
+     * Engine-stored `project/.env`. A classic project has no `~/project` and a
+     * root-owned home, so it opens the main domain's directory above
+     * `public_html`, as the old panel opened the site's directory. The Engine's
+     * domain name, never the presented one.
      */
     private function defaultEnvDir(Application $application): string
     {
@@ -94,12 +89,39 @@ final class EnvFileService
         $read = $this->classicReader->read($application, $resolved['engine']);
 
         return [
-            // Old show() answered with the absolute path.
+            // The absolute path, as the old panel answered.
             'path' => $resolved['absolute'],
             'exists' => $read['exists'],
             'contents' => $read['contents'],
             'parsed' => EnvFileParser::parse($read['contents']),
         ];
+    }
+
+    /**
+     * {@see show()} as the browser gets it: every value masked.
+     *
+     * @return array<string, mixed>
+     */
+    public function showMasked(Application $application, string $path): array
+    {
+        $file = $this->show($application, $path);
+        $contents = EnvFileMask::mask(Payload::string($file['contents'] ?? ''));
+
+        return [
+            ...$file,
+            'contents' => $contents,
+            'parsed' => EnvFileParser::parse($contents),
+            'masked' => true,
+        ];
+    }
+
+    /**
+     * The value of one variable of the file, read fresh from where it is
+     * stored; null when the file has no such variable.
+     */
+    public function reveal(Application $application, string $path, string $key, int $occurrence): ?string
+    {
+        return EnvFileMask::value(Payload::string($this->show($application, $path)['contents'] ?? ''), $key, $occurrence);
     }
 
     /**
@@ -150,52 +172,75 @@ final class EnvFileService
 
     /**
      * Container projects replace the Engine's stored map; `restart` maps to
-     * `apply: recreate` (202) versus `none` (200).
-     * A classic project writes the CA's `contents` to its real file; it
-     * has no restart, as in the old panel.
+     * `apply: recreate` (202) versus `none` (200). A classic project writes the
+     * CA's `contents` to its real file and has no restart.
      *
      * @return array<string, mixed>
      */
     public function update(Application $application, string $path, string $contents, bool $restart = false): array
     {
+        return $this->save($application, $path, $contents, $restart, false)['result'];
+    }
+
+    /**
+     * {@see update()}, with the names the save added, changed and removed
+     * when the stored file is read first (`$readStored`, the browser's save).
+     * A text with {@see EnvFileMask::MASK} in it is always checked against the
+     * stored file: the browser's editor sends the values it was not shown as
+     * masks, and the stored values replace them before anything is written.
+     *
+     * @return array{result: array<string, mixed>, changes: array{added: list<string>, changed: list<string>, removed: list<string>}|null}
+     */
+    public function save(Application $application, string $path, string $contents, bool $restart, bool $readStored): array
+    {
         $this->assertEditable($application);
+        $readStored = $readStored || str_contains($contents, EnvFileMask::MASK);
 
         if ($this->isDind($application)) {
             $this->assertContainerPath($path);
+            $before = $readStored ? Payload::string($this->showEnvVars($application, $path)['contents'] ?? '') : null;
+            $contents = $before === null ? $contents : EnvFileMask::unmask($contents, $before);
             $env = $this->parseEnvContents($contents);
             (new EnvVarsApi($application->engine()))->update($application->engineProject(), $env, $restart);
 
             return [
-                'success' => true,
-                // The CA displays `path` but the Engine ignores it for containers.
-                'path' => $path,
-                // The Engine accepted the write (200) or its apply (202); the old
-                // save answered `restarted` so the CA picks its alert.
-                'restarted' => $restart,
+                'result' => [
+                    'success' => true,
+                    // The CA displays `path` but the Engine ignores it for containers.
+                    'path' => $path,
+                    // The Engine accepted the write (200) or its apply (202);
+                    // `restarted` picks the CA's alert.
+                    'restarted' => $restart,
+                ],
+                'changes' => $before === null ? null : EnvFileMask::changes($before, $contents),
             ];
         }
 
         $resolved = $this->resolvePath($application, $path);
+        $before = null;
+        if ($readStored) {
+            $before = $resolved['engine'] === '' ? '' : Payload::string($this->classicReader->read($application, $resolved['engine'])['contents'] ?? '');
+            $contents = EnvFileMask::unmask($contents, $before);
+        }
         $this->writeClassicFile($application, $resolved['engine'], $contents);
 
         return [
-            'success' => true,
-            // The old update() answered the absolute path, as show() does.
-            'path' => $resolved['absolute'],
-            // The old panel restarted only a dind service
-            // (ServerAccount/Instance/EnvFileController.php:93-103,
-            // :231-237); `meta.supports_restart` is false here.
-            'restarted' => false,
+            'result' => [
+                'success' => true,
+                // The absolute path, as show() answers.
+                'path' => $resolved['absolute'],
+                // Only a dind service restarts; `meta.supports_restart` is false here.
+                'restarted' => false,
+            ],
+            'changes' => $before === null ? null : EnvFileMask::changes($before, $contents),
         ];
     }
 
     /**
-     * Save a classic project's `.env` as the old panel did – the CA's text as
-     * it is, creating or replacing the file (`saveFileContents()`,
-     * ServerAccount/Instance/EnvFileController.php:91) – through the file
-     * manager's own save, `files/upload` of the file into its directory, so
-     * there is one upload path. The fm save's failure envelope (an Engine 400)
-     * becomes the key-0 422 the CA shows as an alert (`EnvFile.vue:413`).
+     * Save a classic project's `.env` as the CA sends it, creating or replacing
+     * the file through the file manager's own save, so there is one upload
+     * path. The fm save's failure envelope becomes the key-0 422 the CA shows
+     * as an alert.
      *
      * @param  string  $enginePath  the home-relative path `resolvePath()` returned
      */
@@ -219,7 +264,8 @@ final class EnvFileService
     /**
      * Parse the CA's `.env` text into the Engine's `KEY=>value` map. Blank lines
      * and `#` comments are ignored; any other line must be `[export ]KEY=value`
-     * or the save answers 422 keyed `contents` with the offending line number.
+     * with a value, or the save answers 422 keyed `contents` with the offending
+     * line number.
      *
      * @return array<string, string>
      */
@@ -244,6 +290,14 @@ final class EnvFileService
                 ]);
             }
 
+            // The Engine reads an empty value as "remove this variable", so the save would drop it silently.
+            if ((string) $row['value'] === '') {
+                $number = $index + 1;
+                throw ValidationException::withMessages([
+                    'contents' => ["Line {$number}: {$row['key']} has no value. A container project cannot keep an empty variable; give it a value, or remove the line to delete it."],
+                ]);
+            }
+
             $env[(string) $row['key']] = (string) $row['value'];
         }
 
@@ -251,11 +305,9 @@ final class EnvFileService
     }
 
     /**
-     * For a container project only the project's own
-     * env file is editable. The CA lets the user type the path (`EnvFile.vue:325`)
-     * and sends it on read and save (`:356`, `:423`); any other path would make
-     * the Engine replace the project's env vars from a file the user did not
-     * open, so it answers 422 on `path` before any Engine call.
+     * For a container project only the project's own env file is editable: any
+     * other path would make the Engine replace the env vars from a file the user
+     * did not open, so it answers 422 on `path` before any Engine call.
      */
     private function assertContainerPath(string $path): void
     {
@@ -267,10 +319,9 @@ final class EnvFileService
     }
 
     /**
-     * Turn the CA's `path` into the path the Engine takes. Ported from the old
-     * `validatedAbsolutePath()`: `.`/`..` are resolved, an
-     * absolute path inside the home is accepted, anything escaping the home is
-     * rejected before the Engine is called.
+     * Turn the CA's `path` into the path the Engine takes: `.`/`..` are
+     * resolved, an absolute path inside the home is accepted, anything escaping
+     * the home is rejected before the Engine is called.
      *
      * @return array{engine: string, absolute: string}
      */
@@ -309,8 +360,7 @@ final class EnvFileService
     }
 
     /**
-     * The project home the Engine records (`config.home_dir` on the project
-     * resource, `NewProjectDetails.php`), `/home/{username}` otherwise.
+     * The project home the Engine records (`config.home_dir`), `/home/{username}` otherwise.
      */
     private function homeDir(Application $application): string
     {
@@ -326,8 +376,7 @@ final class EnvFileService
     }
 
     /**
-     * Resolve `.` and `..` segments; false when the path climbs above its own
-     * start (the old `normalisePath()`).
+     * Resolve `.` and `..` segments; false when the path climbs above its own start.
      */
     private function normalisePath(string $path): string|false
     {
@@ -350,20 +399,17 @@ final class EnvFileService
     }
 
     /**
-     * The old panel refuses the env editor for WordPress projects (the CA also
-     * hides it).
+     * The env editor is not offered for WordPress projects (the CA also hides it).
      */
     private function assertEditable(Application $application): void
     {
         if ($application->type === Application::TYPE_WORDPRESS) {
-            // Old text (ServerAccount/Instance/EnvFileController.php:148-150).
             throw ValidationException::withMessages(['app_type' => ['Environment file editing is not available for WordPress instances.']]);
         }
     }
 
     private function isDind(Application $application): bool
     {
-        // Same kind check everywhere.
         return $application->isContainer();
     }
 }

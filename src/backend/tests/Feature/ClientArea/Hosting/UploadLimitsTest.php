@@ -28,8 +28,8 @@ class UploadLimitsTest extends TestCase
         $user = User::factory()->create();
         $application = $this->syncedApplication($user);
 
-        // CA: packages/client-area/fm/src/http/get.js:9 (GET api/file-manager/initialize/{id})
-        // CA reads: packages/client-area/fm/src/components/modals/views/UploadModal.vue:157 (this.$store.state.fm.settings.uploadMaxFilesize)
+        // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:80 (GET api/file-manager/initialize/{id})
+        // CA reads: src/frontend/client-area/src/views/hosting/file-manager/modals/FmUploadModal.vue:164 (this.$store.state.fm.settings.uploadMaxFilesize)
         $this->actingAs($user)
             ->getJson("/api/file-manager/initialize/{$application->id}")
             ->assertOk()
@@ -103,7 +103,7 @@ class UploadLimitsTest extends TestCase
         try {
             exec('bash '.escapeshellarg($file).' 2>&1', $output, $code);
             $this->assertSame(0, $code, implode("\n", $output));
-            $this->assertSame(['/etc/php/8.5', '/etc/nginx'], $output);
+            $this->assertSame(['/etc/php/8.4', '/etc/nginx'], $output);
         } finally {
             if (is_file($file)) {
                 unlink($file);

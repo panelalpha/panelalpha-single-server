@@ -88,7 +88,11 @@ class FileManagerServiceGapsTest extends TestCase
         $this->service()->createDirectory($application, 'public_html', 'a/b');
     }
 
-    public function test_delete_skips_an_item_without_a_path(): void
+    /**
+     * An item without a path is the home itself, which the Engine never
+     * removes, so the whole delete is refused before anything is removed.
+     */
+    public function test_delete_refuses_an_item_without_a_path(): void
     {
         $application = $this->application();
 
@@ -97,8 +101,8 @@ class FileManagerServiceGapsTest extends TestCase
 
         $result = $this->service()->delete($application, [['path' => ''], ['path' => 'public_html/old.txt']]);
 
-        $this->assertSame('deleted', $result['result']['message']);
-        Http::assertSentCount(1);
+        $this->assertSame(['status' => 'error', 'message' => 'Cannot delete selected file(s).'], $result['result']);
+        Http::assertNothingSent();
     }
 
     public function test_rename_refuses_an_empty_path(): void
@@ -123,13 +127,18 @@ class FileManagerServiceGapsTest extends TestCase
     {
         $application = $this->application();
 
-        // Engine: core/app/Http/Controllers/User/FileController.php:528 -> files/cp
-        Http::fake(['engine.example.com/api/projects/site1/files/cp' => Http::response(['success' => true])]);
+        // Engine: core/app/Http/Controllers/User/FileController.php:54 -> files/exists; :595 -> files/stat; :528 -> files/cp
+        Http::fake([
+            'engine.example.com/api/projects/site1/files/exists*' => Http::response(['exists' => false]),
+            'engine.example.com/api/projects/site1/files/stat*' => Http::response(['data' => ['name' => 'public_html', 'type' => 'dir']]),
+            'engine.example.com/api/projects/site1/files/cp' => Http::response(['success' => true]),
+        ]);
 
         $result = $this->service()->paste($application, 'public_html', ['type' => 'copy', 'files' => ['', 'public_html/a.txt']]);
 
         $this->assertSame('copied', $result['result']['message']);
-        Http::assertSentCount(1);
+        // One name checked, the destination checked, one copy: the empty path is none of them.
+        Http::assertSentCount(3);
     }
 
     public function test_zip_without_elements_answers_the_error_envelope(): void

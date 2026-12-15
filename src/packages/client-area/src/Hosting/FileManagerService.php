@@ -3,37 +3,45 @@
 namespace PanelAlpha\ClientArea\Hosting;
 
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\EngineClient\Api\DomainsApi;
 use PanelAlpha\EngineClient\Api\FilesApi;
+use PanelAlpha\EngineClient\EngineWriteGuard;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
+use Throwable;
 
 /**
- * The file manager, backing the `fm` SPA under
- * `/api/file-manager/*`. Every Engine path lives in FilesApi; this service
- * shapes the SPA's `{result:{status,message}, directories, files}` envelope and
- * implements the directory-listing workaround.
- *
- * Payloads are the ones the `fm` SPA sends (`fm/src/http/*.js`,
- * `fm/src/store/actions.js`): `items[]`, `oldName`/`newName`,
- * `clipboard{type,directories,files}`, `name`/`elements`, `path`/`folder`,
- * multipart `file`, `files[]`+`overwrite`. Responses carry the `file`/
- * `directory`/`tree` keys `updateContent()` commits.
+ * The file manager, backing the `fm` SPA under `/api/file-manager/*`. Every
+ * Engine path lives in FilesApi; this service shapes the SPA's
+ * `{result:{status,message}, directories, files}` envelope from the payloads
+ * the SPA sends.
  */
 final class FileManagerService
 {
-    // The old panel's translated error texts (fm SPA shows the old text or its
-    // own `lang.response` key, `fm/src/FileManager.vue:156-165`); copied from
-    // packages/api/resources/lang/en/api/messages.php:173-190.
+    // The old panel's error texts, which the fm SPA shows verbatim.
     private const TEXT_DIRECTORY_CONTENT = 'Unable to get content of directory.';
 
     private const TEXT_DELETE_FILE = 'Cannot delete selected file(s).';
 
+    /** The Engine refuses renaming a document root but not deleting it, which takes the site down. */
+    private const TEXT_DELETE_SERVED = '%s holds the files a domain of this project serves, so it was not deleted. Delete the files inside it instead.';
+
+    /** A rename or a cut takes a document root away from its domain as surely as a delete does. */
+    private const TEXT_RENAME_SERVED = '%s holds the files a domain of this project serves, so it was not renamed. Rename the files inside it instead.';
+
+    private const TEXT_MOVE_SERVED = '%s holds the files a domain of this project serves, so nothing was moved. Move the files inside it instead.';
+
     private const TEXT_COPY_FILE = 'Cannot copy selected file(s).';
 
     private const TEXT_MOVE_FILE = 'Cannot move selected file(s).';
+
+    private const TEXT_PASTE_EXISTS = 'A file or folder with the same name is already in this folder, so nothing was pasted. Rename or delete it first.';
+
+    private const TEXT_PASTE_INTO_ITSELF = 'A folder cannot be pasted into itself or into a folder inside it, so nothing was pasted. Choose a folder outside it.';
 
     private const TEXT_CREATE_DIRECTORY = 'Cannot create directory.';
 
@@ -47,22 +55,85 @@ final class FileManagerService
 
     private const TEXT_GENERATE_PREVIEW = 'Unable to generate preview.';
 
+    /** The Engine answers the same 404 for these three; `files/stat` tells them apart. */
+    public const string TEXT_NO_SUCH_FILE = 'There is no file at %s.';
+
+    public const string TEXT_IS_DIRECTORY = '%s is a folder, not a file: list it with the file list instead.';
+
+    public const string TEXT_NOT_READABLE = '%s cannot be read: it is not a regular file inside the project, or the project may not read it.';
+
     private const TEXT_RENAME_FILE = 'Cannot rename file.';
 
+    private const TEXT_RENAME_EXISTS = 'Cannot rename file: a file or folder with that name already exists.';
+
     private const TEXT_CREATE_ZIP = 'Cannot create ZIP archive.';
+
+    /** `%s` is the archive's name. */
+    private const TEXT_ZIP_EXISTS = 'A file or folder named %s is already in this folder, so no archive was made. Choose another name or delete it first.';
+
+    /** `%d` is the archive name's length in bytes, `.zip` included. */
+    private const TEXT_ZIP_NAME_TOO_LONG = 'The archive name is %d bytes long with .zip added; it may be at most 255 bytes. Choose a shorter name.';
 
     private const TEXT_EXTRACT_ZIP = 'Cannot extract ZIP archive.';
 
     private const TEXT_FILE_MOVED = 'Moved!';
 
-    // The fm grid shows an 88x88 cover thumbnail; the
-    // preview box is capped at the Engine's 1024 px maximum (`MAX_SIZE`,
-    // core/app/Http/Requests/Files/ThumbnailRequest.php:13).
+    /** `%s` is the names of the files not uploaded. */
+    private const TEXT_UPLOAD_QUOTA_FULL = "Not uploaded: %s. The project's disk quota is full: delete files you no longer need, then upload again.";
+
+    /** `%s` is the names of the files not uploaded. */
+    private const TEXT_UPLOAD_DISK_FULL = "Not uploaded: %s. The server's disk is full: try again later or contact your hosting provider.";
+
+    /** `%s` is the names of the files not uploaded. */
+    private const TEXT_UPLOAD_EXISTS = 'Not uploaded: %s. A file or folder with that name is already in this folder: upload it again and choose Overwrite, or rename it first.';
+
+    /** `%s` is the folder's name; another request creating the same name is answered the same way. */
+    private const TEXT_DIRECTORY_EXISTS = 'A file or folder named %s is already in this folder, so no folder was made. Choose another name or delete it first.';
+
+    /** `%s` is the file's name; another request creating the same name is answered the same way. */
+    private const TEXT_FILE_EXISTS = 'A file or folder named %s is already in this folder, so no file was made. Choose another name or delete it first.';
+
+    /**
+     * The kernel answers "Disk quota exceeded" both for the space and for the number of files (inodes) the project may
+     * have, and does not say which, so the text names both.
+     */
+    private const TEXT_QUOTA_FULL = 'The project has used up its disk quota or its file limit (inodes), so nothing was written. Delete files or folders you no longer need, then try again.';
+
+    private const TEXT_DISK_FULL = "The server's disk is full, so nothing was written. Try again later or contact your hosting provider.";
+
+    /** The editor's save finds the file changed since the folder listing it was opened from. */
+    public const string TEXT_FILE_CHANGED = 'This file was changed after you opened it (for example in another tab), so your version was not saved. Copy your changes, reload the folder and open the file again.';
+
+    /** The longest file name a folder holds, in bytes. */
+    private const MAX_NAME_BYTES = 255;
+
+    /** The longest name the Engine's upload takes: it stages the file under the name and a 22-byte suffix. */
+    private const ENGINE_UPLOAD_NAME_BYTES = 233;
+
+    /** U+FFFD: what the Engine's listing shows in place of a name's bytes that are not UTF-8. */
+    private const REPLACEMENT_CHARACTER = "\u{FFFD}";
+
+    // The fm grid shows an 88x88 cover thumbnail; the preview box is capped at
+    // the Engine's 1024 px maximum.
     private const THUMBNAIL_WIDTH = 88;
 
     private const THUMBNAIL_HEIGHT = 88;
 
     private const PREVIEW_BOX = 1024;
+
+    /**
+     * A non-image preview holds the whole file and its base64 copy in one www
+     * worker, so past this size the read stops and the error envelope says why.
+     */
+    private const PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+
+    /**
+     * How long a bulk delete or zip keeps calling the Engine, one item at a time. nginx answers 504 after 60 s while
+     * PHP would go on deleting or zipping, so the loop stops before that and answers its error.
+     */
+    private const BULK_SECONDS = 45;
+
+    private const TEXT_PREVIEW_TOO_LARGE = 'The file is too large to open here (more than 16 MB). Download it instead.';
 
     /**
      * Configuration the fm SPA reads on boot (upload limit in bytes, locale).
@@ -71,23 +142,17 @@ final class FileManagerService
      */
     public function initialize(Application $application): array
     {
-        return [
-            'result' => ['status' => 'success', 'message' => null],
+        return $this->success(null, [
             'config' => [
                 'uploadMaxFilesize' => $this->uploadMaxFilesize(),
                 'lang' => app()->getLocale() ?: 'en',
                 'unsupportedActions' => [],
             ],
-        ];
+        ]);
     }
 
     /**
      * List one directory. `$path` is home-relative, `''` = the home root.
-     *
-     * Native Engine listing (since Engine `29ae`), one shape for both project
-     * kinds: `GET files/list?path&show_hidden`
-     * (`core/app/Http/Controllers/User/FileController.php:599`). The old
-     * `ls -lA` / `wp-cli eval` scan is gone.
      *
      * @return array<string, mixed>
      */
@@ -95,12 +160,10 @@ final class FileManagerService
     {
         $path = $this->normalizePath($path);
 
-        // A non-2xx Engine answer (missing path, a file instead
-        // of a directory, a 5xx) becomes the fm SPA's `danger` envelope, never a
-        // raw 502 that carries the Engine path
-        // (`fm/src/store/manager/actions.js:56` reloads the root).
+        // A non-2xx Engine answer becomes the fm SPA's `danger` envelope, never
+        // a raw 502 that carries the Engine path.
         try {
-            $entries = $this->files($application)->list($application->engineProject(), $this->enginePath($path));
+            $listing = $this->files($application)->listing($application->engineProject(), $this->enginePath($path));
         } catch (EngineRequestException|EngineValidationException $e) {
             report($e);
 
@@ -109,7 +172,7 @@ final class FileManagerService
 
         $directories = [];
         $files = [];
-        foreach ($entries as $entry) {
+        foreach ($listing['entries'] as $entry) {
             $row = $this->entryRow($entry, $path);
             if ($row === null) {
                 continue;
@@ -118,11 +181,13 @@ final class FileManagerService
             $row['type'] === 'dir' ? $directories[] = $row : $files[] = $row;
         }
 
-        return [
-            'result' => ['status' => 'success', 'message' => null],
+        // The Engine lists at most 5000 entries; its `truncated`/`total` are passed on.
+        return $this->success(null, [
             'directories' => $directories,
             'files' => $files,
-        ];
+            'truncated' => $listing['truncated'],
+            'total' => $listing['total'],
+        ]);
     }
 
     /**
@@ -135,42 +200,92 @@ final class FileManagerService
     {
         $dir = $this->normalizePath($path);
         $api = $this->files($application);
+        // A name skipped because it exists (or is being written) is not
+        // uploaded: the answer is a warning naming each such file and why,
+        // never `uploaded` for a write that did not happen.
+        $skipped = [];
+        // Which upload is being written and how many were, so a full disk can name what it stopped.
+        $current = 0;
+        $written = 0;
 
         try {
-            foreach ($uploads as $upload) {
+            foreach ($uploads as $current => $upload) {
                 $name = $this->assertFilename((string) $upload['name']);
-                $full = $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+                $full = $this->childPath($dir, $name);
 
                 // The Engine always overwrites; honour the CA's `overwrite=0` by
                 // pre-checking `files/exists` and skipping the file, as the old
-                // panel did (`FileManager::upload` `continue`).
-                if (! $overwrite && $this->exists($api, $application, $full)) {
+                // panel did. The check and the write hold the name's lock so
+                // parallel uploads of one new name cannot overwrite each other.
+                $lock = $overwrite ? null : $this->nameLock($application, $full, self::UPLOAD_LOCK_SECONDS);
+                if ($lock !== null && ! $lock->get()) {
+                    $skipped[] = $name;
+
                     continue;
                 }
+                try {
+                    if (! $overwrite && $this->exists($api, $application, $full)) {
+                        $skipped[] = $name;
 
-                if (! $this->writeFile($api, $application, $dir, $name, $upload['stream'])) {
-                    return ['result' => ['status' => 'warning', 'message' => 'notAllUploaded']];
+                        continue;
+                    }
+
+                    if (! $this->writeFile($api, $application, $dir, $name, $upload['stream'])) {
+                        return ['result' => ['status' => 'warning', 'message' => 'notAllUploaded']];
+                    }
+                    $written++;
+                } finally {
+                    $lock?->release();
                 }
             }
         } catch (EngineRequestException $e) {
-            // Old `upload`: any failure became the fm warning, never a 502.
+            // As in the old panel, any failure becomes the fm warning, never a 502.
             if ($e->engineStatus !== 400) {
                 throw $e;
             }
 
-            return ['result' => ['status' => 'warning', 'message' => 'notAllUploaded']];
+            return $this->diskFull($e, array_slice($uploads, $current), $written)
+                ?? ['result' => ['status' => 'warning', 'message' => 'notAllUploaded']];
         } catch (EngineValidationException $e) {
             return $this->error($this->notWritable($e) ?? throw $e);
         }
 
-        return ['result' => ['status' => 'success', 'message' => 'uploaded']];
+        // `skipped` lets the MCP tool word the refusal for its own `overwrite` argument.
+        return $skipped === [] ? $this->success('uploaded') : [
+            'result' => ['status' => 'warning', 'message' => sprintf(self::TEXT_UPLOAD_EXISTS, implode(', ', $skipped))],
+            'skipped' => $skipped,
+        ];
+    }
+
+    /**
+     * A write the disk quota (or a full disk) stopped: the Engine answers 400 with the copy's own error. The answer
+     * names the file it stopped and those after it; it is an error when nothing was written and a warning when earlier
+     * files were, so the browser still shows those.
+     *
+     * @param  list<array{stream: resource|string, name: string}>  $notUploaded
+     * @return array{result: array{status: string, message: string}}|null null when the failure is not a full disk
+     */
+    private function diskFull(EngineRequestException $e, array $notUploaded, int $written): ?array
+    {
+        $engineText = $e->engineMessage ?? $e->getMessage();
+        $text = match (true) {
+            preg_match('/Disk quota exceeded/i', $engineText) === 1 => self::TEXT_UPLOAD_QUOTA_FULL,
+            preg_match('/No space left on device/i', $engineText) === 1 => self::TEXT_UPLOAD_DISK_FULL,
+            default => null,
+        };
+        if ($text === null) {
+            return null;
+        }
+
+        $names = implode(', ', array_map(static fn (array $upload): string => (string) $upload['name'], $notUploaded));
+
+        return ['result' => ['status' => $written === 0 ? 'error' : 'warning', 'message' => sprintf($text, $names)]];
     }
 
     /**
      * Open the Engine's download stream for a home-relative path, forwarding a
      * Range. The response is returned unread so the caller can copy its status
-     * and Content-* headers (no FilesApi in the
-     * controller).
+     * and Content-* headers.
      */
     public function openDownload(Application $application, string $path, ?string $range = null): Response
     {
@@ -181,14 +296,32 @@ final class FileManagerService
         );
     }
 
-    /**
-     * Whether a home-relative path already exists on the Engine.
-     */
     private function exists(FilesApi $api, Application $application, string $path): bool
     {
-        // A failed existence check is never "absent": the
-        // caller answers its old error instead of writing over an unknown file.
+        // A failed existence check is never "absent": the caller answers its
+        // error instead of writing over an unknown file.
         return (bool) $api->exists($application->engineProject(), $this->enginePath($path))['exists'];
+    }
+
+    /** Whether the file's modification time (Engine `files/stat`, whole seconds) is no longer the given one. */
+    private function modifiedSince(Application $application, string $path, int $mtime): bool
+    {
+        $current = Payload::int($this->files($application)->stat($application->engineProject(), $this->enginePath($path))['mtime'] ?? null);
+
+        return $current !== null && $current !== $mtime;
+    }
+
+    /** How long an upload's name lock outlives a request that died holding it. */
+    private const UPLOAD_LOCK_SECONDS = 900;
+
+    /**
+     * The lock on one home-relative name, held from its existence check until
+     * the write that may not replace it: the Engine's writes replace a name,
+     * so two requests that both found it free would lose one file.
+     */
+    private function nameLock(Application $application, string $path, int $seconds = 120): \Illuminate\Contracts\Cache\Lock
+    {
+        return \Illuminate\Support\Facades\Cache::lock('file-manager:rename:'.$application->id.':'.sha1($path), $seconds);
     }
 
     /**
@@ -198,27 +331,32 @@ final class FileManagerService
     {
         $dir = $this->normalizePath($path);
         $name = $this->assertFilename($name);
-        $full = $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+        $full = $this->childPath($dir, $name);
+        $api = $this->files($application);
 
+        // The Engine's mkdir makes parents and succeeds on an existing folder, so
+        // a name that exists, or one another request is creating, is refused
+        // like an existing file, under the same name lock.
+        $lock = $this->nameLock($application, $full);
+        if (! $lock->get()) {
+            return $this->error(sprintf(self::TEXT_DIRECTORY_EXISTS, $name));
+        }
         try {
-            $this->files($application)->mkdir($application->engineProject(), $this->enginePath($full));
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 400) {
-                throw $e;
+            if ($this->exists($api, $application, $full)) {
+                return $this->error(sprintf(self::TEXT_DIRECTORY_EXISTS, $name));
             }
-
-            return $this->error(self::TEXT_CREATE_DIRECTORY);
+            $api->mkdir($application->engineProject(), $this->enginePath($full));
+        } catch (EngineRequestException $e) {
+            return $this->errorOnBadRequest($e, self::TEXT_CREATE_DIRECTORY);
         } catch (EngineValidationException $e) {
             return $this->error($this->notWritable($e) ?? throw $e);
+        } finally {
+            $lock->release();
         }
 
         $row = $this->directoryRow($full, $name, $dir);
 
-        return [
-            'result' => ['status' => 'success', 'message' => 'dirCreated'],
-            'directory' => $row,
-            'tree' => [$row],
-        ];
+        return $this->success('dirCreated', ['directory' => $row, 'tree' => [$row]]);
     }
 
     /**
@@ -231,50 +369,47 @@ final class FileManagerService
     {
         $dir = $this->normalizePath($path);
         $name = $this->assertFilename($name);
-        $full = $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+        $full = $this->childPath($dir, $name);
         $api = $this->files($application);
 
-        // Never truncate an existing file (old `cannot_create_file`, T3); a
-        // failed existence check answers the same error.
+        // Never truncate an existing file; a failed existence check answers the
+        // same error. The check and the write hold the name lock.
+        $lock = $this->nameLock($application, $full);
+        if (! $lock->get()) {
+            return $this->error(sprintf(self::TEXT_FILE_EXISTS, $name));
+        }
         try {
-            if ($this->exists($api, $application, $full)) {
+            try {
+                if ($this->exists($api, $application, $full)) {
+                    return $this->error(sprintf(self::TEXT_FILE_EXISTS, $name));
+                }
+            } catch (EngineRequestException $e) {
+                return $this->errorOnBadRequest($e, self::TEXT_CREATE_FILE);
+            }
+
+            $empty = fopen('php://temp', 'rb+');
+            if ($empty === false) {
                 return $this->error(self::TEXT_CREATE_FILE);
             }
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 400) {
-                throw $e;
+
+            try {
+                if (! $this->writeFile($api, $application, $dir, $name, $empty)) {
+                    return $this->error(self::TEXT_CREATE_FILE);
+                }
+            } catch (EngineRequestException $e) {
+                return $this->errorOnBadRequest($e, self::TEXT_CREATE_FILE);
+            } catch (EngineValidationException $e) {
+                return $this->error($this->notWritable($e) ?? throw $e);
+            } finally {
+                if (is_resource($empty)) {
+                    fclose($empty);
+                }
             }
-
-            return $this->error(self::TEXT_CREATE_FILE);
-        }
-
-        $empty = fopen('php://temp', 'rb+');
-        if ($empty === false) {
-            return $this->error(self::TEXT_CREATE_FILE);
-        }
-
-        try {
-            if (! $this->writeFile($api, $application, $dir, $name, $empty)) {
-                return $this->error(self::TEXT_CREATE_FILE);
-            }
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 400) {
-                throw $e;
-            }
-
-            return $this->error(self::TEXT_CREATE_FILE);
-        } catch (EngineValidationException $e) {
-            return $this->error($this->notWritable($e) ?? throw $e);
         } finally {
-            if (is_resource($empty)) {
-                fclose($empty);
-            }
+            $lock->release();
         }
 
-        return [
-            'result' => ['status' => 'success', 'message' => 'fileCreated'],
-            'file' => $this->fileRow($full, $name, $dir, 0),
-        ];
+        return $this->success('fileCreated', ['file' => $this->fileRow($full, $name, $dir, 0)]);
     }
 
     /**
@@ -283,66 +418,149 @@ final class FileManagerService
      * @param  resource|string  $stream
      * @return array<string, mixed>
      */
-    public function updateFile(Application $application, string $path, $stream, string $filename, int $size = 0): array
+    public function updateFile(Application $application, string $path, $stream, string $filename, int $size = 0, bool $mustExist = false, ?int $loadedMtime = null): array
     {
         $dir = $this->normalizePath($path);
         $name = $this->assertFilename($filename);
-        $full = $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+        $full = $this->childPath($dir, $name);
 
         try {
+            // The editor saves a file it opened; one deleted since is not recreated.
+            if ($mustExist && ! $this->exists($this->files($application), $application, $full)) {
+                return $this->error(self::TEXT_UPDATE_FILE);
+            }
+            // The editor sends the modification time of the file it opened: a save over a change made in the
+            // meantime (another tab, an upload, the site itself) would lose that change without a word.
+            if ($loadedMtime !== null && $this->modifiedSince($application, $full, $loadedMtime)) {
+                return $this->error(self::TEXT_FILE_CHANGED);
+            }
             if (! $this->writeFile($this->files($application), $application, $dir, $name, $stream)) {
                 return $this->error(self::TEXT_UPDATE_FILE);
             }
         } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 400) {
-                throw $e;
-            }
-
-            return $this->error(self::TEXT_UPDATE_FILE);
+            return $this->errorOnBadRequest($e, self::TEXT_UPDATE_FILE);
         }
 
-        return [
-            'result' => ['status' => 'success', 'message' => 'fileUpdated'],
-            'file' => $this->fileRow($full, $name, $dir, $size),
-        ];
+        return $this->success('fileUpdated', ['file' => $this->fileRow($full, $name, $dir, $size)]);
     }
 
     /**
      * Delete the CA's `items[]` (each `{path, type}`).
      *
      * @param  list<array<string, mixed>>  $items
+     * @param  bool  $reportMissing  a path that is not there is the answer's error, naming it and what was deleted
      * @return array<string, mixed>
      */
-    public function delete(Application $application, array $items): array
+    public function delete(Application $application, array $items, bool $reportMissing = false): array
     {
-        $api = $this->files($application);
-
+        // `.`, `./` or an empty path is the home itself, which the Engine never
+        // removes; refused before anything is removed.
         foreach ($items as $item) {
+            if ($this->normalizePath(Payload::string($item['path'] ?? '')) === '') {
+                return $this->error(self::TEXT_DELETE_FILE);
+            }
+        }
+        $served = $this->servedFolder($application, $items);
+        if ($served !== null) {
+            return $this->error(sprintf(self::TEXT_DELETE_SERVED, $served));
+        }
+
+        $api = $this->files($application);
+        $deadline = $this->bulkDeadline();
+        $deleted = [];
+        $missing = [];
+
+        foreach ($items as $index => $item) {
             $path = $this->normalizePath(Payload::string($item['path'] ?? ''));
             if ($path === '') {
                 continue;
             }
+            if ($index > 0 && $this->pastDeadline($deadline)) {
+                return $this->error(self::TEXT_DELETE_FILE);
+            }
 
             try {
                 $api->remove($application->engineProject(), $this->enginePath($path));
+                $deleted[] = $path;
             } catch (EngineRequestException $e) {
-                // The old `rm -rf` was idempotent: a path that no longer exists
-                // is already deleted. Only the Engine's per-path 404
-                // (`{message:'Invalid path'}`, FileController::remove) means
-                // that; a project-level 404 is not success.
+                // A path that no longer exists is already deleted, as with the
+                // old `rm -rf`. Only the Engine's per-path 404 ('Invalid path')
+                // means that, and not for a name listed with U+FFFD (a non-UTF-8
+                // name whose file is still there).
                 if ($e->engineStatus === 404 && $e->response?->json('message') === 'Invalid path') {
+                    if (str_contains($path, self::REPLACEMENT_CHARACTER)) {
+                        return $this->error(self::TEXT_DELETE_FILE);
+                    }
+                    $missing[] = $path;
+
                     continue;
                 }
 
-                if ($e->engineStatus !== 400) {
-                    throw $e;
-                }
-
-                return $this->error(self::TEXT_DELETE_FILE);
+                return $this->errorOnBadRequest($e, self::TEXT_DELETE_FILE);
             }
         }
 
-        return ['result' => ['status' => 'success', 'message' => 'deleted']];
+        // The browser deletes what its listing shows, so a path gone since is
+        // deleted already. An API client names the paths itself and is told
+        // which were not there.
+        if ($reportMissing && $missing !== []) {
+            return $this->error('Not found, so not deleted: '.implode(', ', $missing).'. '
+                .($deleted === [] ? 'Nothing was deleted.' : 'Deleted: '.implode(', ', $deleted).'.'));
+        }
+
+        return $this->success('deleted');
+    }
+
+    /**
+     * The first item that is a domain's document root or a folder above one, or null. The roots come from the
+     * project's domains; a lookup that fails leaves the Engine's default layout (`{domain}/public_html`).
+     *
+     * @param  list<array<string, mixed>>  $items
+     */
+    private function servedFolder(Application $application, array $items): ?string
+    {
+        // A file is never a document root: a delete of files only asks the Engine nothing more.
+        $folders = array_values(array_filter($items, static fn (mixed $item): bool => is_array($item) && ($item['type'] ?? null) !== 'file'));
+        if ($folders === []) {
+            return null;
+        }
+
+        $roots = [];
+        try {
+            foreach ((new DomainsApi($application->engine()))->domains($application->engineProject()) as $domain) {
+                $root = $this->documentRootPath(Payload::string(Payload::object($domain['details'] ?? null)['document_root'] ?? null));
+                $name = Payload::string($domain['domain'] ?? null);
+                $roots[] = $root !== '' ? $root : ($name === '' ? '' : $name.'/public_html');
+            }
+        } catch (Throwable) {
+            $roots = [];
+        }
+        $domain = (string) ($application->domain ?? '');
+        if ($domain !== '') {
+            $roots[] = $domain.'/public_html';
+        }
+        $roots = array_values(array_filter(array_unique($roots), static fn (string $root): bool => $root !== ''));
+
+        foreach ($folders as $item) {
+            $path = $this->normalizePath(Payload::string($item['path'] ?? ''));
+            foreach ($roots as $root) {
+                if ($path === $root || str_starts_with($root.'/', $path.'/')) {
+                    return $path;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** A document root spelled as {@see normalizePath()} spells an item's path, so the two compare as equal strings. */
+    private function documentRootPath(string $documentRoot): string
+    {
+        try {
+            return $this->normalizePath(ltrim($documentRoot, '/'));
+        } catch (ValidationException) {
+            return '';
+        }
     }
 
     /**
@@ -359,18 +577,42 @@ final class FileManagerService
         if ($source === '' || $destination === '') {
             throw ValidationException::withMessages(['path' => ['Invalid path.']]);
         }
-
+        // The new name takes the create rule (at most 255 bytes, no NUL).
         try {
-            $this->files($application)->move($application->engineProject(), $this->enginePath($source), $this->enginePath($destination));
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 400) {
-                throw $e;
-            }
-
-            return $this->error(self::TEXT_RENAME_FILE);
+            $this->assertFilename(basename($destination));
+        } catch (ValidationException) {
+            throw ValidationException::withMessages(['newName' => ['Invalid file name.']]);
         }
 
-        return ['result' => ['status' => 'success', 'message' => 'renamed']];
+        if ($destination !== $source) {
+            $served = $this->servedFolder($application, [['path' => $source, 'type' => 'dir']]);
+            if ($served !== null) {
+                return $this->error(sprintf(self::TEXT_RENAME_SERVED, $served));
+            }
+        }
+
+        // The Engine move replaces an existing destination; the fm SPA refuses
+        // that name ("File exists"), so the API does too. A failed check
+        // answers the same error. The check and the move hold a lock on the
+        // destination, and a rename that finds it held is refused as an
+        // existing name.
+        $api = $this->files($application);
+        $lock = Cache::lock('file-manager:rename:'.$application->id.':'.sha1($destination), 120);
+        if (! $lock->get()) {
+            return $this->error(self::TEXT_RENAME_EXISTS);
+        }
+        try {
+            if ($destination !== $source && $this->exists($api, $application, $destination)) {
+                return $this->error(self::TEXT_RENAME_EXISTS);
+            }
+            $api->move($application->engineProject(), $this->enginePath($source), $this->enginePath($destination));
+        } catch (EngineRequestException $e) {
+            return $this->errorOnBadRequest($e, self::TEXT_RENAME_FILE);
+        } finally {
+            $lock->release();
+        }
+
+        return $this->success('renamed');
     }
 
     /**
@@ -392,30 +634,90 @@ final class FileManagerService
             Payload::strings($clipboard['files'] ?? null),
         );
 
-        try {
-            foreach ($sources as $source) {
-                $source = $this->normalizePath($source);
-                if ($source === '') {
-                    continue;
-                }
-                // The Engine's cp/mv take the destination directory (old
-                // `cp -R srcs… dir` / `mv srcs… dir`): never `<dir>/<basename>`,
-                // which the Engine nests into an existing directory (§7.5).
-                $type === 'cut'
-                    ? $this->files($application)->move($application->engineProject(), $this->enginePath($source), $this->enginePath($destination))
-                    : $this->files($application)->copy($application->engineProject(), $this->enginePath($source), $this->enginePath($destination));
+        $sources = array_values(array_filter(array_map($this->normalizePath(...), $sources), static fn (string $source): bool => $source !== ''));
+        if ($sources === []) {
+            // An empty clipboard pastes nothing.
+            return $this->error($type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+        }
+        // A folder pasted into itself or a folder below it: an Engine whose cp
+        // does not refuse it copies a level or more before it fails, leaving a
+        // half-copied tree behind the error. Refused before anything is sent.
+        foreach ($sources as $source) {
+            if (str_starts_with($destination.'/', $source.'/')) {
+                return $this->error(self::TEXT_PASTE_INTO_ITSELF);
             }
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 400) {
+        }
+        // A folder can come in `files` too, so every source of a cut is checked.
+        if ($type === 'cut') {
+            $served = $this->servedFolder($application, array_map(static fn (string $source): array => ['path' => $source, 'type' => 'dir'], $sources));
+            if ($served !== null) {
+                return $this->error(sprintf(self::TEXT_MOVE_SERVED, $served));
+            }
+        }
+        $api = $this->files($application);
+        $locks = [];
+        $done = [];
+
+        try {
+            // The Engine's cp/mv replace an entry of the same name in the
+            // destination (and a cut then removes the source), so every name is
+            // checked before anything is copied or moved and a refused paste
+            // changes nothing. Each name is locked from its check until the
+            // paste is done; a name another request is writing is refused as an
+            // existing one. While the Engines are read-only the copy or move is
+            // refused before it is sent, so nothing is checked first.
+            $writable = ! app(EngineWriteGuard::class)->isReadOnly();
+            foreach ($writable ? $sources : [] as $source) {
+                $slash = strrpos($source, '/');
+                $name = $slash === false ? $source : substr($source, $slash + 1);
+                $target = $this->childPath($destination, $name);
+                $lock = $this->nameLock($application, $target);
+                if (! $lock->get()) {
+                    return $this->error(self::TEXT_PASTE_EXISTS);
+                }
+                $locks[] = $lock;
+                if ($this->exists($api, $application, $target)) {
+                    return $this->error(self::TEXT_PASTE_EXISTS);
+                }
+            }
+            // The destination must be a folder: the Engine's cp/mv onto a file
+            // replace it, and onto a missing path they create the copy under
+            // that name. The home root is always a folder.
+            if ($writable && $destination !== '' && ! $this->isDirectory($api, $application, $destination)) {
+                return $this->error($type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+            }
+            foreach ($sources as $source) {
+                // The Engine's cp/mv take the destination directory, never
+                // `<dir>/<basename>`, which the Engine nests into an existing directory.
+                $type === 'cut'
+                    ? $api->move($application->engineProject(), $this->enginePath($source), $this->enginePath($destination))
+                    : $api->copy($application->engineProject(), $this->enginePath($source), $this->enginePath($destination));
+                $done[] = $source;
+            }
+        } catch (EngineRequestException|EngineValidationException $e) {
+            // One Engine call per item with no undo, so after a partial failure
+            // the answer names what was moved or copied.
+            if ($done !== []) {
+                if ($e instanceof EngineRequestException && $e->engineStatus !== 400) {
+                    report($e);
+                }
+
+                return $this->error(($type === 'cut' ? self::TEXT_MOVE_FILE.' Moved before the error: ' : self::TEXT_COPY_FILE.' Copied before the error: ')
+                    .implode(', ', $done).'.');
+            }
+            if ($e instanceof EngineValidationException) {
                 throw $e;
             }
 
-            return $this->error($type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+            return $this->errorOnBadRequest($e, $type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+        } finally {
+            foreach ($locks as $lock) {
+                $lock->release();
+            }
         }
 
-        // Old `file_moved` text (messages.php:190); the fm SPA has no `moved`
-        // key, so it shows it verbatim.
-        return ['result' => ['status' => 'success', 'message' => $type === 'cut' ? self::TEXT_FILE_MOVED : 'copied']];
+        // The fm SPA has no `moved` key, so it shows this text verbatim.
+        return $this->success($type === 'cut' ? self::TEXT_FILE_MOVED : 'copied');
     }
 
     /**
@@ -429,7 +731,15 @@ final class FileManagerService
     {
         $dir = $this->normalizePath($path);
         $name = $this->assertFilename($name);
-        $zipPath = $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+        // `zip` adds `.zip` to a name without an extension, so the existence
+        // check and the clean-up of a failed zip use that name too.
+        if (! str_contains($name, '.')) {
+            $name .= '.zip';
+        }
+        if (strlen($name) > self::MAX_NAME_BYTES) {
+            throw ValidationException::withMessages(['name' => [sprintf(self::TEXT_ZIP_NAME_TOO_LONG, strlen($name))]]);
+        }
+        $zipPath = $this->childPath($dir, $name);
 
         $targets = array_merge(
             Payload::strings($elements['directories'] ?? null),
@@ -441,25 +751,88 @@ final class FileManagerService
         }
 
         // One `files/zip` call per element with the same `zip_path`: the Engine
-        // appends (`zip -r`), so a multi-element zip is composed panel-side
-        // (this was never an Engine gap).
+        // appends (`zip -r`).
+        $lock = null;
         try {
-            foreach ($targets as $target) {
-                $this->files($application)->zip(
-                    $application->engineProject(),
-                    $this->enginePath($zipPath),
-                    $this->enginePath($target),
-                );
+            // The append would also add to an existing archive, so an existing
+            // name is refused and locked from the check until the archive is
+            // written. While the Engines are read-only the zip is refused before
+            // it is sent, so nothing is checked first.
+            if (! app(EngineWriteGuard::class)->isReadOnly()) {
+                $lock = $this->nameLock($application, $zipPath);
+                if (! $lock->get()) {
+                    $lock = null;
+
+                    return $this->error(sprintf(self::TEXT_ZIP_EXISTS, $name));
+                }
+                if ($this->exists($this->files($application), $application, $zipPath)) {
+                    return $this->error(sprintf(self::TEXT_ZIP_EXISTS, $name));
+                }
             }
+            $this->zipEach($application, $zipPath, $targets);
         } catch (EngineRequestException $e) {
-            if ($e->engineStatus === 400) {
-                return $this->error(self::TEXT_CREATE_ZIP);
+            return $this->errorOnBadRequest($e, self::TEXT_CREATE_ZIP);
+        } catch (EngineValidationException $e) {
+            // The folder the archive goes into is read-only for the project (the
+            // home itself on classic hosting): say so, as an upload there does.
+            return $this->error($this->notWritable($e) ?? throw $e);
+        } catch (\OverflowException) {
+            // zipEach() stopped at its deadline and removed the archive it began.
+            return $this->error(self::TEXT_CREATE_ZIP);
+        } finally {
+            $lock?->release();
+        }
+
+        return $this->success(null);
+    }
+
+    /**
+     * One `files/zip` call per element with the same `zip_path`. When the
+     * Engine refuses an element after an earlier one was added, the partial
+     * archive is removed; {@see zip()} refuses an existing name, so the
+     * archive is always this zip's own.
+     *
+     * @param  list<string>  $targets
+     */
+    private function zipEach(Application $application, string $zipPath, array $targets): void
+    {
+        $api = $this->files($application);
+        $project = $application->engineProject();
+        $written = false;
+        $deadline = $this->bulkDeadline();
+
+        try {
+            foreach ($targets as $index => $target) {
+                if ($index > 0 && $this->pastDeadline($deadline)) {
+                    throw new \OverflowException('The selection took too long to add to the archive.');
+                }
+                $api->zip($project, $this->enginePath($zipPath), $this->enginePath($target));
+                $written = true;
+            }
+        } catch (Throwable $e) {
+            if ($written) {
+                try {
+                    $api->remove($project, $this->enginePath($zipPath), false);
+                } catch (Throwable $cleanup) {
+                    report($cleanup);
+                }
             }
 
             throw $e;
         }
+    }
 
-        return ['result' => ['status' => 'success', 'message' => null]];
+    /** When a bulk delete or zip stops calling the Engine; `client-area.file_manager_bulk_seconds` overrides it. */
+    private function bulkDeadline(): float
+    {
+        $seconds = config('client-area.file_manager_bulk_seconds');
+
+        return microtime(true) + (is_numeric($seconds) ? (float) $seconds : self::BULK_SECONDS);
+    }
+
+    private function pastDeadline(float $deadline): bool
+    {
+        return microtime(true) >= $deadline;
     }
 
     /**
@@ -478,54 +851,51 @@ final class FileManagerService
         $dir = str_contains($zipPath, '/') ? substr($zipPath, 0, (int) strrpos($zipPath, '/')) : '';
         $target = $dir;
         if (is_string($folder) && trim($folder) !== '') {
-            $folder = $this->assertFilename($folder);
-            $target = $this->normalizePath($dir === '' ? $folder : $dir.'/'.$folder);
+            $folder = $this->assertFilename($folder, 'folder');
+            $target = $this->childPath($dir, $folder);
         }
 
         try {
             $this->files($application)->unzip($application->engineProject(), $this->enginePath($zipPath), $this->enginePath($target));
         } catch (EngineRequestException $e) {
-            if ($e->engineStatus === 400) {
-                return $this->error(self::TEXT_EXTRACT_ZIP);
-            }
-
-            throw $e;
+            return $this->errorOnBadRequest($e, self::TEXT_EXTRACT_ZIP);
         }
 
-        return ['result' => ['status' => 'success', 'message' => null]];
+        return $this->success(null);
     }
 
     /**
-     * The image PreviewModal source: `{image: 'data:<mime>;base64,…'}` (CA
-     * `PreviewModal.vue:133-134`). An
-     * image is resized by the Engine through `files/thumbnail` in a box capped
-     * at the Engine's 1024 px maximum with `fit=contain` (best-fit inside,
-     * `core/app/Http/Requests/Files/ThumbnailRequest.php:13`), so a large photo is
-     * never streamed whole; a non-image keeps `files/download`
-     * (`core/app/Http/Controllers/User/FileController.php:709`). A failure answers
-     * the old error envelope (`FileManager::preview`, messages.php:183).
+     * The image PreviewModal source: `{image: 'data:<mime>;base64,…'}`. An
+     * image is resized by the Engine (`files/thumbnail`, `fit=contain` within
+     * its 1024 px maximum) so a large photo is never streamed whole; a
+     * non-image uses `files/download`. A failure answers the error envelope.
      *
      * @return array<string, mixed>
      */
     public function preview(Application $application, string $path): array
     {
         $path = $this->normalizePath($path);
+        $image = $this->isImage($path);
 
         try {
-            if ($this->isImage($path)) {
+            if ($image) {
                 $bytes = $this->webpThumbnail($application, $path, self::PREVIEW_BOX, self::PREVIEW_BOX, 'contain');
                 $mime = 'image/webp';
             } else {
-                $bytes = $this->files($application)->readFile($application->engineProject(), $this->enginePath($path));
+                $bytes = $this->readAtMost($application, $path, self::PREVIEW_MAX_BYTES);
                 $mime = $this->mime($path);
             }
         } catch (\Throwable $e) {
-            report($e);
-
-            return $this->error(self::TEXT_GENERATE_PREVIEW);
+            return $this->error($this->previewRefusal($application, $path, $e));
         }
 
-        if ($bytes === '') {
+        if ($bytes === null) {
+            return $this->error(self::TEXT_PREVIEW_TOO_LARGE);
+        }
+
+        // An empty thumbnail is a failure; an empty file is just empty (the
+        // MCP `file_contents` reads it through here).
+        if ($bytes === '' && $image) {
             return $this->error(self::TEXT_GENERATE_PREVIEW);
         }
 
@@ -533,14 +903,66 @@ final class FileManagerService
     }
 
     /**
+     * Why a preview read failed. The Engine's `files/download` answers the same
+     * 404 for a missing path, a folder and an unreadable path; `files/stat`
+     * tells them apart, so the caller learns whether to create the file, list
+     * the folder or give up. Any other failure keeps the generic text.
+     */
+    private function previewRefusal(Application $application, string $path, Throwable $e): string
+    {
+        if (! $e instanceof EngineRequestException || $e->engineStatus !== 404) {
+            report($e);
+
+            return self::TEXT_GENERATE_PREVIEW;
+        }
+
+        try {
+            $entry = $this->files($application)->stat($application->engineProject(), $this->enginePath($path));
+        } catch (EngineRequestException $statError) {
+            return $statError->engineStatus === 404 ? sprintf(self::TEXT_NO_SUCH_FILE, $path) : self::TEXT_GENERATE_PREVIEW;
+        } catch (Throwable $statError) {
+            report($statError);
+
+            return self::TEXT_GENERATE_PREVIEW;
+        }
+
+        $type = Payload::string($entry['type'] ?? '');
+        if ($type === 'dir' || ($type === 'link' && Payload::string($entry['target_type'] ?? '') === 'dir')) {
+            return sprintf(self::TEXT_IS_DIRECTORY, $path);
+        }
+
+        return sprintf(self::TEXT_NOT_READABLE, $path);
+    }
+
+    /**
+     * A file's bytes, or null once it turns out longer than $maxBytes: the read
+     * stops there instead of buffering the rest.
+     */
+    private function readAtMost(Application $application, string $path, int $maxBytes): ?string
+    {
+        $contents = '';
+        $tooLarge = false;
+        $this->files($application)->streamFile(
+            $application->engineProject(),
+            $this->enginePath($path),
+            function ($body) use (&$contents, &$tooLarge, $maxBytes): void {
+                while (! $body->eof()) {
+                    $contents .= $body->read(65536);
+                    if (strlen($contents) > $maxBytes) {
+                        $tooLarge = true;
+
+                        return;
+                    }
+                }
+            },
+        );
+
+        return $tooLarge ? null : $contents;
+    }
+
+    /**
      * The Thumbnail.vue source: an 88x88 cover webp as a data URI (Engine
-     * `files/thumbnail`). `Thumbnail.vue:78` builds the request itself for
-     * its `<img>` fallback; the fm SPA reads `response.data.image`.
-     *
-     * Engine: `files/thumbnail` (`core/app/Http/Controllers/User/FileController.php:764`),
-     * `{path,width,height,fit=cover|contain}` → `image/webp`
-     * (`core/app/Http/Requests/Files/ThumbnailRequest.php:9`). A 422 (`unsupported_image`,
-     * `image_too_large`) or 404 answers the old error envelope (messages.php:182).
+     * `files/thumbnail`). A 422 or 404 answers the error envelope.
      *
      * @return array<string, mixed>
      */
@@ -558,10 +980,7 @@ final class FileManagerService
             return $this->error(self::TEXT_GENERATE_THUMBNAIL);
         }
 
-        return [
-            'result' => ['status' => 'success', 'message' => null],
-            'image' => 'data:image/webp;base64,'.base64_encode($bytes),
-        ];
+        return $this->success(null, ['image' => 'data:image/webp;base64,'.base64_encode($bytes)]);
     }
 
     private function notWritable(EngineValidationException $e): ?string
@@ -589,9 +1008,42 @@ final class FileManagerService
     }
 
     /**
-     * The fm SPA's `danger` envelope – it selects the root directory and
-     * reloads (`fm/src/store/manager/actions.js:56`). A non-2xx Engine listing
-     * answer must not surface as a raw 502 carrying the Engine path.
+     * @param  array<string, mixed>  $extra  the keys the fm SPA commits next to `result`
+     * @return array<string, mixed>
+     */
+    private function success(?string $message, array $extra = []): array
+    {
+        return ['result' => ['status' => 'success', 'message' => $message], ...$extra];
+    }
+
+    /**
+     * An Engine 400 is the fm SPA's error envelope; any other failure is not
+     * the user's to fix and is rethrown. A write the quota or a full disk
+     * stopped says so, since the operation's fixed text would not.
+     *
+     * @return array{result: array{status: string, message: string}}
+     *
+     * @throws EngineRequestException
+     */
+    private function errorOnBadRequest(EngineRequestException $e, string $message): array
+    {
+        if ($e->engineStatus !== 400) {
+            throw $e;
+        }
+
+        $engineText = $e->engineMessage ?? $e->getMessage();
+
+        return $this->error(match (true) {
+            preg_match('/Disk quota exceeded/i', $engineText) === 1 => self::TEXT_QUOTA_FULL,
+            preg_match('/No space left on device/i', $engineText) === 1 => self::TEXT_DISK_FULL,
+            default => $message,
+        });
+    }
+
+    /**
+     * The fm SPA's `danger` envelope: it selects the root directory and
+     * reloads. A non-2xx Engine listing answer must not surface as a raw 502
+     * carrying the Engine path.
      *
      * @return array{result: array{status: string, message: string}}
      */
@@ -614,9 +1066,7 @@ final class FileManagerService
     }
 
     /**
-     * The fm SPA's image extensions (`fm/src/store/settings/store.js:151`:
-     * png, jpg, jpeg, gif, webp) – the formats `files/thumbnail` can encode
-     * (`core/app/Lib/Project/FileThumbnail.php:29`).
+     * The fm SPA's image extensions, the formats `files/thumbnail` can encode.
      */
     private function isImage(string $path): bool
     {
@@ -624,7 +1074,7 @@ final class FileManagerService
     }
 
     /**
-     * A filename's extension (no dot), or '' (old `Str::afterLast($name, '.')`).
+     * A filename's extension (no dot), or ''.
      */
     private function extension(string $name): string
     {
@@ -635,9 +1085,7 @@ final class FileManagerService
 
     /**
      * The Engine's webp bytes for one image (empty string when the Engine sent
-     * an empty body). The caller turns an Engine error into its old envelope.
-     *
-     * Engine: `files/thumbnail` (`core/app/Http/Controllers/User/FileController.php:764`).
+     * an empty body). The caller turns an Engine error into its envelope.
      *
      * @throws EngineRequestException|EngineValidationException
      */
@@ -652,9 +1100,6 @@ final class FileManagerService
         );
     }
 
-    /**
-     * The Engine file API for one project.
-     */
     private function files(Application $application): FilesApi
     {
         return new FilesApi($application->engine());
@@ -682,14 +1127,15 @@ final class FileManagerService
     }
 
     /**
-     * Normalize a home-relative path: reject an absolute one or a backslash
-     * (the Engine's paths are `/`-separated), resolve `.`/`..` (rejecting an
-     * escape) and allow `''` (the home root). Every path field goes through
-     * this one validator.
+     * Normalize a home-relative path: reject an absolute one or a backslash,
+     * resolve `.`/`..` (rejecting an escape) and allow `''` (the home root).
+     * Every path field goes through this one validator.
      */
     public function normalizePath(string $path): string
     {
-        if (str_contains($path, "\0") || str_starts_with($path, '/') || str_contains($path, '\\')) {
+        // A path that is not UTF-8 cannot come from a listing, and the Engine
+        // could never list what it would create (see assertFilename()).
+        if (str_contains($path, "\0") || str_starts_with($path, '/') || str_contains($path, '\\') || ! mb_check_encoding($path, 'UTF-8')) {
             throw ValidationException::withMessages(['path' => ['Invalid path.']]);
         }
 
@@ -711,12 +1157,15 @@ final class FileManagerService
         return implode('/', $parts);
     }
 
+    /** `$name` inside the home-relative directory `$dir`. */
+    private function childPath(string $dir, string $name): string
+    {
+        return $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+    }
+
     /**
-     * One Engine `FileEntry` as the fm SPA's row, or null for a link the old
-     * `ls -lA` parser skipped (`Str::startsWith($permissions, ['-', 'd'])`).
-     *
-     * Engine keys: `core/app/OpenApi/Schemas/FileEntrySchema.php:10`,
-     * built by `core/app/System/Project/FileManager.php:303`.
+     * One Engine `FileEntry` as the fm SPA's row, or null for a link (only
+     * files and directories are listed).
      *
      * @param  array<string, mixed>  $entry
      * @return array<string, mixed>|null
@@ -733,98 +1182,74 @@ final class FileManagerService
             return null;
         }
 
-        // The Engine's `path` is home-relative with a leading slash
-        // (`/public_html/index.php`, `core/app/System/Project/FileManager.php:336`);
-        // the fm SPA stores paths without it (old `trim($dirPath.'/'.$name, '/')`).
+        // The Engine's `path` is home-relative with a leading slash; the fm SPA
+        // stores paths without it.
         $path = ltrim(Payload::string($entry['path'] ?? ''), '/');
         $timestamp = Payload::int($entry['mtime'] ?? null) ?? time();
 
         if ($type === 'dir') {
-            return [
-                'type' => 'dir',
-                'path' => $path,
-                'basename' => $name,
-                'dirname' => $dirname,
-                'timestamp' => $timestamp,
-                'visibility' => true,
-                'props' => ['hasSubdirectories' => Payload::bool($entry['has_subdirectories'] ?? null) ?? false],
-            ];
+            return $this->directoryRow($path, $name, $dirname, $timestamp, Payload::bool($entry['has_subdirectories'] ?? null) ?? false);
         }
 
-        return [
-            'type' => 'file',
-            'path' => $path,
-            'basename' => $name,
-            'dirname' => $dirname,
-            'filename' => $name,
-            'extension' => $this->extension($name),
-            'size' => Payload::int($entry['size'] ?? null) ?? 0,
-            'timestamp' => $timestamp,
-            'visibility' => true,
-        ];
+        return $this->fileRow($path, $name, $dirname, Payload::int($entry['size'] ?? null) ?? 0, $timestamp);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function directoryRow(string $path, string $basename, string $dirname): array 
+    private function directoryRow(string $path, string $basename, string $dirname, ?int $timestamp = null, bool $hasSubdirectories = false): array
     {
         return [
             'type' => 'dir',
             'path' => $path,
             'basename' => $basename,
             'dirname' => $dirname,
-            'timestamp' => time(),
+            'timestamp' => $timestamp ?? time(),
             'visibility' => true,
-            'props' => ['hasSubdirectories' => false],
+            'props' => ['hasSubdirectories' => $hasSubdirectories],
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function fileRow(string $path, string $basename, string $dirname, int $size): array
+    private function fileRow(string $path, string $basename, string $dirname, int $size, ?int $timestamp = null): array
     {
-        $extension = '';
-        $dot = strrpos($basename, '.');
-        if ($dot !== false) {
-            $extension = substr($basename, $dot + 1);
-        }
-
         return [
             'type' => 'file',
             'path' => $path,
             'basename' => $basename,
             'dirname' => $dirname,
             'filename' => $basename,
-            'extension' => $extension,
+            'extension' => $this->extension($basename),
             'size' => $size,
-            'timestamp' => time(),
+            'timestamp' => $timestamp ?? time(),
             'visibility' => true,
         ];
     }
 
     /**
-     * A `"` cannot travel in the multipart `filename` header, so such a name is uploaded under a temporary one and moved.
+     * A `"` cannot travel in the multipart `filename` header, and the Engine's upload stages a file under its name plus
+     * a suffix, so it takes shorter names than a folder holds. Such a name is uploaded under a temporary one and moved.
      *
      * @param  resource|string  $contents
      * @return bool false when a folder already holds the name
      */
     private function writeFile(FilesApi $api, Application $application, string $dir, string $name, $contents): bool
     {
-        if (preg_match('/["\r\n]/', $name) !== 1) {
+        if (preg_match('/["\r\n]/', $name) !== 1 && strlen($name) <= self::ENGINE_UPLOAD_NAME_BYTES) {
             $api->upload($application->engineProject(), $this->enginePath($dir), $contents, $name);
 
             return true;
         }
 
-        $full = $this->normalizePath($dir === '' ? $name : $dir.'/'.$name);
+        $full = $this->childPath($dir, $name);
         if ($this->isFolder($api, $application, $full)) {
             return false;
         }
 
         $temporaryName = '.panelalpha-upload-'.bin2hex(random_bytes(8));
-        $temporary = $this->normalizePath($dir === '' ? $temporaryName : $dir.'/'.$temporaryName);
+        $temporary = $this->childPath($dir, $temporaryName);
         $api->upload($application->engineProject(), $this->enginePath($dir), $contents, $temporaryName);
 
         try {
@@ -854,6 +1279,27 @@ final class FileManagerService
         return $type !== '' && $type !== 'file';
     }
 
+    /**
+     * Whether a home-relative path is a folder, or a link to one; a missing
+     * path (Engine 404) is not.
+     */
+    private function isDirectory(FilesApi $api, Application $application, string $path): bool
+    {
+        try {
+            $entry = $api->stat($application->engineProject(), $this->enginePath($path));
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus !== 404) {
+                throw $e;
+            }
+
+            return false;
+        }
+
+        $type = Payload::string($entry['type'] ?? '');
+
+        return $type === 'dir' || ($type === 'link' && Payload::string($entry['target_type'] ?? '') === 'dir');
+    }
+
     /** Remove an upload that never reached its name; a failed removal leaves a hidden temporary file. */
     private function discard(FilesApi $api, Application $application, string $path): void
     {
@@ -864,15 +1310,22 @@ final class FileManagerService
         }
     }
 
-    private function assertFilename(string $name): string
+    /** @param  string  $field  the request field the name came in, which a refusal is keyed by */
+    private function assertFilename(string $name, string $field = 'name'): string
     {
-        // PHP's upload part cuts a name at its last backslash.
+        // PHP's upload part cuts a name at its last backslash. A name that is
+        // not UTF-8 is refused: the Engine lists it with U+FFFD, so the file
+        // could never be opened, renamed or deleted from the panel.
         if (
             $name === '' || $name === '.' || $name === '..'
-            || strlen($name) > 255
+            || strlen($name) > self::MAX_NAME_BYTES
             || str_contains($name, '/') || str_contains($name, '\\') || str_contains($name, "\0")
+            || ! mb_check_encoding($name, 'UTF-8')
+            // A control character (a newline) is refused by the Engine as an
+            // "Invalid path" on a field the caller never sent.
+            || preg_match('/[\x00-\x1F\x7F]/', $name) === 1
         ) {
-            throw ValidationException::withMessages(['name' => ['Invalid file name.']]);
+            throw ValidationException::withMessages([$field => ['Invalid file name.']]);
         }
 
         return $name;

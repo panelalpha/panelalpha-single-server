@@ -7,6 +7,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Labels\LabelController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\ProjectLabelController;
+use PanelAlpha\ClientArea\Http\Middleware\ForgetAppHealthAfterWrites;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseInactiveServiceWrites;
 use PanelAlpha\ClientArea\Http\Presenters\LabelPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Project\ProjectLabelRequest;
 use PanelAlpha\ClientArea\Labels\LabelService;
@@ -18,13 +20,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Labels are a Client Area feature, so the user's labels
- * (`GET|POST|DELETE /api/labels`) and the per-project labels
- * (`POST|DELETE /api/projects/{application}/labels`) moved from
- * client-area-legacy into client-area. Only the action classes and the route
- * names change: method, URI, middleware and the recorded activity action stay.
- * The user's labels had moved from the host into legacy with the host's
- * middleware (`api` + `auth`, no `activity`), which they keep. The request and response contract is
+ * The user's labels (`GET|POST|DELETE /api/labels`, the host's `api` + `auth`
+ * middleware, no `activity`) and the per-project labels
+ * (`POST|DELETE /api/projects/{application}/labels`) keep the old panel's method,
+ * URI, middleware and activity action. The request and response contract is
  * `Tests\Feature\Account\LabelTest`.
  *
  * Contract:
@@ -66,7 +65,7 @@ final class LabelRoutesTest extends TestCase
         $this->assertSame(LabelController::class.'@'.$action, $route->getActionName());
         // The host's `api` group plus its `auth` group, nothing else: no
         // `activity` and no privilege.
-        $this->assertSame(['api', 'auth'], $route->gatherMiddleware());
+        $this->assertSame(['api', 'auth', 'user-action'], $route->gatherMiddleware());
         $this->assertSame($oldAction, ActivityActionMap::for($name));
     }
 
@@ -92,7 +91,7 @@ final class LabelRoutesTest extends TestCase
         $this->assertSame(ProjectLabelController::class.'@'.$action, $route->getActionName());
         // `ClientAreaRoutes::group()`'s stack (with `activity`) plus the old
         // route's privilege, as under legacy.
-        $this->assertSame(['api', 'auth', 'activity', 'privilege:general.manage_labels'], $route->gatherMiddleware());
+        $this->assertSame(['api', 'auth', 'activity', 'user-action', RefuseInactiveServiceWrites::class, ForgetAppHealthAfterWrites::class, 'privilege:general.manage_labels'], $route->gatherMiddleware());
         $this->assertSame(['application' => '[0-9]+'], $route->wheres);
         $this->assertSame($oldAction, ActivityActionMap::for($name));
     }
@@ -101,11 +100,11 @@ final class LabelRoutesTest extends TestCase
     {
         $user = User::factory()->create();
 
-        // CA: packages/client-area/src/router/fetchData.js:263 (`Api.post('/labels', label)`)
+        // CA: src/frontend/client-area/src/entities/label/labels.api.ts:26
         $this->actingAs($user)
             ->postJson('/api/labels', ['title' => 'Prod', 'color' => '#ff0000'])
             ->assertOk();
-        // CA: packages/client-area/src/router/fetchData.js:245 (`Api.delete('/labels', {data: label})`)
+        // CA: src/frontend/client-area/src/entities/label/labels.api.ts:47
         $this->actingAs($user)
             ->deleteJson('/api/labels', ['title' => 'Prod'])
             ->assertOk();

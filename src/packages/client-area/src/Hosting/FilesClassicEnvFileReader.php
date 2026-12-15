@@ -9,12 +9,7 @@ use Psr\Http\Message\StreamInterface;
 
 /**
  * A classic project's real `.env`, read through `files/exists` and
- * `files/download` as the old panel read it through the server's file manager.
- * The Engine does not own that file, so this read is the feature, not an
- * Engine-gap workaround: it moved here from client-area-legacy, which retired
- * the `ClassicEnvFileReader` seam.
- *
- * The old panel capped the editor at 1 MB.
+ * `files/download` as the old panel read it. The Engine does not own that file.
  */
 final class FilesClassicEnvFileReader
 {

@@ -19,13 +19,14 @@ final class FileManagerUploadRequest extends FormRequest
             'path' => ['nullable', 'string'],
             'overwrite' => ['nullable'],
             'files' => ['required', 'array'],
-            'files.*' => ['file', 'max:'.$this->maxKb()],
+            'files.*' => ['file', 'max:'.self::maxKilobytes()],
             'names' => ['nullable', 'array'],
             'names.*' => ['nullable', 'string'],
         ];
     }
 
-    private function maxKb(): int
+    /** The largest file the file manager takes, in the kilobytes of the `max` rule. */
+    public static function maxKilobytes(): int
     {
         return max(1, intdiv(Payload::int(config('client-area.upload_max_bytes', 268435456)) ?? 268435456, 1024));
     }

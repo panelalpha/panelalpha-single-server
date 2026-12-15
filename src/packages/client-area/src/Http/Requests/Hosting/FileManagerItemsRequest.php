@@ -16,6 +16,8 @@ final class FileManagerItemsRequest extends FormRequest
             'disk' => ['nullable', 'string'],
             'items' => ['required', 'array'],
             'items.*.path' => ['required', 'string'],
+            // Kept so a delete of files only skips the document-root lookup.
+            'items.*.type' => ['nullable'],
         ];
     }
 }

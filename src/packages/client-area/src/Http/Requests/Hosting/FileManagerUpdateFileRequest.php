@@ -3,10 +3,9 @@
 namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 
 use Illuminate\Foundation\Http\FormRequest;
-use PanelAlpha\ClientArea\Support\Payload;
 
 /**
- * POST /file-manager/update-file – the fm SPA FormData `{path (dirname), file, name}`.
+ * POST /file-manager/update-file – the fm SPA FormData `{path (dirname), file, name, mtime?}`.
  */
 final class FileManagerUpdateFileRequest extends FormRequest
 {
@@ -17,7 +16,10 @@ final class FileManagerUpdateFileRequest extends FormRequest
             'disk' => ['nullable', 'string'],
             'path' => ['nullable', 'string'],
             'name' => ['required', 'string'],
-            'file' => ['required', 'file', 'max:'.$this->maxKb()],
+            'file' => ['required', 'file', 'max:'.FileManagerUploadRequest::maxKilobytes()],
+            // The modification time of the file the editor opened (the listing's `timestamp`): a file changed since
+            // is not saved over.
+            'mtime' => ['nullable', 'integer', 'min:0'],
         ];
     }
 
@@ -25,10 +27,5 @@ final class FileManagerUpdateFileRequest extends FormRequest
     public function messages(): array
     {
         return ['name.required' => 'The name of the file is required.'];
-    }
-
-    private function maxKb(): int
-    {
-        return max(1, intdiv(Payload::int(config('client-area.upload_max_bytes', 268435456)) ?? 268435456, 1024));
     }
 }

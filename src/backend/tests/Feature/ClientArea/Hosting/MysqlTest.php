@@ -74,10 +74,10 @@ class MysqlTest extends TestCase
         // The type the provisioner wrote is enough: no `meta.actions.rename`
         // gate and no type probe stands in the way.
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/shop_db/name", ['name' => 'blog'])
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:797 (success alert + reload; body ignored)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53 (success alert + reload; body ignored)
             ->assertJson(['success' => true]);
 
         Http::assertSent(fn ($request) => $request->method() === 'PUT'
@@ -103,8 +103,8 @@ class MysqlTest extends TestCase
             ], 409),
         ]);
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:787-790
-        // CA reads: packages/client-area/src/apis/Api.js:84 (error.response.data.message)
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
+        // CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:149 (error.response.data.message)
         $this->actingAs($user)
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/shop_db/name", ['name' => 'blog'])
             ->assertStatus(409)
@@ -112,7 +112,7 @@ class MysqlTest extends TestCase
     }
 
     /**
-     * Review-fix: the STILL_PREPARING text is only for a project whose
+     * The STILL_PREPARING text is only for a project whose
      * Engine create task still runs. A busy 409 on an active project must keep
      * the Engine's user-safe busy text, so an over-broad mapping cannot relabel
      * a deploy-in-progress refusal.
@@ -130,8 +130,8 @@ class MysqlTest extends TestCase
             ], 409),
         ]);
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:787-790
-        // CA reads: packages/client-area/src/apis/Api.js:84 (error.response.data.message)
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
+        // CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:149 (error.response.data.message)
         $this->actingAs($user)
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/shop_db/name", ['name' => 'blog'])
             ->assertStatus(409)
@@ -151,14 +151,14 @@ class MysqlTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:880
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
             ->getJson("/api/server-accounts/{$application->id}/mysql/databases")
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:881
+// CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
             ->assertJsonPath('data.0.database', 'site1_wp')
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:881
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:211
             ->assertJsonPath('data.0.disk_usage', 2048)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1517 (item.can_rename = meta.actions.rename)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:179 (item.can_rename = meta.actions.rename)
             ->assertJsonPath('meta.actions.rename', true);
     }
 
@@ -176,10 +176,10 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/databases' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:880
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
             ->getJson("/api/server-accounts/{$application->id}/mysql/databases")
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1517 (item.can_rename = meta.actions.rename)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:179 (item.can_rename = meta.actions.rename)
             ->assertJsonPath('meta.actions.rename', true);
     }
 
@@ -193,10 +193,10 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/databases' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:880
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
             ->getJson("/api/server-accounts/{$application->id}/mysql/databases")
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1517 (the CA hides the rename menu)
+// CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13 (the CA hides the rename menu)
             ->assertJsonPath('meta.actions.rename', false);
     }
 
@@ -211,10 +211,10 @@ class MysqlTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:712
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:47
             ->postJson("/api/server-accounts/{$application->id}/mysql/databases", ['name' => 'app'])
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:712
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:47
             ->assertJson(['success' => true]);
 
         Http::assertSent(fn ($request) => $request->method() === 'POST'
@@ -228,10 +228,10 @@ class MysqlTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:712
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:47
             ->postJson("/api/server-accounts/{$application->id}/mysql/databases", ['name' => 'bad name!'])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:712
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957
             ->assertJsonValidationErrors('name');
     }
 
@@ -246,16 +246,16 @@ class MysqlTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1534
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:18
             ->getJson("/api/server-accounts/{$application->id}/mysql/users")
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1535
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:343
             ->assertJsonPath('data.0.user', 'site1_wp')
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1535
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:289
             ->assertJsonPath('data.0.databases.0', 'site1_wp')
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1535
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:1245
             ->assertJsonPath('meta.privileges_supported', true)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1535
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:1247
             ->assertJsonPath('meta.rename_supported', true);
     }
 
@@ -268,19 +268,19 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/privileges/*' => Http::response(['data' => 'SELECT, INSERT'])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:666
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:96
             ->getJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wp/site1_wp")
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:670
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:96
             ->assertJson(['data' => 'SELECT, INSERT']);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1474
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:91
             ->putJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wp/site1_wp", [
                 'privileges' => 'SELECT,INSERT',
             ])
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1479
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:91
             ->assertJson(['success' => true]);
     }
 
@@ -290,12 +290,12 @@ class MysqlTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1474
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:91
             ->putJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wp/site1_wp", [
                 'privileges' => 'SELECT,GRANT ALL',
             ])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1494
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957
             ->assertJsonValidationErrors('privileges')
             // The message names the offending privilege.
             ->assertJsonPath('errors.privileges.0', 'Invalid value GRANT ALL');
@@ -310,7 +310,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/databases/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:853
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:59
             ->deleteJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp", ['confirm' => true])
             ->assertOk();
 
@@ -328,18 +328,18 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/databases/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:853
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:59
             ->deleteJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp")
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:853
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:954
             ->assertJsonValidationErrors('confirm');
 
         // A cleared box is refused too, not only a missing one.
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:853
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:59
             ->deleteJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp", ['confirm' => false])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:853
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:954
             ->assertJsonValidationErrors('confirm');
 
         Http::assertNotSent(fn ($request) => $request->method() === 'DELETE');
@@ -364,10 +364,10 @@ class MysqlTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'])
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:797 (success alert + reload; body ignored)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53 (success alert + reload; body ignored)
             ->assertJson(['success' => true]);
 
         Http::assertSent(fn ($request) => $request->method() === 'PUT'
@@ -396,10 +396,10 @@ class MysqlTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'], ['Accept' => 'application/json'])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:805 (`Api.getErrorMessage(error)`)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957
             ->assertJsonPath('errors.0.0', 'The database name is already taken.');
     }
 
@@ -443,10 +443,10 @@ class MysqlTest extends TestCase
         $this->fakeWordPressRename('site1_wp', 'completed');
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'])
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:797 (success alert + reload; body ignored)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53 (success alert + reload; body ignored)
             ->assertJson(['success' => true]);
 
         $paths = Http::recorded()->map(fn ($pair) => $pair[0]->method().' '.parse_url($pair[0]->url(), PHP_URL_PATH))->values()->all();
@@ -470,7 +470,7 @@ class MysqlTest extends TestCase
         $this->fakeWordPressRename('site1_live', 'completed');
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'])
             ->assertOk();
 
@@ -486,7 +486,7 @@ class MysqlTest extends TestCase
         $this->fakeWordPressRename('site1_wp', 'failed');
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'], ['Accept' => 'application/json'])
             ->assertStatus(422);
 
@@ -507,7 +507,7 @@ class MysqlTest extends TestCase
         \Illuminate\Support\Facades\Queue::fake();
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'])
             ->assertOk();
 
@@ -569,10 +569,10 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:805 (`Api.getErrorMessage(error)`)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957
             ->assertJsonPath('errors.0.0', ServerAccountService::DATABASE_RENAME_UNKNOWN_REFUSAL);
     }
 
@@ -582,10 +582,10 @@ class MysqlTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'bad name!'])
             ->assertStatus(422)
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:805 (`Api.getErrorMessage(error)`)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957
             ->assertJsonValidationErrors('name');
     }
 
@@ -598,7 +598,7 @@ class MysqlTest extends TestCase
         // The connection never answers (Engine down).
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
         $this->actingAs($user)
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'], ['Accept' => 'application/json'])
             ->assertStatus(503);
@@ -613,7 +613,7 @@ class MysqlTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Mysql/DatabaseController.php:247 -> rename (Engine 5xx)
         Http::fake(['engine.example.com/*' => Http::response(['message' => 'boom'], 500)]);
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
         $this->actingAs($user)
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'], ['Accept' => 'application/json'])
             ->assertStatus(502);
@@ -637,10 +637,10 @@ class MysqlTest extends TestCase
         // The rename is already queued Engine-side, so a poll hiccup never fails
         // the request.
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:787-790
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53
             ->putJson("/api/server-accounts/{$application->id}/mysql/databases/site1_wp/name", ['name' => 'blog'])
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:797 (body ignored, success alert)
+// CA reads: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:53 (body ignored, success alert)
             ->assertJson(['success' => true]);
 
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/mysql/databases/site1_wp/rename'));
@@ -667,12 +667,12 @@ class MysqlTest extends TestCase
         ]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1107
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:41
             ->getJson("/api/server-accounts/{$application->id}/mysql/server-info")
             ->assertOk()
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1130
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
             ->assertJsonPath('data.host', 'database-users.shared-hosting.palocal')
-// CA reads: packages/client-area/src/views/hosting/Databases.vue:1131
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
             ->assertJsonPath('data.port', '3306');
     }
 
@@ -685,7 +685,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/users' => Http::response(['data' => ['user' => 'site1_app']])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:964
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:68
             ->postJson("/api/server-accounts/{$application->id}/mysql/users", [
                 'name' => 'app',
                 'password' => 'Str0ng!Passw0rd',
@@ -704,14 +704,14 @@ class MysqlTest extends TestCase
         $application = $this->application($user);
         Http::fake();
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:964
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:68
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/users", [
                 'name' => str_repeat('a', 17),
                 'password' => 'Str0ng!Passw0rd',
             ])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/apis/Api.js:80 (the field errors under the field)
+            // CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957 (the field errors under the field)
             ->assertJsonPath('errors.name.0', 'Username must be at most 16 characters long');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'mysql/users'));
@@ -725,7 +725,7 @@ class MysqlTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:105 -> store()
         Http::fake(['engine.example.com/api/projects/site1/mysql/users' => Http::response(['data' => ['user' => 'site1_app']])]);
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:964
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:68
         $this->actingAs($user)
             ->postJson("/api/server-accounts/{$application->id}/mysql/users", [
                 'name' => str_repeat('a', 16),
@@ -744,17 +744,35 @@ class MysqlTest extends TestCase
         $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
         Http::fake();
 
-        // CA: packages/client-area/src/views/hosting/Databases.vue:1076
+        // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
         $this->actingAs($user)
             ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
                 'name' => str_repeat('b', 17),
                 'password' => null,
             ])
             ->assertStatus(422)
-            // CA reads: packages/client-area/src/apis/Api.js:80 (the field errors under the field)
+            // CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957 (the field errors under the field)
             ->assertJsonPath('errors.name.0', 'Username must be at most 16 characters long');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'mysql/users'));
+    }
+
+    public function test_update_user_refuses_an_empty_password_without_a_name(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
+        Http::fake();
+
+        foreach ([['password' => ''], ['password' => null], []] as $body) {
+            // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
+            $this->actingAs($user)
+                ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", $body)
+                ->assertStatus(422)
+                // CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:957 (the field errors under the field)
+                ->assertJsonPath('errors.password.0', 'Enter a new password.');
+        }
+
+        Http::assertNothingSent();
     }
 
     public function test_update_user_renames_and_changes_the_password(): void
@@ -766,7 +784,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1076
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
             ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
                 'name' => 'app2',
                 'password' => 'New-Password1!',
@@ -783,6 +801,107 @@ class MysqlTest extends TestCase
         $this->assertSame('New-Password1!', $recorded[1][0]['password']);
     }
 
+    /**
+     * The Engine does not rewrite wp-config.php, so the panel points DB_USER / DB_PASSWORD at the renamed user
+     * or its new password.
+     */
+    public function test_the_wordpress_site_follows_a_rename_and_a_password_change_of_its_user(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/site1/wp/config?*' => Http::response(['data' => [
+                ['name' => 'DB_NAME', 'value' => 'site1_wp', 'type' => 'constant'],
+                ['name' => 'DB_USER', 'value' => 'site1_wp', 'type' => 'constant'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
+            'engine.example.com/api/projects/site1/wp/config/*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:186 -> rename; :278 -> changePassword
+            'engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
+            ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_wp", [
+                'name' => 'wp2',
+                'password' => 'New-Password1!',
+            ])
+            ->assertOk();
+
+        $calls = Http::recorded()->map(fn (array $pair): string => $pair[0]->method().' '.parse_url($pair[0]->url(), PHP_URL_PATH))->values()->all();
+        $this->assertSame([
+            'GET /api/projects/site1/wp/config',
+            'PUT /api/projects/site1/mysql/users/site1_wp/rename',
+            'PUT /api/projects/site1/wp/config/DB_USER',
+            'PUT /api/projects/site1/mysql/users/site1_wp2/change-password',
+            'PUT /api/projects/site1/wp/config/DB_PASSWORD',
+        ], $calls);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/wp/config/DB_USER') && $r['value'] === 'site1_wp2' && $r['type'] === 'constant');
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/wp/config/DB_PASSWORD') && $r['value'] === 'New-Password1!' && $r['type'] === 'constant');
+    }
+
+    /**
+     * The Engine takes the name with or without the account prefix; either must match DB_USER in wp-config.
+     */
+    public function test_the_wordpress_site_follows_a_password_change_sent_with_the_unprefixed_name(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/site1/wp/config?*' => Http::response(['data' => [
+                ['name' => 'DB_USER', 'value' => 'site1_wp', 'type' => 'constant'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:258
+            'engine.example.com/api/projects/site1/wp/config/*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:278 -> changePassword
+            'engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
+            ->putJson("/api/server-accounts/{$application->id}/mysql/users/wp", [
+                'password' => 'New-Password1!',
+            ])
+            ->assertOk();
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/rename'));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/mysql/users/site1_wp/change-password'));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/wp/config/DB_PASSWORD') && $r['value'] === 'New-Password1!' && $r['type'] === 'constant');
+    }
+
+    public function test_a_user_the_wordpress_site_does_not_use_leaves_wp_config_alone(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpConfigController.php:67
+            'engine.example.com/api/projects/site1/wp/config?*' => Http::response(['data' => [
+                ['name' => 'DB_USER', 'value' => 'site1_wp', 'type' => 'constant'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:186 -> rename; :278 -> changePassword
+            'engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
+            ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
+                'name' => 'app2',
+                'password' => 'New-Password1!',
+            ])
+            ->assertOk();
+
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && str_contains($r->url(), '/wp/config/'));
+        Http::assertSentCount(3);
+    }
+
     public function test_password_only_changes_the_password_on_the_current_name(): void
     {
         $user = User::factory()->create();
@@ -792,7 +911,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1076
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
             ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
                 'name' => 'app',
                 'password' => 'New-Password1!',
@@ -814,7 +933,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1076
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
             ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
                 'name' => 'app2',
                 'password' => null,
@@ -838,7 +957,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1076
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
             ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
                 'name' => 'app',
                 'password' => null,
@@ -858,7 +977,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1290
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:85
             ->deleteJson("/api/server-accounts/{$application->id}/mysql/users/site1_app")
             ->assertOk();
 
@@ -877,7 +996,7 @@ class MysqlTest extends TestCase
         // An empty preset makes the CA call DELETE with the joined empty list
         // (`Api.delete(url, {privileges: ''})`, Databases.vue:1477).
         $this->actingAs($user)
-// CA: packages/client-area/src/views/hosting/Databases.vue:1477
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:91
             ->deleteJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wp/site1_wp", [
                 'privileges' => '',
             ])
@@ -896,16 +1015,31 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/mysql/phpmyadmin-sso-token' => Http::response(['data' => ['url' => 'https://pma.example.com/t/abc']])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/mixins/PHPMyAdminMixin.js:109
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
             ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-sso-url")
             ->assertOk()
-// CA reads: packages/client-area/src/mixins/PHPMyAdminMixin.js:111
+// CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
             ->assertJsonPath('data.url', 'https://pma.example.com/t/abc');
+    }
+
+    public function test_phpmyadmin_sso_refuses_a_database_it_cannot_limit_the_link_to(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // The Engine's token opens all of the project's databases, so it cannot be limited to a named one.
+        // No Engine stub: the refusal comes before the token is asked for.
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:22 (the CA sends a Plesk `database_id`; a `database` name comes from an API client)
+            ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-sso-url", ['database' => 'other_db'])
+            ->assertUnprocessable()
+// CA reads: src/frontend/client-area/src/entities/sso/use-phpmyadmin-sso.ts:52 (`getErrorMessage(error)` in the toast)
+            ->assertJsonValidationErrors(['database' => 'cannot be limited to one']);
     }
 
     public function test_mysql_hosting_requires_authentication_and_ownership(): void
     {
-// CA: packages/client-area/src/views/hosting/Databases.vue:880
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
         $this->getJson('/api/server-accounts/1/mysql/databases')->assertUnauthorized();
 
         $this->configureEngine();
@@ -913,7 +1047,7 @@ class MysqlTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
 
         $this->actingAs(User::factory()->create())
-// CA: packages/client-area/src/views/hosting/Databases.vue:880
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
             ->getJson('/api/server-accounts/999/mysql/databases')
             ->assertNotFound();
     }

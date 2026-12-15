@@ -7,6 +7,10 @@ use PanelAlpha\ClientArea\Models\Application;
 /**
  * Shapes the container list the Client Area reads: one
  * group per account with the project id/username/domain and its containers.
+ * Each container is passed as {@see \PanelAlpha\EngineClient\Api\ContainersApi::list()}
+ * answers it, in the Engine's documented `Container` shape (`name`, `service`,
+ * `status`, `status_text`, `health`, `image`, `created_at`, `exit_code`,
+ * and `ports` when the Engine reports them).
  */
 final class ContainerPresenter
 {

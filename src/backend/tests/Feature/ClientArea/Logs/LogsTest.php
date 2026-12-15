@@ -21,7 +21,7 @@ use Tests\TestCase;
  * (core/app/Http/Controllers/User/PhpController.php:97 -> errorLog,
  * `{data: {lines, file, size, mtime, truncated}}` built by
  * core/app/Lib/Project/PhpErrorLog.php:126 for a classic project and :73 for a
- * dind one) instead of the Apache error log. The CA reads `response.data.data`
+ * dind one). The CA reads `response.data.data`
  * as the log text (packages/client-area/src/router/fetchData.js:69) and builds
  * the download URL by hand (`/instances/{id}/php-logs/download`,
  * packages/client-area/src/views/instance/advanced/Logs.vue:634); the response
@@ -94,8 +94,8 @@ class LogsTest extends TestCase
             ['file' => 'error.log', 'path' => '/x/error.log', 'mtime' => 1, 'size' => 1024],
         ]])]);
 
-        // CA: packages/client-area/src/router/fetchData.js:29 (`Api.get('/instances/{id}/webserver-logs')`, rewritten to /projects)
-        // CA reads: packages/client-area/src/router/fetchData.js:30 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:54 (`Api.get('/instances/{id}/webserver-logs')`, rewritten to /projects)
+        // CA reads: src/frontend/client-area/src/entities/project/ui/logs/instance-log.ts:204 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs")
             ->assertOk()
@@ -112,8 +112,8 @@ class LogsTest extends TestCase
 // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
         Http::fake(['engine.example.com/api/projects/site1/domains/*/log-files/*' => Http::response("line one\nline two\n")]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (`Api.get('/instances/{id}/webserver-logs/{file}')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log")
             ->assertOk()
@@ -129,7 +129,7 @@ class LogsTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (`Api.get('/instances/{id}/webserver-logs/{file}')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/".rawurlencode('../etc/passwd'))
             ->assertNotFound();
@@ -149,8 +149,8 @@ class LogsTest extends TestCase
             'truncated' => false,
         ]])]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertOk()
@@ -177,8 +177,8 @@ class LogsTest extends TestCase
             'truncated' => false,
         ]])]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertOk()
@@ -195,8 +195,8 @@ class LogsTest extends TestCase
             'lines' => [], 'file' => null, 'size' => 0, 'mtime' => null, 'truncated' => false,
         ]])]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`)
-        // CA reads: packages/client-area/src/views/instance/advanced/Logs.vue:252 (an empty string shows the empty state)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (an empty string shows the empty state)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertOk()
@@ -217,12 +217,12 @@ class LogsTest extends TestCase
             'lines' => $lines, 'file' => 'php_error.log', 'size' => 500000, 'mtime' => 1760349601, 'truncated' => true,
         ]])]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (`response.data.data`)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (`response.data.data`)
         $data = (string) $response->json('data');
         $this->assertSame(51200, strlen($data));
         $this->assertStringEndsWith(str_pad('1000', 99, 'x')."\n", $data);
@@ -236,11 +236,11 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/PhpController.php:99 -> projectOr404
         Http::fake(['engine.example.com/api/projects/site1/php/error-log*' => Http::response(['message' => 'Project not found.'], 404)]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertNotFound();
-        // CA: packages/client-area/src/views/instance/advanced/Logs.vue:634 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:164 (the /instances download URL)
         $this->actingAs($user)
             ->get("/api/instances/{$application->id}/php-logs/download")
             ->assertNotFound();
@@ -263,8 +263,8 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => Http::response('wp debug line'),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (`Api.get('/instances/{id}/wordpress/logs')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:56 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk()
@@ -288,7 +288,7 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => Http::response('wp debug line'),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (`Api.get('/instances/{id}/wordpress/logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk();
@@ -319,8 +319,8 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => fn () => Http::response('blog debug line'),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (`Api.get('/instances/{id}/wordpress/logs')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:56 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk()
@@ -329,7 +329,7 @@ class LogsTest extends TestCase
         Http::assertSent(fn ($r) => str_contains($r->url(), 'files/download')
             && $r['path'] === 'site1.example.com/public_html/blog/wp-content/debug.log');
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (the /instances download URL)
         $response = $this->actingAs($user)
             ->get("/api/instances/{$application->id}/wordpress/logs/download")
             ->assertOk();
@@ -361,8 +361,8 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => Http::response('root debug line'),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (`Api.get('/instances/{id}/wordpress/logs')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:56 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk()
@@ -391,8 +391,8 @@ class LogsTest extends TestCase
 
         Exceptions::fake();
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (`Api.get('/instances/{id}/wordpress/logs')`)
-        // CA reads: packages/client-area/src/router/fetchData.js:56 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk()
@@ -416,7 +416,7 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => fn () => throw new \Illuminate\Http\Client\ConnectionException('down'),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (`Api.get('/instances/{id}/wordpress/logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertStatus(503);
@@ -447,7 +447,7 @@ class LogsTest extends TestCase
     #[DataProvider('logRouteUris')]
     public function test_a_log_route_requires_authentication(string $uri): void
     {
-        // CA: packages/client-area/src/router/fetchData.js:29 (`Api.get('/instances/{id}/webserver-logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:54
         $this->getJson(str_replace('{id}', '1', $uri))->assertUnauthorized();
     }
 
@@ -459,7 +459,7 @@ class LogsTest extends TestCase
         // different id.
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/router/fetchData.js:29 (a project id the CA no longer has)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:54 (a project id the CA no longer has)
         $this->actingAs($user)
             ->getJson(str_replace('{id}', (string) ($application->id + 999), $uri))
             ->assertNotFound();
@@ -473,7 +473,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:36
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:29 (`Api.get('/instances/{id}/webserver-logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:54
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs")
             ->assertStatus(503);
@@ -487,7 +487,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (`Api.get('/instances/{id}/webserver-logs/{file}')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log")
             ->assertStatus(503);
@@ -501,7 +501,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/PhpController.php:97
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertStatus(503);
@@ -515,7 +515,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
         Http::fake(['engine.example.com/api/projects/site1/domains/site1.example.com/log-files/access.log*' => Http::response('webserver log body')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (the CA builds this URL by hand -> /instances)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (the CA builds this URL by hand -> /instances)
         $response = $this->actingAs($user)
             ->get("/api/instances/{$application->id}/webserver-logs/access.log/download")
             ->assertOk();
@@ -531,7 +531,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (the /instances download URL)
         $this->actingAs($user)
             ->get("/api/instances/{$application->id}/webserver-logs/access.log/download")
             ->assertStatus(503);
@@ -551,7 +551,7 @@ class LogsTest extends TestCase
             'truncated' => false,
         ]])]);
 
-        // CA: packages/client-area/src/views/instance/advanced/Logs.vue:634 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:164 (the /instances download URL)
         $response = $this->actingAs($user)
             ->get("/api/instances/{$application->id}/php-logs/download")
             ->assertOk()
@@ -572,7 +572,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/PhpController.php:97
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (the /instances download URL)
         $this->actingAs($user)
             ->get("/api/instances/{$application->id}/php-logs/download")
             ->assertStatus(503);
@@ -594,12 +594,60 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => Http::response('wp debug body'),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (the /instances download URL)
         $response = $this->actingAs($user)
             ->get("/api/instances/{$application->id}/wordpress/logs/download")
             ->assertOk();
 
         $this->assertSame('wp debug body', $response->streamedContent());
+    }
+
+    /**
+     * Not `text/html`: an access log holds request URLs a browser would render
+     * if the attachment handling ever broke.
+     */
+    public function test_log_downloads_are_attachments_that_are_not_html(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
+            'engine.example.com/api/projects/site1/domains/site1.example.com/log-files/access.log*' => Http::response('GET /<script>alert(1)</script> 404'),
+            // Engine: core/app/Http/Controllers/User/PhpController.php:97 -> errorLog; core/app/Lib/Project/PhpErrorLog.php:126 (classic)
+            'engine.example.com/api/projects/site1/php/error-log*' => Http::response(['data' => [
+                'lines' => ['php error one'], 'file' => 'php_error.log', 'size' => 14, 'mtime' => 1760349601, 'truncated' => false,
+            ]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:46
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'site1.example.com', 'type' => 'main', 'details' => [
+                    'document_root' => '/site1.example.com/public_html',
+                ]],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/FileController.php:709
+            'engine.example.com/api/projects/site1/files/download*' => Http::response('wp debug body'),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (the CA builds this URL by hand -> /instances)
+        $this->actingAs($user)
+            ->get("/api/instances/{$application->id}/webserver-logs/access.log/download")
+            ->assertOk()
+            ->assertDownload('access.log')
+            ->assertHeader('Content-Type', 'application/octet-stream');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:164 (the /instances download URL)
+        $this->actingAs($user)
+            ->get("/api/instances/{$application->id}/php-logs/download")
+            ->assertOk()
+            ->assertDownload('php_error.log')
+            ->assertHeader('Content-Type', 'text/plain; charset=UTF-8');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (the /instances download URL)
+        $this->actingAs($user)
+            ->get("/api/instances/{$application->id}/wordpress/logs/download")
+            ->assertOk()
+            ->assertDownload('debug.log')
+            ->assertHeader('Content-Type', 'text/plain; charset=UTF-8');
     }
 
     public function test_wordpress_log_download_surfaces_a_down_engine(): void
@@ -610,7 +658,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/DomainController.php:46
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (the /instances download URL)
         $this->actingAs($user)
             ->get("/api/instances/{$application->id}/wordpress/logs/download")
             ->assertStatus(503);
@@ -632,7 +680,7 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/files/download*' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55 (the /instances download URL)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (the /instances download URL)
         $this->actingAs($user)
             ->get("/api/instances/{$application->id}/wordpress/logs/download")
             ->assertStatus(502);
@@ -663,8 +711,8 @@ class LogsTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42
-        // CA reads: packages/client-area/src/router/fetchData.js:43
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log")
             ->assertOk()
@@ -700,8 +748,8 @@ class LogsTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55
-        // CA reads: packages/client-area/src/router/fetchData.js:56
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk()
@@ -742,8 +790,8 @@ class LogsTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:55
-        // CA reads: packages/client-area/src/router/fetchData.js:56
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/logs")
             ->assertOk()
@@ -774,8 +822,8 @@ class LogsTest extends TestCase
             },
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42
-        // CA reads: packages/client-area/src/router/fetchData.js:43
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log")
             ->assertOk()
@@ -833,12 +881,12 @@ class LogsTest extends TestCase
         $lines = $this->hundredByteLines(400);
         $this->fakeRangedLogFile(implode("\n", $lines)."\n", 40000);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsTable.vue:123 (the `data` envelope; its page keys are client-area-next's)
         $response->assertJsonPath('data.page', 1)
             ->assertJsonPath('data.pages', 3)
             ->assertJsonPath('data.size', 40000)
@@ -860,12 +908,12 @@ class LogsTest extends TestCase
         $lines = $this->hundredByteLines(401);
         $this->fakeRangedLogFile(implode("\n", $lines)."\n", 40100);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page`/`size` are sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page`/`size` are sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=2&size=40000")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsTable.vue:123 (the `data` envelope; its page keys are client-area-next's)
         $response->assertJsonPath('data.page', 2)
             ->assertJsonPath('data.pages', 3)
             ->assertJsonPath('data.size', 40000)
@@ -885,12 +933,12 @@ class LogsTest extends TestCase
         $lines = $this->hundredByteLines(401);
         $this->fakeRangedLogFile(implode("\n", $lines)."\n", 40100);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page`/`size` are sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page`/`size` are sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1&size=40000")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:76 (the `data` envelope; its page keys are client-area-next's)
         $response->assertJsonPath('data.size', 40000)
             ->assertJsonPath('data.lines', array_slice($lines, 237, 163));
 
@@ -905,12 +953,12 @@ class LogsTest extends TestCase
 
         $this->fakeRangedLogFile('', 0);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:595 (the `data` envelope; its page keys are client-area-next's)
         $response->assertExactJson(['data' => ['lines' => [], 'page' => 1, 'pages' => 1, 'size' => 0, 'window' => 16384]]);
 
         // A Range on an empty file would be a 416.
@@ -924,13 +972,79 @@ class LogsTest extends TestCase
 
         $this->fakeRangedLogFile("ok\nbad \xC3\x28 byte\n", 15);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:592 (the `data` envelope; its page keys are client-area-next's)
         $response->assertJsonPath('data.lines', ['ok', 'bad ?( byte']);
+    }
+
+    /**
+     * One latin-1 byte in a log would otherwise fail the JSON encoding (500).
+     */
+    public function test_webserver_log_tail_replaces_invalid_utf8(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+// Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
+        Http::fake(['engine.example.com/api/projects/site1/domains/*/log-files/*' => Http::response("caf\xE9 raw \x80\xFF end\n")]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (`response.data.data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/webserver-logs/php_error.log")
+            ->assertOk()
+            ->assertJsonPath('data', "caf? raw ?? end\n");
+    }
+
+    public function test_wordpress_log_replaces_invalid_utf8(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+// Engine: core/app/Http/Controllers/User/DomainController.php:46
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'site1.example.com', 'type' => 'main', 'details' => [
+                    'document_root' => '/site1.example.com/public_html',
+                ]],
+            ]]),
+// Engine: core/app/Http/Controllers/User/FileController.php:709
+            'engine.example.com/api/projects/site1/files/download*' => Http::response("wp \x80\xFF line\n"),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:66 (`response.data.data`)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/logs")
+            ->assertOk()
+            ->assertJsonPath('data', "wp ?? line\n");
+    }
+
+    public function test_the_php_log_view_cut_inside_a_character_is_still_valid_utf8(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // 30000 two-byte characters + "\n" = 60001 bytes: the last 51200 begin
+        // at byte 8801, the second byte of an `é`.
+        // Engine: core/app/Http/Controllers/User/PhpController.php:97 -> errorLog; core/app/Lib/Project/PhpErrorLog.php:126 (classic)
+        Http::fake(['engine.example.com/api/projects/site1/php/error-log*' => Http::response(['data' => [
+            'lines' => [str_repeat('é', 30000)], 'file' => 'php_error.log', 'size' => 60001, 'mtime' => 1760349601, 'truncated' => false,
+        ]])]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
+        $response = $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/php-logs")
+            ->assertOk();
+
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (`response.data.data`)
+        $data = (string) $response->json('data');
+        $this->assertStringStartsWith('?é', $data);
+        $this->assertStringEndsWith("é\n", $data);
     }
 
     /**
@@ -953,12 +1067,12 @@ class LogsTest extends TestCase
         $application = $this->application($user);
         $this->configureEngine();
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page`/`size` are sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page`/`size` are sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?{$query}")
             ->assertUnprocessable();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:49 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:534
         $response->assertJsonValidationErrors($field);
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/log-files'));
@@ -971,12 +1085,12 @@ class LogsTest extends TestCase
 
         $this->fakeRangedLogFile(str_repeat("x\n", 20000), 40000);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=4")
             ->assertUnprocessable();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:49 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:534
         $response->assertJsonValidationErrors('page');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/log-files/access.log'));
@@ -990,12 +1104,12 @@ class LogsTest extends TestCase
         // The list still says 40000 bytes; the file was rotated to 1000 since.
         $this->fakeRangedLogFile(str_repeat(str_repeat('r', 99)."\n", 10), 40000);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertStatus(409);
 
-        // CA reads: packages/client-area/src/router/fetchData.js:49 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:693
         $response->assertJsonPath('message', 'The log file changed while it was read. Load the first page again.');
 
         Http::assertSent(fn ($r) => str_contains($r->url(), '/log-files/access.log')
@@ -1009,7 +1123,7 @@ class LogsTest extends TestCase
 
         $this->fakeRangedLogFile("line\n", 5);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/error.log?page=1")
             ->assertNotFound();
@@ -1019,7 +1133,7 @@ class LogsTest extends TestCase
 
     public function test_webserver_log_page_requires_authentication(): void
     {
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $this->getJson('/api/projects/1/webserver-logs/access.log?page=1')->assertUnauthorized();
     }
 
@@ -1028,7 +1142,7 @@ class LogsTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson('/api/projects/'.($application->id + 999).'/webserver-logs/access.log?page=1')
             ->assertNotFound();
@@ -1040,7 +1154,7 @@ class LogsTest extends TestCase
         $application = $this->application($user);
         $this->denyPrivilege('general.view_webserver_logs');
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertForbidden();
@@ -1054,7 +1168,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:36
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertStatus(503);
@@ -1074,7 +1188,7 @@ class LogsTest extends TestCase
             'engine.example.com/api/projects/site1/domains/*/log-files/access.log*' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log?page=1")
             ->assertStatus(502);
@@ -1087,8 +1201,8 @@ class LogsTest extends TestCase
 
         $this->fakeRangedLogFile("line one\nline two\n", 18);
 
-        // CA: packages/client-area/src/router/fetchData.js:42 (`Api.get('/instances/{id}/webserver-logs/{file}')`, no query)
-        // CA reads: packages/client-area/src/router/fetchData.js:43 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (`Api.get('/instances/{id}/webserver-logs/{file}')`, no query)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:60 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/webserver-logs/access.log")
             ->assertOk()
@@ -1156,12 +1270,12 @@ class LogsTest extends TestCase
         $lines = $this->hundredByteLines(400);
         $this->fakeClassicPhpLog(implode("\n", $lines)."\n", 40000);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=1")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsTable.vue:123 (the `data` envelope; its page keys are client-area-next's)
         $response->assertJsonPath('data.page', 1)
             ->assertJsonPath('data.pages', 3)
             ->assertJsonPath('data.size', 40000)
@@ -1181,12 +1295,12 @@ class LogsTest extends TestCase
         $lines = $this->hundredByteLines(401);
         $this->fakeClassicPhpLog(implode("\n", $lines)."\n", 40100);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page`/`size` are sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page`/`size` are sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=2&size=40000")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:76 (the `data` envelope; its page keys are client-area-next's)
         $response->assertJsonPath('data.size', 40000)
             ->assertJsonPath('data.lines', array_slice($lines, 73, 164));
 
@@ -1201,12 +1315,12 @@ class LogsTest extends TestCase
 
         $this->fakeDindPhpLog(['first', 'second', 'last']);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=1")
             ->assertOk();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (the `data` envelope; its page keys are client-area-next's)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:595 (the `data` envelope; its page keys are client-area-next's)
         $response->assertExactJson(['data' => ['lines' => ['first', 'second', 'last'], 'page' => 1, 'pages' => 1, 'size' => null, 'window' => 16384]]);
 
         Http::assertSent(fn ($r) => str_contains($r->url(), '/projects/site1/php/error-log')
@@ -1221,12 +1335,12 @@ class LogsTest extends TestCase
 
         $this->fakeDindPhpLog(['only']);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=2")
             ->assertUnprocessable();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:74 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:534
         $response->assertJsonValidationErrors('page');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/php/error-log'));
@@ -1247,12 +1361,12 @@ class LogsTest extends TestCase
         $application = $this->application($user);
         $this->configureEngine();
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page`/`size` are sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page`/`size` are sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?{$query}")
             ->assertUnprocessable();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:74 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:534
         $response->assertJsonValidationErrors($field);
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/log-files') || str_contains($r->url(), '/php/error-log'));
@@ -1265,12 +1379,12 @@ class LogsTest extends TestCase
 
         $this->fakeClassicPhpLog(str_repeat("x\n", 20000), 40000);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=4")
             ->assertUnprocessable();
 
-        // CA reads: packages/client-area/src/router/fetchData.js:74 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:534
         $response->assertJsonValidationErrors('page');
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/log-files/php_error.log'));
@@ -1284,12 +1398,12 @@ class LogsTest extends TestCase
         // The list still says 40000 bytes; the file was rotated to 1000 since.
         $this->fakeClassicPhpLog(str_repeat(str_repeat('r', 99)."\n", 10), 40000);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $response = $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=1")
             ->assertStatus(409);
 
-        // CA reads: packages/client-area/src/router/fetchData.js:74 (`Api.getErrorMessage(error)`)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/logs/LogsView.vue:606
         $response->assertJsonPath('message', 'The log file changed while it was read. Load the first page again.');
     }
 
@@ -1306,8 +1420,8 @@ class LogsTest extends TestCase
             ]]),
         ]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (`Api.get('/instances/{id}/php-logs')`, no query)
-        // CA reads: packages/client-area/src/router/fetchData.js:69 (`response.data.data`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (`Api.get('/instances/{id}/php-logs')`, no query)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (`response.data.data`)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs")
             ->assertOk()
@@ -1318,7 +1432,7 @@ class LogsTest extends TestCase
 
     public function test_php_log_page_requires_authentication(): void
     {
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $this->getJson('/api/projects/1/php-logs?page=1')->assertUnauthorized();
     }
 
@@ -1327,7 +1441,7 @@ class LogsTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson('/api/projects/'.($application->id + 999).'/php-logs?page=1')
             ->assertNotFound();
@@ -1339,7 +1453,7 @@ class LogsTest extends TestCase
         $application = $this->application($user);
         $this->denyPrivilege('general.view_php_logs');
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=1")
             ->assertForbidden();
@@ -1353,7 +1467,7 @@ class LogsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:36
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
-        // CA: packages/client-area/src/router/fetchData.js:68 (same route; `page` is sent only by client-area-next)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72 (same route; `page` is sent only by client-area-next)
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/php-logs?page=1")
             ->assertStatus(503);
@@ -1361,7 +1475,7 @@ class LogsTest extends TestCase
 
     public function test_logs_require_authentication(): void
     {
-        // CA: packages/client-area/src/router/fetchData.js:29 (`Api.get('/instances/{id}/webserver-logs')`)
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:54
         $this->getJson('/api/projects/1/webserver-logs')->assertUnauthorized();
     }
 }

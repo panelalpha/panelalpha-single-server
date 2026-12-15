@@ -17,11 +17,9 @@ use PanelAlpha\ClientArea\Support\Payload;
  * The project preview and the WordPress admin preview
  * SSO, served through the project's Engine preview tunnel.
  *
- * Since Engine `f72fec570` a preview tunnel forwards the main domain
- * as Host and rewrites it back to the tunnel name in the answer, so the
- * preview no longer depends on the project kind: WordPress, a custom project
- * and one whose type is not detected yet all get the tunnel,
- * and the WordPress admin SSO URL works on the tunnel host.
+ * The tunnel forwards the main domain as Host and rewrites it back to the
+ * tunnel name in the answer, so every project kind gets it and the WordPress
+ * admin SSO URL works on the tunnel host.
  */
 final class PreviewController extends Controller
 {
@@ -39,8 +37,6 @@ final class PreviewController extends Controller
      * `preview_site {temp_host, valid_until, url}`; the CA reads
      * `preview_site` and replaces the project page's instance with the answer,
      * so the body is the same `GET /projects/{id}` shape.
-     * Every project kind gets it: the tunnel forwards the main domain as Host,
-     * so WordPress answers as itself instead of canonical-redirecting.
      */
     public function preview(Request $request, Application $application): JsonResponse
     {
@@ -67,10 +63,8 @@ final class PreviewController extends Controller
      * preview SSO (old `InstanceController::ssoPreviewUrl`): the old `user`
      * rule, the preview tunnel, then the same WordPress user SSO the
      * `/sso-url` route asks for, with the SSO URL's host swapped for the
-     * tunnel's, as the app-user and phpMyAdmin preview SSOs do. The tunnel
-     * forwards the main domain as Host, so the SSO login and its cookies work
-     * on the tunnel host. An Engine without the WordPress SSO
-     * fails this route exactly as it fails `/sso-url`.
+     * tunnel's, as the app-user and phpMyAdmin preview SSOs do. An Engine
+     * without the WordPress SSO fails this route as it fails `/sso-url`.
      */
     public function wordpressSsoPreviewUrl(UserSsoRequest $request, Application $application): JsonResponse
     {

@@ -13,12 +13,10 @@ use Psr\Http\Message\StreamInterface;
 /**
  * Webserver / PHP / WordPress log readers for one project.
  *
- * The Engine serves the domain's log files (`domains/{d}/log-files`); the panel
- * shapes the CA's `{name, plain_text, size}` list and reads/downloads files.
- * PHP logs come from the Engine's PHP error-log endpoint (`php/error-log`)
- * for classic and dind projects alike; the old
- * panel read the Apache error log instead. WordPress debug.log is read from the
- * install's own `wp-content/debug.log` through `files/download`.
+ * The Engine serves the domain's log files; the panel shapes the CA's
+ * `{name, plain_text, size}` list and reads/downloads files. PHP logs come
+ * from the Engine's `php/error-log` for every project kind; WordPress
+ * debug.log is read from the install's `wp-content/debug.log`.
  */
 final class LogService
 {
@@ -66,21 +64,21 @@ final class LogService
     {
         $this->assertFilename($filename);
 
-        return $this->api($application)->logFileContents(
+        // Log bytes are not guaranteed UTF-8 and one bad byte would fail the
+        // JSON answer, so they are scrubbed as the paged read does.
+        return mb_scrub($this->api($application)->logFileContents(
             $application->engineProject(),
             (string) $application->domain,
             $filename,
             self::PREVIEW_BYTES,
-        );
+        ), 'UTF-8');
     }
 
     /**
-     * One page of a webserver log file for the paged view of
-     * client-area-next (`LogWindow`): the file's size comes from the Engine's
-     * list, the page's bytes from one `Range: bytes=a-b` read. A file the list
-     * does not hold is a 404 (as the Engine's answer for a missing file), a
-     * page past the last one a 422 on `page`, and an Engine 416 (the file
-     * shrank since the list, e.g. after a rotation) a 409.
+     * One page of a webserver log file for the paged view (`LogWindow`): the
+     * size comes from the Engine's list, the bytes from one `Range` read. A file
+     * the list does not hold is a 404, a page past the last one a 422 on `page`,
+     * and an Engine 416 (the file shrank since the list) a 409.
      *
      * @return array{lines: list<string>, page: int, pages: int, size: int|null, window: int}
      */
@@ -99,11 +97,10 @@ final class LogService
     }
 
     /**
-     * One page of the PHP error log for the paged view of client-area-next.
-     * A classic project lists `php_error.log` with the Engine's log files, so it
-     * pages like a webserver log (`log-files/php_error.log`). A dind project has
-     * no such file: its Engine tail (`php/error-log?lines=1000`, file order) is
-     * the one and only page, and a later page is a 422 like a page past the end.
+     * One page of the PHP error log for the paged view. A classic project lists
+     * `php_error.log` with the Engine's log files, so it pages like a webserver
+     * log. A dind project has no such file: its Engine tail is the only page,
+     * and a later page is a 422 like a page past the end.
      *
      * @return array{lines: list<string>, page: int, pages: int, size: int|null, window: int}
      */
@@ -195,7 +192,7 @@ final class LogService
 
     /**
      * Open the log file's Engine stream without sending panel headers, so the
-     * download answers the Engine's own 404/503 instead of an empty 200 (S4g).
+     * download answers the Engine's own 404/503 instead of an empty 200.
      */
     public function openWebserverLogStream(Application $application, string $filename): StreamInterface
     {
@@ -205,18 +202,19 @@ final class LogService
     }
 
     /**
-     * The PHP log view: the CA shows `data` as text (`fetchData.js:68`), so the
-     * Engine's lines are joined back into the log's own text and capped to the
-     * old preview size. An empty log is `''` (the CA's empty state).
+     * The PHP log view: the CA shows `data` as text, so the Engine's lines are
+     * joined back into the log's own text and capped to the preview size. An
+     * empty log is `''`.
      */
     public function phpLog(Application $application): string
     {
-        return substr($this->phpLogText($application, self::PHP_LOG_VIEW_LINES), -self::PREVIEW_BYTES);
+        // A line's bytes, or the cut, can split a character.
+        return mb_scrub(substr($this->phpLogText($application, self::PHP_LOG_VIEW_LINES), -self::PREVIEW_BYTES), 'UTF-8');
     }
 
     /**
      * The PHP log download (`php_error.log`). Read before the response is sent,
-     * so a down Engine still answers 503/404 instead of an empty 200 (S4g).
+     * so a down Engine still answers 503/404 instead of an empty 200.
      */
     public function phpLogDownload(Application $application): string
     {
@@ -233,7 +231,8 @@ final class LogService
         // `FilesApi::readFile` reports and rethrows a real failure, which must
         // still reach the CA.
         try {
-            return $this->api($application)->readFile($application->engineProject(), $this->wordpressDebugLogPath($application), self::PREVIEW_BYTES);
+            // A stray byte in debug.log must not fail the JSON answer.
+            return mb_scrub($this->api($application)->readFile($application->engineProject(), $this->wordpressDebugLogPath($application), self::PREVIEW_BYTES), 'UTF-8');
         } catch (EngineRequestException $e) {
             if ($e->engineStatus !== 404) {
                 throw $e;
@@ -259,8 +258,7 @@ final class LogService
 
     /**
      * Null when the debug.log is absent (a normal state, an empty download); a
-     * real failure (Engine down) still bubbles so the download answers 503
-     * instead of an empty 200 (S4g).
+     * real failure still bubbles so the download answers 503 instead of an empty 200.
      */
     public function openWordpressLogStream(Application $application): ?StreamInterface
     {

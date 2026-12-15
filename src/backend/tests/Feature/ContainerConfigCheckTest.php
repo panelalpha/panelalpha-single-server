@@ -5,11 +5,9 @@ namespace Tests\Feature;
 use Tests\TestCase;
 
 /**
- * The real-image container check exists, is executable, runs the
- * real checks, and the gate runs it for infra changes. The check
- * itself is executed by the gate against the real `panelalpha-v1-check` image
- * (`backend/scripts/check-container-config.sh`); this test only pins the wiring
- * so it cannot be dropped silently (a real run proves the behaviour).
+ * The real-image container check (`backend/scripts/check-container-config.sh`)
+ * exists, is executable and runs the real checks; it runs against the real
+ * `panelalpha-v1-check` image, so this test only pins the wiring.
  */
 class ContainerConfigCheckTest extends TestCase
 {
@@ -20,7 +18,7 @@ class ContainerConfigCheckTest extends TestCase
         $this->assertTrue(is_executable($path), 'check-container-config.sh must be executable.');
 
         $script = (string) file_get_contents($path);
-        foreach (['php-fpm8.5 -tt', 'nginx -t', 'supervisorctl', 'queue:work', 'entrypoint.sh', 'php8.5-fpm-long.sock'] as $needle) {
+        foreach (['php-fpm8.4 -tt', 'nginx -t', 'supervisorctl', 'queue:work', 'entrypoint.sh', 'php8.4-fpm-long.sock'] as $needle) {
             $this->assertStringContainsString($needle, $script);
         }
         // The client-IP probes use curl, so the header
@@ -76,7 +74,7 @@ class ContainerConfigCheckTest extends TestCase
 
     public function test_the_container_check_uses_a_unique_name_per_run(): void
     {
-        // Parallel gates must not `docker rm -f` each other's container.
+        // Parallel runs must not `docker rm -f` each other's container.
         $script = (string) file_get_contents(base_path('scripts/check-container-config.sh'));
 
         $this->assertStringContainsString('PANELALPHA_CHECK_CONTAINER:-panelalpha-v1-check-$$', $script);
