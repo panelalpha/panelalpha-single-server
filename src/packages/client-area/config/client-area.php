@@ -26,6 +26,14 @@ return [
     'mcp_url' => env('PANELALPHA_MCP_URL'),
 
     /*
+    | A demo panel (`DEMO_MODE`), reset by reloading it: anything a reload
+    | would not undo (Engine changes, new projects, one-click logins, outside
+    | writes, sign-in changes of a shared account) is refused, and the device
+    | list hides visitors' addresses. Read it through `DemoMode` only.
+    */
+    'demo_mode' => (bool) env('DEMO_MODE', false),
+
+    /*
     | Middleware for the package's Client Area routes (mounted under /api).
     | `activity` records successful mutating requests.
     */
@@ -36,6 +44,10 @@ return [
     | Timeout (seconds) for Engine HTTP calls made through EngineClient.
     */
     'engine_timeout' => (int) env('ENGINE_HTTP_TIMEOUT', 30),
+
+    // How long a change to the backup keys (enable, rotate, import, remove, sync) waits for
+    // another one to finish before it is refused with a 409 `backup_keys_busy` (seconds).
+    'backup_key_change_wait' => (int) env('USER_APPLICATION_BACKUP_KEY_CHANGE_WAIT', 30),
 
     /*
     | The host's users table panel tables reference. Pro and
@@ -67,18 +79,16 @@ return [
     'subdomains_blacklist' => [],
 
     /*
-    | Days an `activity_logs` row is kept; the
-    | controller's `prune-client-area-tables` schedule entry prunes older rows.
-    | Moved from client-area-legacy with the activity log; the
-    | env name keeps its `USER_APPLICATION_*` spelling.
+    | Days an `activity_logs` row is kept; the controller's
+    | `prune-client-area-tables` schedule entry prunes older rows. The env
+    | name keeps its legacy `USER_APPLICATION_*` spelling.
     */
     'activity_retention_days' => (int) env('USER_APPLICATION_ACTIVITY_RETENTION_DAYS', 90),
 
     /*
-    | Days a `git_operations` row is kept; the
-    | controller's `prune-client-area-tables` schedule entry prunes older rows.
-    | Moved from client-area-legacy with the git operation log;
-    | the env name keeps its `USER_APPLICATION_*` spelling.
+    | Days a `git_operations` row is kept; the controller's
+    | `prune-client-area-tables` schedule entry prunes older rows. The env
+    | name keeps its legacy `USER_APPLICATION_*` spelling.
     */
     'git_operation_retention_days' => (int) env('USER_APPLICATION_GIT_OPERATION_RETENTION_DAYS', 30),
 

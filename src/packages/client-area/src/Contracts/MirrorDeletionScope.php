@@ -6,12 +6,9 @@ use Illuminate\Database\Eloquent\Builder;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * One constraint on the sync's
- * "delete the rows the Engine no longer lists" query. A scope keeps a row the
- * Engine dropped (e.g. between the delete and re-create of the classic
- * onboarding replace) so the CA's id survives. The controller tags
- * its `ReplacingMarkerDeletionScope` under {@see self::TAG} (it
- * moved from client-area-legacy, which tagged it); an edition may tag more.
+ * One constraint on the sync's "delete the rows the Engine no longer lists"
+ * query: it keeps a row the Engine dropped for a while (e.g. during the classic
+ * onboarding replace) so the CA's id survives. Tagged under {@see self::TAG}.
  */
 interface MirrorDeletionScope
 {

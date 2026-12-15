@@ -20,6 +20,7 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PanelAlpha\ClientArea\Projects\ProjectStack;
+use PanelAlpha\ClientArea\Support\NoGoogleAnalyticsStatus;
 use PanelAlpha\ClientArea\Support\NoLicenceProjectLimit;
 use PanelAlpha\ClientArea\Support\NoNotificationTemplates;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -41,6 +42,7 @@ class CommunityDefaultsAndSeamsTest extends TestCase
         $this->assertFalse((new NoHubPairingStatus)->paired());
         $this->assertFalse((new NoSetupRequired)->required());
         $this->assertNull((new NoLicenceProjectLimit)->limit());
+        $this->assertFalse((new NoGoogleAnalyticsStatus)->enabled());
     }
 
     public function test_community_sends_no_application_notification_email(): void

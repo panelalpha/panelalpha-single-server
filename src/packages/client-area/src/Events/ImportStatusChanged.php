@@ -12,14 +12,11 @@ use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * A WordPress import moved on (Engine 2.2.0): the project with its new
- * `import_details` and `async_status.installation`, for one user who can see
- * it. The Client Area listens on its private `user.{gravatar_hash}` channel
- * for `ImportStatusChanged` under Echo's default `App\Events` namespace and
- * replaces the row and the open details modal with `application`
- * (`apis/Auth.js:469-474`, `views/Instances.vue:417-426`,
- * `components/modal/ImportInstanceDetailsModal.vue:254-265`); the old panel
- * broadcast the same name (`App\Events\ImportStatusChanged`).
+ * A WordPress import moved on: the project with its new `import_details` and
+ * `async_status.installation`, for one user who can see it. The Client Area
+ * listens on its private `user.{gravatar_hash}` channel under Echo's default
+ * `App\Events` namespace (the old panel's broadcast name) and replaces the
+ * row and the open details modal with `application`.
  *
  * The payload is presented per user (privileges and ownership differ), so one
  * event is dispatched per recipient ({@see self::forEveryone()}).

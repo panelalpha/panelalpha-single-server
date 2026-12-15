@@ -5,16 +5,9 @@ namespace PanelAlpha\ClientArea\Contracts;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * Whether a project's diagnostic mode blocks the user's actions on it (old
- * `HealthCheck::validateEntity()`, packages/api/app/Lib/Helpers/HealthCheck.php:
- * 17-36): a hosting account or an instance in diagnostic mode refuses its
- * actions with a 422 "Managing the … is currently not possible (Diagnostic
- * Mode). Please contact support for more details.".
- *
- * Community has no diagnostic mode: the controller's default never refuses
- * ({@see \PanelAlpha\ClientArea\Support\NoDiagnosticMode}); the paid
- * Admin Area binds its `diagnostic_statuses` rows (`Health\DiagnosticModes`), so
- * the Client Area refuses where the old panel did again.
+ * Whether a project's diagnostic mode blocks the user's actions on it with a
+ * 422, as the old `HealthCheck::validateEntity()` did. Community has no
+ * diagnostic mode and never refuses.
  */
 interface DiagnosticMode
 {

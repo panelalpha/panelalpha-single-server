@@ -28,8 +28,6 @@ class HostingServicesGapsTest extends TestCase
         return $this->syncedApplication(User::factory()->create(), 'site1');
     }
 
-    // ---- PreviewTunnelService -------------------------------------------
-
     public function test_swap_host_keeps_a_value_that_has_no_host(): void
     {
         $this->assertSame('not a url', PreviewTunnelService::swapHost('not a url', 'preview-abc.tunnel.example.com'));
@@ -136,8 +134,6 @@ class HostingServicesGapsTest extends TestCase
         $this->assertSame('preview-aaaaaaaa.tunnel.example.com', $tunnel['hostname']);
         $this->assertNull($tunnel['valid_until']);
     }
-
-    // ---- LogService -----------------------------------------------------
 
     public function test_a_web_server_log_stream_refuses_a_file_name_with_a_slash(): void
     {

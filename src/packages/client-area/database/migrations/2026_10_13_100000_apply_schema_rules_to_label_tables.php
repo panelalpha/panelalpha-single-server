@@ -5,19 +5,10 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The schema rules for the label tables, owned by the controller: the natural unique keys the old panel enforced
- * (`labels(user_id, title)`, `application_labels(application_id, title)`), the
- * `label_id` FK, and the `labels.user_id` FK on the host's configurable users
- * table.
- *
- * client-area-legacy's pushed `2026_10_10_000005_apply_schema_rules_to_panel_tables`
- * applies the same label rules together with an `activity_logs` rule, and a
- * pushed migration is never edited. So each rule here is applied only when it
- * is missing: where legacy's 000005 already ran (every existing install, and a
- * fresh install with legacy, which runs it first) this is a no-op, and a fresh
- * install without legacy gets the complete label schema. Each schema change is
- * its own statement so the SQLite grammar never has to mix an index and a table
- * rebuild, as in 000005.
+ * The label tables' schema rules: the old panel's natural unique keys, the
+ * `label_id` FK and `labels.user_id` on the configured users table. Each rule
+ * is applied only when missing (legacy's 000005 may have applied it), one
+ * statement per change so SQLite never mixes an index and a table rebuild.
  */
 return new class extends Migration
 {

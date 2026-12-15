@@ -5,9 +5,8 @@ namespace PanelAlpha\ClientArea\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
-use PanelAlpha\ClientArea\Contracts\ActingAdmin;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
-use PanelAlpha\ClientArea\Models\ActivityLog;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use Symfony\Component\HttpFoundation\Response;
@@ -39,12 +38,12 @@ final class LogSecretReveal
         return [
             'secret' => Payload::nullableString($request->input('secret')),
             'granted' => true,
-            'user_agent' => mb_substr((string) $request->userAgent(), 0, 255),
+            'user_agent' => RequestActivity::userAgent($request),
         ];
     }
 
     public function __construct(
-        private readonly ActingAdmin $actingAdmin,
+        private readonly RequestActivity $activity,
         private readonly ApplicationRepository $applications,
     ) {}
 
@@ -81,28 +80,20 @@ final class LogSecretReveal
             return;
         }
 
-        $admin = $this->actingAdmin->of($request);
-
         try {
-            ActivityLog::query()->create([
-                'admin_as_user' => $admin !== null ? true : null,
-                'admin_id' => $admin['admin_id'] ?? null,
-                'action' => self::ACTION,
-                'user_id' => $user->getAuthIdentifier(),
-                'application_id' => $this->applicationId($request, $route),
-                'request_method' => $request->method(),
-                'request_uri' => mb_substr($request->getPathInfo(), 0, 255),
-                'ip_address' => $request->ip(),
-                'payload' => [
-                    'secret' => Payload::nullableString($request->input('secret')),
-                    'granted' => false,
-                    'status' => $status,
-                    'user_agent' => mb_substr((string) $request->userAgent(), 0, 255),
-                ],
-            ]);
+            $applicationId = $this->applicationId($request, $route);
         } catch (\Throwable $e) {
             report($e);
+
+            return;
         }
+
+        $this->activity->record($request, self::ACTION, $user->getAuthIdentifier(), $applicationId, [
+            'secret' => Payload::nullableString($request->input('secret')),
+            'granted' => false,
+            'status' => $status,
+            'user_agent' => RequestActivity::userAgent($request),
+        ]);
     }
 
     /**

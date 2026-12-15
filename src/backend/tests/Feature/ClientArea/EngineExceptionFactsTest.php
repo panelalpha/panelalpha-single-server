@@ -24,8 +24,8 @@ use Tests\TestCase;
  * them renders or reports itself (the Client Area does, see
  * EngineErrorRenderingTest). Not configured, unavailable, refused, validation
  * and protected are distinct types; only the first three are EngineExceptions,
- * so a `catch (EngineException)` takes neither a 422 nor a protected refusal,
- * as before. The Engine shapes: `core/app/Exceptions/Handler.php:186`
+ * so a `catch (EngineException)` takes neither a 422 nor a protected refusal.
+ * The Engine shapes: `core/app/Exceptions/Handler.php:186`
  * (`{message, errors?, problems?, code?}`) and the protected refusal
  * `core/app/Http/Middleware/EnsureProjectNotProtected.php:157`.
  */
@@ -168,8 +168,7 @@ final class EngineExceptionFactsTest extends TestCase
         }
 
         // A `catch (EngineException)` takes the three call failures, never a 422
-        // or a protected refusal (it did not before either: both were Laravel
-        // ValidationExceptions).
+        // or a protected refusal.
         $this->assertTrue(is_subclass_of(EngineNotConfiguredException::class, EngineException::class));
         $this->assertTrue(is_subclass_of(EngineUnavailableException::class, EngineException::class));
         $this->assertTrue(is_subclass_of(EngineRequestException::class, EngineException::class));

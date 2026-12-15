@@ -13,7 +13,7 @@ use App\Services\Auth\SocialLoginService;
 use App\Services\Language\TranslationRepository;
 use App\Support\EngineRunningTasks;
 use App\Support\EngineSystemInfo;
-use App\Support\HomePayload;
+use App\Support\PanelLanguageList;
 use App\Support\SocialProviders;
 use App\Support\UserAgent;
 use Illuminate\Auth\AuthenticationException;
@@ -26,10 +26,12 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Laravel\Socialite\Contracts\Provider;
+use PanelAlpha\ClientArea\Support\SocialLoginProviders;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\AbstractProvider;
 use Laravel\Socialite\Two\User as SocialiteTwoUser;
@@ -59,7 +61,7 @@ final class HostSupportTest extends TestCase
         $this->app->bind(EngineResolver::class, fn () => new SingleEngineResolver(new Container));
     }
 
-    // ---- EngineSystemInfo, EngineRunningTasks ------------------------------
+    // EngineSystemInfo, EngineRunningTasks
 
     public function test_system_info_is_empty_and_calls_nothing_while_no_engine_is_configured(): void
     {
@@ -120,7 +122,7 @@ final class HostSupportTest extends TestCase
         $this->assertSame('sites.example.com', $info->sitesBaseDomain());
     }
 
-    // ---- RefreshesAuthenticationSessions -----------------------------------
+    // RefreshesAuthenticationSessions
 
     private function refresher(): object
     {
@@ -244,7 +246,7 @@ final class HostSupportTest extends TestCase
         $this->assertSame([], Cookie::getQueuedCookies());
     }
 
-    // ---- Controller, EmailUpdateRequest ------------------------------------
+    // Controller, EmailUpdateRequest
 
     public function test_a_controller_refuses_an_account_that_is_not_a_panel_user(): void
     {
@@ -299,7 +301,7 @@ final class HostSupportTest extends TestCase
         $this->assertArrayHasKey('email', $validator->errors()->toArray());
     }
 
-    // ---- TranslationRepository, HomePayload --------------------------------
+    // TranslationRepository, PanelLanguageList
 
     public function test_a_language_without_translation_files_is_refused(): void
     {
@@ -327,11 +329,20 @@ final class HostSupportTest extends TestCase
 
     public function test_flags_are_given_only_for_languages_with_a_meta_file(): void
     {
-        $this->assertSame([], HomePayload::languageFlags(['zz', 'qq']));
-        $this->assertSame([], HomePayload::languageFlags([]));
+        $this->assertSame([], PanelLanguageList::flagsOf(['zz', 'qq']));
+        $this->assertSame([], PanelLanguageList::flagsOf([]));
     }
 
-    // ---- SocialProviders ---------------------------------------------------
+    public function test_a_meta_file_that_is_no_list_gives_no_flag(): void
+    {
+        File::shouldReceive('exists')->andReturn(true);
+        File::shouldReceive('getRequire')->with(resource_path('lang/zz/meta.php'))->andReturn('not a list');
+        File::shouldReceive('getRequire')->with(resource_path('lang/pl/meta.php'))->andReturn(['flag' => 'pl']);
+
+        $this->assertSame(['pl' => 'PL'], PanelLanguageList::flagsOf(['zz', 'pl']));
+    }
+
+    // SocialProviders
 
     public function test_a_provider_that_is_not_supported_is_never_enabled(): void
     {
@@ -359,10 +370,10 @@ final class HostSupportTest extends TestCase
         config(['services.github.client_id' => 'id', 'services.github.client_secret' => 'secret']);
         Socialite::shouldReceive('driver')->andThrow(new RuntimeException('bad credentials for secret'));
 
-        // CA: packages/client-area/src/views/Login.vue:757
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response = $this->getJson('/api/auth/github/redirect-url');
 
-        // CA reads: packages/client-area/src/views/Login.vue:759
+        // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
         $response->assertStatus(422);
         $this->assertStringNotContainsString('bad credentials', (string) $response->getContent());
     }
@@ -374,7 +385,7 @@ final class HostSupportTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('is not a Socialite OAuth2 provider');
-        app(SocialLoginService::class)->redirectUrl('github');
+        app(SocialLoginService::class)->redirectUrl('github', Request::create('/api/auth/github/redirect-url'));
     }
 
     public function test_a_first_link_by_a_provider_that_sends_no_email_is_refused(): void
@@ -384,18 +395,26 @@ final class HostSupportTest extends TestCase
         $remote = (new SocialiteTwoUser)->map(['id' => '77', 'name' => 'Remote', 'email' => null, 'nickname' => null, 'avatar' => null])->setRaw(['id' => '77']);
         $provider = Mockery::mock(AbstractProvider::class);
         $provider->shouldReceive('redirectUrl')->andReturnSelf();
-        $provider->shouldReceive('stateless')->andReturnSelf();
+        // The host hands the driver the request to check the OAuth state; never stateless.
+        $provider->shouldReceive('setRequest')->andReturnSelf();
+        $provider->shouldNotReceive('stateless');
         $provider->shouldReceive('user')->andReturn($remote);
         Socialite::shouldReceive('driver')->andReturn($provider);
 
-        // CA: packages/client-area/src/apis/Auth.js:152
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
         $response = $this->postJson('/api/auth/github/callback');
 
-        // CA reads: packages/client-area/src/views/SocialLogin.vue:58 (`error_type === "account_already_exists"`)
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (`error_type === "account_already_exists"`)
         $response->assertStatus(422)->assertJsonPath('error_type', 'account_already_exists');
     }
 
-    // ---- LoginService, DeviceService ---------------------------------------
+    public function test_the_social_provider_list_is_the_shared_client_area_list(): void
+    {
+        $this->assertSame(SocialLoginProviders::SUPPORTED, SocialProviders::SUPPORTED);
+        $this->assertSame(['google', 'facebook', 'github', 'linkedin'], SocialLoginProviders::SUPPORTED);
+    }
+
+    // LoginService, DeviceService
 
     public function test_a_login_for_an_unknown_email_with_a_password_fails_like_a_wrong_password(): void
     {

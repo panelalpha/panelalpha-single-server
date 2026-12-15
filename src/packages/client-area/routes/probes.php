@@ -1,13 +1,8 @@
 <?php
 
 /*
-| Probe routes: moved verbatim out of the controller's api.php, hosting.php
-| and domain_change.php into client-area-legacy and back (every certificate read is the Engine's `ssl-check`; the
-| reachability probe is panel code). Mounted in the controller's
-| `ClientAreaRoutes::group()`, so the `/api` prefix and middleware stack match;
-| each route keeps its path, privilege and throttle, and its name follows the
-| package (`client-area-legacy.*` → `client-area.*`).
-|
+| Probe routes, mounted in `ClientAreaRoutes::group()`. Every certificate read
+| is the Engine's `ssl-check`; the reachability probe is panel code.
 | `{application}` is resolved by the controller's global route binding.
 */
 

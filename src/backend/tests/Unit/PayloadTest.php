@@ -6,13 +6,12 @@ use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Support\Payload as EnginePayload;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
-use ReflectionMethod;
 
 /**
- * The PHPStan level 9 / Psalm errorLevel 1 pass narrows `mixed`
- * with {@see Payload} instead of a precise `@var` shape on decoded JSON. These
- * tests pin the runtime behaviour of the readers the Engine API layer relies on,
- * so the narrowing cannot silently drop or invent data.
+ * Decoded JSON is narrowed from `mixed` with {@see Payload} instead of a
+ * precise `@var` shape. These tests pin the runtime behaviour of the readers
+ * the Engine API layer relies on, so the narrowing cannot silently drop or
+ * invent data.
  */
 class PayloadTest extends TestCase
 {
@@ -23,8 +22,7 @@ class PayloadTest extends TestCase
 
     public function test_object_rejects_a_non_array_like_the_removed_is_array_guard(): void
     {
-        // The pre-refactor guards were `is_array($v) ? $v : []`,
-        // so a scalar must stay an empty object, not become `['v']`.
+        // A scalar is an empty object, not `['v']`.
         $this->assertSame([], Payload::object('v'));
         $this->assertSame([], Payload::object(null));
     }
@@ -41,9 +39,7 @@ class PayloadTest extends TestCase
 
     public function test_list_readers_reject_a_non_array_value(): void
     {
-        // `objects`/`objectsOrStrings`/`strings` replaced
-        // `array_values((array) $data)`/`is_array(…) ? … : []`; a non-array
-        // payload must produce an empty list, never a one-entry list.
+        // A non-array payload is an empty list, never a one-entry list.
         $this->assertSame([], Payload::objects('v'));
         $this->assertSame([], Payload::objects(null));
         $this->assertSame([], Payload::objectsOrStrings('v'));
@@ -141,34 +137,15 @@ class PayloadTest extends TestCase
     }
 
     /**
-     * Panelalpha/engine-client requires no panel package, so it
-     * keeps its own copy of these readers. The copy must stay the same code,
-     * method for method, or the Engine client and the Client Area would narrow
-     * the same Engine answer differently.
+     * The Engine client and the Client Area must narrow the same Engine answer
+     * the same way, so the panel's readers add and override nothing.
      */
-    public function test_the_engine_client_copy_is_the_same_code(): void
+    public function test_the_client_area_reads_with_the_engine_clients_readers(): void
     {
-        $this->assertSame($this->methodSources(Payload::class), $this->methodSources(EnginePayload::class));
-    }
+        $this->assertSame(EnginePayload::class, get_parent_class(Payload::class));
 
-    /**
-     * @param  class-string  $class
-     * @return array<string, string>
-     */
-    private function methodSources(string $class): array
-    {
-        $reflection = new ReflectionClass($class);
-        $lines = file((string) $reflection->getFileName()) ?: [];
-        $sources = [];
-        foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
-            $sources[$method->getName()] = implode('', array_slice(
-                $lines,
-                (int) $method->getStartLine() - 1,
-                (int) $method->getEndLine() - (int) $method->getStartLine() + 1,
-            ));
+        foreach ((new ReflectionClass(Payload::class))->getMethods() as $method) {
+            $this->assertSame(EnginePayload::class, $method->getDeclaringClass()->getName(), $method->getName());
         }
-        ksort($sources);
-
-        return $sources;
     }
 }

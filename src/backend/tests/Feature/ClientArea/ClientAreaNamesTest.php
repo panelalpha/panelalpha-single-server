@@ -10,25 +10,19 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * The pre-split `user-application` names are gone from config and
+ * The pre-split `user-application` names are gone from config, routes and
  * translations.
  *
  * - The controller's settings are the `client-area` config key, published under
- *   `client-area-config`; the panel-only retention keys moved to
- *   client-area-legacy's `client-area-legacy` key, published under
- *   `client-area-legacy-config`, until they left with their tables: legacy has
- *   no config key and no publish tag left.
- * - The controller's translations are the `client-area::` namespace (the
- *   legacy notification texts were `client-area-legacy::` for a while, then
- *   moved back into the controller's `client-area::notifications`).
+ *   `client-area-config`; legacy has no config key and no publish tag.
+ * - The controller's translations are the `client-area::` namespace.
  * - The env names operators set keep their `USER_APPLICATION_*` spelling.
+ * - Route names are `client-area.*` (controller and host routes) and
+ *   `client-area-legacy.*` (legacy route files); method, URI and middleware
+ *   match `RouteParityTest`.
  *
- * Route names `user-application.*` became
- * `client-area.*` (controller and host routes) and `client-area-legacy.*` (the
- * legacy route files); method, URI and middleware are unchanged
- * (`RouteParityTest`). A source guard keeps every old config, route and
- * translation key shape out of v1; the `user-application:` cache and lock key
- * prefixes are stored runtime names and stay.
+ * A source guard keeps every old key shape out; the `user-application:` cache
+ * and lock key prefixes are stored runtime names and stay.
  */
 class ClientAreaNamesTest extends TestCase
 {
@@ -57,8 +51,11 @@ class ClientAreaNamesTest extends TestCase
 
     private const CONTROLLER_KEYS = [
         'activity_retention_days',
+        // How long a backup key change waits for the one before it.
+        'backup_key_change_wait',
+        // The demo panel switch (DEMO_MODE).
+        'demo_mode',
         'engine_timeout',
-        // Moved from `client-area-legacy` with the git log.
         'git_operation_retention_days',
         'mcp_url',
         'route_middleware',
@@ -79,16 +76,10 @@ class ClientAreaNamesTest extends TestCase
 
         $this->assertSame(self::CONTROLLER_KEYS, $keys);
         $this->assertNull(config('user-application'));
-        // The activity log's retention moved with it, and the git operation
-        // log's too.
         $this->assertSame(90, config('client-area.activity_retention_days'));
         $this->assertSame(30, config('client-area.git_operation_retention_days'));
     }
 
-    /**
-     * The legacy retention keys (`deploy_log_keep`,
-     * `git_operation_retention_days`) left with their tables, so legacy has no config key left.
-     */
     public function test_legacy_has_no_config_key_left(): void
     {
         $this->assertNull(config('client-area-legacy'));
@@ -121,9 +112,8 @@ class ClientAreaNamesTest extends TestCase
 
     public function test_the_controller_translations_are_the_client_area_namespace(): void
     {
-        $this->assertSame('Self Signed', trans('client-area::general.self_signed'));
-        // The CA notification texts are controller translations;
-        // legacy has none left.
+        $this->assertSame('Self-Signed', trans('client-area::general.self_signed'));
+        // The CA notification texts are controller translations.
         $this->assertSame('Redeployment of Site finished.', trans('client-area::notifications.user.instance.redeploy_finished', ['name' => 'Site']));
 
         $namespaces = app('translator')->getLoader()->namespaces();
@@ -197,9 +187,7 @@ class ClientAreaNamesTest extends TestCase
 
         $this->assertSame([], $wrong, 'A route is not named after the package that registers it.');
         $this->assertGreaterThan(0, $controller);
-        // The last legacy routes (the onboarding catalog, the domain probes,
-        // the git history and the auto-deploy toggle) have moved into the
-        // controller; the rule above still names any route legacy adds.
+        // Legacy has no routes left; the rule above names any it adds.
         $this->assertSame(0, $legacy);
     }
 
@@ -212,18 +200,9 @@ class ClientAreaNamesTest extends TestCase
     {
         return [
             'controller' => ['client-area.projects.index', 'GET', 'api/projects'],
-            // The host's `client-area.projects.collaboration_link`, then for a
-            // while legacy's (`client-area-legacy.…`); now back under the
-            // controller's name.
             'controller collaboration link' => ['client-area.projects.collaboration_link', 'GET', 'api/projects/{application}/collaboration-link'],
-            // The deploy history was the legacy example until it moved into the
-            // controller (read from the Engine).
             'controller deploy logs' => ['client-area.projects.deploy_logs.index', 'GET', 'api/projects/{application}/deploy-logs'],
-            // The git operation log was the legacy example until it moved into
-            // the controller.
             'controller git logs' => ['client-area.projects.git.logs', 'GET', 'api/projects/{application}/git/logs'],
-            // The domain probe was the legacy probe example until it moved into
-            // the controller.
             'controller probe' => ['client-area.hosting.services.domains.resolve', 'GET', 'api/services/{service}/domains/resolve'],
         ];
     }

@@ -20,8 +20,8 @@ use Tests\TestCase;
 /**
  * The server half of the places where the Client Area form and the server
  * disagree. The green tests pin what the server does today; the red tests state
- * what the user is told or promised. The project delete's removal boxes are
- * enforced now: the delete refuses without all three.
+ * what the user is told or promised. The project delete needs its final
+ * confirmation and removes the files and databases whatever else is sent.
  */
 class ServerContractMismatchTest extends TestCase
 {
@@ -32,11 +32,12 @@ class ServerContractMismatchTest extends TestCase
         $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind']]);
         // The deploy guard reads the newest deploy; nothing runs.
         $this->fakeEngineDeploys('site1');
+        // The upload guard reads the project's active Engine tasks: none.
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+        Http::fake(['engine.example.com/api/tasks*' => Http::response(['data' => [], 'meta' => ['last_page' => 1, 'total' => 0]])]);
 
         return $application;
     }
-
-    // ---- Project delete acknowledgements --------------------------------
 
     public function test_delete_sends_the_engine_call_when_both_acknowledgements_are_given(): void
     {
@@ -47,7 +48,7 @@ class ServerContractMismatchTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $this->actingAs($user)
-// CA: src/mixins/InstanceActionsMixin.js:386
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 
@@ -56,9 +57,7 @@ class ServerContractMismatchTest extends TestCase
     }
 
     /**
-     * The Engine delete has no keep option (`UserController::destroy` removes
-     * everything), so the two old options are acknowledgements now and the
-     * dialog's final confirmation is one too: a delete without all three is
+     * The dialog's final confirmation is required: a delete without it is
      * refused and nothing reaches the Engine.
      *
      * @return array<string, array{array<string, bool|null>, list<string>}>
@@ -66,14 +65,10 @@ class ServerContractMismatchTest extends TestCase
     public static function refusedAcknowledgementsProvider(): array
     {
         return [
-            'data cleared' => [['remove_data' => false, 'remove_database' => true, 'confirm' => true], ['remove_data']],
-            'database cleared' => [['remove_data' => true, 'remove_database' => false, 'confirm' => true], ['remove_database']],
-            'both untouched (null)' => [['remove_data' => null, 'remove_database' => null, 'confirm' => true], ['remove_data', 'remove_database']],
-            'both missing' => [['confirm' => true], ['remove_data', 'remove_database']],
             'confirmation missing' => [['remove_data' => true, 'remove_database' => true], ['confirm']],
             'confirmation cleared' => [['remove_data' => true, 'remove_database' => true, 'confirm' => false], ['confirm']],
             'confirmation null' => [['remove_data' => true, 'remove_database' => true, 'confirm' => null], ['confirm']],
-            'nothing sent' => [[], ['remove_data', 'remove_database', 'confirm']],
+            'nothing sent' => [[], ['confirm']],
         ];
     }
 
@@ -91,10 +86,10 @@ class ServerContractMismatchTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $response = $this->actingAs($user)
-// CA: src/mixins/InstanceActionsMixin.js:386
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", $flags)
             ->assertStatus(422)
-// CA reads: src/mixins/InstanceActionsMixin.js:387
+// CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonValidationErrors($fields);
 
         $this->assertStringContainsString('files and databases', (string) $response->json("errors.{$fields[0]}.0"));
@@ -103,14 +98,29 @@ class ServerContractMismatchTest extends TestCase
     }
 
     /**
-     * The delete dialog used to offer "Remove Data" and "Remove Database" as
-     * options. The Engine delete has no such option, so a user who cleared one
-     * box lost the data anyway. The server now refuses the request it cannot
-     * honour.
+     * The Engine delete has no keep option (`UserController::destroy` removes
+     * everything), so the old "Remove Data" / "Remove Database" options mean
+     * nothing: left out, cleared or set, the confirmed delete removes the
+     * project with its files and databases on the Engine.
      *
-     * @see src/packages/client-area/src/Http/Controllers/Project/ProjectController.php:88-90
+     * @return array<string, array{array<string, mixed>}>
      */
-    public function test_delete_with_remove_data_cleared_is_refused_instead_of_removing_the_data(): void
+    public static function ignoredDataFlagsProvider(): array
+    {
+        return [
+            'left out' => [[]],
+            'both cleared' => [['remove_data' => false, 'remove_database' => false]],
+            'both set' => [['remove_data' => true, 'remove_database' => true]],
+            'both null' => [['remove_data' => null, 'remove_database' => null]],
+            'any other value' => [['remove_data' => '0', 'remove_database' => 'yes']],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $flags
+     */
+    #[DataProvider('ignoredDataFlagsProvider')]
+    public function test_a_confirmed_delete_removes_the_data_whatever_the_old_options_say(array $flags): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
@@ -119,15 +129,14 @@ class ServerContractMismatchTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1' => Http::response(null, 204)]);
 
         $this->actingAs($user)
-// CA: src/mixins/InstanceActionsMixin.js:386
-            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => false, 'remove_database' => false, 'confirm' => true])
-            ->assertStatus(422);
+// CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", $flags + ['confirm' => true])
+            ->assertOk();
 
-        Http::assertNotSent(fn ($request): bool => $request->method() === 'DELETE');
-        $this->assertDatabaseHas('applications', ['id' => $application->id]);
+        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE'
+            && str_ends_with($request->url(), '/api/projects/site1'));
+        $this->assertDatabaseMissing('applications', ['id' => $application->id]);
     }
-
-    // ---- Deploy from files ---------------------------------------------
 
     /**
      * @return array<string, array{string}>
@@ -136,7 +145,6 @@ class ServerContractMismatchTest extends TestCase
     {
         return [
             'sql dump' => ['dump.sql'],
-            'tgz' => ['site.tgz'],
             'plain tar' => ['site.tar'],
             'rar' => ['site.rar'],
             'bare gzip' => ['site.gz'],
@@ -150,7 +158,7 @@ class ServerContractMismatchTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: src/components/modal/FilesUploadVersionModal.vue:500
+// CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=".rawurlencode($filename), [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
             ], 'bytes')
@@ -160,19 +168,21 @@ class ServerContractMismatchTest extends TestCase
     }
 
     /**
-     * @return array<string, array{string}>
+     * @return array<string, array{string, string}>
      */
     public static function acceptedArchiveProvider(): array
     {
         return [
-            'zip' => ['site.zip'],
-            'tar.gz' => ['site.tar.gz'],
-            'upper case' => ['SITE.ZIP'],
+            'zip' => ['site.zip', "PK\x03\x04bytes"],
+            'tar.gz' => ['site.tar.gz', "\x1f\x8b\x08\x00bytes"],
+            // The short name of a .tar.gz, which the Engine unpacks the same way (`UploadedArchive::formatOf()`).
+            'tgz' => ['site.tgz', "\x1f\x8b\x08\x00bytes"],
+            'upper case' => ['SITE.ZIP', "PK\x03\x04bytes"],
         ];
     }
 
     #[DataProvider('acceptedArchiveProvider')]
-    public function test_upload_accepts_a_zip_or_tar_gz_archive(string $filename): void
+    public function test_upload_accepts_a_zip_or_tar_gz_archive(string $filename, string $body): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
@@ -185,16 +195,14 @@ class ServerContractMismatchTest extends TestCase
         ]);
 
         $this->actingAs($user)
-// CA: src/components/modal/FilesUploadVersionModal.vue:500
+// CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
             ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=".rawurlencode($filename), [], [], [], [
                 'CONTENT_TYPE' => 'application/octet-stream',
-            ], 'bytes')
+            ], $body)
             ->assertOk();
 
         Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/projects/site1/files/upload'));
     }
-
-    // ---- Domain length -------------------------------------------------
 
     /**
      * @return array<string, array{string}>
@@ -232,8 +240,6 @@ class ServerContractMismatchTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    // ---- File manager upload limit -------------------------------------
-
     public function test_the_upload_limit_is_checked_per_file_not_for_the_sum_of_the_request(): void
     {
         config(['client-area.upload_max_bytes' => 1048576]);
@@ -255,7 +261,7 @@ class ServerContractMismatchTest extends TestCase
         ];
 
         $this->actingAs($user)
-// CA: packages/client-area/fm/src/http/post.js:9
+// CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:137
             ->post("/api/file-manager/upload/{$application->id}", ['path' => 'public_html', 'files' => $files, 'names' => ['a.bin', 'b.bin']], ['Accept' => 'application/json'])
             ->assertOk();
     }
@@ -267,7 +273,7 @@ class ServerContractMismatchTest extends TestCase
         $application = $this->application($user);
 
         $this->actingAs($user)
-// CA: packages/client-area/fm/src/http/post.js:9
+// CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:137
             ->post("/api/file-manager/upload/{$application->id}", [
                 'path' => 'public_html',
                 'files' => [UploadedFile::fake()->create('big.bin', 2048)],
@@ -275,8 +281,6 @@ class ServerContractMismatchTest extends TestCase
             ], ['Accept' => 'application/json'])
             ->assertStatus(422);
     }
-
-    // ---- Add Domain aliases --------------------------------------------
 
     public function test_create_domain_forwards_the_aliases_the_form_never_sends(): void
     {
@@ -287,7 +291,7 @@ class ServerContractMismatchTest extends TestCase
         Http::fake(['engine.example.com/api/projects/site1/domains*' => Http::response(['data' => ['id' => 1]])]);
 
         $this->actingAs($user)
-// CA: packages/client-area/src/mixins/DomainsActionsMixin.js:269
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:71
             ->postJson("/api/server-accounts/{$application->id}/domains", [
                 'domain' => 'shop.example.com',
                 'type' => 'addon',
@@ -306,14 +310,12 @@ class ServerContractMismatchTest extends TestCase
         $application = $this->application($user);
 
         $response = $this->actingAs($user)
-// CA: packages/client-area/src/mixins/DomainsActionsMixin.js:269
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:71
             ->postJson("/api/server-accounts/{$application->id}/domains", ['domain' => 'shop.example.com', 'type' => 'alias']);
 
         $response->assertStatus(422);
         $this->assertArrayHasKey('type', $response->json('errors'));
     }
-
-    // ---- Texts that still say "instance" --------------------------------
 
     /**
      * @return array<string, array{string}>
@@ -331,8 +333,8 @@ class ServerContractMismatchTest extends TestCase
     /**
      * The product calls them projects; the user sees "instance".
      *
-     * @see src/packages/client-area/src/Projects/StagingService.php:32,35
-     * @see src/packages/client-area/src/Projects/WordPressImportService.php:65
+     * @see src/packages/client-area/src/Projects/StagingService.php:35,38,41
+     * @see src/packages/client-area/src/Projects/WordPressImportService.php:75
      */
     #[Group('known-bug')]
     #[DataProvider('userTextProvider')]
@@ -342,7 +344,7 @@ class ServerContractMismatchTest extends TestCase
     }
 
     /**
-     * @see src/packages/client-area/src/Projects/ProjectService.php:54
+     * @see src/packages/client-area/src/Projects/ProjectService.php:130
      */
     #[Group('known-bug')]
     public function test_deleting_a_project_with_a_staging_says_project_not_instance(): void

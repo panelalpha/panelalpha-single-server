@@ -12,8 +12,7 @@ use Tests\TestCase;
 
 /**
  * The sync's keep-row clause is a tagged `MirrorDeletionScope`; the controller
- * tags `ReplacingMarkerDeletionScope` (client-area-legacy tagged it before it
- * moved into the controller).
+ * tags `ReplacingMarkerDeletionScope`.
  * The end-to-end behaviour is asserted by `ReplaceClassicOnboardingProjectJobTest`.
  *
  * Contract:

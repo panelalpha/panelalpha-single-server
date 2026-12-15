@@ -5,17 +5,9 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The schema rules for `activity_logs`, owned by the controller: the acting user's FK points at the host's configurable
- * users table and survives the user (`nullOnDelete`), like the project FK
- * (`2026_10_10_000004_activity_logs_null_on_delete`).
- *
- * client-area-legacy's pushed `2026_10_10_000005_apply_schema_rules_to_panel_tables`
- * applies the same rule together with the label rules, and a pushed migration is
- * never edited. So the rule here is applied only when it is missing: where
- * legacy's 000005 already ran (every existing install, and a fresh install with
- * legacy, which runs it first) this is a no-op, and a fresh install without
- * legacy gets the same `activity_logs` schema. The label rules are the
- * controller's `2026_10_13_100000_apply_schema_rules_to_label_tables`.
+ * The acting user's FK on `activity_logs` points at the configured users table
+ * and survives the user (`nullOnDelete`). Applied only when missing, since
+ * legacy's 000005 may have applied it already.
  */
 return new class extends Migration
 {

@@ -8,11 +8,8 @@ use PanelAlpha\ClientArea\Access\Privileges;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
- * Question 3 of the edition contracts: "what may this user do on this application?"
- *
- * Privilege names are the Client Area's strings (see Privileges). The CA hides
- * buttons for privileges that are missing from the project payload, and the
- * `privilege:` route middleware enforces them server-side.
+ * What may this user do on this application? Privilege names are the Client
+ * Area's strings (see Privileges); the `privilege:` route middleware enforces them.
  *
  * Community: the owner has every privilege in Privileges::ALL. Pro/Multi: role and
  * custom privileges from the user↔application link.

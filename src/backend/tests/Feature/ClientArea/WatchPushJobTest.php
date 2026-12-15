@@ -6,9 +6,11 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use PanelAlpha\ClientArea\Events\ProjectPushed;
 use PanelAlpha\ClientArea\Jobs\Application\WatchPushJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
@@ -101,6 +103,43 @@ class WatchPushJobTest extends TestCase
             && $n->application->id === $staging->id);
     }
 
+    public function test_a_completed_push_is_announced_with_both_projects(): void
+    {
+        ['live' => $live, 'staging' => $staging] = $this->pair();
+
+        Notification::fake();
+        Event::fake([ProjectPushed::class]);
+// Engine: core/app/Http/Controllers/TaskController.php:80 -> show
+        Http::fake(['engine.example.com/api/tasks/77' => Http::response(['data' => $this->task()])]);
+// Engine: core/app/Http/Controllers/UserController.php:1310 -> show (the target mirror)
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
+
+        (new WatchPushJob($staging->id, $live->id, 'user.instance.push_to_live_finished', 'user.instance.push_to_live_failed', 77))->handle(
+            app(ApplicationSynchronizer::class),
+        );
+
+        // Old Jobs/User/PushToLive.php:82-85: both sites are synced again.
+        Event::assertDispatched(ProjectPushed::class, fn (ProjectPushed $e) => $e->source->id === $staging->id && $e->target->id === $live->id);
+    }
+
+    public function test_a_failed_push_is_not_announced(): void
+    {
+        ['live' => $live, 'staging' => $staging] = $this->pair();
+
+        Notification::fake();
+        Event::fake([ProjectPushed::class]);
+// Engine: core/app/Http/Controllers/TaskController.php:80 -> show
+        Http::fake(['engine.example.com/api/tasks/77' => Http::response(['data' => $this->task(['status' => 'failed'])])]);
+// Engine: core/app/Http/Controllers/UserController.php:1310 -> show (the target mirror)
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['data' => ['username' => 'site1']])]);
+
+        (new WatchPushJob($staging->id, $live->id, 'user.instance.push_to_live_finished', 'user.instance.push_to_live_failed', 77))->handle(
+            app(ApplicationSynchronizer::class),
+        );
+
+        Event::assertNotDispatched(ProjectPushed::class);
+    }
+
     public function test_a_failed_push_task_notifies_the_source_with_the_engine_message(): void
     {
         ['live' => $live, 'staging' => $staging] = $this->pair();
@@ -170,8 +209,7 @@ class WatchPushJobTest extends TestCase
 
     public function test_a_failed_push_task_redacts_home_paths_from_the_notification(): void
     {
-        // The recorded live answer: an older push failure
-        // carried the Engine's `/home/…` path into the notification.
+        // The recorded live answer carries the Engine's `/home/…` path.
         ['live' => $live, 'staging' => $staging] = $this->pair();
 
         Notification::fake();
@@ -245,8 +283,8 @@ class WatchPushJobTest extends TestCase
     {
         // The recorded live answer: a combined
         // `{files:true, databases:true}` push of a project whose `.env` the
-        // env_vars save wrote `0600` fails Engine-side. v1 reports it correctly;
-        // the Engine's absolute path must not reach the CA.
+        // env_vars save wrote `0600` fails Engine-side; the Engine's absolute
+        // path must not reach the CA.
         ['live' => $live, 'staging' => $staging] = $this->pair();
 
         Notification::fake();

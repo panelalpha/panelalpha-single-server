@@ -5,12 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Panel-side git operation history for a project, created with the
- * `GET /projects/{id}/git/logs` endpoint that needs it.
- *
- * The Engine keeps no git operation history, so the panel records each
- * user-initiated operation (pull / push / revert) with its outcome so the CA's
- * log table can show it. One row per attempt.
+ * Panel-side git operation history (pull / push / revert, one row per attempt)
+ * for `GET /projects/{id}/git/logs`; the Engine keeps none.
  */
 return new class extends Migration
 {

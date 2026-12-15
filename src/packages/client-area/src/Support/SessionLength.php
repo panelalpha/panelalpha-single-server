@@ -6,7 +6,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * The CA's session-time chart (`visits_length`) from the Engine's
- * `session_length` (Engine 2.2.0 `7074a6238`): `records` is the
+ * `session_length`: `records` is the
  * estimated average session length per day in seconds, null for a day without
  * sessions, and `average` the average over every session in the range.
  *

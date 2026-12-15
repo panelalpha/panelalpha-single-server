@@ -4,12 +4,18 @@ namespace PanelAlpha\ClientArea\Http;
 
 use Closure;
 use Illuminate\Support\Facades\Route;
+use PanelAlpha\ClientArea\Http\Middleware\ForgetAppHealthAfterWrites;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseInactiveServiceWrites;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * The shared mount point of the Client Area route files: the controller and
  * the edition packages mount theirs through it, so every route is under `/api`
- * with exactly the configured middleware stack.
+ * with exactly the configured middleware stack, followed by `user-action`
+ * ({@see \PanelAlpha\ClientArea\Http\Middleware\RefusePendingUserAction}: a
+ * user who must change their password or set up the forced 2FA does that
+ * first), then {@see RefuseInactiveServiceWrites} (no change to a project
+ * whose service is not active), then {@see ForgetAppHealthAfterWrites}.
  */
 final class ClientAreaRoutes
 {
@@ -20,17 +26,18 @@ final class ClientAreaRoutes
     {
         Route::prefix('api')
             ->middleware(self::middleware())
-            ->group($routes);
+            ->group(static function () use ($routes): void {
+                // After the configured stack, so the user is signed in and
+                // `{application}` is resolved: a held user hears why first, and
+                // only a user who may go on has the service looked up.
+                Route::middleware(['user-action', RefuseInactiveServiceWrites::class, ForgetAppHealthAfterWrites::class])->group($routes);
+            });
     }
 
     /**
-     * The `api` route middleware stack: the package config default is a list of
-     * middleware names, but an app may override it with a single string or set it
-     * to null (no extra middleware). A string or null passes through unchanged –
-     * the old `->middleware(config(...))` never replaced an explicit null with an
-     * empty middleware name. A list is normalized to its **string** entries
-     * (`Payload::strings`), so a non-string entry such as a middleware instance is
-     * dropped; any other value becomes null.
+     * The `api` route middleware stack. An app may override the config list with
+     * a single string or null (no extra middleware); both pass through unchanged.
+     * A list keeps only its string entries; any other value becomes null.
      *
      * @return array<array-key, string>|string|null
      */

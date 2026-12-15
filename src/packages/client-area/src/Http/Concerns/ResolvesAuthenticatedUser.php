@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Concerns;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
+use PanelAlpha\ClientArea\Contracts\PanelUser;
 
 /**
  * Every Client Area route runs behind `auth`, so a request
@@ -21,6 +22,17 @@ trait ResolvesAuthenticatedUser
         if ($user === null) {
             throw new AuthenticationException;
         }
+
+        return $user;
+    }
+
+    /**
+     * The signed-in user as a panel user, or a bare 401 for anything else.
+     */
+    protected function panelUser(Request $request): PanelUser
+    {
+        $user = $request->user();
+        abort_unless($user instanceof PanelUser, 401);
 
         return $user;
     }

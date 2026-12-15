@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Support;
 
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
 
 /**
@@ -23,12 +24,35 @@ final class RequestBody
     public const int CHUNK_BYTES = 1_048_576;
 
     /**
+     * Hands the buffered body to $use and closes it afterwards. Guzzle's
+     * stream wrapper owns a resource it was given and closes it when the
+     * response is freed, so it is closed only while still open.
+     *
+     * @template T
+     *
+     * @param  callable(resource): T  $use
+     * @return T
+     */
+    public static function using(Request $request, callable $use): mixed
+    {
+        $contents = self::buffer($request);
+
+        try {
+            return $use($contents);
+        } finally {
+            if (is_resource($contents)) {
+                fclose($contents);
+            }
+        }
+    }
+
+    /**
      * @return resource a rewound, seekable temp stream with the whole body
      */
     public static function buffer(Request $request)
     {
         /** @var mixed $source */
-        $source = self::readContent($request);
+        $source = self::uploadedFile($request) ?? self::readContent($request);
         $buffer = fopen('php://temp', 'wb+');
         if ($buffer === false) {
             abort(500, 'Unable to buffer the uploaded archive.');
@@ -47,6 +71,30 @@ final class RequestBody
         rewind($buffer);
 
         return $buffer;
+    }
+
+    /**
+     * PHP parses a multipart/form-data body into $_FILES and leaves
+     * `php://input` empty, so a script that posts the archive as a form field
+     * would otherwise send nothing. Its one uploaded file is the archive.
+     *
+     * @return resource|null
+     */
+    private static function uploadedFile(Request $request)
+    {
+        $files = array_values(array_filter(
+            $request->allFiles(),
+            static fn (mixed $file): bool => $file instanceof UploadedFile && $file->isValid(),
+        ));
+        if (count($files) !== 1) {
+            return null;
+        }
+
+        /** @var UploadedFile $file */
+        $file = $files[0];
+        $handle = fopen($file->getRealPath() ?: $file->getPathname(), 'rb');
+
+        return $handle === false ? null : $handle;
     }
 
     /**

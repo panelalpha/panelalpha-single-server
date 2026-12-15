@@ -6,7 +6,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * A project's transfer this calendar month, as the Engine measures and puts it
- * on the project resource (Engine 2.2.0): `bandwidth {month,
+ * on the project resource: `bandwidth {month,
  * used_bytes, limit_bytes, measured_at}`, null until the first measurement.
  * The sync mirrors it in `engine_payload`, so every list and page reads it
  * without an Engine call.

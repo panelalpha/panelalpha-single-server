@@ -4,10 +4,7 @@ use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Project\ActivityLogController;
 
 /*
- * Panel-side activity history. Moved out of the controller's `routes/api.php`
- * into client-area-legacy and back;
- * mounted through `ClientAreaRoutes::group()` either way, so the prefix and the
- * middleware stack stay identical. Only the route name changed.
+ * Panel-side activity history, mounted through `ClientAreaRoutes::group()`.
  */
 
 Route::get('/projects/{application}/logs', [ActivityLogController::class, 'index'])

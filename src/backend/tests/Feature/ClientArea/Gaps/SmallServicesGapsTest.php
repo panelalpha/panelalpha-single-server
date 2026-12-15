@@ -26,7 +26,7 @@ class SmallServicesGapsTest extends TestCase
 {
     use EngineFixtures, RefreshDatabase;
 
-    // ---- LabelService ---------------------------------------------------
+    // LabelService
 
     public function test_a_user_cannot_have_more_labels_than_the_limit(): void
     {
@@ -65,11 +65,12 @@ class SmallServicesGapsTest extends TestCase
 
     public function test_removing_a_label_the_project_does_not_carry_says_it_was_not_found(): void
     {
-        $application = $this->syncedApplication(User::factory()->create());
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user);
 
         $this->expectExceptionObject(ValidationException::withMessages(['title' => ['Label not found.']]));
 
-        app(LabelService::class)->unassign($application, 'missing');
+        app(LabelService::class)->unassign($application, $user, 'missing');
     }
 
     public function test_a_project_label_belongs_to_its_project_and_its_label(): void
@@ -86,7 +87,7 @@ class SmallServicesGapsTest extends TestCase
         $this->assertTrue($row->label->is($label));
     }
 
-    // ---- WordPressOrg ---------------------------------------------------
+    // WordPressOrg
 
     public function test_the_theme_search_is_empty_when_wordpress_org_cannot_be_reached(): void
     {
@@ -104,7 +105,7 @@ class SmallServicesGapsTest extends TestCase
         $this->assertSame([], app(WordPressOrg::class)->availableVersions());
     }
 
-    // ---- ProjectStack and ProjectSourceReport ---------------------------
+    // ProjectStack and ProjectSourceReport
 
     public function test_the_wordpress_version_colour_is_not_used_for_a_stack_detected_from_containers(): void
     {
@@ -144,9 +145,9 @@ class SmallServicesGapsTest extends TestCase
     {
         $application = $this->syncedApplication(User::factory()->create(), 'site1', ['details' => ['template' => 'dind']]);
 
-        // Engine: core/app/Http/Controllers/User/ContainerController.php:82 -> containers index
+        // Engine: core/app/Http/Controllers/User/ContainerController.php:84 -> index
         Http::fake(['engine.example.com/api/projects/site1/containers' => Http::response(['data' => [
-            ['Service' => 'web', 'Image' => ':', 'State' => 'running'],
+            ['name' => 'site1-web-1', 'service' => 'web', 'status' => 'running', 'status_text' => 'Up 2 hours', 'health' => null, 'image' => ':', 'created_at' => '2026-11-20T10:00:00Z', 'exit_code' => 0],
         ]])]);
 
         $stack = app(StackDetector::class)->detect($application);

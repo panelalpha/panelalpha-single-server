@@ -9,11 +9,7 @@ use Tests\TestCase;
  * The package `/api` route middleware is taken from
  * `client-area.route_middleware`. A string or null override passes through
  * unchanged, while a list is normalized to its **string** entries – a non-string
- * entry such as a middleware instance is dropped (the old `->middleware(config(...))`
- * passed the list as-is).
- *
- * The normaliser moved to `ClientAreaRoutes::middleware()`,
- * where the controller and legacy route files share it; this test follows it.
+ * entry such as a middleware instance is dropped ({@see ClientAreaRoutes::middleware()}).
  */
 class RouteMiddlewareConfigTest extends TestCase
 {
@@ -40,8 +36,7 @@ class RouteMiddlewareConfigTest extends TestCase
 
     public function test_an_array_override_is_filtered_to_its_string_entries(): void
     {
-        // `Payload::strings()` drops a non-string entry (a middleware instance),
-        // which the old `->middleware(config(...))` would have received.
+        // `Payload::strings()` drops a non-string entry (a middleware instance).
         $instance = new class
         {
             public function handle(): void {}

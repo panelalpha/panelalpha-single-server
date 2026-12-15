@@ -6,6 +6,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Contracts\DiagnosticMode;
 use PanelAlpha\ClientArea\Contracts\ServerIpv4Addresses;
+use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Contracts\ServiceDnsEmail;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Models\Application;
@@ -31,6 +32,7 @@ final class ServicePresenter
         private readonly ServiceDnsEmail $dnsEmail,
         private readonly ServiceOnboarding $onboarding,
         private readonly ServerIpv4Addresses $serverIps,
+        private readonly ServerTypes $serverTypes,
     ) {}
 
     /**
@@ -40,7 +42,10 @@ final class ServicePresenter
     public function present(Authenticatable $user, HostingService $service, array $applications): array
     {
         $serverAccounts = array_map(fn (Application $app) => $this->serverAccount($user, $service, $app), $applications);
-        $active = array_values(array_filter($applications, fn (Application $app) => $app->status === 'active'));
+        // What the plan's project limit counts (every project of the service but a staging copy, whatever its
+        // status), so `instances_count` against `instance_limit` is the room left. The Client Area counts the
+        // `instances` list the same way.
+        $counted = array_values(array_filter($applications, fn (Application $app) => $app->staging_of_id === null));
         // The DNS and e-mail servers' flags (none in Community).
         $servers = $this->dnsEmail->serviceFields($service);
         // The DNS records and verification of the service's domains, which the
@@ -50,6 +55,9 @@ final class ServicePresenter
 
         return [
             'id' => $service->id,
+            // The service's server: a backup or a copy into a service on another
+            // server than its project's is a restore from a remote backup store.
+            'server_id' => $service->serverId,
             // The old `www.`-less domains.
             'domain' => isset($applications[0]) ? $applications[0]->presentedDomain() : null,
             // The CA counts a service's instances from this list (skipping
@@ -60,7 +68,7 @@ final class ServicePresenter
                 'domain' => $app->presentedDomain(),
                 'domain_type' => null,
             ], $applications),
-            'instances_count' => count($active),
+            'instances_count' => count($counted),
             'is_trial' => $service->isTrial,
             'trial_expiry_at' => $service->trialExpiresAt,
             'plan_name' => $service->planName,
@@ -72,14 +80,19 @@ final class ServicePresenter
                 'domain_transfer_enabled' => false,
                 'allow_user_enable_ssh_access' => false,
                 'default_ssh_access_enabled' => false,
-                'eager_domain_dns_verification_enabled' => false,
+                // The plan's DNS check before a domain is added (old
+                // `Plan::eagerDnsVerificationEnabled()`).
+                'eager_domain_dns_verification_enabled' => $service->eagerDomainDnsVerification,
+                // The wizard's "Create from backup" for an owned service whose
+                // plan allows it (old `Service::canCreateInstanceFromBackup()`).
+                'create_instance_from_backup_enabled' => $service->owned && $service->createFromBackupAllowed,
             ],
             'server_settings' => [
                 'domain_transfer_allowed' => false,
             ],
             'dns_settings' => $dnsSettings,
             'server_accounts' => $serverAccounts,
-            'hosting_server_type' => 'panelalpha',
+            'hosting_server_type' => $this->serverTypes->ofServer($service->serverId),
             'dns_server_enabled' => $servers['dns_server_enabled'],
             'dns_server_internal' => $servers['dns_server_internal'],
             'dns_server_type' => $servers['dns_server_type'],
@@ -125,7 +138,7 @@ final class ServicePresenter
             'service_id' => $service->id,
             'server_id' => $app->engine_id,
             'server_name' => 'My Server',
-            'server_type' => 'panelalpha',
+            'server_type' => $this->serverTypes->ofServer($app->engine_id),
             'ipv4_addresses' => $ipv4,
             'host_c_names' => [],
             'details' => $details,
