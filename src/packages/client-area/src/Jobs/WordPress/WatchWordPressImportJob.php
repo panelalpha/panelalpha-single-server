@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Log;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
 use PanelAlpha\ClientArea\Http\Presenters\WordPress\ImportDetailsPresenter;
+use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
 use PanelAlpha\ClientArea\Support\EngineErrors;
@@ -23,23 +24,21 @@ use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use Throwable;
 
 /**
- * Follows a WordPress import on the Engine (Engine 2.2.0): polls
+ * Follows a WordPress import on the Engine: polls
  * `GET /wordpress/migrations/{id}`, stores the answer for `import_details` and
  * broadcasts {@see ImportStatusChanged} whenever the status, step, item or
  * percent moved, until the import ends:
  *
- * - `completed` – the project is mirrored again, its type re-probed (it holds
- *   WordPress now) and `installation_finished` sent, with the Engine's
- *   `notices` (the manual method's "remove the plugin") as its message;
- * - `failed` / `cancelled` – `installation_failed` with the failed step's
+ * - `completed` – the project is mirrored again, its type re-probed and
+ *   `import_finished` sent, with the Engine's `notices` as its message;
+ * - `failed` / `cancelled` – `import_failed` with the failed step's
  *   message; quick-retry resumes it;
  * - `stale` (the Engine's worker died: no heartbeat for 15 minutes) – the
  *   same failure; quick-retry resumes the stalled run.
  *
- * The Engine runs the import in its own bounded jobs, so this watcher only
- * reads. A transport failure or a 5xx re-dispatches with backoff (3, 6, 12 …
- * max 60 s) inside the wall-clock cap; a 404 (the record is gone) ends it as
- * failed. Re-dispatches itself every {@see self::POLL_SECONDS}.
+ * The Engine runs the import itself, so this watcher only reads. A transport
+ * failure or a 5xx re-dispatches with backoff inside the wall-clock cap; a 404
+ * ends it as failed.
  */
 final class WatchWordPressImportJob implements ShouldQueue
 {
@@ -51,6 +50,14 @@ final class WatchWordPressImportJob implements ShouldQueue
 
     public const QUEUE = 'engine-tasks';
 
+    /**
+     * The import's own notifications, so the Import templates are rendered,
+     * not the installation's. The Client Area treats them as an installation's end.
+     */
+    public const FINISHED_TYPE = 'user.instance.import_finished';
+
+    public const FAILED_TYPE = 'user.instance.import_failed';
+
     /** The engine-tasks worker reads the `database` connection (src/config/supervisord.conf). */
     public const CONNECTION = 'database';
 
@@ -58,10 +65,6 @@ final class WatchWordPressImportJob implements ShouldQueue
     public const WALL_CLOCK_SECONDS = 86400;
 
     public const POLL_SECONDS = 10;
-
-    private const BACKOFF_BASE_SECONDS = 3;
-
-    private const BACKOFF_MAX_SECONDS = 60;
 
     public const STALE = 'The import stopped responding. Retry it to resume.';
 
@@ -134,12 +137,12 @@ final class WatchWordPressImportJob implements ShouldQueue
                 Log::warning('Engine text hidden from the Client Area.', ['message' => $raw]);
             }
             $message = $friendly ?? $raw ?? ($status === WordPressImport::CANCELLED ? self::CANCELLED : null);
-            ClientAreaNotificationRequested::dispatch($application->refresh(), InstallWordPressJob::FAILED_TYPE, message: $message, isError: true, includeInstance: true);
+            ClientAreaNotificationRequested::dispatch($application->refresh(), self::FAILED_TYPE, message: $message, isError: true, includeInstance: true);
 
             return;
         }
         if ($import->isStale()) {
-            ClientAreaNotificationRequested::dispatch($application->refresh(), InstallWordPressJob::FAILED_TYPE, message: self::STALE, isError: true, includeInstance: true);
+            ClientAreaNotificationRequested::dispatch($application->refresh(), self::FAILED_TYPE, message: self::STALE, isError: true, includeInstance: true);
 
             return;
         }
@@ -157,7 +160,7 @@ final class WatchWordPressImportJob implements ShouldQueue
             return;
         }
 
-        ClientAreaNotificationRequested::dispatch($application, InstallWordPressJob::FAILED_TYPE, message: 'The import watcher stopped.', isError: true, includeInstance: true);
+        ClientAreaNotificationRequested::dispatch($application, self::FAILED_TYPE, message: 'The import watcher stopped.', isError: true, includeInstance: true);
     }
 
     private function complete(Application $application, WordPressImport $import, ApplicationSynchronizer $synchronizer): void
@@ -178,7 +181,7 @@ final class WatchWordPressImportJob implements ShouldQueue
 
         ClientAreaNotificationRequested::dispatch(
             $application->refresh(),
-            InstallWordPressJob::FINISHED_TYPE,
+            self::FINISHED_TYPE,
             message: $notices === [] ? null : implode(' ', $notices),
             includeInstance: true,
         );
@@ -192,7 +195,7 @@ final class WatchWordPressImportJob implements ShouldQueue
         $import->update(['status' => WordPressImport::FAILED, 'error' => $message]);
         $application->unsetRelation('wordpressImport');
         ImportStatusChanged::forEveryone($application);
-        ClientAreaNotificationRequested::dispatch($application->refresh(), InstallWordPressJob::FAILED_TYPE, message: $message, isError: true, includeInstance: true);
+        ClientAreaNotificationRequested::dispatch($application->refresh(), self::FAILED_TYPE, message: $message, isError: true, includeInstance: true);
     }
 
     private function retryLater(Application $application, WordPressImport $import, int $startedAt, int $hiccupAttempt): void
@@ -203,9 +206,7 @@ final class WatchWordPressImportJob implements ShouldQueue
             return;
         }
 
-        $delay = $hiccupAttempt === 0
-            ? self::POLL_SECONDS
-            : min(self::BACKOFF_BASE_SECONDS * (2 ** ($hiccupAttempt - 1)), self::BACKOFF_MAX_SECONDS);
+        $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
         self::dispatch($this->applicationId, $startedAt, $hiccupAttempt)->delay(now()->addSeconds($delay));
     }

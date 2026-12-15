@@ -4,22 +4,29 @@ namespace Tests\Feature\ClientArea\Import;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
-use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
+use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\WordPress\StartWordPressImportJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\WatchWordPressImportJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
-use PanelAlpha\ClientArea\Projects\ImportPluginTokens;
+use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PanelAlpha\ClientArea\Projects\WordPressImportService;
+use PanelAlpha\ClientArea\Projects\WordPressUrlProbe;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
@@ -33,14 +40,15 @@ use Tests\TestCase;
  *   modals; axios rewrites `/instances` to `/projects`):
  *   1. `GET /instances/import/test-wordpress-url?url=&ip_address=`
  *      (`OnboardingImportUrlModal.vue:232-237`), reads `wordpress_detected`
- *      and `error_message` (:239-249);
+ *      and `error_message` (:239-249); the panel checks the address only;
  *   2. `POST /instances/import/test-wordpress-connection {type: 'plugin',
  *      service_id, url, login_url, username, password,
  *      using_admin_login_credentials, ip_address?}`
  *      (`OnboardingImportSimpleMethodModal.vue:333-342`), reads `success`,
  *      `error_type` (`error` | `connection_error` | `warning`), `message` and
- *      `import_details` (:288-314); the manual method links to
- *      `GET /instances/import/download-plugin` by hand (:241);
+ *      `import_details` (:288-314). The wp-admin login is the only method:
+ *      the Engine installs PanelAlpha Migrator on the old site itself, so
+ *      there is no manual plugin panel or `source_token`;
  *   3. `POST /instances/import/domain {service_id, url, delegated_user_email,
  *      user_configurable_options}` (`OnboardingModalWrapper.vue:1757-1762`),
  *      reads `data.id` (:1764);
@@ -51,16 +59,15 @@ use Tests\TestCase;
  *   progress: `import_details` and `async_status.installation` on the project
  *   (`InstanceAvatar.vue:226-237`, `ImportInstanceDetailsModal.vue:195-218`,
  *   `apis/Instances.js:241-263`), the `ImportStatusChanged` broadcast
- *   (`apis/Auth.js:469-474`) and `user.instance.installation_finished|failed`.
- * - Old: `User\Instance\ImportController` (privileges: none for the tests and
- *   the download, `service.create_instance` for domain, import and quick-retry;
+ *   (`apis/Auth.js:469-474`) and `user.instance.import_finished|failed` (old
+ *   `ImportFinished` broadcast as `installation_finished|failed`).
+ * - Old: `User\Instance\ImportController` (privileges: none for the tests,
+ *   `service.create_instance` for domain, import and quick-retry;
  *   `packages/api/routes/api.php:208-216`).
  * - Engine (develop-2-2-0 @ 19ae8a136, bare JSON):
  *   `POST wordpress/migrations/test` (`WordpressMigrationController::test` :194,
  *   `SourceProbe::run` :46 → `{ok, url, login_url, rest_mode, wordpress_version,
- *   domain}` or `{ok:false, error_type, message}`), `POST
- *   wordpress/migrations/plugin-package` (:219 → `{token, download_url,
- *   expires_at}`), the signed download (:238, zip), `POST wordpress/migrations`
+ *   domain}` or `{ok:false, error_type, message}`), `POST wordpress/migrations`
  *   (:125, 202), `GET wordpress/migrations/{id}` (:319), `POST …/{id}/resume`
  *   (:366), `POST …/{id}/cancel` (:407), `DELETE …/{id}` (:435); every status is
  *   `WordpressMigration::toStatusArray` (Models/WordpressMigration.php:665).
@@ -71,9 +78,12 @@ final class WordPressImportTest extends TestCase
 
     private const SITE = 'https://www.blog.example.org';
 
-    private const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
-
-    private const OTHER_TOKEN = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The import's source must resolve to a public address; the test site does.
+        $this->fakeHostResolver(['www.blog.example.org' => [TestNetwork::public(20)]]);
+    }
 
     /**
      * A migration status as `WordpressMigration::toStatusArray` builds it.
@@ -142,68 +152,100 @@ final class WordPressImportTest extends TestCase
         return $application;
     }
 
-    // ── 1. test-wordpress-url ───────────────────────────────────────────
+    // 1. test-wordpress-url
 
     /**
-     * @return array<string, array{array<string, mixed>, bool, ?string}>
+     * The address step opens the address once, pinned to the guard's address,
+     * and asks the Engine nothing (the Engine checks a site only by logging
+     * in).
+     *
+     * @param  array<string, string>|null  $headers  null: the connection fails
+     * @param  array{wordpress_detected: bool, error_message: string|null}  $expected
+     */
+    #[DataProvider('urlProbeAnswers')]
+    public function test_the_url_test_looks_for_wordpress_at_the_address(?string $body, ?array $headers, bool $refused, array $expected): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        $this->fakeHostGuard($refused);
+        Http::fake([
+            // External: the old site's own front page (an anonymous GET; no answer on a closed port)
+            'https://www.blog.example.org*' => $headers === null ? Http::failedConnection() : Http::response($body ?? '', 200, $headers),
+            // Engine: core/app/Http/Requests/WordpressMigrationStoreRequest.php:72 -> source_ip / url rule (SourceFetchGuard refusal, 422)
+            'engine.example.com/api/wordpress/migrations/test' => Http::response(['message' => 'refused', 'errors' => ['url' => ['refused']]], 422),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => self::SITE]))
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->assertExactJson($expected);
+
+        if (! $refused) {
+            Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), 'engine.example.com'));
+        }
+    }
+
+    /**
+     * @return array<string, array{0: string|null, 1: array<string, string>|null, 2: bool, 3: array{wordpress_detected: bool, error_message: string|null}}>
      */
     public static function urlProbeAnswers(): array
     {
         return [
-            'WordPress, no plugin' => [['ok' => false, 'error_type' => 'plugin_not_found', 'message' => 'The wordpress-migrator plugin is not active on the source.'], true, null],
-            'WordPress, another plugin token' => [['ok' => false, 'error_type' => 'unauthorized', 'message' => 'The plugin refused the token.'], true, null],
-            'not WordPress' => [['ok' => false, 'error_type' => 'not_wordpress', 'message' => 'No WordPress REST API at https://www.blog.example.org'], false, null],
-            'unreachable' => [['ok' => false, 'error_type' => 'unreachable', 'message' => 'Could not connect to www.blog.example.org.'], false, 'Could not connect to www.blog.example.org.'],
-            'certificate' => [['ok' => false, 'error_type' => 'tls', 'message' => 'The source certificate is not valid.'], false, 'The source certificate is not valid.'],
+            'a WordPress page' => ['<link rel="stylesheet" href="https://www.blog.example.org/wp-content/themes/x/style.css">', [], false, ['wordpress_detected' => true, 'error_message' => null]],
+            'the REST API Link header' => ['<html></html>', ['Link' => '<https://www.blog.example.org/wp-json/>; rel="https://api.w.org/"'], false, ['wordpress_detected' => true, 'error_message' => null]],
+            'another application (a panel login page)' => ['<html><title>Login</title><script src="/assets/app.js"></script></html>', [], false, ['wordpress_detected' => false, 'error_message' => null]],
+            'no answer (closed port)' => [null, null, false, ['wordpress_detected' => false, 'error_message' => WordPressUrlProbe::UNREACHABLE]],
+            'a host the panel must not reach (unresolvable, private)' => ['', [], true, ['wordpress_detected' => false, 'error_message' => HostGuard::REFUSAL]],
         ];
     }
 
-    /**
-     * @param  array<string, mixed>  $answer
-     */
-    #[DataProvider('urlProbeAnswers')]
-    public function test_the_url_test_asks_the_engine_without_logging_in(array $answer, bool $detected, ?string $error): void
+    public function test_the_url_test_follows_a_redirect_to_another_checked_host(): void
     {
         $user = User::factory()->create();
         $this->configureEngine();
-        // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceProbe.php:68 -> run (a failed source is a 200 `{ok:false, error_type, message}`)
-        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response($answer)]);
+        $this->fakeHostGuard(false);
+        Http::fake([
+            // External: the old site's front page
+            'https://www.blog.example.org*' => Http::response('<script src="/wp-includes/js/jquery.js"></script>'),
+            // External: the old site's bare domain redirects to www
+            'https://blog.example.org*' => Http::response('', 301, ['Location' => self::SITE.'/']),
+        ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:237
-            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => self::SITE, 'ip_address' => TestNetwork::public2(7)]))
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => 'https://blog.example.org']))
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:239-249
-            ->assertExactJson(['wordpress_detected' => $detected, 'error_message' => $error]);
-
-        // The manual-plugin mode with a token no plugin holds: the Engine
-        // reads the REST index and never tries a login.
-        Http::assertSent(fn (Request $r) => $r->method() === 'POST'
-            && str_ends_with($r->url(), '/api/wordpress/migrations/test')
-            && $r['url'] === self::SITE
-            && $r['method'] === 'manual_plugin'
-            && $r['source_token'] === WordPressImportService::PROBE_TOKEN
-            && $r['source_ip'] === TestNetwork::public2(7)
-            && ! isset($r['username'], $r['password']));
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:60
+            ->assertExactJson(['wordpress_detected' => true, 'error_message' => null]);
     }
 
-    public function test_the_url_test_turns_an_engine_refusal_into_its_error(): void
+    private function fakeHostGuard(bool $refused): void
     {
-        $user = User::factory()->create();
-        $this->configureEngine();
-        // Engine: core/app/Http/Requests/WordpressMigrationStoreRequest.php:63 -> rulesFor (`source_ip` refused before any fetch)
-        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response([
-            'message' => 'The source_ip must be a public address.',
-            'errors' => ['source_ip' => ['The source_ip must be a public address.']],
-        ], 422)]);
+        $this->app->instance(HostGuard::class, new class($refused) implements HostGuard
+        {
+            public function __construct(private readonly bool $refused) {}
 
-        $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:237
-            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => self::SITE, 'ip_address' => TestNetwork::private(5)]))
-            ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:244-246
-            ->assertJsonPath('wordpress_detected', false)
-            ->assertJsonPath('error_message', 'The source_ip must be a public address.');
+            public function assertAllowed(string $host): void
+            {
+                $this->validatedAddresses($host);
+            }
+
+            public function allows(string $host): bool
+            {
+                return ! $this->refused;
+            }
+
+            public function validatedAddresses(string $host): array
+            {
+                if ($this->refused) {
+                    throw ValidationException::withMessages(['host' => [HostGuard::REFUSAL]]);
+                }
+
+                return [TestNetwork::public2(7)];
+            }
+        });
     }
 
     public function test_the_url_test_validates_the_query_like_the_old_route(): void
@@ -213,29 +255,29 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:237
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
             ->getJson('/api/projects/import/test-wordpress-url?url=not-a-url')
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:251-253
+        // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingImportUrlModal.vue:255
             ->assertJsonValidationErrors('url');
         Http::assertNothingSent();
     }
 
     public function test_the_import_routes_need_a_login(): void
     {
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportUrlModal.vue:237
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
         $this->getJson('/api/projects/import/test-wordpress-url?url='.urlencode(self::SITE))->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
         $this->postJson('/api/projects/import/test-wordpress-connection', [])->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
         $this->postJson('/api/projects/import/domain', [])->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1779
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376
         $this->postJson('/api/projects/import/import', [])->assertUnauthorized();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1821
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
         $this->putJson('/api/projects/1/import/quick-retry')->assertUnauthorized();
     }
 
-    // ── 2. test-wordpress-connection ────────────────────────────────────
+    // 2. test-wordpress-connection
 
     /**
      * @param  array<string, mixed>  $overrides
@@ -243,7 +285,7 @@ final class WordPressImportTest extends TestCase
      */
     private function connectionBody(array $overrides = []): array
     {
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:333-340
+        // CA: src/frontend/client-area/src/views/onboarding/import-simple.ts:70-78
         return $overrides + [
             'type' => 'plugin',
             'service_id' => VirtualService::ID,
@@ -270,10 +312,10 @@ final class WordPressImportTest extends TestCase
         ])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
             ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody(['login_url' => 'https://']))
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:302-314
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59
             ->assertJsonPath('success', true)
             ->assertJsonPath('error_type', null)
             ->assertJsonPath('import_details.url', 'https://www.blog.example.org')
@@ -304,12 +346,12 @@ final class WordPressImportTest extends TestCase
         // The CA hands `import_details` on to `import/import`; a password it
         // typed itself must not travel back through the answer.
         $response = $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
             ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody())
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:310 (`import_details`)
+        // CA reads: src/frontend/client-area/src/views/onboarding/import-simple.ts:87 (`import_details`)
             ->assertJsonPath('success', true)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:310 (`import_details`)
+        // CA reads: src/frontend/client-area/src/views/onboarding/import-advanced.ts:29 (`import_details`)
             ->assertJsonPath('import_details.username', 'admin');
 
         $this->assertIsArray($response->json('import_details'));
@@ -325,8 +367,8 @@ final class WordPressImportTest extends TestCase
         return [
             // A wrong login stays an error the user can correct.
             'wrong password' => ['login_failed', 'error', WordPressImportService::CANNOT_CONNECT],
-            // The CA switches to the manual plugin on `connection_error`.
-            'Cloudflare challenge' => ['cloudflare', 'connection_error', WordPressImportService::ADMIN_LOGIN_BLOCKED],
+            // No manual plugin to switch to, so a blocked login is an error.
+            'Cloudflare challenge' => ['cloudflare', 'error', WordPressImportService::ADMIN_LOGIN_BLOCKED],
             'not WordPress' => ['not_wordpress', 'error', 'No WordPress login page found for https://www.blog.example.org'],
         ];
     }
@@ -344,13 +386,38 @@ final class WordPressImportTest extends TestCase
         ])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
             ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody())
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:288-301
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59
             ->assertJsonPath('success', false)
             ->assertJsonPath('error_type', $caType)
             ->assertJsonPath('message', $message);
+    }
+
+    public function test_an_old_wordpress_migrator_on_the_site_is_told_in_the_panels_words(): void
+    {
+        $user = User::factory()->create();
+        $this->configureMigratorEngine();
+        // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceCheckFailed.php:83 -> pluginOutdated (the source serves only wp-migrator/v1)
+        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response([
+            'ok' => false,
+            'error_type' => 'plugin_outdated',
+            'message' => 'The source site runs the retired wordpress-migrator plugin (wp-migrator/v1).',
+        ])]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
+            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody())
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/onboarding/import-connection.ts:45 (`reason` is new: the CA words `plugin_outdated` itself)
+            ->assertJson([
+                'success' => false,
+                'error_type' => 'error',
+                'message' => trans(WordPressImportService::PLUGIN_OUTDATED),
+                'reason' => 'plugin_outdated',
+            ]);
+        $this->assertStringContainsString('wordpress-migrator', trans(WordPressImportService::PLUGIN_OUTDATED));
     }
 
     /**
@@ -359,8 +426,7 @@ final class WordPressImportTest extends TestCase
     public static function targetRefusals(): array
     {
         return [
-            // The live run on test-host.example.com (2026-10-15): a site
-            // whose domain is already a project on this Engine.
+            // A site whose domain is already a project on this Engine.
             'domain on this server' => ['domain_taken', WordPressImportService::DOMAIN_TAKEN],
             'IP source without Connect' => ['domain_required', WordPressImportService::NO_DOMAIN_FOR_IP],
         ];
@@ -370,7 +436,7 @@ final class WordPressImportTest extends TestCase
     public function test_a_target_refusal_is_told_in_the_panels_words(string $engineType, string $message): void
     {
         $user = User::factory()->create();
-        $this->configureEngine();
+        $this->configureMigratorEngine();
         // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceProbe.php:68 -> run (ImportDomainCheck's refusal as `{ok:false, error_type, message}`)
         Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response([
             'ok' => false,
@@ -378,59 +444,58 @@ final class WordPressImportTest extends TestCase
             'message' => "The domain 'e7src.198-51-100-45.sslip.io' already belongs to a project on this engine. Send another `domain`.",
         ])]);
 
-        $this->actingAs($user)->withSession([ImportPluginTokens::KEY => [self::TOKEN]])
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
-            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody(['using_admin_login_credentials' => false]))
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
+            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody())
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:288-291
+        // CA reads: src/frontend/client-area/src/views/onboarding/import-connection.ts:13
             ->assertJsonPath('error_type', 'error')
             ->assertJsonPath('message', $message);
     }
 
-    public function test_the_manual_test_tries_the_downloaded_tokens_newest_first(): void
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function engines(): array
     {
-        $user = User::factory()->create();
-        $this->configureEngine();
-        Http::fake(function (Request $request) {
-            // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceProbe.php:53 -> run (the plugin accepts only the token baked into its zip)
-            if ($request['source_token'] === self::TOKEN) {
-                return Http::response(['ok' => true, 'url' => self::SITE, 'login_url' => null, 'rest_mode' => 'wp_json', 'wordpress_version' => null, 'domain' => 'blog.example.org']);
-            }
-
-            // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceProbe.php:68 -> run (`unauthorized`: the plugin refused another download's token)
-            return Http::response(['ok' => false, 'error_type' => 'unauthorized', 'message' => 'The plugin refused the token.']);
-        });
-
-        $this->actingAs($user)->withSession([ImportPluginTokens::KEY => [self::OTHER_TOKEN, self::TOKEN]])
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
-            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody([
-                'using_admin_login_credentials' => false,
-                'username' => '',
-                'password' => '',
-            ]))
-            ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:308-314
-            ->assertJsonPath('success', true);
-
-        $sent = Http::recorded()->map(static fn (array $pair): mixed => $pair[0]['source_token'])->all();
-        $this->assertSame([self::OTHER_TOKEN, self::TOKEN], $sent);
-        $this->assertSame(['url' => strtolower(self::SITE), 'token' => self::TOKEN], session(ImportPluginTokens::VERIFIED_KEY));
+        return ['Engine that installs PanelAlpha Migrator' => [true], 'older Engine' => [false]];
     }
 
-    public function test_the_manual_test_without_a_download_says_the_plugin_is_missing(): void
+    /**
+     * Whatever an old client sends, the test is the wp-admin one, and on
+     * either kind of Engine: nothing sends `manual_plugin` or a token.
+     */
+    #[DataProvider('engines')]
+    public function test_a_request_for_the_old_manual_method_is_tested_with_the_admin_login(bool $migratorEngine): void
     {
         $user = User::factory()->create();
-        $this->configureEngine();
-        Http::fake();
+        $migratorEngine ? $this->configureMigratorEngine() : $this->configureEngine();
+        // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceProbe.php:53 -> run (`ok`)
+        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response([
+            'ok' => true,
+            'url' => self::SITE,
+            'login_url' => self::SITE.'/wp-login.php',
+            'rest_mode' => 'wp_json',
+            'wordpress_version' => '6.8.1',
+            'domain' => 'blog.example.org',
+        ])]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
-            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody(['using_admin_login_credentials' => false]))
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
+            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody([
+                'using_admin_login_credentials' => false,
+                'source_token' => self::SITE.'?token='.str_repeat('a', 64),
+            ]))
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:288-291
-            ->assertJsonPath('error_type', 'error')
-            ->assertJsonPath('message', WordPressImportService::PLUGIN_NOT_FOUND);
-        Http::assertNothingSent();
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:59
+            ->assertJsonPath('success', true)
+        // CA reads: src/frontend/client-area/src/views/onboarding/import-simple.ts:77 (`import_details`, handed on to the import)
+            ->assertJsonPath('import_details.using_admin_login_credentials', true);
+
+        Http::assertSent(fn (Request $r) => $r['method'] === 'wp_admin'
+            && $r['username'] === 'admin'
+            && $r['password'] === 'Secret-pass-1'
+            && ! isset($r['source_token']));
     }
 
     public function test_the_ftp_method_is_refused_without_an_engine_call(): void
@@ -440,88 +505,93 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportAdvancedMethodModal.vue:558
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
             ->postJson('/api/projects/import/test-wordpress-connection', ['type' => 'ftp', 'service_id' => VirtualService::ID, 'url' => self::SITE, 'protocol' => 'ftp'])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingImportAdvancedMethodModal.vue:471
             ->assertJsonPath('errors.0.0', WordPressImportService::FTP_NOT_AVAILABLE);
         Http::assertNothingSent();
     }
 
-    public function test_the_admin_login_needs_its_credentials(): void
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function adminFlags(): array
+    {
+        return ['admin login' => [true], 'the old manual choice' => [false]];
+    }
+
+    #[DataProvider('adminFlags')]
+    public function test_the_admin_login_needs_its_credentials(bool $admin): void
     {
         $user = User::factory()->create();
         $this->configureEngine();
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:342
-            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody(['username' => '', 'password' => '']))
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:344
+            ->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody(['username' => '', 'password' => '', 'using_admin_login_credentials' => $admin]))
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:346-347
+        // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingImportAdvancedMethodModal.vue:471
             ->assertJsonValidationErrors(['username', 'password']);
         Http::assertNothingSent();
     }
 
-    // ── download-plugin ─────────────────────────────────────────────────
+    // the old plugin routes
 
-    #[DataProvider('pluginDownloadPaths')]
-    public function test_the_plugin_download_streams_a_new_engine_package(string $path): void
+    public function test_the_old_plugin_routes_are_gone(): void
     {
         $user = User::factory()->create();
         $this->configureEngine();
-        Http::fake([
-            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:219 -> pluginPackage (signed link on the address the panel called)
-            'engine.example.com/api/wordpress/migrations/plugin-package' => Http::response([
-                'token' => self::TOKEN,
-                'download_url' => self::ENGINE.'/wordpress/migrations/plugin-package/download?expires=1760600000&package=eyJpdiI6&signature=abc123',
-                'expires_at' => '2026-10-16T20:00:00+00:00',
-            ]),
-            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:238 -> downloadPluginPackage (the zip)
-            'engine.example.com/api/wordpress/migrations/plugin-package/download*' => Http::response('PK-zip-bytes', 200, ['Content-Type' => 'application/zip']),
+        Http::fake();
+
+        $this->actingAs($user)->get('/api/instances/import/download-plugin')->assertNotFound();
+        $this->actingAs($user)->get('/api/projects/import/download-plugin')->assertNotFound();
+        $this->actingAs($user)->getJson('/api/projects/import/plugin')->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    // PanelAlpha Migrator
+
+    /** An Engine that imports with PanelAlpha Migrator from the WordPress plugin directory. */
+    private function configureMigratorEngine(): void
+    {
+        $this->configureEngine();
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), [
+            'features' => [EngineFeatures::WORDPRESS_MIGRATION_DIRECTORY_PLUGIN],
         ]);
-
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:241
-        $response = $this->actingAs($user)->get($path);
-
-        $response->assertOk()->assertHeader('Content-Type', 'application/zip');
-        $this->assertSame('PK-zip-bytes', $response->streamedContent());
-        $this->assertStringContainsString('wordpress-migrator.zip', (string) $response->headers->get('Content-Disposition'));
-        $this->assertSame([self::TOKEN], session(ImportPluginTokens::KEY));
-        Http::assertSent(fn (Request $r) => $r->method() === 'GET'
-            && $r->url() === self::ENGINE.'/wordpress/migrations/plugin-package/download?expires=1760600000&package=eyJpdiI6&signature=abc123');
     }
 
     /**
-     * @return array<string, array{string}>
+     * The wp-admin import is recorded the same way whichever Engine runs it.
      */
-    public static function pluginDownloadPaths(): array
+    #[DataProvider('engines')]
+    public function test_an_old_manual_request_starts_the_wp_admin_import(bool $migratorEngine): void
     {
-        return [
-            'the CA link' => ['/api/instances/import/download-plugin'],
-            'the projects spelling' => ['/api/projects/import/download-plugin'],
-        ];
-    }
-
-    public function test_a_plugin_link_on_another_address_is_not_followed(): void
-    {
+        Queue::fake();
         $user = User::factory()->create();
-        $this->configureEngine();
-        Http::fake([
-            // Defensive (not an Engine shape): a package link off the Engine's own origin must never be fetched
-            'engine.example.com/api/wordpress/migrations/plugin-package' => Http::response([
-                'token' => self::TOKEN,
-                'download_url' => 'https://evil.example.net/api/wordpress/migrations/plugin-package/download?signature=x',
-            ]),
-        ]);
+        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
+        $migratorEngine ? $this->configureMigratorEngine() : $this->configureEngine();
+        Http::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingImportSimpleMethodModal.vue:241
-        $this->actingAs($user)->get('/api/instances/import/download-plugin')->assertStatus(502);
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376
+            ->postJson('/api/projects/import/import', $this->connectionBody([
+                'using_admin_login_credentials' => false,
+                'source_token' => self::SITE.'?token='.str_repeat('a', 64),
+                'domain_id' => $application->id,
+            ]))
+            ->assertCreated();
 
-        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'evil.example.net'));
+        $import = WordPressImport::query()->where('application_id', $application->id)->firstOrFail();
+        $this->assertSame(WordPressImport::METHOD_WP_ADMIN, $import->method);
+        $this->assertSame('wp_admin', $import->source['method'] ?? null);
+        $this->assertArrayNotHasKey('source_token', (array) $import->source);
+        Queue::assertPushed(StartWordPressImportJob::class);
+        Http::assertNothingSent();
     }
 
-    // ── 3. domain ───────────────────────────────────────────────────────
+    // 3. domain
 
     public function test_the_domain_step_creates_a_classic_project_on_the_sites_domain(): void
     {
@@ -535,10 +605,10 @@ final class WordPressImportTest extends TestCase
         ]);
 
         $id = $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
             ->postJson('/api/projects/import/domain', ['service_id' => VirtualService::ID, 'url' => self::SITE, 'delegated_user_email' => null, 'user_configurable_options' => []])
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1764
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
             ->assertJsonPath('data.domain', 'blog.example.org')
             ->json('data.id');
 
@@ -558,12 +628,35 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
             ->postJson('/api/projects/import/domain', ['service_id' => VirtualService::ID, 'url' => 'http://'.TestNetwork::public2(7).'/blog'])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:446
             ->assertJsonPath('errors.0.0', WordPressImportService::NO_DOMAIN_FOR_IP);
         Http::assertNotSent(fn (Request $r) => $r->method() === 'POST');
+    }
+
+    /**
+     * Any scheme but http and https: the address step and the start refuse
+     * such an import, so no project is provisioned for it.
+     */
+    public function test_the_domain_step_refuses_a_source_that_is_not_http_before_anything_is_created(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        Http::fake();
+
+        foreach (['gopher://blog.example.org/1', 'ftp://blog.example.org/', 'file:///etc/passwd'] as $url) {
+            $this->actingAs($user)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
+                ->postJson('/api/projects/import/domain', ['service_id' => VirtualService::ID, 'url' => $url])
+                ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:446
+                ->assertJsonValidationErrors('url');
+        }
+
+        Http::assertNotSent(fn (Request $r) => $r->method() === 'POST');
+        $this->assertSame(0, Application::query()->count());
     }
 
     public function test_the_domain_step_refuses_a_domain_in_use(): void
@@ -573,10 +666,10 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
             ->postJson('/api/projects/import/domain', ['service_id' => VirtualService::ID, 'url' => self::SITE])
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1767-1771
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:446
             ->assertJsonValidationErrors('domain');
         Http::assertNotSent(fn (Request $r) => $r->method() === 'POST');
     }
@@ -588,12 +681,12 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
             ->postJson('/api/projects/import/domain', ['service_id' => 999, 'url' => self::SITE])
             ->assertNotFound();
     }
 
-    // ── 4. import ───────────────────────────────────────────────────────
+    // 4. import
 
     public function test_the_import_records_the_start_and_queues_it(): void
     {
@@ -602,7 +695,7 @@ final class WordPressImportTest extends TestCase
         $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1779-1785
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376
             ->postJson('/api/projects/import/import', $this->connectionBody([
                 'url' => self::SITE,
                 'login_url' => self::SITE.'/wp-login.php',
@@ -612,7 +705,7 @@ final class WordPressImportTest extends TestCase
                 'ip_address' => TestNetwork::public2(7),
             ]))
             ->assertCreated()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1741-1742
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
             ->assertJsonPath('data.id', $application->id)
             ->assertJsonPath('data.async_status.installation', 'in_progress')
             ->assertJsonPath('data.import_details.status', 'in-progress')
@@ -631,31 +724,6 @@ final class WordPressImportTest extends TestCase
         Queue::assertPushed(StartWordPressImportJob::class, fn (StartWordPressImportJob $job) => $job->applicationId === $application->id);
     }
 
-    public function test_the_manual_import_uses_the_token_the_test_verified(): void
-    {
-        Queue::fake();
-        $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
-
-        $this->actingAs($user)->withSession([
-            ImportPluginTokens::KEY => [self::OTHER_TOKEN, self::TOKEN],
-            ImportPluginTokens::VERIFIED_KEY => ['url' => strtolower(self::SITE), 'token' => self::TOKEN],
-        ])
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1779-1785
-            ->postJson('/api/projects/import/import', $this->connectionBody([
-                'using_admin_login_credentials' => false,
-                'username' => '',
-                'password' => '',
-                'domain_id' => $application->id,
-            ]))
-            ->assertCreated();
-
-        $source = WordPressImport::query()->where('application_id', $application->id)->firstOrFail()->source;
-        $this->assertSame('manual_plugin', $source['method'] ?? null);
-        $this->assertSame(self::TOKEN, $source['source_token'] ?? null);
-        $this->assertArrayNotHasKey('password', (array) $source);
-    }
-
     public function test_a_project_takes_one_import(): void
     {
         Queue::fake();
@@ -663,10 +731,10 @@ final class WordPressImportTest extends TestCase
         $application = $this->importedApplication($user);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1779-1785
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376
             ->postJson('/api/projects/import/import', $this->connectionBody(['domain_id' => $application->id]))
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonPath('errors.0.0', WordPressImportService::ALREADY_IMPORTING);
         Queue::assertNotPushed(StartWordPressImportJob::class);
     }
@@ -678,10 +746,10 @@ final class WordPressImportTest extends TestCase
         $application = $this->syncedApplication($user, 'app1', ['details' => ['template' => 'dind']]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1779-1785
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376
             ->postJson('/api/projects/import/import', $this->connectionBody(['domain_id' => $application->id]))
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63
             ->assertJsonPath('errors.0.0', WordPressImportService::NOT_CLASSIC);
     }
 
@@ -692,15 +760,15 @@ final class WordPressImportTest extends TestCase
         $this->denyPrivilege('service.create_instance');
         Http::fake();
 
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1757
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:356
         $this->actingAs($user)->postJson('/api/projects/import/domain', ['service_id' => VirtualService::ID, 'url' => self::SITE])->assertForbidden();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1779
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376
         $this->actingAs($user)->postJson('/api/projects/import/import', $this->connectionBody(['domain_id' => $application->id]))->assertForbidden();
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1821
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
         $this->actingAs($user)->putJson("/api/projects/{$application->id}/import/quick-retry")->assertForbidden();
     }
 
-    // ── StartWordPressImportJob ─────────────────────────────────────────
+    // StartWordPressImportJob
 
     public function test_the_start_job_waits_for_the_project_then_starts_the_engine_import(): void
     {
@@ -764,12 +832,12 @@ final class WordPressImportTest extends TestCase
         $this->assertSame(WordPressImport::FAILED, $import->status);
         $this->assertStringContainsString('already holds a site', (string) $import->error);
         $this->assertNotNull($import->source);
-        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->type === InstallWordPressJob::FAILED_TYPE
+        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->type === WatchWordPressImportJob::FAILED_TYPE
             && str_contains((string) $e->message, 'already holds a site'));
         Queue::assertNotPushed(WatchWordPressImportJob::class);
     }
 
-    // ── WatchWordPressImportJob ─────────────────────────────────────────
+    // WatchWordPressImportJob
 
     private function watch(Application $application): void
     {
@@ -808,6 +876,27 @@ final class WordPressImportTest extends TestCase
         Queue::assertPushed(WatchWordPressImportJob::class);
     }
 
+    public function test_an_import_result_reaches_the_user_with_the_import_type(): void
+    {
+        Queue::fake();
+        Event::fake([ImportStatusChanged::class]);
+        Notification::fake();
+        $user = User::factory()->create();
+        $application = $this->importedApplication($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:319 -> show (Models/WordpressMigration.php:665 toStatusArray)
+            'engine.example.com/api/wordpress/migrations/7' => Http::response($this->migration(['status' => 'completed'])),
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll (the mirror refresh)
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'blogexampl', ['domain' => 'blog.example.org'])]]),
+        ]);
+
+        $this->watch($application);
+
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $notification): bool => $notification->type === WatchWordPressImportJob::FINISHED_TYPE
+            && $notification->application->id === $application->id);
+        Notification::assertNotSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $notification): bool => $notification->type === 'user.instance.installation_finished');
+    }
+
     public function test_a_completed_import_refreshes_the_project_and_notifies_with_the_notices(): void
     {
         Queue::fake();
@@ -825,7 +914,7 @@ final class WordPressImportTest extends TestCase
         $this->watch($application);
 
         $this->assertSame(WordPressImport::COMPLETED, $application->wordpressImport()->firstOrFail()->status);
-        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->type === InstallWordPressJob::FINISHED_TYPE
+        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->type === WatchWordPressImportJob::FINISHED_TYPE
             && $e->message === $notice);
         Queue::assertNotPushed(WatchWordPressImportJob::class);
     }
@@ -862,14 +951,14 @@ final class WordPressImportTest extends TestCase
 
         $this->watch($application);
 
-        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->type === InstallWordPressJob::FAILED_TYPE
+        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->type === WatchWordPressImportJob::FAILED_TYPE
             && $e->message === $message && $e->isError);
         Queue::assertNotPushed(WatchWordPressImportJob::class);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$application->id}")
             ->assertOk()
-        // CA reads: packages/client-area/src/apis/Instances.js:241-243
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:147
             ->assertJsonPath('data.async_status.installation', 'failed')
             ->assertJsonPath('data.import_details.status', 'cancelled' === ($engine['status'] ?? '') ? 'stopped' : 'failed');
     }
@@ -888,10 +977,10 @@ final class WordPressImportTest extends TestCase
 
         $this->watch($application);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->actingAs($user)->getJson("/api/projects/{$application->id}")
             ->assertOk()
-        // CA reads: packages/client-area/src/apis/Instances.js:241-263
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:338
             ->assertJsonPath('data.import_details.message', EngineText::INTERNAL_ERROR_DETAIL)
             ->assertDontSee('Call to undefined method');
     }
@@ -902,7 +991,7 @@ final class WordPressImportTest extends TestCase
         Event::fake([ImportStatusChanged::class, ClientAreaNotificationRequested::class]);
         $user = User::factory()->create();
         $application = $this->importedApplication($user);
-        // Engine: core/app/Http/Controllers/WordpressMigrationController.php:443 -> findOr404 (`{message: Not found}`)
+        // Engine: core/app/Http/Controllers/WordpressMigrationController.php:382 -> findOr404 (`{message: Not found}`)
         Http::fake(['engine.example.com/api/wordpress/migrations/7' => Http::response(['message' => 'Not found'], 404)]);
 
         $this->watch($application);
@@ -918,7 +1007,7 @@ final class WordPressImportTest extends TestCase
     {
         return [
             // Defensive (not an Engine shape): the Engine is down
-            'connection error' => [static fn () => throw new \Illuminate\Http\Client\ConnectionException('Connection refused')],
+            'connection error' => [static fn () => throw new ConnectionException('Connection refused')],
             // Defensive (not an Engine shape): an Engine 5xx
             'Engine 5xx' => [static fn () => Http::response(['message' => 'Server Error'], 500)],
         ];
@@ -940,21 +1029,21 @@ final class WordPressImportTest extends TestCase
         Queue::assertPushed(WatchWordPressImportJob::class, fn (WatchWordPressImportJob $job) => $job->hiccupAttempt === 1);
     }
 
-    // ── progress on the project ─────────────────────────────────────────
+    // progress on the project
 
     public function test_the_project_shows_the_import_steps_and_progress(): void
     {
         $user = User::factory()->create();
         $application = $this->importedApplication($user);
 
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $details = $this->actingAs($user)->getJson("/api/projects/{$application->id}")
             ->assertOk()
-        // CA reads: packages/client-area/src/apis/Instances.js:241-263
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:147
             ->assertJsonPath('data.async_status.installation', 'in_progress')
             ->json('data.import_details');
 
-        // CA reads: packages/client-area/src/components/modal/ImportInstanceDetailsModal.vue:195-218
+        // CA reads: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
         $this->assertSame('in-progress', $details['status']);
         $this->assertSame('Copying the files', $details['message']);
         $this->assertSame([
@@ -979,14 +1068,14 @@ final class WordPressImportTest extends TestCase
         $application = $this->syncedApplication($user);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/apis/Instances.js:76
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
             ->getJson("/api/projects/{$application->id}")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/InstanceAvatar.vue:226-228
+        // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:338
             ->assertJsonPath('data.import_details', null);
     }
 
-    // ── 5. quick-retry ──────────────────────────────────────────────────
+    // 5. quick-retry
 
     public function test_quick_retry_resumes_a_failed_import(): void
     {
@@ -998,10 +1087,10 @@ final class WordPressImportTest extends TestCase
         Http::fake(['engine.example.com/api/wordpress/migrations/7/resume' => Http::response($this->migration(['status' => 'pending']), 202)]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1821
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
             ->putJson("/api/projects/{$application->id}/import/quick-retry")
             ->assertOk()
-        // CA reads: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1823
+        // CA reads: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
             ->assertJsonPath('data.id', $application->id)
             ->assertJsonPath('data.async_status.installation', 'in_progress');
 
@@ -1023,7 +1112,7 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1821
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
             ->putJson("/api/projects/{$application->id}/import/quick-retry")
             ->assertOk();
 
@@ -1039,10 +1128,10 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1821
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
             ->putJson("/api/projects/{$application->id}/import/quick-retry")
             ->assertStatus(422)
-        // CA reads: packages/client-area/src/apis/Instances.js:17
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:43
             ->assertJsonPath('errors.0.0', WordPressImportService::CANNOT_RETRY);
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/resume'));
     }
@@ -1054,12 +1143,12 @@ final class WordPressImportTest extends TestCase
         Http::fake();
 
         $this->actingAs(User::factory()->create())
-        // CA: packages/client-area/src/components/onboarding/OnboardingModalWrapper.vue:1821
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:175
             ->putJson('/api/projects/'.($application->id + 100).'/import/quick-retry')
             ->assertNotFound();
     }
 
-    // ── project delete ──────────────────────────────────────────────────
+    // project delete
 
     /**
      * @return array<string, array{string, string, string}>
@@ -1078,16 +1167,16 @@ final class WordPressImportTest extends TestCase
         $user = User::factory()->create();
         $application = $this->importedApplication($user, ['status' => $status]);
         Http::fake([
-            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:407 -> cancel (202 toStatusArray)
+            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:345 -> cancel (202 toStatusArray)
             'engine.example.com/api/wordpress/migrations/7/cancel' => Http::response($this->migration(['status' => 'cancelling']), 202),
-            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:435 -> destroy (204)
+            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:374 -> destroy (204)
             'engine.example.com/api/wordpress/migrations/7' => Http::response(null, 204),
-            // Engine: core/app/Http/Controllers/UserController.php:1513 -> UserController::destroy
+            // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy
             'engine.example.com/api/projects/blogexampl' => Http::response(null, 204),
         ]);
 
         $this->actingAs($user)
-        // CA: packages/client-area/src/mixins/InstanceActionsMixin.js:386
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
 

@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Jobs\WordPress;
 
+use PanelAlpha\ClientArea\Contracts\ChangesOutsideThePanel;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -11,7 +12,9 @@ use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
+use PanelAlpha\ClientArea\Projects\WordPressImportService;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\Api\WordPressMigrationsApi;
@@ -21,24 +24,23 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use Throwable;
 
 /**
- * Starts a WordPress import on the Engine (Engine 2.2.0) once the
- * classic project the import's domain step created exists:
+ * Starts a WordPress import on the Engine once the classic project the
+ * import's domain step created exists:
  *
  * 1. wait until the project's create task (and any other task of it) ended –
  *    the Engine imports only into a project whose docroot holds nothing but
- *    the placeholder (`MigrationTargetResolver::assertEligible`);
+ *    the placeholder;
  * 2. `POST /wordpress/migrations {…source, project: <username>}` – the site
  *    keeps its own domain and URLs, the project's;
  * 3. store the Engine migration id, drop the stored source (the wp-admin
- *    password or the plugin token: the Engine keeps its own encrypted copy
- *    until the import ends) and hand over to {@see WatchWordPressImportJob}.
+ *    password: the Engine keeps its own encrypted copy until the import
+ *    ends) and hand over to {@see WatchWordPressImportJob}.
  *
- * A refusal (the Engine's 422 problems, a create that never ended) marks the
- * import failed with the reason, keeps the source for quick-retry and sends
- * `installation_failed` (old `ImportInstance::failed`). Carries the id only;
- * runs on the `long` queue with no automatic retry.
+ * A refusal marks the import failed with the reason, keeps the source for
+ * quick-retry and sends `import_failed`. Runs on the `long` queue with no
+ * automatic retry.
  */
-final class StartWordPressImportJob implements ShouldQueue
+final class StartWordPressImportJob implements ShouldQueue, ChangesOutsideThePanel
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
@@ -72,13 +74,21 @@ final class StartWordPressImportJob implements ShouldQueue
             return;
         }
 
+        $body = Payload::object($import->source);
+        // A start recorded with the retired manual plugin method: no Engine
+        // takes `manual_plugin`, so none is sent one.
+        if (($body['method'] ?? null) !== WordPressImport::METHOD_WP_ADMIN) {
+            $this->fail($application, $import, WordPressImportService::MANUAL_RETIRED);
+
+            return;
+        }
+
         if (! $this->waitForCreate($application)) {
             $this->fail($application, $import, self::STILL_CREATING);
 
             return;
         }
 
-        $body = Payload::object($import->source);
         $body['project'] = (string) $application->engine_username;
 
         try {
@@ -159,6 +169,7 @@ final class StartWordPressImportJob implements ShouldQueue
         $application->unsetRelation('wordpressImport');
 
         ImportStatusChanged::forEveryone($application);
-        ClientAreaNotificationRequested::dispatch($application->refresh(), InstallWordPressJob::FAILED_TYPE, message: $message, isError: true, includeInstance: true);
+        // The Engine's words stay in `error` for the Admin Area and the log.
+        ClientAreaNotificationRequested::dispatch($application->refresh(), WatchWordPressImportJob::FAILED_TYPE, message: EngineText::present($message), isError: true, includeInstance: true);
     }
 }

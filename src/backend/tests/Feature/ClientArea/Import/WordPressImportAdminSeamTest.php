@@ -54,6 +54,8 @@ class WordPressImportAdminSeamTest extends TestCase
             'a blocked login page' => [['ok' => false, 'error_type' => 'cloudflare'], ['ok' => false, 'url' => null, 'error' => WordPressImportService::ADMIN_LOGIN_BLOCKED]],
             'a wrong login' => [['ok' => false, 'error_type' => 'login_failed'], ['ok' => false, 'url' => null, 'error' => WordPressImportService::CANNOT_CONNECT]],
             'a taken domain' => [['ok' => false, 'error_type' => 'domain_taken'], ['ok' => false, 'url' => null, 'error' => WordPressImportService::DOMAIN_TAKEN]],
+            // The bulk import's row error, in the panel's (translatable) words.
+            'an old wordpress-migrator on the site' => [['ok' => false, 'error_type' => 'plugin_outdated', 'message' => 'x'], ['ok' => false, 'url' => null, 'error' => WordPressImportService::PLUGIN_OUTDATED]],
             'an Engine message' => [['ok' => false, 'error_type' => 'unreachable', 'message' => 'Could not connect to www.blog.example.org.'], ['ok' => false, 'url' => null, 'error' => 'Could not connect to www.blog.example.org.']],
         ];
     }
@@ -73,6 +75,9 @@ class WordPressImportAdminSeamTest extends TestCase
         $source = $service->adminSource(self::SITE, 'admin', 'secret');
         $source['source_ip'] = TestNetwork::public(10);
 
+        if ($expected['error'] === WordPressImportService::PLUGIN_OUTDATED) {
+            $expected['error'] = trans(WordPressImportService::PLUGIN_OUTDATED);
+        }
         $this->assertSame($expected, $service->checkAdminSource($source));
     }
 
@@ -96,7 +101,7 @@ class WordPressImportAdminSeamTest extends TestCase
         $application = $this->application();
         $this->import($application, ['status' => 'running', 'engine_migration_id' => 7]);
         Http::fake([
-            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:407 -> cancel (202 toStatusArray)
+            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:345 -> cancel (202 toStatusArray)
             'engine.example.com/api/wordpress/migrations/7/cancel' => Http::response(['id' => 7, 'status' => 'cancelling'], 202),
         ]);
 
@@ -112,7 +117,7 @@ class WordPressImportAdminSeamTest extends TestCase
         $application = $this->application();
         $this->import($application, ['status' => 'running', 'engine_migration_id' => 7]);
         Http::fake([
-            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:407 -> cancel (202 toStatusArray)
+            // Engine: core/app/Http/Controllers/WordpressMigrationController.php:345 -> cancel (202 toStatusArray)
             'engine.example.com/api/wordpress/migrations/7/cancel' => Http::response(['message' => 'boom'], 500),
         ]);
 

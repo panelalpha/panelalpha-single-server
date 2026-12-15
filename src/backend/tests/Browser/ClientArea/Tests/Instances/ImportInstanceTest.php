@@ -11,10 +11,7 @@ use Tests\Browser\ClientArea\Tests\Traits\UserTrait;
 use Tests\DuskTestCase;
 
 /**
- * Ported from packages/api/tests/Browser/ClientArea/Tests/Instances/ImportInstanceTest.php.
- *
- * WordPress import is Phase 2 of the product, so every case is
- * N/A. The old steps are kept so the port is visible.
+ * The product has no WordPress import yet, so every case is skipped.
  */
 class ImportInstanceTest extends DuskTestCase
 {
@@ -87,10 +84,10 @@ class ImportInstanceTest extends DuskTestCase
                 ->visit(new InstancePage)
                 ->createService($user->id, $plan->id)
                 ->importInstance($params)
-                ->waitForText('Congratulations!')
-                ->waitForText('The import process has been started!')
+                ->waitForText('Import Started')
+                ->waitForText('The import has started.')
                 ->press('Return to Dashboard')
-                ->assertSee('Installation in progress'); // CA reads: src/components/instances/InstanceCardImgInstallationPending.vue:80
+                ->assertSee('Installation in progress'); // CA reads: src/frontend/client-area/src/views/projects/InstanceCardImgInstallationPending.vue:38
         });
     }
 

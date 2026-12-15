@@ -6,7 +6,6 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * POST /projects/import/domain – the old `ImportDomainRequest` rules
- * (packages/api/app/Http/Requests/User/Instance/ImportDomainRequest.php:9-30)
  * for the body the CA sends (`OnboardingModalWrapper.vue:1757-1762`).
  */
 final class ImportDomainRequest extends FormRequest
@@ -18,7 +17,10 @@ final class ImportDomainRequest extends FormRequest
     {
         return [
             'service_id' => ['required', 'integer'],
-            'url' => ['required', 'string', 'url'],
+            // http(s) only, as the address step opens it (`WordPressUrlProbe`):
+            // any other scheme would create a project for an import that
+            // can never run.
+            'url' => ['required', 'string', 'url:http,https'],
             'delegated_user_email' => ['nullable', 'string', 'email'],
             'user_configurable_options' => ['nullable', 'array'],
         ];

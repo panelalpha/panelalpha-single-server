@@ -12,13 +12,8 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Ported from
- * packages/api/tests/Feature/User/Instance/Wordpress/WordpressPluginsTest.php.
- * The old `authAsUser(1)` and the five application-id provider rows become one v1
- * Engine project fixture, and the `@depends` ordering becomes an explicit
- * per-test fixture. The old `/api/instances/...` path is the CA's axios call,
- * rewritten to `/api/projects/...` in single-server mode – the only path v1
- * registers.
+ * The 1.x panel's WordPress plugin tests. The CA calls `/api/instances/...`,
+ * which axios rewrites to `/api/projects/...` in single-server mode.
  */
 class WordpressPluginsTest extends TestCase
 {
@@ -28,9 +23,6 @@ class WordpressPluginsTest extends TestCase
 
     private function wordpressApplication(User $user): Application
     {
-        // Legacy: WordpressPluginsTest.php:43 authAsUser(1) → actingAs($user);
-        // the `dataProvider` rows at :12-31 are pure old fixture ids → one v1
-        // Engine project fixture.
         $application = $this->syncedApplication($user, 'wpsite');
         // WordPress endpoints require a detected WordPress project.
         $application->update(['type' => Application::TYPE_WORDPRESS]);
@@ -49,10 +41,8 @@ class WordpressPluginsTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // Legacy: WordpressPluginsTest.php:44 request kept (GET); the old
-        // `/api/instances` path is rewritten to `/api/projects` by the CA.
-        // CA: packages/client-area/src/router/fetchData.js:145
-        // CA reads: packages/client-area/src/router/fetchData.js:145
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/plugins")
             ->assertStatus(200)
@@ -71,10 +61,8 @@ class WordpressPluginsTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:339
         Http::fake(['engine.example.com/api/projects/wpsite/wp/plugins/jetpack/activate' => Http::response(['data' => []])]);
 
-        // Legacy: WordpressPluginsTest.php:61 request kept (PUT); :53 @depends
-        // test_install_plugin → explicit per-test fixture.
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:161
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:161
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:76
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:76
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/{$this->pluginName}/activate")
             ->assertStatus(200)
@@ -87,17 +75,15 @@ class WordpressPluginsTest extends TestCase
         $application = $this->wordpressApplication($user);
 
         Http::fake([
-            // The old `isInstalled` short-circuit: WordPress has the plugin.
+            // WordPress has the plugin.
             // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
             'engine.example.com/api/projects/wpsite/wp/plugins/jetpack/installed*' => Http::response(['data' => ['plugin' => 'jetpack', 'installed' => true]]),
             // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:381
             'engine.example.com/api/projects/wpsite/wp/plugins/jetpack/deactivate' => Http::response(['data' => []]),
         ]);
 
-        // Legacy: WordpressPluginsTest.php:78 request kept (PUT); :69 @depends
-        // test_activate_plugin → explicit per-test fixture.
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:278
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:278
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:81
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/{$this->pluginName}/deactivate")
             ->assertStatus(200)
@@ -106,18 +92,16 @@ class WordpressPluginsTest extends TestCase
 
     public function test_update_plugin(): void
     {
-        // The old test asserted a synchronous 200; v1 queues the Engine update
-        // and answers 202, so the test
-        // asserts the dispatched job instead of the Engine call.
+        // The update is queued (202), so the test asserts the dispatched job.
         Queue::fake();
 
         $user = User::factory()->create();
         $application = $this->wordpressApplication($user);
+        // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244 (the update reads it first)
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/plugins/'.$this->pluginName.'/installed*' => Http::response(['data' => ['plugin' => $this->pluginName, 'installed' => true]])]);
 
-        // Legacy: WordpressPluginsTest.php:95 request kept (PUT); :87 @depends
-        // test_install_plugin → explicit per-test fixture.
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:362
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:362
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:86
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:86
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/{$this->pluginName}/update")
             ->assertStatus(202)
@@ -133,20 +117,18 @@ class WordpressPluginsTest extends TestCase
         $application = $this->wordpressApplication($user);
 
         Http::fake([
-            // The old `isInstalled` short-circuit: WordPress has the plugin.
+            // WordPress has the plugin.
             // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
             'engine.example.com/api/projects/wpsite/wp/plugins/jetpack/installed*' => Http::response(['data' => ['plugin' => 'jetpack', 'installed' => true]]),
             // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:471
             'engine.example.com/api/projects/wpsite/wp/plugins/jetpack' => Http::response(['data' => ['plugin' => 'jetpack', 'message' => "Success: Deleted plugin 'jetpack'."]]),
-            // The refreshed plugin list the old `PluginCollection::fromRemoteApp` returned.
+            // The refreshed plugin list.
             // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
             'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => []]),
         ]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // Legacy: WordpressPluginsTest.php:112 request kept (DELETE); :103
-        // @depends test_deactivate_plugin → explicit per-test fixture.
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:516
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/{$this->pluginName}")
             ->assertStatus(200);
@@ -166,10 +148,8 @@ class WordpressPluginsTest extends TestCase
         ]])]);
         $this->fakeEngineWordPressCore('wpsite');
 
-        // Legacy: WordpressPluginsTest.php:127 request kept (GET); the old term
-        // `hello` is kept verbatim.
-        // CA: packages/client-area/src/router/fetchData.js:159
-        // CA reads: packages/client-area/src/router/fetchData.js:159
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:65
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:65
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/plugins/new/search/hello")
             ->assertStatus(200)
@@ -178,18 +158,15 @@ class WordpressPluginsTest extends TestCase
 
     public function test_install_plugin(): void
     {
-        // Legacy: WordpressPluginsTest.php:146 `sleep(30)` dropped – the test asserts
-        // the queued job instead of
-        // waiting for the worker; v1 answers 202.
         Queue::fake();
 
         $user = User::factory()->create();
         $application = $this->wordpressApplication($user);
+        // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/plugins/jetpack/installed*' => Http::response(['data' => ['plugin' => 'jetpack', 'installed' => false]])]);
 
-        // Legacy: WordpressPluginsTest.php:144 request kept (POST); :135
-        // @depends test_list_wordpress_plugins → explicit per-test fixture.
-        // CA: packages/client-area/src/mixins/PluginsActionsMixin.js:38
-        // CA reads: packages/client-area/src/mixins/PluginsActionsMixin.js:38
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:71
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:71
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/plugins/new/{$this->pluginName}/install")
             ->assertStatus(202)

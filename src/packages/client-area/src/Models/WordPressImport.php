@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use PanelAlpha\ClientArea\Events\WordPressImportChanged;
 
 /**
- * The panel's record of one WordPress site import (Engine 2.2.0):
+ * The panel's record of one WordPress site import:
  * the Engine migration that fills the classic project, and its last status.
  *
  * `status` is the Engine's migration status (`pending`, `running`,
@@ -18,7 +18,7 @@ use PanelAlpha\ClientArea\Events\WordPressImportChanged;
  * @property int $id
  * @property int $application_id
  * @property int|null $engine_migration_id
- * @property string $method wp_admin | manual_plugin
+ * @property string $method wp_admin (manual_plugin on a start recorded before that method was retired)
  * @property string $source_url
  * @property string $status
  * @property array<string, mixed>|null $source the start body until the Engine accepted it, encrypted
@@ -50,6 +50,7 @@ class WordPressImport extends Model
 
     public const string METHOD_WP_ADMIN = 'wp_admin';
 
+    /** Retired: read on an old record, never sent to an Engine. */
     public const string METHOD_MANUAL_PLUGIN = 'manual_plugin';
 
     protected $table = 'wordpress_imports';

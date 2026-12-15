@@ -4,15 +4,19 @@ namespace Tests\Feature\ClientArea\Gaps;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
+use PanelAlpha\ClientArea\Events\ImportStatusChanged;
 use PanelAlpha\ClientArea\Http\Presenters\WordPress\ImportDetailsPresenter;
 use PanelAlpha\ClientArea\Jobs\WordPress\StartWordPressImportJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
-use PanelAlpha\ClientArea\Projects\ImportPluginTokens;
 use PanelAlpha\ClientArea\Projects\WordPressImportService;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -20,9 +24,9 @@ use Tests\TestCase;
 
 /**
  * WordPressImportService paths `Import/WordPressImportTest` does not reach:
- * a detected site, a start without a downloaded plugin, a cancel or retry the
- * Engine refuses, the clean-up on delete, the manual-method failures and the
- * session token store.
+ * the address check, a start recorded with the retired manual method, a
+ * cancel or retry the Engine refuses, the clean-up on delete and the
+ * wp-admin test's failures on either kind of Engine.
  */
 class WordPressImportServiceGapsTest extends TestCase
 {
@@ -30,16 +34,18 @@ class WordPressImportServiceGapsTest extends TestCase
 
     private const SITE = 'https://www.blog.example.org';
 
-    private const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
-
     private function service(): WordPressImportService
     {
         return app(WordPressImportService::class);
     }
 
-    private function tokens(): ImportPluginTokens
+    /** An Engine that installs PanelAlpha Migrator on the old site itself. */
+    private function configureMigratorEngine(): void
     {
-        return new ImportPluginTokens(app('session.store'));
+        $this->configureEngine();
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), [
+            'features' => [EngineFeatures::WORDPRESS_MIGRATION_DIRECTORY_PLUGIN],
+        ]);
     }
 
     /**
@@ -60,37 +66,25 @@ class WordPressImportServiceGapsTest extends TestCase
         return $application->fresh();
     }
 
-    public function test_the_url_test_reports_a_site_the_engine_found(): void
+    public function test_a_start_recorded_with_the_manual_method_fails_without_an_engine_call(): void
     {
-        $this->configureEngine();
+        $application = $this->importedApplication([
+            'engine_migration_id' => null,
+            'method' => WordPressImport::METHOD_MANUAL_PLUGIN,
+            'status' => WordPressImport::STARTING,
+            'engine_status' => null,
+            'source' => ['url' => self::SITE, 'method' => WordPressImport::METHOD_MANUAL_PLUGIN, 'source_token' => str_repeat('a', 64)],
+        ]);
+        Event::fake([ImportStatusChanged::class, ClientAreaNotificationRequested::class]);
+        Http::fake();
 
-        // Engine: core/app/Http/Controllers/WordpressMigrationController.php:190 -> test (`{ok: true, url, ...}`)
-        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response(['ok' => true, 'url' => self::SITE])]);
+        (new StartWordPressImportJob($application->id))->handle();
 
-        $this->assertSame(
-            ['wordpress_detected' => true, 'error_message' => null],
-            $this->service()->testUrl(self::SITE, null),
-        );
-    }
-
-    public function test_the_import_start_without_a_downloaded_plugin_says_the_plugin_is_missing(): void
-    {
-        Queue::fake();
-        $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
-
-        try {
-            $this->service()->start($user, [
-                'domain_id' => $application->id,
-                'url' => self::SITE,
-                'using_admin_login_credentials' => false,
-            ], $this->tokens());
-            $this->fail('A manual import needs a plugin token.');
-        } catch (ValidationException $e) {
-            $this->assertSame([WordPressImportService::PLUGIN_NOT_FOUND], $e->errors()[0]);
-        }
-
-        Queue::assertNothingPushed();
+        $import = $application->wordpressImport()->firstOrFail();
+        $this->assertSame(WordPressImport::FAILED, $import->status);
+        $this->assertSame(WordPressImportService::MANUAL_RETIRED, $import->error);
+        Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $e) => $e->message === WordPressImportService::MANUAL_RETIRED);
+        Http::assertNothingSent();
     }
 
     public function test_cancel_answers_false_when_the_engine_refuses(): void
@@ -148,52 +142,44 @@ class WordPressImportServiceGapsTest extends TestCase
     }
 
     /**
-     * @return array<string, array{array<string, mixed>, string}>
+     * @return array<string, array{array<string, mixed>, string, bool}>
      */
-    public static function manualFailureProvider(): array
+    public static function adminFailureProvider(): array
     {
         return [
-            'plugin missing on the source' => [['ok' => false, 'error_type' => 'plugin_not_found', 'message' => 'x'], WordPressImportService::PLUGIN_NOT_FOUND],
-            'plugin from another download' => [['ok' => false, 'error_type' => 'unauthorized', 'message' => 'x'], WordPressImportService::PLUGIN_FROM_ANOTHER_DOWNLOAD],
-            'any other answer keeps the Engine text' => [['ok' => false, 'error_type' => 'unreachable', 'message' => 'Could not connect to the source.'], 'Could not connect to the source.'],
+            'the old wordpress-migrator, newer Engine' => [['ok' => false, 'error_type' => 'plugin_outdated', 'message' => 'x'], 'plugin_outdated', true],
+            'the old wordpress-migrator, older Engine' => [['ok' => false, 'error_type' => 'plugin_outdated', 'message' => 'x'], 'plugin_outdated', false],
+            'any other answer keeps the Engine text' => [['ok' => false, 'error_type' => 'unreachable', 'message' => 'Could not connect to the source.'], 'Could not connect to the source.', true],
         ];
     }
 
     /**
+     * Either kind of Engine runs the wp-admin import; neither is sent the
+     * manual method.
+     *
      * @param  array<string, mixed>  $answer
      */
-    #[DataProvider('manualFailureProvider')]
-    public function test_a_manual_method_failure_is_told_in_the_panels_words(array $answer, string $message): void
+    #[DataProvider('adminFailureProvider')]
+    public function test_a_wp_admin_failure_is_told_in_the_panels_words(array $answer, string $message, bool $migratorEngine): void
     {
-        $this->configureEngine();
-        $tokens = $this->tokens();
-        $tokens->remember(self::TOKEN);
+        $migratorEngine ? $this->configureMigratorEngine() : $this->configureEngine();
+        $expected = $message === 'plugin_outdated' ? trans(WordPressImportService::PLUGIN_OUTDATED) : $message;
 
         // Engine: core/app/Http/Controllers/WordpressMigrationController.php:190 -> test
         Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response($answer)]);
 
         $result = $this->service()->testConnection([
             'url' => self::SITE,
+            'username' => 'admin',
+            'password' => 'secret',
             'using_admin_login_credentials' => false,
-        ], $tokens);
+        ]);
 
         $this->assertFalse($result['success']);
         $this->assertSame('error', $result['error_type']);
-        $this->assertSame($message, $result['message']);
-    }
-
-    public function test_the_session_gives_the_newest_token_for_a_url_it_did_not_verify(): void
-    {
-        $tokens = $this->tokens();
-        $tokens->remember(self::TOKEN);
-        $tokens->verify('https://other.example.org', str_repeat('f', 64));
-
-        $this->assertSame(self::TOKEN, $tokens->forUrl(self::SITE));
-    }
-
-    public function test_the_session_has_no_token_before_a_plugin_was_downloaded(): void
-    {
-        $this->assertNull($this->tokens()->forUrl(self::SITE));
+        $this->assertSame($expected, $result['message']);
+        $this->assertSame($answer['error_type'], $result['reason']);
+        Http::assertSent(fn ($request): bool => $request['method'] === 'wp_admin' && ! isset($request['source_token']));
     }
 
     public function test_import_details_skip_an_engine_step_without_a_name(): void

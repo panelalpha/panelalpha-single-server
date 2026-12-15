@@ -11,23 +11,12 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Port of packages/api/tests/Feature/User/Instance/CheckDomainsAfterChangeToDomainTest.php.
- * It covers the server-account domains and the change-domain/domain route.
+ * The 1.x panel's server-account domain and change-domain/domain tests, with
+ * no network (`fakePinnedProbe()`).
  *
- * The old requests are kept; the old
- * `assertDatabaseHas('applications'|'domains')` reads become reads of the v1
- * change-domain response and of the faked Engine call. The old
- * `HasHttpChallenge::httpChallenge()` (a real HTTPS probe) is replaced by the
- * contract suite's `fakePinnedProbe()` (no network).
- *
- * v1 stores the Engine's synchronous rename answer verbatim in
- * `applications.domain` and sends the Engine exactly the requested name; the
- * old panel stripped a `www.` prefix from `applications.domain` while keeping
- * it in `applications.url` (Helper::removeWwwPrefix). v1 gives the
- * old answer back on the presented value only: `data.domain` drops the `www.`
- * (`Application::presentedDomain()`), `data.url` keeps the host the Engine
- * serves. Round 3 (t3d-8) refuses a `www.` name in this request itself, so the
- * old `*_with_www_prefix` ports of this file are gone.
+ * The Engine's rename answer is stored verbatim in `applications.domain`; as in
+ * 1.x, `data.domain` drops a `www.` prefix (`Application::presentedDomain()`)
+ * while `data.url` keeps the host the Engine serves.
  */
 class CheckDomainsAfterChangeToDomainTest extends TestCase
 {
@@ -36,16 +25,12 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:14 HasHttpChallenge + :105 httpChallenge() (real HTTPS probe)
-        //   → fakePinnedProbe()/fakeHostResolver() in setUp (no network; DomainChangeTest.php:40-41)
         $this->fakeHostResolver();
         $this->fakePinnedProbe();
     }
 
     private function application(User $user): Application
     {
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:24 User::first() + :26-38 dataProvider (WP Cloud application_id 1231)
-        //   → a v1 synced Engine project (EngineFixtures::syncedApplication)
         return $this->syncedApplication($user);
     }
 
@@ -59,16 +44,13 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
             'engine.example.com/api/projects/site1/domains*' => Http::response(['data' => ['id' => 1]]),
         ]);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:74-79 authAsUser + POST /api/server-accounts/{id}/domains (kept)
         $this->actingAs($user)
-            // CA: packages/client-area/src/mixins/DomainsActionsMixin.js:269
+            // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:71
             ->postJson("/api/server-accounts/{$application->id}/domains", $payload)
             ->assertOk()
-            // CA reads: packages/client-area/src/mixins/DomainsActionsMixin.js:269
+            // CA reads: src/frontend/client-area/src/views/hosting/hosting.api.ts:71
             ->assertJson(['success' => true]);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:81-87 assertDatabaseHas('domains', …)
-        //   → the Engine POST the v1 route proxies (v1 keeps no local `domains` table)
         Http::assertSent(fn ($request): bool => $request->method() === 'POST'
             && str_ends_with($request->url(), '/projects/site1/domains')
             && ($request['domain'] ?? null) === $payload['domain']
@@ -78,7 +60,7 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
     private function changeToDomain(User $user, Application $application, string $engineDomain): TestResponse
     {
         Http::fake([
-            // v1 releases the panel's preview tunnels before the rename (none here).
+            // The panel releases its preview tunnels before the rename (none here).
             // Engine: core/app/Http/Controllers/User/TunnelController.php:64 -> TunnelController::index
             'engine.example.com/api/projects/site1/domains/*/tunnels' => Http::response(['data' => []]),
             // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
@@ -87,14 +69,10 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
             ]]),
         ]);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:92 PUT /api/instances/{id}/change-domain/domain
-        //   → PUT /api/projects/{id}/change-domain/domain (v1 registers no /instances alias; the CA rewrites the segment)
         $response = $this->actingAs($user)
-            // CA: src/components/modal/SetYourDomainModal.vue:746
+            // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => $engineDomain]);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:139-176 $instance->domain/$newUrl saved
-        //   → the Engine rename answer the panel persists
         Http::assertSent(fn ($request): bool => $request->method() === 'PUT'
             && str_ends_with($request->url(), '/projects/site1')
             && ($request['domain'] ?? null) === $engineDomain);
@@ -103,12 +81,9 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
     }
 
     /**
-     * Round 3, t3d-8: the Engine renames to the name as given and prefixes its
-     * own `www` alias to it, so `www.example.com` became the main domain with
-     * the alias `www.www.example.com` while the panel showed `example.com` –
-     * the project page then offered no Change Domain button to undo it. A
-     * `www.` name is refused before the Engine call, as the Add Domain form
-     * refuses it; the legacy port's `*_with_www_prefix` change is dropped.
+     * The Engine prefixes its own `www` alias to the name it is given
+     * (`www.www.example.com`), so a `www.` name is refused before the Engine
+     * call, as the Add Domain form refuses it.
      */
     public function test_change_to_a_domain_with_a_www_prefix_is_refused(): void
     {
@@ -124,10 +99,10 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
         ]);
 
         $this->actingAs($user)
-            // CA: src/components/modal/SetYourDomainModal.vue:746
+            // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
             ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'www.shop.example.com'])
             ->assertStatus(422)
-            // CA reads: src/components/modal/SetYourDomainModal.vue:747
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283
             ->assertJsonPath('errors.domain.0', "Domain cannot start with 'www.'");
 
         Http::assertNotSent(fn ($request): bool => $request->method() === 'PUT'
@@ -142,14 +117,11 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
 
         $domain = fake()->domainName;
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:136-142 create addon domain (kept request)
         $this->createDomain($user, $application, ['domain' => $domain, 'type' => 'addon']);
 
         $response = $this->changeToDomain($user, $application, $domain);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:156-164 assertDatabaseHas('applications', …)
-        //   → the v1 change-domain response / v1 table
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $response->assertOk()
             ->assertJsonPath('data.domain', $domain)
             ->assertJsonPath('data.url', "https://{$domain}")
@@ -165,7 +137,6 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
 
         $subdomain = fake()->word().'.'.$application->domain;
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:260-267 create sub domain (kept request)
         $this->createDomain($user, $application, [
             'domain' => $subdomain,
             'type' => 'sub',
@@ -174,9 +145,7 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
 
         $response = $this->changeToDomain($user, $application, $subdomain);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:281-289 assertDatabaseHas('applications', …)
-        //   → the v1 change-domain response / v1 table
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $response->assertOk()
             ->assertJsonPath('data.domain', $subdomain)
             ->assertJsonPath('data.url', "https://{$subdomain}")
@@ -194,9 +163,7 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
 
         $response = $this->changeToDomain($user, $application, $domain);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:345-353 assertDatabaseHas('applications', …)
-        //   → the v1 change-domain response / v1 table
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $response->assertOk()
             ->assertJsonPath('data.domain', $domain)
             ->assertJsonPath('data.url', "https://{$domain}")
@@ -214,9 +181,7 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
 
         $response = $this->changeToDomain($user, $application, $domain);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:414-427 assertDatabaseHas('applications', …) + assertDatabaseHas('domains', …)
-        //   → the v1 change-domain response / v1 table
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $response->assertOk()
             ->assertJsonPath('data.domain', $domain)
             ->assertJsonPath('data.url', "https://{$domain}")
@@ -234,9 +199,7 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
 
         $response = $this->changeToDomain($user, $application, $subdomain);
 
-        // Legacy: CheckDomainsAfterChangeToDomainTest.php:488-501 assertDatabaseHas('applications', …) + assertDatabaseHas('domains', …)
-        //   → the v1 change-domain response / v1 table
-        // CA reads: src/components/modal/SetYourDomainModal.vue:751
+        // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         $response->assertOk()
             ->assertJsonPath('data.domain', $subdomain)
             ->assertJsonPath('data.url', "https://{$subdomain}")

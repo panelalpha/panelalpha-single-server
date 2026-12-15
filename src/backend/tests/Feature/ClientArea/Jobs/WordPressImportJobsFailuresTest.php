@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
-use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\PointWordPressAtRenamedDatabaseJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\StartWordPressImportJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\WatchWordPressImportJob;
@@ -31,7 +30,7 @@ use Tests\TestCase;
  * without an import id or refuses a read, and a long import runs past its cap.
  *
  * Contract: a failed import is marked `failed` with a reason and the CA gets
- * `installation_failed`; a finished import stays finished when the project
+ * `import_failed`; a finished import stays finished when the project
  * listing after it fails.
  */
 class WordPressImportJobsFailuresTest extends TestCase
@@ -127,7 +126,7 @@ class WordPressImportJobsFailuresTest extends TestCase
         $this->assertSame(WordPressImport::FAILED, $import->status);
         $this->assertSame(StartWordPressImportJob::STILL_CREATING, $import->error);
         $this->assertNotNull($import->source, 'the source stays for a quick retry');
-        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, StartWordPressImportJob::STILL_CREATING);
+        $this->assertNotified(WatchWordPressImportJob::FAILED_TYPE, true, StartWordPressImportJob::STILL_CREATING);
         Http::assertNotSent(fn (Request $request): bool => $request->method() === 'POST');
         Queue::assertNothingPushed();
     }
@@ -185,7 +184,7 @@ class WordPressImportJobsFailuresTest extends TestCase
         (new StartWordPressImportJob($application->id))->failed();
 
         $this->assertSame('The import could not be started.', $this->importOf($application)->error);
-        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'The import could not be started.');
+        $this->assertNotified(WatchWordPressImportJob::FAILED_TYPE, true, 'The import could not be started.');
     }
 
     public function test_the_start_failed_hook_tells_the_engine_reason(): void
@@ -195,7 +194,7 @@ class WordPressImportJobsFailuresTest extends TestCase
         (new StartWordPressImportJob($application->id))->failed(new RuntimeException('The worker was killed.'));
 
         $this->assertSame(WordPressImport::FAILED, $this->importOf($application)->status);
-        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'The worker was killed.');
+        $this->assertNotified(WatchWordPressImportJob::FAILED_TYPE, true, 'The worker was killed.');
     }
 
     public function test_the_start_failed_hook_leaves_a_running_import_alone(): void
@@ -232,7 +231,7 @@ class WordPressImportJobsFailuresTest extends TestCase
 
         $this->assertSame(WordPressImport::FAILED, $this->importOf($application)->status);
         $this->assertNotNull($this->importOf($application)->error);
-        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true);
+        $this->assertNotified(WatchWordPressImportJob::FAILED_TYPE, true);
         Queue::assertNothingPushed();
     }
 
@@ -247,7 +246,7 @@ class WordPressImportJobsFailuresTest extends TestCase
         $this->assertNotNotified();
 
         (new WatchWordPressImportJob($application->id))->failed();
-        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'The import watcher stopped.');
+        $this->assertNotified(WatchWordPressImportJob::FAILED_TYPE, true, 'The import watcher stopped.');
     }
 
     public function test_a_failing_project_listing_does_not_stop_the_finished_notification(): void
@@ -263,7 +262,7 @@ class WordPressImportJobsFailuresTest extends TestCase
         $this->watch($application);
 
         $this->assertSame(WordPressImport::COMPLETED, $this->importOf($application)->status);
-        $this->assertNotified(InstallWordPressJob::FINISHED_TYPE, false);
+        $this->assertNotified(WatchWordPressImportJob::FINISHED_TYPE, false);
     }
 
     public function test_an_import_running_past_the_cap_ends_as_failed(): void
@@ -276,7 +275,7 @@ class WordPressImportJobsFailuresTest extends TestCase
 
         $this->assertSame(WordPressImport::FAILED, $this->importOf($application)->status);
         $this->assertSame(WatchWordPressImportJob::TOO_LONG, $this->importOf($application)->error);
-        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, WatchWordPressImportJob::TOO_LONG);
+        $this->assertNotified(WatchWordPressImportJob::FAILED_TYPE, true, WatchWordPressImportJob::TOO_LONG);
         Queue::assertNothingPushed();
     }
 

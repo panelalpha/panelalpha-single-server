@@ -10,11 +10,8 @@ use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
 /**
- * Ported from
- * packages/api/tests/Feature/User/Instance/Wordpress/WordpressUsersTest.php.
- * The old `authAsUser(1)` and the Plesk-only provider row become one v1 Engine project
- * fixture; the old `/api/instances/...` path is the CA's axios call, rewritten
- * to `/api/projects/...` in single-server mode.
+ * The 1.x panel's WordPress user tests. The CA calls `/api/instances/...`,
+ * which axios rewrites to `/api/projects/...` in single-server mode.
  */
 class WordpressUsersTest extends TestCase
 {
@@ -22,9 +19,6 @@ class WordpressUsersTest extends TestCase
 
     private function wordpressApplication(User $user): Application
     {
-        // Legacy: WordpressUsersTest.php:40 authAsUser(1) → actingAs($user); the
-        // `dataProvider` row at :21-23 is a pure old fixture id → one v1 Engine
-        // project fixture.
         $application = $this->syncedApplication($user, 'wpsite');
         // WordPress endpoints require a detected WordPress project.
         $application->update(['type' => Application::TYPE_WORDPRESS]);
@@ -42,9 +36,8 @@ class WordpressUsersTest extends TestCase
             ['ID' => 1, 'user_login' => 'admin', 'user_email' => 'admin@example.com', 'display_name' => 'Admin', 'roles' => ['administrator'], 'user_registered' => '2026-01-01 00:00:00'],
         ]])]);
 
-        // Legacy: WordpressUsersTest.php:41 request kept (GET).
-        // CA: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
-        // CA reads: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
+        // CA reads: src/frontend/client-area/src/entities/project/wp-admin-sso.ts:22
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/users")
             ->assertStatus(200)
@@ -61,9 +54,8 @@ class WordpressUsersTest extends TestCase
             ['ID' => 1, 'user_login' => 'admin', 'user_email' => 'admin@example.com', 'display_name' => 'Admin', 'roles' => ['administrator'], 'user_registered' => '2026-01-01 00:00:00'],
         ]])]);
 
-        // Legacy: WordpressUsersTest.php:54 request kept (GET ?role=administrator).
-        // CA: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
-        // CA reads: packages/client-area/src/views/instance/advanced/WordpressUsers.vue:182
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:105
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/WordpressUsersTable.vue:68
         $this->actingAs($user)
             ->getJson("/api/projects/{$application->id}/wordpress/users?role=administrator")
             ->assertStatus(200)
@@ -81,11 +73,9 @@ class WordpressUsersTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:140
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users' => Http::response(['data' => ['user' => 'editor']])]);
 
-        // Legacy: WordpressUsersTest.php:66-70 faker username/email/name/password
-        // + role → fixed v1 fixture; the faker password does not satisfy the
-        // `Password::defaults()` rule the v1 create request enforces.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:163
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:163
+        // A fixed password: a faker one does not satisfy the create request's `Password::defaults()` rule.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/users", [
                 'username' => 'editor',
@@ -106,10 +96,8 @@ class WordpressUsersTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:140
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users' => Http::response(['data' => ['user' => 'author']])]);
 
-        // Legacy: WordpressUsersTest.php:94-107 faker fields + send_email:true →
-        // fixed v1 fixture; the faker password → a `Password::defaults()`-valid fixture.
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:163
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:163
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:27
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/wordpress/users", [
                 'username' => 'author',
@@ -131,10 +119,8 @@ class WordpressUsersTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:195
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users/1' => Http::response(['data' => []])]);
 
-        // Legacy: WordpressUsersTest.php:123-133 request kept (PUT users/1 with
-        // the old email/display_name/role body).
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:274
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:274
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/1", [
                 'email' => 'editor@example.com',
@@ -153,11 +139,9 @@ class WordpressUsersTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:195
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users/1' => Http::response(['data' => []])]);
 
-        // Legacy: WordpressUsersTest.php:148-160 request kept (PUT users/1 with
-        // the old password/email/display_name/role body); the update keeps the old
-        // `nullable|string|max:255` rule, so a weak password is accepted (V15/V21).
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:274
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:274
+        // The update keeps the 1.x `nullable|string|max:255` password rule, so a weak password is accepted.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:36
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/users/1", [
                 'email' => 'editor@example.com',
@@ -177,10 +161,9 @@ class WordpressUsersTest extends TestCase
         // Engine: core/app/Http/Controllers/User/Wp/WpUserController.php:257
         Http::fake(['engine.example.com/api/projects/wpsite/wp/users/test%40example.com' => Http::response(['data' => ['user' => 'test@example.com', 'message' => "Success: Deleted user 'test'."]])]);
 
-        // Legacy: WordpressUsersTest.php:178 request kept (DELETE by the CA email,
-        // which the Engine accepts as `{user}`).
-        // CA: packages/client-area/src/mixins/UsersActionsMixin.js:41
-        // CA reads: packages/client-area/src/mixins/UsersActionsMixin.js:41
+        // The CA deletes by e-mail, which the Engine accepts as `{user}`.
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:56
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:56
         $this->actingAs($user)
             ->deleteJson("/api/projects/{$application->id}/wordpress/users/test@example.com")
             ->assertStatus(200)

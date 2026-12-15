@@ -2,21 +2,25 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
+use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
+use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\WordPress\StartWordPressImportJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\WatchWordPressImportJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
-use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\WordPressMigrationsApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
@@ -26,14 +30,17 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  * panel's methods except FTP). The Engine does the import (`/wordpress/migrations`); the panel keeps
  * the old Client Area flow (`OnboardingModalWrapper.vue:1680-1830`):
  *
- * 1. `test-wordpress-url` – is the URL a WordPress site? The Engine's
- *    connection test in the manual-plugin mode with a token no plugin holds
- *    reads the site's REST index and stops before any login: `plugin_not_found`
- *    or `unauthorized` mean WordPress, `not_wordpress` means not, anything else
- *    is the reason it could not be reached. The Engine fetches the URL, behind
- *    its own egress guard, so the panel makes no outbound request;
- * 2. `test-wordpress-connection` – the Engine test with the wp-admin login
- *    (`wp_admin`) or the plugin token the user downloaded (`manual_plugin`);
+ * 1. `test-wordpress-url` – the address step ({@see WordPressUrlProbe}). It
+ *    asks the Engine nothing: the Engine checks a site only by logging into
+ *    its wp-admin, which needs the login the next step asks for; the panel
+ *    opens the address once, anonymously, and looks for WordPress there;
+ * 2. `test-wordpress-connection` – the Engine test with the old site's
+ *    wp-admin login (`wp_admin`), the only method: the Engine logs in, and for
+ *    the import installs PanelAlpha Migrator there itself, runs the transfer
+ *    and removes the copy it installed. The user installs nothing by hand,
+ *    whichever Engine runs it (an Engine without
+ *    `wordpress_migration_directory_plugin` uses its older plugin the same
+ *    way). `not_wordpress`, `unreachable` and the like are told here;
  * 3. `domain` – the classic project on the site's own domain (the URL's host
  *    without `www.`, the Engine's `MigrationTargetResolver::defaultDomain`),
  *    created like the onboarding domain step;
@@ -43,30 +50,34 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  */
 final class WordPressImportService
 {
-    /** No plugin holds this token: the test stops at the plugin check. */
-    public const string PROBE_TOKEN = '0000000000000000000000000000000000000000000000000000000000000000';
-
     /** FTP, FTPS and SFTP sources come later. */
-    public const string FTP_NOT_AVAILABLE = 'Importing over FTP is not available. Use your WordPress admin login or the migration plugin.';
+    public const string FTP_NOT_AVAILABLE = 'Importing over FTP is not available. Use your WordPress admin login.';
 
-    /** Old `api/messages.cannot_connect_to_wordpress`. */
-    public const string CANNOT_CONNECT = 'Cannot connect to WordPress. Please verify the URL or admin credentials. Alternatively, please install the plugin manually.';
+    /** Old `api/messages.cannot_connect_to_wordpress`, without its "install the plugin manually". */
+    public const string CANNOT_CONNECT = 'Cannot connect to WordPress. Please verify the URL or admin credentials.';
 
-    /** Old `api/messages.cannot_connect_to_wordpress_using_admin_credentials` (`connection_error`). */
-    public const string ADMIN_LOGIN_BLOCKED = 'Using your WordPress admin credentials will not work (probably due to Cloudflare/firewall/WAF restrictions). Please install the plugin manually.';
+    /** Old `api/messages.cannot_connect_to_wordpress_using_admin_credentials`, without its "install the plugin manually". */
+    public const string ADMIN_LOGIN_BLOCKED = 'Using your WordPress admin credentials will not work (probably due to Cloudflare/firewall/WAF restrictions). Allow the login to your WordPress admin from this server and try again.';
 
-    /** Old `api/messages.migrator_plugin_not_found`. */
-    public const string PLUGIN_NOT_FOUND = 'Migration plugin not found in your WordPress.';
+    /**
+     * The translation key of the Engine's `plugin_outdated`: the old site
+     * still runs the retired `wordpress-migrator` plugin, which the Engine no
+     * longer works with and does not remove itself.
+     */
+    public const string PLUGIN_OUTDATED = 'client-area::general.wordpress_import_plugin_outdated';
 
-    public const string PLUGIN_FROM_ANOTHER_DOWNLOAD = 'The migration plugin on your WordPress comes from another download. Download the plugin again, install and activate it, then try again.';
+    /**
+     * A start recorded with the retired manual plugin method: no Engine takes
+     * it any more, so a quick-retry fails it instead of sending it.
+     */
+    public const string MANUAL_RETIRED = 'This import used the manual plugin method, which is no longer available. Import the site again with your WordPress admin login.';
 
     /** Old `api/custom_validation.cannot_generate_subdomain_for_instance`. */
     public const string NO_DOMAIN_FOR_IP = 'Cannot generate subdomain for imported instance';
 
     /**
      * The Engine's `domain_taken` speaks to an API caller ("Send another
-     * `domain`"); the CA's import has no domain field, so the user is told why
-     * instead (old `createDomain`: `domain_name_not_available`).
+     * `domain`"); the CA's import has no domain field, so the user is told why.
      */
     public const string DOMAIN_TAKEN = "This site's domain is already used by a project on this server.";
 
@@ -85,81 +96,31 @@ final class WordPressImportService
     ) {}
 
     /**
-     * Old `testWordpressUrl` answer `{wordpress_detected, error_message}`.
-     *
-     * @return array{wordpress_detected: bool, error_message: string|null}
-     */
-    public function testUrl(string $url, ?string $ipAddress): array
-    {
-        $body = ['url' => $url, 'method' => WordPressImport::METHOD_MANUAL_PLUGIN, 'source_token' => self::PROBE_TOKEN];
-        if ($ipAddress !== null && $ipAddress !== '') {
-            $body['source_ip'] = $ipAddress;
-        }
-
-        try {
-            $answer = $this->api()->test($body);
-        } catch (EngineValidationException $e) {
-            // The old detector turned every refusal into `error_message`.
-            return ['wordpress_detected' => false, 'error_message' => EngineErrors::message($e)];
-        }
-
-        if (($answer['ok'] ?? null) === true) {
-            return ['wordpress_detected' => true, 'error_message' => null];
-        }
-
-        return match (Payload::nullableString($answer['error_type'] ?? null)) {
-            'plugin_not_found', 'unauthorized', 'login_failed' => ['wordpress_detected' => true, 'error_message' => null],
-            'not_wordpress' => ['wordpress_detected' => false, 'error_message' => null],
-            default => ['wordpress_detected' => false, 'error_message' => $this->answerMessage($answer, self::CANNOT_CONNECT)],
-        };
-    }
-
-    /**
      * Old `testWordpressConnection` answer `{success, import_details,
-     * error_type, message}`; `import_details` echoes the request but never
-     * the password, with the site's own `url` and `login_url` from the
-     * Engine, and the CA sends it back to `import/import`.
+     * error_type, message}`, plus `reason`: the Engine's `error_type` of a
+     * failed test (`plugin_outdated`, `login_failed`, …), so a client can
+     * word it itself. `import_details` echoes the request but never the
+     * password, with the site's own `url` and `login_url` from the Engine,
+     * and the CA sends it back to `import/import`.
      *
      * @param  array<string, mixed>  $params  the validated ImportConnectionRequest
-     * @return array{success: bool, import_details: array<string, mixed>, error_type: string|null, message: string|null}
+     * @return array{success: bool, import_details: array<string, mixed>, error_type: string|null, message: string|null, reason: string|null}
      */
-    public function testConnection(array $params, ImportPluginTokens $tokens): array
+    public function testConnection(array $params): array
     {
         self::assertNotFtp($params);
 
-        $response = ['success' => false, 'import_details' => self::echoedDetails($params), 'error_type' => null, 'message' => null];
-        $admin = (bool) ($params['using_admin_login_credentials'] ?? false);
-        $body = $this->sourceBody($params, $admin);
+        $response = ['success' => false, 'import_details' => self::echoedDetails($params), 'error_type' => null, 'message' => null, 'reason' => null];
 
-        $token = null;
-        if ($admin) {
-            $answer = $this->api()->test($body);
-        } else {
-            $answer = null;
-            foreach ($tokens->all() as $candidate) {
-                $token = $candidate;
-                $answer = $this->api()->test($body + ['source_token' => $candidate]);
-                if (($answer['error_type'] ?? null) !== 'unauthorized') {
-                    break;
-                }
-            }
-            if ($answer === null) {
-                return ['error_type' => 'error', 'message' => self::PLUGIN_NOT_FOUND] + $response;
-            }
-        }
-
+        $answer = $this->engineTest($params);
         if (($answer['ok'] ?? null) !== true) {
-            [$type, $message] = $this->failure($answer, $admin);
+            [$type, $message] = $this->failure($answer);
 
-            return ['error_type' => $type, 'message' => $message] + $response;
+            return ['error_type' => $type, 'message' => $message, 'reason' => Payload::nullableString($answer['error_type'] ?? null)] + $response;
         }
 
-        $siteUrl = Payload::nullableString($answer['url'] ?? null) ?? Payload::string($params['url'] ?? '');
-        $response['import_details']['url'] = $siteUrl;
+        $response['import_details']['url'] = Payload::nullableString($answer['url'] ?? null) ?? Payload::string($params['url'] ?? '');
         $response['import_details']['login_url'] = Payload::nullableString($answer['login_url'] ?? null);
-        if ($token !== null) {
-            $tokens->verify($siteUrl, $token);
-        }
         $response['success'] = true;
 
         return $response;
@@ -167,7 +128,8 @@ final class WordPressImportService
 
     /**
      * The request as `import_details`: the password the client just sent is
-     * never echoed back (it would end up in devtools, logs and error reports).
+     * never echoed back (it would end up in devtools, logs and error
+     * reports). The import always signs in as the admin.
      *
      * @param  array<string, mixed>  $params
      * @return array<string, mixed>
@@ -176,7 +138,7 @@ final class WordPressImportService
     {
         unset($params['password']);
 
-        return $params;
+        return ['using_admin_login_credentials' => true] + $params;
     }
 
     /**
@@ -187,6 +149,8 @@ final class WordPressImportService
      */
     public function createDomain(Authenticatable $user, int $serviceId, string $url): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $host = strtolower(trim((string) parse_url($url, PHP_URL_HOST), '[].'));
         if ($host === '' || filter_var($host, FILTER_VALIDATE_IP) !== false) {
             throw ValidationException::withMessages([self::NO_DOMAIN_FOR_IP]);
@@ -194,6 +158,11 @@ final class WordPressImportService
         $domain = str_starts_with($host, 'www.') ? substr($host, 4) : $host;
 
         $this->validation->assertAvailable($user, $domain);
+        $service = app(ServiceDirectory::class)->findForUser($user, $serviceId);
+        if ($service !== null) {
+            app(PlanDomainGuard::class)->assertAllows($service, $domain);
+            app(PlanDomainGuard::class)->assertZoneFree($service, $domain);
+        }
 
         return $this->provisioner->provision($user, new ProvisionRequest(
             domain: $domain,
@@ -208,8 +177,10 @@ final class WordPressImportService
      *
      * @throws ValidationException
      */
-    public function start(Authenticatable $user, array $params, ImportPluginTokens $tokens): Application
+    public function start(Authenticatable $user, array $params): Application
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         self::assertNotFtp($params);
 
         $application = $this->applications->findForUser($user, Payload::int($params['domain_id'] ?? null) ?? 0);
@@ -219,19 +190,9 @@ final class WordPressImportService
         if ($application->wordpressImport !== null || $application->wordpressInstall !== null) {
             throw ValidationException::withMessages([self::ALREADY_IMPORTING]);
         }
+        $this->assertEngineTakesSource($params);
 
-        $admin = (bool) ($params['using_admin_login_credentials'] ?? false);
-        $url = Payload::string($params['url'] ?? '');
-        $source = $this->sourceBody($params, $admin);
-        if (! $admin) {
-            $token = $tokens->forUrl($url);
-            if ($token === null) {
-                throw ValidationException::withMessages([self::PLUGIN_NOT_FOUND]);
-            }
-            $source['source_token'] = $token;
-        }
-
-        $this->record($application, $url, $source);
+        $this->record($application, Payload::string($params['url'] ?? ''), $this->sourceBody($params));
 
         return $application;
     }
@@ -244,13 +205,19 @@ final class WordPressImportService
      */
     public function record(Application $application, string $url, array $source): void
     {
-        WordPressImport::query()->create([
-            'application_id' => $application->id,
-            'method' => ($source['method'] ?? null) === WordPressImport::METHOD_WP_ADMIN ? WordPressImport::METHOD_WP_ADMIN : WordPressImport::METHOD_MANUAL_PLUGIN,
-            'source_url' => $url,
-            'status' => WordPressImport::STARTING,
-            'source' => $source,
-        ]);
+        try {
+            WordPressImport::query()->create([
+                'application_id' => $application->id,
+                'method' => WordPressImport::METHOD_WP_ADMIN,
+                'source_url' => $url,
+                'status' => WordPressImport::STARTING,
+                'source' => $source,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            // A parallel start recorded its import after this one's check: the
+            // one import per project the table allows is that one.
+            throw ValidationException::withMessages([self::ALREADY_IMPORTING]);
+        }
         // The old import named the project after the source host.
         $host = Payload::nullableString(parse_url($url, PHP_URL_HOST));
         if ($host !== null && $host !== '') {
@@ -273,7 +240,7 @@ final class WordPressImportService
             'login_url' => $loginUrl,
             'username' => $username,
             'password' => $password,
-        ], true);
+        ]);
     }
 
     /**
@@ -290,7 +257,7 @@ final class WordPressImportService
             return ['ok' => true, 'url' => Payload::nullableString($answer['url'] ?? null), 'error' => null];
         }
 
-        return ['ok' => false, 'url' => null, 'error' => $this->failure($answer, true)[1]];
+        return ['ok' => false, 'url' => null, 'error' => $this->failure($answer)[1]];
     }
 
     /**
@@ -327,6 +294,8 @@ final class WordPressImportService
      */
     public function retry(Application $application): bool
     {
+        // A demo panel makes, deploys or removes no project ({@see DemoMode}).
+        DemoMode::refuse();
         $import = $application->wordpressImport;
         if ($import === null) {
             return false;
@@ -393,10 +362,78 @@ final class WordPressImportService
     }
 
     /**
+     * The queued start would meet the Engine's refusal of a source address
+     * after a 201, so an address the panel's own guard would not contact is
+     * put to the Engine's test first: its refusal (the Engine's words, on
+     * `ip_address` or `url`) answers now, and an Engine that allows private
+     * egress takes a LAN source. A public source starts unasked.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws EngineValidationException the Engine refuses the source address
+     */
+    private function assertEngineTakesSource(array $params): void
+    {
+        $ip = Payload::nullableString($params['ip_address'] ?? null);
+        $host = $ip !== null && $ip !== '' ? $ip : (string) parse_url(Payload::string($params['url'] ?? ''), PHP_URL_HOST);
+        if ($host !== '' && app(HostGuard::class)->allows(trim($host, '[]'))) {
+            return;
+        }
+
+        $this->engineTest($params);
+    }
+
+    /**
+     * Whether the Engine's egress policy takes a source the panel's guard
+     * refuses. Sent without the wp-admin login, the test only validates the
+     * body and never contacts the site: a 422 naming neither `url` nor
+     * `source_ip` is a yes.
+     */
+    public function engineTakesSourceAddress(string $url, ?string $sourceIp): bool
+    {
+        $body = ['url' => $url, 'method' => WordPressImport::METHOD_WP_ADMIN];
+        if ($sourceIp !== null && $sourceIp !== '') {
+            $body['source_ip'] = $sourceIp;
+        }
+
+        try {
+            $this->api()->test($body);
+        } catch (EngineValidationException $e) {
+            return array_intersect(array_keys($e->errors), ['url', 'source_ip', 'engine']) === [];
+        } catch (EngineException) {
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * The Engine's source test; its refusal of `source_ip` names the field the
+     * caller sent, `ip_address`.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     *
+     * @throws EngineValidationException
+     */
+    private function engineTest(array $params): array
+    {
+        try {
+            return $this->api()->test($this->sourceBody($params));
+        } catch (EngineValidationException $e) {
+            throw $e->withFieldsRenamed(static fn (string $field): string => $field === 'source_ip' ? 'ip_address' : $field);
+        }
+    }
+
+    /**
+     * The Engine's test and start body: always the wp-admin method, the only
+     * one the import has (`using_admin_login_credentials` is accepted and
+     * changes nothing).
+     *
      * @param  array<string, mixed>  $params
      * @return array<string, string>
      */
-    private function sourceBody(array $params, bool $admin): array
+    private function sourceBody(array $params): array
     {
         $body = ['url' => Payload::string($params['url'] ?? '')];
         $ip = Payload::nullableString($params['ip_address'] ?? null);
@@ -404,13 +441,9 @@ final class WordPressImportService
             $body['source_ip'] = $ip;
         }
 
-        if (! $admin) {
-            return $body + ['method' => WordPressImport::METHOD_MANUAL_PLUGIN];
-        }
-
         $body['method'] = WordPressImport::METHOD_WP_ADMIN;
-        // The CA pre-fills the field with a bare `https://` (old rule: any
-        // string); only a usable URL narrows the Engine's login page search.
+        // The CA pre-fills the field with a bare `https://`; only a usable URL
+        // narrows the Engine's login page search.
         $loginUrl = Payload::nullableString($params['login_url'] ?? null);
         if ($loginUrl !== null && filter_var($loginUrl, FILTER_VALIDATE_URL) !== false) {
             $body['login_url'] = $loginUrl;
@@ -422,40 +455,24 @@ final class WordPressImportService
     }
 
     /**
-     * The CA's `error_type` and text for a failed test: `connection_error`
-     * makes the simple-method modal switch to the manual plugin
-     * (`OnboardingImportSimpleMethodModal.vue:308-314`), which is the way past
-     * a Cloudflare challenge on the login page; a wrong login stays an `error`
-     * the user can correct.
+     * The CA's `error_type` and text for a failed test. Every failure is an
+     * `error`: `connection_error` would make the CA switch to the retired
+     * manual plugin.
      *
      * @param  array<string, mixed>  $answer
      * @return array{0: string, 1: string}
      */
-    private function failure(array $answer, bool $admin): array
+    private function failure(array $answer): array
     {
-        $type = Payload::nullableString($answer['error_type'] ?? null);
-
-        // The target checks run after the source was found, for either method.
-        if ($type === 'domain_taken') {
-            return ['error', self::DOMAIN_TAKEN];
-        }
-        if ($type === 'domain_required') {
-            return ['error', self::NO_DOMAIN_FOR_IP];
-        }
-
-        if ($admin) {
-            return match ($type) {
-                'cloudflare' => ['connection_error', self::ADMIN_LOGIN_BLOCKED],
-                'login_failed' => ['error', self::CANNOT_CONNECT],
-                default => ['error', $this->answerMessage($answer, self::CANNOT_CONNECT)],
-            };
-        }
-
-        return match ($type) {
-            'plugin_not_found' => ['error', self::PLUGIN_NOT_FOUND],
-            'unauthorized' => ['error', self::PLUGIN_FROM_ANOTHER_DOWNLOAD],
-            default => ['error', $this->answerMessage($answer, self::CANNOT_CONNECT)],
-        };
+        return ['error', match (Payload::nullableString($answer['error_type'] ?? null)) {
+            // The target checks run after the source was found.
+            'domain_taken' => self::DOMAIN_TAKEN,
+            'domain_required' => self::NO_DOMAIN_FOR_IP,
+            'cloudflare' => self::ADMIN_LOGIN_BLOCKED,
+            'login_failed' => self::CANNOT_CONNECT,
+            'plugin_outdated' => Payload::string(trans(self::PLUGIN_OUTDATED)),
+            default => $this->answerMessage($answer, self::CANNOT_CONNECT),
+        }];
     }
 
     /**
@@ -482,6 +499,11 @@ final class WordPressImportService
 
     private function api(): WordPressMigrationsApi
     {
-        return new WordPressMigrationsApi($this->engines->forEngine($this->engines->defaultEngineId()));
+        return new WordPressMigrationsApi($this->engine());
+    }
+
+    private function engine(): EngineClient
+    {
+        return $this->engines->forEngine($this->engines->defaultEngineId());
     }
 }
