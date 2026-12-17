@@ -390,6 +390,8 @@ final class OldRoutePrivileges
         'GET api/community/tasks' => null,
         'GET api/community/tasks/{task}/logs' => null,
         'GET api/projects/{application}/app-health' => null,
+        // The domains a project's reports can be asked for: the old panel reported on each site of an account apart.
+        'GET api/projects/{application}/reporting/domains' => 'general.view_reports',
         'GET api/projects/{application}/app-credentials' => null,
         'POST api/projects/{application}/app-credentials/dismiss' => null,
         // project-usage: the client changes the six limits of a project (the old panel let only the admin).
