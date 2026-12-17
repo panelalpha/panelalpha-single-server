@@ -38,6 +38,9 @@ final class PreviewTunnelService
      */
     public const TTL_MINUTES = 15;
 
+    /** Slack over the TTL when a listed preview's lifetime is compared with it. */
+    public const LIFETIME_MARGIN_SECONDS = 120;
+
     /** Extra seconds over the Engine call budget before the per-project lock expires. */
     public const LOCK_MARGIN_SECONDS = 30;
 
@@ -136,6 +139,18 @@ final class PreviewTunnelService
         ], $validUntil);
     }
 
+    /**
+     * Drop the remembered preview when its tunnel was deleted, so the project
+     * page stops showing a dead URL.
+     */
+    public static function forget(Application $application, string $hostname): void
+    {
+        $kept = Cache::get(self::rememberKey($application->id));
+        if (is_array($kept) && strcasecmp(Payload::nullableString($kept['hostname'] ?? null) ?? '', $hostname) === 0) {
+            Cache::forget(self::rememberKey($application->id));
+        }
+    }
+
     private static function rememberKey(int $applicationId): string
     {
         return "user-application:preview-site:{$applicationId}";
@@ -192,7 +207,7 @@ final class PreviewTunnelService
 
     /**
      * The newest-expiring `preview` tunnel on the main domain whose
-     * `valid_until` is still in the future and which forwards the main domain
+     * `valid_until` is still in the future, whose lifetime is the panel's TTL, and which forwards the main domain
      * as Host (compared without case). A `default` tunnel is never served as a
      * temporary preview; a preview without a matching target is stale. A failed
      * list call bubbles, so an Engine hiccup cannot create a second tunnel.
@@ -214,6 +229,12 @@ final class PreviewTunnelService
 
             $validUntil = self::timestamp($tunnel['valid_until'] ?? null);
             if ($validUntil === null || ! $validUntil->isFuture()) {
+                continue;
+            }
+            // A longer-lived preview was created elsewhere (a REST or MCP `tunnel_create`), not by this service.
+            $createdAt = self::timestamp($tunnel['created_at'] ?? null);
+            if ($createdAt !== null
+                && $validUntil->getTimestamp() - $createdAt->getTimestamp() > self::TTL_MINUTES * 60 + self::LIFETIME_MARGIN_SECONDS) {
                 continue;
             }
 

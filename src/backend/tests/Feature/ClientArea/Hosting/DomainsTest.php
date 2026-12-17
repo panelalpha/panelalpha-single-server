@@ -1162,6 +1162,28 @@ PEM;
             ->assertOk();
     }
 
+    public function test_a_php_version_may_be_a_plesk_handler_name(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // A Plesk server names its versions by PHP handler, up to `plesk-php84-fpm-dedicated`.
+        // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list; core/app/Http/Controllers/DomainController.php:48 -> php-version
+        Http::fake([
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'site1.example.com', 'type' => 'addon', 'details' => []],
+            ]]),
+            'engine.example.com/api/domains/site1.example.com/php-version' => Http::response(null, 204),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:80
+            ->putJson("/api/server-accounts/{$application->id}/domains/site1.example.com/php-version", ['php_version' => 'plesk-php84-fpm-dedicated'])
+            ->assertOk();
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/php-version') && $request['version'] === 'plesk-php84-fpm-dedicated');
+    }
+
     public function test_php_version_rejects_a_domain_of_another_project(): void
     {
         $user = User::factory()->create();

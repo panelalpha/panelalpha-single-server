@@ -14,6 +14,7 @@ use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Provisioning\ProvisionResult;
 use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\ProjectName;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
@@ -360,7 +361,7 @@ final class OnboardingDomainStep
      */
     private function createFailure(EngineException $e): ValidationException
     {
-        return ValidationException::withMessages(['domain' => [EngineErrors::message($e)]]);
+        return ValidationException::withMessages(['domain' => [EngineText::forClient(EngineErrors::message($e))]]);
     }
 
     /**
