@@ -14,6 +14,7 @@ vi.mock('@/entities/ai-console/ai-console-settings.api', () => ({
   updateConsoleSettings: vi.fn(),
   listModels: vi.fn(),
   getPanelAlphaAiUsage: vi.fn(),
+  removeConsoleKey: vi.fn(),
 }))
 
 function state (overrides: Partial<ConsoleSettingsState> = {}, provider: Partial<ConsoleSettingsState['provider']> = {}): ConsoleSettingsState {
@@ -283,6 +284,59 @@ describe('AiConsoleSettings', () => {
     expect(wrapper.get('[data-testid="ai-console-settings-cancel"]').attributes('disabled')).toBeDefined()
   })
 
+  describe('Remove key', () => {
+    const q = (selector: string) => document.querySelector<HTMLElement>(selector)
+
+    it('is offered only while a key is saved', async () => {
+      const none = await mountTab(state({}, { has_saved_key: false }))
+      expect(none.find('[data-testid="ai-console-settings-remove-key"]').exists()).toBe(false)
+      none.unmount()
+
+      const wrapper = await mountTab(state({}, { has_saved_key: true }))
+      expect(wrapper.get('[data-testid="ai-console-settings-remove-key"]').text()).toBe('heading.aiConsole.settings.removeKey.action')
+    })
+
+    it('removes the key only after the confirmation, then starts the form again from the answer', async () => {
+      const answer = state({}, { has_key: false, has_saved_key: false, configured: false })
+      vi.mocked(settingsApi.removeConsoleKey).mockResolvedValue(answer)
+      const wrapper = await mountTab(state({}, { has_saved_key: true }))
+      await wrapper.get('[data-testid="ai-console-settings-url"] input').setValue('https://other.example.com/v1')
+
+      await wrapper.get('[data-testid="ai-console-settings-remove-key"]').trigger('click')
+      await flushPromises()
+      expect(q('[data-testid="ai-console-remove-key-text"]')!.textContent).toContain('heading.aiConsole.settings.removeKey.text')
+      expect(settingsApi.removeConsoleKey).not.toHaveBeenCalled()
+
+      q('.ai-console-remove-key-confirm')!.click()
+      await flushPromises()
+
+      expect(settingsApi.removeConsoleKey).toHaveBeenCalledOnce()
+      expect(wrapper.emitted('saved')).toEqual([[answer]])
+      expect(useAlertsStore().activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: 'heading.aiConsole.settings.removeKey.removed' })
+      expect((wrapper.get('[data-testid="ai-console-settings-url"] input').element as HTMLInputElement).value).toBe('https://llm.example.com/v1')
+      expect(settingsApi.updateConsoleSettings).not.toHaveBeenCalled()
+    })
+
+    it('does nothing on Cancel and shows a refusal', async () => {
+      vi.mocked(settingsApi.removeConsoleKey).mockRejectedValue({ response: { status: 403, data: { message: 'The model settings are set by the administrator.' } } })
+      const wrapper = await mountTab(state({}, { has_saved_key: true }))
+
+      await wrapper.get('[data-testid="ai-console-settings-remove-key"]').trigger('click')
+      await flushPromises()
+      q('.ai-console-remove-key-cancel')!.click()
+      await flushPromises()
+      expect(settingsApi.removeConsoleKey).not.toHaveBeenCalled()
+
+      await wrapper.get('[data-testid="ai-console-settings-remove-key"]').trigger('click')
+      await flushPromises()
+      q('.ai-console-remove-key-confirm')!.click()
+      await flushPromises()
+      expect(settingsApi.removeConsoleKey).toHaveBeenCalledOnce()
+      expect(wrapper.emitted('saved')).toBeUndefined()
+      expect(useAlertsStore().activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: 'The model settings are set by the administrator.' })
+    })
+  })
+
   describe('the free PanelAlpha AI', () => {
     function freeState (panelalpha: Partial<NonNullable<ConsoleSettingsState['panelalpha']>> = {}, provider: Partial<ConsoleSettingsState['provider']> = {}): ConsoleSettingsState {
       return state({
@@ -321,6 +375,13 @@ describe('AiConsoleSettings', () => {
 
       expect(settingsApi.updateConsoleSettings).toHaveBeenCalledWith({ driver: 'panelalpha', model: '', accept_terms: true, vision: true })
       expect(settingsApi.listModels).not.toHaveBeenCalled()
+    })
+
+    it('still offers to remove the own provider\'s saved key', async () => {
+      const wrapper = await mountTab(freeState({ terms_accepted: true, has_key: true }, { driver: 'panelalpha', model: 'panelalpha-default', has_saved_key: true }))
+
+      expect(wrapper.get('[data-testid="ai-console-settings-panelalpha"]').text()).toContain('heading.aiConsole.settings.removeKey.keptForSwitch')
+      expect(wrapper.find('[data-testid="ai-console-settings-remove-key"]').exists()).toBe(true)
     })
 
     it('asks to connect the panel while it is not paired', async () => {

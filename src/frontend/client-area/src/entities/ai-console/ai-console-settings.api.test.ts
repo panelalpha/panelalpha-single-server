@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/shared/api/client'
-import { checkSkillUpdates, getConsoleSettings, listModels, updateConsoleSettings, updateSkillUpdates } from './ai-console-settings.api'
+import { checkSkillUpdates, getConsoleSettings, listModels, removeConsoleKey, updateConsoleSettings, updateSkillUpdates } from './ai-console-settings.api'
 
 vi.mock('@/shared/api/client', () => ({
-  api: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
+  api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
 describe('ai-console-settings.api', () => {
@@ -33,6 +33,12 @@ describe('ai-console-settings.api', () => {
     const input = { driver: 'ollama', url: 'http://localhost:11434', refresh: true }
     await expect(listModels(input)).resolves.toEqual([])
     expect(api.post).toHaveBeenCalledWith('/ai-console/models', input)
+  })
+
+  it('removeConsoleKey DELETEs /ai-console/settings/key and unwraps the new state', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: { data: { can_configure: true } } })
+    await expect(removeConsoleKey()).resolves.toEqual({ can_configure: true })
+    expect(api.delete).toHaveBeenCalledWith('/ai-console/settings/key')
   })
 
   it('updateSkillUpdates PUTs /ai-console/skills with the switch and unwraps data', async () => {

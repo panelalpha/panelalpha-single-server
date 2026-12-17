@@ -51,6 +51,18 @@
                 @update:model-value="clearError('api_key')"
               />
             </labeled-field>
+
+            <AppButton
+              v-if="hasSavedKey"
+              class="ai-settings-remove-key mb-4"
+              data-testid="ai-console-settings-remove-key"
+              :disabled="saving || removingKey"
+              kind="link"
+              type="button"
+              @click="removeKeyOpen = true"
+            >
+              {{ t('heading.aiConsole.settings.removeKey.action') }}
+            </AppButton>
           </v-col>
 
           <v-col
@@ -98,6 +110,23 @@
             >
               {{ usageLine(usage, t) }}
             </p>
+
+            <template v-if="hasSavedKey">
+              <p class="ai-settings-hint p-3 mt-2 mb-2">
+                {{ t('heading.aiConsole.settings.removeKey.keptForSwitch') }}
+              </p>
+
+              <AppButton
+                class="ai-settings-remove-key"
+                data-testid="ai-console-settings-remove-key"
+                :disabled="saving || removingKey"
+                kind="link"
+                type="button"
+                @click="removeKeyOpen = true"
+              >
+                {{ t('heading.aiConsole.settings.removeKey.action') }}
+              </AppButton>
+            </template>
           </v-col>
 
           <v-col
@@ -336,6 +365,12 @@
         {{ ` ${t('button.saveChanges')} ` }}
       </AppButton>
     </v-card-actions>
+
+    <ai-console-remove-key-modal
+      v-model="removeKeyOpen"
+      :loading="removingKey"
+      @confirm="removeKey"
+    />
   </v-form>
 </template>
 
@@ -346,7 +381,9 @@
   // fields above are filled, debounced; free text stays allowed), the context window and the compaction threshold (filled from a listed
   // model's context length), an optional compaction model and the screenshots switch. The free PanelAlpha AI (`panelalpha`, first where
   // the panel can be paired) takes no key, URL, window or compaction model: the Hub sets them. It asks to connect the panel while it is
-  // not paired, for the terms once, offers the Hub's models (empty: its default) and shows the spend of the period.
+  // not paired, for the terms once, offers the Hub's models (empty: its default) and shows the spend of the period. Saving an empty key
+  // field keeps the saved key, so Remove key deletes it on its own request after a confirmation, also while the free PanelAlpha AI is
+  // chosen (the own key stays saved for a switch back).
   import type { Translate } from '@/views/account/settings/settings-general'
   import type { ConsoleSettingsState, PanelAlphaAiUsage, ProviderModel } from '@/entities/ai-console/ai-console-settings.api'
   import { useTranslation } from 'i18next-vue'
@@ -373,8 +410,9 @@
     usageLine,
     windowRule,
   } from '@/views/account/settings/ai-console/ai-console-settings'
+  import AiConsoleRemoveKeyModal from '@/views/account/settings/ai-console/AiConsoleRemoveKeyModal.vue'
   import { saved } from '@/views/account/settings/settings-errors'
-  import { getPanelAlphaAiUsage, listModels, updateConsoleSettings } from '@/entities/ai-console/ai-console-settings.api'
+  import { getPanelAlphaAiUsage, listModels, removeConsoleKey, updateConsoleSettings } from '@/entities/ai-console/ai-console-settings.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { splitSaveError } from '@/shared/api/save-error'
@@ -427,6 +465,9 @@
     }
     return keepsKey.value ? t('heading.aiConsole.settings.apiKeyStored') : ''
   })
+  const hasSavedKey = computed(() => props.state.provider.has_saved_key === true)
+  const removeKeyOpen = ref(false)
+  const removingKey = ref(false)
   const defaultWindow = computed(() => props.state.compaction.context_window ?? 128_000)
   const defaultThreshold = computed(() => Math.round((props.state.compaction.threshold ?? 0.75) * 100))
   const windowCheck = windowRule(t)
@@ -626,6 +667,25 @@
       }
     } finally {
       saving.value = false
+    }
+  }
+
+  /** The answer is the whole state: the form starts again from it, as after a save. */
+  async function removeKey (): Promise<void> {
+    if (removingKey.value) {
+      return
+    }
+    removingKey.value = true
+    try {
+      const state = await removeConsoleKey()
+      reset(state)
+      alerts.addAlert({ success: true, successMessage: t('heading.aiConsole.settings.removeKey.removed') })
+      emit('saved', state)
+    } catch (error) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+    } finally {
+      removeKeyOpen.value = false
+      removingKey.value = false
     }
   }
 

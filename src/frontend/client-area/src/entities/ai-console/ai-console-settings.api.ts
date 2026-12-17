@@ -11,6 +11,8 @@ export interface ConsoleProvider {
   compaction_model: string | null
   url: string | null
   has_key: boolean
+  /** The own provider's API key is saved in the panel (what Remove key deletes), also while the free PanelAlpha AI is chosen. */
+  has_saved_key?: boolean
   configured: boolean
   /** The panel setting of the model's context window (tokens); `null`: the server's default applies (`compaction.context_window`). */
   context_window?: number | null
@@ -166,6 +168,12 @@ export async function getConsoleSettings (): Promise<ConsoleSettingsState> {
 
 export async function updateConsoleSettings (input: ConsoleSettingsInput): Promise<ConsoleSettingsState> {
   const { data } = await api.put<{ data: ConsoleSettingsState }>(`${BASE}/settings`, input)
+  return data.data
+}
+
+/** Remove key (`DELETE /settings/key`): saving an empty key field keeps the saved key, so deleting it is its own request. */
+export async function removeConsoleKey (): Promise<ConsoleSettingsState> {
+  const { data } = await api.delete<{ data: ConsoleSettingsState }>(`${BASE}/settings/key`)
   return data.data
 }
 
