@@ -114,6 +114,8 @@ async function installFake (page: Page, scenario: Scenario, theme: ThemeName): P
     'GET /server-accounts/1/ssl/certificate/detected': { data: null },
     'GET /projects/41/reporting/visitors/last-week': { data: { visits: { records: [], total: 0, previous_total: 0 }, visits_length: { records: [], total: 0, previous_total: 0 } } },
     'GET /projects/41/reporting/bandwidth/last-week': { data: { records: [], total: 0 } },
+    // The analytics cards ask which domains a report can use (`getReportingDomains`, `{ data: string[] }`).
+    'GET /projects/41/reporting/domains': { data: ['studio.example.com'] },
     ...(scenario.git === undefined ? {} : { 'GET /projects/41/git': scenario.git }),
   }
 
@@ -222,4 +224,108 @@ test('a failed install keeps the Installation title in one line', async ({ page 
   expect(box).not.toBeNull()
   expect(box!.height).toBeLessThan(lineHeight * 1.5)
   await card.screenshot({ path: `${SHOTS_DIR}/source-wp-failed-light-card.png` })
+})
+
+// The loading skeleton of a source row is the same 18 px line as the loaded value: a 110x12 bar, centred in the line, at the x of the label,
+// and the card does not change its size when the answer of `/source` arrives (base#421 note 618082). At 1440 px the card is stretched by its
+// row, so the rows and the body are the real check there, not the card height.
+interface Rect { x: number, y: number, w: number, h: number }
+interface RowBoxes { row: Rect, label: Rect, skeleton: Rect | null, bone: Rect | null, value: Rect | null }
+interface CardBoxes { card: Rect, body: Rect, actions: Rect, rows: RowBoxes[] }
+
+async function measureCard (page: Page): Promise<CardBoxes> {
+  return page.evaluate(() => {
+    const rect = (element: Element | null): Rect | null => {
+      if (!element) {
+        return null
+      }
+      const box = element.getBoundingClientRect()
+      return { x: box.x, y: box.y, w: box.width, h: box.height }
+    }
+    const card = [...document.querySelectorAll('.v-card')].find(item => item.querySelector('.info-card__title-text')?.textContent?.includes('Source'))!
+    return {
+      card: rect(card)!,
+      body: rect(card.querySelector('.v-card-text'))!,
+      actions: rect(card.querySelector('.v-card-actions'))!,
+      rows: [...card.querySelectorAll('.source-info-row')].map(item => ({
+        row: rect(item)!,
+        label: rect(item.querySelector('.source-info-row__label'))!,
+        skeleton: rect(item.querySelector('.source-info-row__skeleton')),
+        bone: rect(item.querySelector('.source-info-row__skeleton .v-skeleton-loader__text')),
+        value: rect(item.querySelector('.source-info-row__value')),
+      })),
+    }
+  })
+}
+
+test.describe('source card skeleton rows', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [1440, 390]) {
+      for (const id of ['source-ok', 'source-files']) {
+        test(`${id} ${theme} ${width}`, async ({ page }) => {
+          await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
+          await page.emulateMedia({ colorScheme: theme })
+          const scenario = SCENARIOS.find(item => item.id === id)!
+          await installFake(page, scenario, theme)
+          let release!: () => void
+          const gate = new Promise<void>(resolve => {
+            release = resolve
+          })
+          // A later route wins: hold `/source`, then hand over to the fake handler.
+          await page.route('**/api/projects/41/source', async route => {
+            await gate
+            await route.fallback()
+          })
+          await page.goto('/projects/41/general')
+          const card = sourceCard(page, 'Source')
+          await expect(card).toBeVisible({ timeout: 60_000 })
+          await expect(card.locator('.source-info-row__skeleton').first()).toBeVisible()
+          // The `/git` answer must be in, so the chip is not part of the difference.
+          if (id === 'source-ok') {
+            await expect(card.locator('.v-card-title .status-label')).toBeVisible()
+          }
+          const loading = await measureCard(page)
+          await card.screenshot({ path: `${SHOTS_DIR}/skeleton-${id}-${theme}-${width}-loading.png` })
+
+          // A row fed by `/git` (the Repository row) shows its value already; the rows fed by `/source` show the skeleton.
+          const skeletonRows = loading.rows.filter(item => item.skeleton !== null)
+          expect(skeletonRows.length).toBeGreaterThan(0)
+          for (const item of skeletonRows) {
+            expect(item.bone, 'text bone').not.toBeNull()
+            const root = item.skeleton!
+            const bone = item.bone!
+            expect(root.h).toBeCloseTo(18, 0)
+            expect(root.w).toBeCloseTo(110, 0)
+            expect(bone.w).toBeCloseTo(110, 0)
+            expect(bone.h).toBeCloseTo(12, 0)
+            expect(bone.x).toBeGreaterThanOrEqual(root.x - 0.5)
+            expect(bone.x + bone.w).toBeLessThanOrEqual(root.x + root.w + 0.5)
+            expect(bone.y).toBeGreaterThanOrEqual(root.y - 0.5)
+            expect(bone.y + bone.h).toBeLessThanOrEqual(root.y + root.h + 0.5)
+            expect(Math.abs(bone.x - item.label.x)).toBeLessThanOrEqual(0.5)
+            expect(Math.abs((bone.y + bone.h / 2) - (root.y + root.h / 2))).toBeLessThanOrEqual(0.5)
+          }
+
+          release()
+          await expect(card.locator('.source-info-row__skeleton')).toHaveCount(0)
+          await expect(card.locator('.source-info-row__value').first()).toBeVisible()
+          const loaded = await measureCard(page)
+          await card.screenshot({ path: `${SHOTS_DIR}/skeleton-${id}-${theme}-${width}-loaded.png` })
+
+          expect(loaded.rows).toHaveLength(loading.rows.length)
+          for (const [index, item] of loaded.rows.entries()) {
+            expect(Math.abs(item.row.h - loading.rows[index].row.h), `row ${index} height`).toBeLessThanOrEqual(0.5)
+            expect(item.value, `row ${index} value`).not.toBeNull()
+            const bone = loading.rows[index].bone
+            if (bone) {
+              expect(Math.abs(item.value!.x - bone.x), `row ${index} value left`).toBeLessThanOrEqual(0.5)
+            }
+          }
+          expect(Math.abs(loaded.body.h - loading.body.h), 'body height').toBeLessThanOrEqual(0.5)
+          expect(Math.abs((loaded.actions.y - loaded.card.y) - (loading.actions.y - loading.card.y)), 'actions top').toBeLessThanOrEqual(0.5)
+          expect(Math.abs(loaded.card.h - loading.card.h), 'card height').toBeLessThanOrEqual(0.5)
+        })
+      }
+    }
+  }
 })

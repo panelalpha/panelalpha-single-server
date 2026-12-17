@@ -3384,6 +3384,10 @@
       }
     },
     "fileManager.clipboard.none": "Nothing selected",
+    "fileManager.clipboard.copied_one": "Copied: {{count}} item",
+    "fileManager.clipboard.copied_other": "Copied: {{count}} items",
+    "fileManager.clipboard.cut_one": "Cut: {{count}} item",
+    "fileManager.clipboard.cut_other": "Cut: {{count}} items",
     "fileManager.copied": "Copied successfully!",
     "fileManager.cropper.deg": "deg",
     "fileManager.cropper.height": "Height",
