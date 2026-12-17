@@ -156,6 +156,127 @@ describe('useThemesPage', () => {
     expect(page.page.value).toBe(1)
   })
 
+  describe('failed installs', () => {
+    const reason = 'Warning: Couldn\'t find \'no-such-theme\' in the WordPress.org theme directory.\nError: No themes installed.'
+    const failedRow = (message = reason) => ({ name: 'no-such-theme', title: null, version: null, status: null, application_id: 7, async_status: { install: 'failed' }, async_message: message }) as unknown as InstalledTheme
+
+    beforeEach(() => {
+      localStorage.clear()
+    })
+
+    it('lists a recent install that failed and left nothing apart from the installed themes, with its reason', async () => {
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1), failedRow()])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['theme-01'])
+      expect(page.itemsTotal.value).toBe(1)
+      expect(page.failedInstalls.value).toEqual([{ name: 'no-such-theme', title: 'no-such-theme', message: reason }])
+    })
+
+    it('keeps the row of a theme WordPress lists whose update or reinstall failed in the installed list', async () => {
+      const listed = theme(2, { async_status: { install: 'failed' } })
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1), listed])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['theme-01', 'theme-02'])
+      expect(page.failedInstalls.value).toEqual([])
+    })
+
+    it('dismisses a failed install for good: a later visit does not show it again', async () => {
+      vi.mocked(fetchThemes).mockResolvedValue([theme(1), failedRow()])
+      const first = mountPage(makeInstance())
+      await first.loadData()
+
+      first.dismissFailedInstall('no-such-theme')
+      expect(first.failedInstalls.value).toEqual([])
+
+      const again = mountPage(makeInstance())
+      await again.loadData()
+      expect(again.failedInstalls.value).toEqual([])
+    })
+
+    it('shows a later failure with another reason again, and keeps the dismissal to its own project', async () => {
+      vi.mocked(fetchThemes).mockResolvedValueOnce([failedRow()]).mockResolvedValueOnce([failedRow('Another reason.')])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+      page.dismissFailedInstall('no-such-theme')
+
+      await page.loadData()
+      expect(page.failedInstalls.value).toEqual([{ name: 'no-such-theme', title: 'no-such-theme', message: 'Another reason.' }])
+
+      vi.mocked(fetchThemes).mockResolvedValueOnce([failedRow()])
+      const other = mountPage(ref({ id: 8 }) as unknown as Ref<InstanceResource>)
+      await other.loadData()
+      expect(other.failedInstalls.value.map(item => item.name)).toEqual(['no-such-theme'])
+    })
+
+    it('a theme dismissal does not hide a plugin of the same name, nor the other way round', async () => {
+      localStorage.setItem('client-area-dismissed-plugin-installs', JSON.stringify({ '7:no-such-theme': { message: reason, at: Date.now() } }))
+      vi.mocked(fetchThemes).mockResolvedValueOnce([failedRow()])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+      expect(page.failedInstalls.value.map(item => item.name)).toEqual(['no-such-theme'])
+    })
+
+    it('a failed install from Echo shows at once and the reload brings its reason', async () => {
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1)]).mockResolvedValueOnce([theme(1), failedRow()])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+
+      emit('theme-item-changed', { name: 'no-such-theme', version: null, status: null, application_id: 7, async_status: { install: 'failed' } })
+      expect(page.failedInstalls.value).toEqual([{ name: 'no-such-theme', title: 'no-such-theme', message: null }])
+      await flush()
+
+      expect(fetchThemes).toHaveBeenCalledTimes(2)
+      expect(page.failedInstalls.value).toEqual([{ name: 'no-such-theme', title: 'no-such-theme', message: reason }])
+      expect(page.allItems.value.map(item => item.name)).toEqual(['theme-01'])
+    })
+
+    it('the row of the install that failed leaves the installed list at once', async () => {
+      const installing = { name: 'no-such-theme', title: null, version: null, status: null, async_status: { install: 'in_progress' } } as unknown as InstalledTheme
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1), installing]).mockResolvedValueOnce([theme(1), failedRow()])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+      expect(page.allItems.value.map(item => item.name)).toEqual(['theme-01', 'no-such-theme'])
+
+      emit('theme-item-changed', { name: 'no-such-theme', status: null, application_id: 7, async_status: { install: 'failed' } })
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['theme-01'])
+      await flush()
+      expect(page.failedInstalls.value.map(item => item.message)).toEqual([reason])
+    })
+
+    it('a new install of the theme (the install dialog\'s catalogue entry) takes it off the failed list and forgets its dismissal', async () => {
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1), failedRow()])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+      page.dismissFailedInstall('no-such-theme')
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1), failedRow()])
+      await page.loadData()
+      expect(page.failedInstalls.value).toEqual([])
+
+      // `use-theme-actions.ts` raises the catalogue entry: its `name` is the display name, the slug is the theme's name.
+      emit('theme-item-changed', { slug: 'no-such-theme', name: 'No Such Theme', async_status: { install: 'pending' } })
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1), failedRow()])
+      await page.loadData()
+
+      expect(page.failedInstalls.value.map(item => item.name)).toEqual(['no-such-theme'])
+    })
+
+    it('ignores a failed install of another project', async () => {
+      vi.mocked(fetchThemes).mockResolvedValueOnce([theme(1)])
+      const page = mountPage(makeInstance())
+      await page.loadData()
+
+      emit('theme-item-changed', { name: 'no-such-theme', status: null, application_id: 99, async_status: { install: 'failed' } })
+
+      expect(page.failedInstalls.value).toEqual([])
+      expect(fetchThemes).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('theme-item-changed (Echo)', () => {
     it('replaces the theme in the full list and keeps the others', async () => {
       const list = [theme(1), theme(2), theme(3)]

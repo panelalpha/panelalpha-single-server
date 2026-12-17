@@ -5,11 +5,12 @@ import type { InstalledPlugin, RepositoryPlugin } from '@/entities/project/insta
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import { computed, reactive, ref, watch } from 'vue'
 import { fetchFeaturedPlugins, fetchPlugins, searchPlugins } from '@/entities/project/instance-plugins.api'
-import { pageCatalogue, patchCatalogueStatus, replaceByName, visibleCatalogue } from '@/entities/project/wordpress-items'
+import { itemAsyncState, pageCatalogue, patchCatalogueStatus, replaceByName, visibleCatalogue } from '@/entities/project/wordpress-items'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { getErrorMessage } from '@/shared/api/error-message'
 import { useAppEvent } from '@/shared/events/app-events'
 import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
+import { dismiss, forgetDismissal, isDismissed } from './failed-install-dismissals'
 import { failedInstallLeftNothing, fillInstallingInfo, pagePlugins, pluginDefaultSort } from './installed-plugins'
 import { newPluginDefaultSort } from './new-plugins'
 
@@ -23,9 +24,22 @@ function echoPlugin (payload: EntityPayload): InstalledPlugin | null {
   return typeof payload?.name === 'string' && payload.name !== '' ? payload as InstalledPlugin : null
 }
 
+/** A recent install that failed and left nothing WordPress lists: shown apart from the installed plugins, with why it failed. */
+export interface FailedPluginInstall {
+  name: string
+  title: string
+  /** The panel's reason (`async_message`); null until the list brings it (the Echo body has none). */
+  message: string | null
+}
+
 export function usePluginsPage (instance: Ref<InstanceResource>) {
   const alerts = useAlertsStore()
   const allItems = ref<InstalledPlugin[]>([])
+  // The panel lists a failed install that left nothing for a while, with its reason. It is no plugin (no version, nothing to
+  // activate or remove), so it stays out of the installed list and shows as a failed install the client can dismiss.
+  const failedRows = ref<InstalledPlugin[]>([])
+  // Dismissals live in the browser storage, which is not reactive: bumped on every change so `failedInstalls` reads it again.
+  const dismissals = ref(0)
   const itemsLoading = ref(true)
   const listStyle = ref(0)
 
@@ -43,6 +57,7 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
   const installingInfo = ref<Record<string, InstallingInfo>>({})
 
   function rememberInstalling (catalogue: Pick<RepositoryPlugin, 'slug' | 'name' | 'short_description' | 'description'>): void {
+    clearFailedInstall(catalogue.slug)
     installingInfo.value = {
       ...installingInfo.value,
       [catalogue.slug]: {
@@ -59,6 +74,40 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
     page: state.page.value,
     itemsPerPage: Number(state.itemsPerPage.value),
   }))
+
+  const failedInstalls = computed<FailedPluginInstall[]>(() => {
+    void dismissals.value
+    return failedRows.value
+      .filter(row => !isDismissed(instance.value.id, row.name, row.async_message))
+      .map(row => ({
+        name: row.name,
+        title: installingInfo.value[row.name]?.title || row.title || row.name,
+        message: typeof row.async_message === 'string' && row.async_message !== '' ? row.async_message : null,
+      }))
+  })
+
+  /** Hides the failed install for good (until it fails again with another reason, or after a new install of it). */
+  function dismissFailedInstall (name: string): void {
+    const row = failedRows.value.find(item => item.name === name)
+    if (row) {
+      dismiss(instance.value.id, name, row.async_message)
+      dismissals.value++
+    }
+  }
+
+  /** A new install of the plugin starts: its earlier failure and the dismissal of it go. */
+  function clearFailedInstall (name: string): void {
+    failedRows.value = failedRows.value.filter(item => item.name !== name)
+    forgetDismissal(instance.value.id, name)
+    dismissals.value++
+  }
+
+  /** The panel's list: the plugins go to the installed list (and the instance), the failed installs that left nothing apart. */
+  function takeList (list: InstalledPlugin[]): void {
+    allItems.value = list.filter(item => !failedInstallLeftNothing(item))
+    failedRows.value = list.filter(item => failedInstallLeftNothing(item))
+    instance.value.setPluginsData(allItems.value)
+  }
 
   const items = computed(() => paged.value.items)
   const itemsTotal = computed(() => paged.value.itemsTotal)
@@ -80,8 +129,7 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
   /** The full list from a write's answer (the single delete): it supersedes any GET in flight and goes to the instance as well. */
   function setItems (list: InstalledPlugin[]): void {
     listRequestId++
-    allItems.value = list
-    instance.value.setPluginsData(list)
+    takeList(list)
     itemsLoading.value = false
   }
 
@@ -96,8 +144,7 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
       if (requestId !== listRequestId) {
         return
       }
-      allItems.value = list
-      instance.value.setPluginsData(list)
+      takeList(list)
     } catch (error) {
       // Legacy returns on `response.error` with no message (silent empty state); here the error is shown.
       if (requestId === listRequestId) {
@@ -168,14 +215,25 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
       return
     }
     newAll.value = [...patchCatalogueStatus(newAll.value, plugin)]
+    const ownProject = plugin.application_id === undefined || plugin.application_id === instance.value.id
     if (failedInstallLeftNothing(plugin)) {
-      const ownProject = plugin.application_id === undefined || plugin.application_id === instance.value.id
-      if (ownProject && allItems.value.some(item => item.name === plugin.name)) {
-        // The row of the install goes at once; the reload brings back a plugin that was on disk before the failed install.
-        setItems(allItems.value.filter(item => item.name !== plugin.name))
-        void loadData()
+      if (!ownProject) {
+        return
       }
+      if (allItems.value.some(item => item.name === plugin.name)) {
+        // The row of the install leaves the installed list at once; the reload brings back a plugin that was on disk before.
+        listRequestId++
+        allItems.value = allItems.value.filter(item => item.name !== plugin.name)
+        instance.value.setPluginsData(allItems.value)
+        itemsLoading.value = false
+      }
+      // It shows as a failed install at once; the reload brings its reason (the Echo body has none).
+      failedRows.value = [...failedRows.value.filter(item => item.name !== plugin.name), plugin]
+      void loadData()
       return
+    }
+    if (ownProject && itemAsyncState(plugin) === 'installing' && failedRows.value.some(item => item.name === plugin.name)) {
+      clearFailedInstall(plugin.name)
     }
     allItems.value = replaceByName(allItems.value, plugin)
     instance.value.setPluginItem(plugin)
@@ -236,6 +294,8 @@ export function usePluginsPage (instance: Ref<InstanceResource>) {
 
   return {
     allItems,
+    failedInstalls,
+    dismissFailedInstall,
     items,
     itemsTotal,
     itemsLoading,

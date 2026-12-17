@@ -196,6 +196,68 @@ describe('usePluginsPage', () => {
     expect(page.itemsLoading.value).toBe(false)
   })
 
+  describe('failed installs', () => {
+    const reason = 'Hello Dolly is already installed (as "hello").'
+    const failedRow = (message = reason) => ({ name: 'hello-dolly', title: null, version: null, status: null, application_id: 7, async_status: { install: 'failed' }, async_message: message }) as unknown as InstalledPlugin
+
+    beforeEach(() => {
+      localStorage.clear()
+    })
+
+    it('lists a recent install that failed and left nothing apart from the installed plugins, with its reason', async () => {
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1), failedRow()])
+      const { instance, setPluginsData } = makeInstance()
+      const page = mountPage(instance)
+      await page.loadData()
+
+      expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01'])
+      expect(page.itemsTotal.value).toBe(1)
+      expect(setPluginsData).toHaveBeenCalledExactlyOnceWith([plugin(1)])
+      expect(page.failedInstalls.value).toEqual([{ name: 'hello-dolly', title: 'hello-dolly', message: reason }])
+    })
+
+    it('dismisses a failed install for good: a later visit does not show it again', async () => {
+      vi.mocked(fetchPlugins).mockResolvedValue([plugin(1), failedRow()])
+      const first = mountPage(makeInstance().instance)
+      await first.loadData()
+
+      first.dismissFailedInstall('hello-dolly')
+      expect(first.failedInstalls.value).toEqual([])
+
+      const again = mountPage(makeInstance().instance)
+      await again.loadData()
+      expect(again.failedInstalls.value).toEqual([])
+    })
+
+    it('shows a later failure of a dismissed install again (a new reason, or a new install since)', async () => {
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([failedRow()]).mockResolvedValueOnce([failedRow('Another reason.')])
+      const page = mountPage(makeInstance().instance)
+      await page.loadData()
+      page.dismissFailedInstall('hello-dolly')
+
+      await page.loadData()
+      expect(page.failedInstalls.value).toEqual([{ name: 'hello-dolly', title: 'hello-dolly', message: 'Another reason.' }])
+
+      page.dismissFailedInstall('hello-dolly')
+      page.rememberInstalling({ ...repo('hello-dolly'), name: 'Hello Dolly' })
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([failedRow('Another reason.')])
+      await page.loadData()
+      expect(page.failedInstalls.value).toEqual([{ name: 'hello-dolly', title: 'Hello Dolly', message: 'Another reason.' }])
+    })
+
+    it('keeps the dismissal to its own project', async () => {
+      vi.mocked(fetchPlugins).mockResolvedValue([failedRow()])
+      const page = mountPage(makeInstance().instance)
+      await page.loadData()
+      page.dismissFailedInstall('hello-dolly')
+
+      const other = ref({ id: 8, setPluginsData: vi.fn(), setPluginItem: vi.fn() }) as unknown as Ref<InstanceResource>
+      const otherPage = mountPage(other)
+      await otherPage.loadData()
+      expect(otherPage.failedInstalls.value.map(item => item.name)).toEqual(['hello-dolly'])
+    })
+  })
+
   describe('plugin-item-changed (Echo)', () => {
     it('replaces the plugin in the full list and hands it to the instance', async () => {
       const list = [plugin(1), plugin(2), plugin(3)]
@@ -265,6 +327,37 @@ describe('usePluginsPage', () => {
       expect(fetchPlugins).toHaveBeenCalledTimes(2)
       expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01'])
       expect(setPluginsData).toHaveBeenLastCalledWith([plugin(1)])
+    })
+
+    it('a failed install that left no plugin shows on the page with the reason the reload brings', async () => {
+      const reason = 'Hello Dolly is already installed (as "hello"). Activate it on the Installed tab instead of installing a second copy.'
+      const failedRow = { name: 'hello-dolly', title: null, version: null, status: null, application_id: 7, async_status: { install: 'failed' }, async_message: reason } as unknown as InstalledPlugin
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1)]).mockResolvedValueOnce([plugin(1), failedRow])
+      const { instance } = makeInstance()
+      const page = mountPage(instance)
+      await page.loadData()
+      page.rememberInstalling({ ...repo('hello-dolly'), name: 'Hello Dolly' })
+
+      emit('plugin-item-changed', { name: 'hello-dolly', version: null, status: null, application_id: 7, async_status: { install: 'failed' } })
+      expect(page.failedInstalls.value).toEqual([{ name: 'hello-dolly', title: 'Hello Dolly', message: null }])
+      await flush()
+
+      expect(fetchPlugins).toHaveBeenCalledTimes(2)
+      expect(page.failedInstalls.value).toEqual([{ name: 'hello-dolly', title: 'Hello Dolly', message: reason }])
+      expect(page.allItems.value.map(item => item.name)).toEqual(['plugin-01'])
+    })
+
+    it('a new install of a plugin whose install failed takes it off the failed list', async () => {
+      const failedRow = { name: 'hello-dolly', title: null, version: null, status: null, application_id: 7, async_status: { install: 'failed' }, async_message: 'Refused.' } as unknown as InstalledPlugin
+      vi.mocked(fetchPlugins).mockResolvedValueOnce([plugin(1), failedRow])
+      const { instance } = makeInstance()
+      const page = mountPage(instance)
+      await page.loadData()
+      expect(page.failedInstalls.value.map(item => item.name)).toEqual(['hello-dolly'])
+
+      emit('plugin-item-changed', { name: 'hello-dolly', application_id: 7, async_status: { install: 'pending' } })
+
+      expect(page.failedInstalls.value).toEqual([])
     })
 
     it('a failed install of a plugin WordPress lists keeps its row', async () => {

@@ -118,3 +118,11 @@ export function planMassDelete (selected: readonly InstalledTheme[], all: readon
     skippedActive: selected.find(item => item.name === active.name) ?? null,
   }
 }
+
+/**
+ * A failed install that left no theme: the failure row carries no `status`, as WordPress does not list the slug. It is no installed
+ * theme (no version, nothing to activate or remove), so the page shows it apart, as a failed install.
+ */
+export function failedInstallLeftNothing (theme: Pick<InstalledTheme, 'async_status'> & { status?: unknown }): boolean {
+  return theme.async_status?.install === 'failed' && !theme.status
+}

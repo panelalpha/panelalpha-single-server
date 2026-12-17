@@ -4,6 +4,13 @@
       <template v-if="!itemsLoading && items.length === 0 && !searchTerm">
         <!-- Legacy V2 .container pt 12px + .row -16px (_general.scss) = -4px above the card; V4 has no row gutter, so the offset is kept locally. -->
         <v-container class="px-0 pt-0">
+          <!-- A failed install leaves no plugin, so it can be all there is: it shows above the empty state. -->
+          <FailedPluginInstalls
+            class="mt-8 mb-n6"
+            :items="failedInstalls"
+            @dismiss="dismissFailedInstall"
+          />
+
           <v-row class="mx-0 mt-n1">
             <v-card
               class="mt-12 w-100"
@@ -61,6 +68,17 @@
             />
           </template>
         </PageTitle>
+
+        <!-- In the page's content width, as the list below (the grid and the table sit in a container too). -->
+        <v-container
+          v-if="failedInstalls.length > 0"
+          class="px-0 pb-0"
+        >
+          <FailedPluginInstalls
+            :items="failedInstalls"
+            @dismiss="dismissFailedInstall"
+          />
+        </v-container>
 
         <template v-if="showTable(listStyle, mdAndDown)">
           <PluginTable
@@ -428,6 +446,7 @@
   import PluginsIllustration from '@/shared/ui/illustrations/PluginsIllustration.vue'
   import { useSelection } from '@/shared/ui/selection/use-selection'
   import PageTitle from '@/shared/ui/title-row/PageTitle.vue'
+  import FailedPluginInstalls from './FailedPluginInstalls.vue'
   import { pluginSortKeys, selectablePlugin, showTable } from './installed-plugins'
   import { newPluginSortKeys } from './new-plugins'
   import NewPluginCard from './NewPluginCard.vue'
@@ -455,6 +474,8 @@
 
   const {
     items,
+    failedInstalls,
+    dismissFailedInstall,
     itemsTotal,
     itemsLoading,
     listStyle,

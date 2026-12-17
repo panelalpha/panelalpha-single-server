@@ -177,6 +177,14 @@
     <template v-else-if="!itemsLoading && items.length === 0 && !searchTerm">
       <!-- The tab item has `pt-1` (4 px) and the `.row` -4 px against it, so the card starts at the top (`pt-0`, no `mt-n1` as Plugins). -->
       <v-container class="px-0 pt-0 empty-container">
+        <!-- A failed install leaves no theme, so it can be all there is: it shows above the empty state. -->
+        <FailedPluginInstalls
+          class="mb-6"
+          :items="failedInstalls"
+          kind="theme"
+          @dismiss="dismissFailedInstall"
+        />
+
         <v-row class="mx-0">
           <v-card
             class="w-100"
@@ -234,6 +242,18 @@
           />
         </template>
       </PageTitle>
+
+      <!-- A theme install that failed and left nothing, with its reason, in the page's content width (as the list below). -->
+      <v-container
+        v-if="failedInstalls.length > 0"
+        class="px-0 pb-0"
+      >
+        <FailedPluginInstalls
+          :items="failedInstalls"
+          kind="theme"
+          @dismiss="dismissFailedInstall"
+        />
+      </v-container>
 
       <!-- The table replaces the grid only with the table list style and a window above 1400 px (`installed-themes.ts`). -->
       <v-container
@@ -379,6 +399,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, onMounted, ref, toRef, watch } from 'vue'
   import { useDisplay } from 'vuetify'
+  import FailedPluginInstalls from '@/views/projects/project/plugins/FailedPluginInstalls.vue'
   import ActionModalHost from '@/entities/project/ui/ActionModalHost.vue'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import ListGridSwitch from '@/shared/ui/buttons/ListGridSwitch.vue'
@@ -412,6 +433,8 @@
 
   const {
     allItems,
+    failedInstalls,
+    dismissFailedInstall,
     items,
     itemsTotal,
     itemsLoading,

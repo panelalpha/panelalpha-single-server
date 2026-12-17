@@ -4,11 +4,12 @@ import type { Ref } from 'vue'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import type { InstalledTheme, RepositoryTheme } from '@/entities/project/instance-themes.api'
 import { computed, reactive, ref, watch } from 'vue'
+import { failedInstallDismissals } from '@/views/projects/project/plugins/failed-install-dismissals'
 import { fetchFeaturedThemes, fetchThemes, searchThemes } from '@/entities/project/instance-themes.api'
-import { patchCatalogueStatus, replaceByName, visibleCatalogue } from '@/entities/project/wordpress-items'
+import { itemAsyncState, patchCatalogueStatus, replaceByName, visibleCatalogue } from '@/entities/project/wordpress-items'
 import { useAppEvent } from '@/shared/events/app-events'
 import { useDataIteratorPageState } from '@/shared/ui/data-iterator/use-data-iterator-page-state'
-import { pageThemes, themeDefaultSort } from './installed-themes'
+import { failedInstallLeftNothing, pageThemes, themeDefaultSort } from './installed-themes'
 import { newThemeDefaultSort, pageNewThemes } from './new-themes'
 
 // The page state of the installed list (`items`, `allItems`, `page`, `itemsPerPage: 6`,
@@ -32,8 +33,23 @@ function echoTheme (payload: EntityPayload, instanceId: number): InstalledTheme 
   return payload as InstalledTheme
 }
 
+/** A recent install that failed and left nothing WordPress lists: shown apart from the installed themes, with why it failed. */
+export interface FailedThemeInstall {
+  name: string
+  title: string
+  /** The panel's reason (`async_message`); null until the list brings it (the Echo body has none). */
+  message: string | null
+}
+
+const dismissals = failedInstallDismissals('client-area-dismissed-theme-installs')
+
 export function useThemesPage (instance: Ref<InstanceResource>) {
   const allItems = ref<InstalledTheme[]>([])
+  // The panel lists a failed install that left nothing for a while, with its reason. It is no theme (no version, nothing to
+  // activate or remove), so it stays out of the installed list and shows as a failed install the client can dismiss.
+  const failedRows = ref<InstalledTheme[]>([])
+  // Dismissals live in the browser storage, which is not reactive: bumped on every change so `failedInstalls` reads it again.
+  const dismissalsVersion = ref(0)
   // Starts true: the first load shows the skeletons. Later loads (after an action) keep the list on screen.
   const itemsLoading = ref(true)
   const listStyle = ref(0)
@@ -55,6 +71,39 @@ export function useThemesPage (instance: Ref<InstanceResource>) {
     page: state.page.value,
     itemsPerPage: Number(state.itemsPerPage.value),
   }))
+
+  const failedInstalls = computed<FailedThemeInstall[]>(() => {
+    void dismissalsVersion.value
+    return failedRows.value
+      .filter(row => !dismissals.isDismissed(instance.value.id, row.name, row.async_message))
+      .map(row => ({
+        name: row.name,
+        title: row.title || row.name,
+        message: typeof row.async_message === 'string' && row.async_message !== '' ? row.async_message : null,
+      }))
+  })
+
+  /** Hides the failed install for good (until it fails again with another reason, or after a new install of it). */
+  function dismissFailedInstall (name: string): void {
+    const row = failedRows.value.find(item => item.name === name)
+    if (row) {
+      dismissals.dismiss(instance.value.id, name, row.async_message)
+      dismissalsVersion.value++
+    }
+  }
+
+  /** A new install of the theme starts: its earlier failure and the dismissal of it go. */
+  function clearFailedInstall (name: string): void {
+    failedRows.value = failedRows.value.filter(item => item.name !== name)
+    dismissals.forgetDismissal(instance.value.id, name)
+    dismissalsVersion.value++
+  }
+
+  /** The panel's list: the themes go to the installed list, the failed installs that left nothing apart. */
+  function takeList (list: InstalledTheme[]): void {
+    allItems.value = list.filter(item => !failedInstallLeftNothing(item))
+    failedRows.value = list.filter(item => failedInstallLeftNothing(item))
+  }
 
   const items = computed(() => paged.value.items)
   const itemsTotal = computed(() => paged.value.itemsTotal)
@@ -82,7 +131,7 @@ export function useThemesPage (instance: Ref<InstanceResource>) {
       if (requestId !== listRequestId) {
         return
       }
-      allItems.value = list
+      takeList(list)
     } catch {
       // Returns on `response.error` with no message, as in legacy.
     } finally {
@@ -141,13 +190,27 @@ export function useThemesPage (instance: Ref<InstanceResource>) {
 
   // The catalogue entry with the slug is patched too (the install spinner). Both lists are
   // patched in full here, so the status survives a sort or a page change.
+  // A failed install that left nothing moves to the failed installs at once; the reload brings its reason (the Echo body has none).
+  // A new install clears an earlier failure of that theme: the install dialog raises the catalogue entry, whose slug is the name.
   useAppEvent('theme-item-changed', payload => {
     const theme = echoTheme(payload, instance.value.id)
     if (!theme) {
       return
     }
-    allItems.value = replaceByName(allItems.value, theme)
     newAll.value = [...patchCatalogueStatus(newAll.value, theme)]
+    if (failedInstallLeftNothing(theme)) {
+      listRequestId++
+      allItems.value = allItems.value.filter(item => item.name !== theme.name)
+      itemsLoading.value = false
+      failedRows.value = [...failedRows.value.filter(item => item.name !== theme.name), theme]
+      void loadData()
+      return
+    }
+    if (itemAsyncState(theme) === 'installing') {
+      const slug = payload?.slug
+      clearFailedInstall(typeof slug === 'string' && slug !== '' ? slug : theme.name)
+    }
+    allItems.value = replaceByName(allItems.value, theme)
   })
 
   // Request-id guard: a slow answer to an older term or to the featured list never overwrites a newer one.
@@ -203,6 +266,8 @@ export function useThemesPage (instance: Ref<InstanceResource>) {
 
   return {
     allItems,
+    failedInstalls,
+    dismissFailedInstall,
     items,
     itemsTotal,
     itemsLoading,
