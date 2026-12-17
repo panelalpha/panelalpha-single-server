@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\EngineText;
 use RuntimeException;
 
 /**
@@ -22,9 +23,14 @@ final class EngineRequestError extends RuntimeException
         parent::__construct(EngineErrors::message($engine), previous: $engine);
     }
 
+    /**
+     * The answer the caller reads: on a Client Area route a control panel's own
+     * words (its error ids, the server's login) read as the client can act on
+     * them; the report below keeps the text as it came.
+     */
     public function render(): JsonResponse
     {
-        return response()->json(['message' => $this->getMessage()], EngineErrors::status($this->engine));
+        return response()->json(['message' => EngineText::forClient($this->getMessage())], EngineErrors::status($this->engine));
     }
 
     /**

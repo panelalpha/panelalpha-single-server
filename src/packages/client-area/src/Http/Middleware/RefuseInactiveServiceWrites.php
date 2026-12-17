@@ -41,7 +41,9 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  *
  * A write to a project whose delete is under way ({@see PendingProjectDelete})
  * answers the 409 a second delete gets ({@see ProjectController::DELETE_RUNNING}),
- * before the service check.
+ * before the service check. The delete of a project whose install failed is
+ * not refused: it serves nothing, and a failed staging copy would otherwise
+ * stay until the service is active again.
  */
 final class RefuseInactiveServiceWrites
 {
@@ -127,6 +129,9 @@ final class RefuseInactiveServiceWrites
                 // the Engine's half-removed project answers unrelated errors.
                 abort(409, sprintf(ProjectController::DELETE_RUNNING, (string) $project->engine_username));
             }
+            if ($project !== null && self::removesFailedProject($route, $project)) {
+                continue;
+            }
             $refusal = $project === null ? null : $this->gate->projectRefusal($project);
             if ($refusal !== null) {
                 return $refusal;
@@ -139,6 +144,16 @@ final class RefuseInactiveServiceWrites
         }
 
         return $this->gate->serviceRefusal($user, $service);
+    }
+
+    /**
+     * The delete of a project whose install failed (a failed staging copy, a
+     * site the server never made): it serves nothing and holds nothing of the
+     * service, so its owner may remove it while the service is not active.
+     */
+    private static function removesFailedProject(Route $route, Application $project): bool
+    {
+        return $route->getActionName() === ProjectController::class.'@destroy' && $project->status === 'failed';
     }
 
     /**

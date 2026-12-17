@@ -130,6 +130,41 @@ final class InactiveServiceWritesTest extends TestCase
         $this->assertNoEngineWrite();
     }
 
+    /**
+     * A project whose install failed serves nothing and holds nothing of the
+     * service: its owner may remove it while the service is suspended, as a
+     * failed staging copy. Any other project of the service stays refused.
+     */
+    public function test_a_failed_project_of_a_refused_service_can_be_deleted(): void
+    {
+        // A staging copy whose install failed: the server never made it.
+        $failed = Application::query()->create([
+            'engine_id' => $this->site->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'failed',
+            'staging_of_id' => $this->site->id,
+            'staging_create_failed_at' => now(),
+        ]);
+        $this->refuse(projects: [$this->site->id, $failed->id]);
+        // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show (404: the project is not on the server)
+        Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(null, 404)]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-row-actions.ts:575
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:577 (a 2xx is the delete done)
+        $this->actingAs($this->user)->deleteJson("/api/projects/{$failed->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertOk();
+        $this->assertDatabaseMissing('applications', ['id' => $failed->id]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-row-actions.ts:575
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:577 (the CA shows the refusal's `message`)
+        $this->actingAs($this->user)->deleteJson("/api/projects/{$this->site->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertForbidden()
+            ->assertJsonPath('message', ServiceStatusGate::SUSPENDED);
+        $this->assertDatabaseHas('applications', ['id' => $this->site->id]);
+        Http::assertNotSent(static fn (HttpRequest $request): bool => $request->method() === 'DELETE');
+    }
+
     public function test_a_project_that_is_not_the_users_is_left_to_the_route(): void
     {
         $this->refuse(projects: [$this->site->id]);

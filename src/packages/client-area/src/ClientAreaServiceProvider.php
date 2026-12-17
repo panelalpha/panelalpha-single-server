@@ -113,7 +113,10 @@ use PanelAlpha\ClientArea\Contracts\VisitorStatistics;
 use PanelAlpha\ClientArea\Contracts\SocialLoginCredentials;
 use PanelAlpha\ClientArea\Contracts\BackupDestination;
 use PanelAlpha\ClientArea\Contracts\ReportProviderTag;
+use PanelAlpha\ClientArea\Contracts\ServerBackupSystems;
+use PanelAlpha\ClientArea\Contracts\ServerTextForClients;
 use PanelAlpha\ClientArea\Contracts\ServerTypes;
+use PanelAlpha\ClientArea\Hosting\EngineBackupSystems;
 use PanelAlpha\ClientArea\Hosting\EngineServerTypes;
 use PanelAlpha\ClientArea\Contracts\BackupLimits;
 use PanelAlpha\ClientArea\Contracts\PrimaryDomainSwitcher;
@@ -200,6 +203,7 @@ use PanelAlpha\ClientArea\McpOAuth\PassportKeys;
 use PanelAlpha\ClientArea\McpOAuth\RotatingRefreshTokenRepository;
 use PanelAlpha\ClientArea\UserApi\McpRouter;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\VerbatimServerText;
 use Carbon\CarbonInterval;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Http\Kernel as FoundationHttpKernel;
@@ -477,6 +481,11 @@ class ClientAreaServiceProvider extends ServiceProvider
         // The type of a project's server: an Engine (Multi binds the
         // control-panel types).
         $this->app->bindIf(ServerTypes::class, EngineServerTypes::class);
+        // Whether that server makes its own backups (Multi binds WP Cloud's).
+        $this->app->bindIf(ServerBackupSystems::class, EngineBackupSystems::class);
+        // How a server's own failure text reads in the Client Area: an Engine's as
+        // it is (Multi binds the control panels' wording).
+        $this->app->bindIf(ServerTextForClients::class, VerbatimServerText::class);
 
         // The schedule a project without one starts from (none in the controller:
         // the Community edition binds the Settings defaults of its own projects).
