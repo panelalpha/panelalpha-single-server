@@ -5,9 +5,13 @@ namespace PanelAlpha\Community;
 use Closure;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Foundation\Exceptions\Handler;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route as RoutingRoute;
+use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -52,11 +56,13 @@ use PanelAlpha\Community\Jobs\DiscardUnusedBackupStores;
 use PanelAlpha\Community\Mcp\Tools\FreeProjectMcpTools;
 use PanelAlpha\Community\Mcp\Tools\Server\ServerEngineTools;
 use PanelAlpha\Community\Mcp\Tools\ServerMcpTools;
+use PanelAlpha\Community\Setup\SetupAlreadyDone;
 use PanelAlpha\Community\Setup\SingleUserCommunityPanel;
 use PanelAlpha\Community\Setup\UsersTableSetupState;
 use PanelAlpha\Community\Tasks\EngineTaskList;
 use PanelAlpha\Hub\Contracts\HubPanel;
 use PanelAlpha\Hub\Contracts\HubSettings;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * The Community panel: one user on one Engine, set up by its first sign-up.
@@ -134,6 +140,7 @@ class CommunityServiceProvider extends ServiceProvider
             : $app->make(ProjectTaskList::class));
 
         $this->registerRoutes();
+        $this->registerSetupDoubleSubmitAnswer();
         // The owner's REST and MCP keys, as in the paid editions.
         UserApiRegistrar::register();
 
@@ -182,6 +189,31 @@ class CommunityServiceProvider extends ServiceProvider
         $catalogue->register(...ServerMcpTools::TOOLS, ...FreeProjectMcpTools::TOOLS, ...ServerEngineTools::TOOLS);
         // A domain's Cloudflare CDN is a paid edition's.
         $catalogue->withdraw(CdnGetTool::NAME, CdnPurgeTool::NAME, CdnSecurityLevelSetTool::NAME);
+    }
+
+    /**
+     * A double-submitted setup form: the first request's login replaces the
+     * session the others carry, so their CSRF check fails with a 419 although
+     * the setup is done. They get the 409 a later submit gets.
+     */
+    private function registerSetupDoubleSubmitAnswer(): void
+    {
+        $this->callAfterResolving(ExceptionHandler::class, static function (ExceptionHandler $handler): void {
+            if (! $handler instanceof Handler) {
+                return;
+            }
+            $handler->renderable(static function (HttpException $e, Request $request): ?JsonResponse {
+                if (! $e->getPrevious() instanceof TokenMismatchException || ! $request->routeIs('community.setup.store')) {
+                    return null;
+                }
+                $state = app(SetupState::class);
+                if ($state->required() || $state->blocked()) {
+                    return null;
+                }
+
+                return new JsonResponse(['message' => (new SetupAlreadyDone)->getMessage()], 409);
+            });
+        });
     }
 
     private function registerRateLimiters(): void

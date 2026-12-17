@@ -6,6 +6,8 @@ use App\Http\Middleware\AddPanelUrlToStatefulDomains;
 use App\Models\User;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Encryption\Encrypter;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
@@ -144,6 +146,35 @@ class SetupTest extends TestCase
         $this->assertDatabaseCount('users', 1);
     }
 
+    public function test_a_double_submit_that_lost_its_session_to_the_first_answers_409(): void
+    {
+        // Laravel skips CSRF under PHPUnit; the setup's 419 needs the real check.
+        $this->app->bind(PreventRequestForgery::class, fn ($app) => new class($app, $app->make(Encrypter::class)) extends PreventRequestForgery
+        {
+            protected function runningUnitTests(): bool
+            {
+                return false;
+            }
+        });
+
+        // Before the setup a token that does not match is still a 419.
+        $this->withHeader('X-CSRF-TOKEN', 'not-the-token')->submit()->assertStatus(419);
+        $this->assertDatabaseCount('users', 0);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:220
+        $this->get('/api/csrf-cookie');
+        $token = (string) $this->app['session.store']->token();
+        $this->withHeader('X-CSRF-TOKEN', $token)->submit()->assertCreated();
+
+        // The second click carries the token of the session the first one's login replaced.
+        $this->withHeader('X-CSRF-TOKEN', $token)->submit()
+            // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the 409 status)
+            ->assertStatus(409)
+            ->assertExactJson(['message' => 'The setup is already done.']);
+
+        $this->assertDatabaseCount('users', 1);
+    }
+
     public function test_a_held_lock_answers_409(): void
     {
         $lock = Cache::lock('community:first-user', 30);
@@ -169,6 +200,17 @@ class SetupTest extends TestCase
         $this->submit(['email' => 'not-an-email'])
             // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the validation errors)
             ->assertStatus(422)->assertJsonValidationErrors('email');
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_a_server_name_with_control_or_text_direction_characters_answers_422(): void
+    {
+        foreach (["hunt\u{0}evil", "hunt\u{202E}evil"] as $name) {
+            $this->submit(['server_name' => $name])
+                // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the validation errors)
+                ->assertStatus(422)->assertJsonValidationErrors('server_name');
+        }
 
         $this->assertDatabaseCount('users', 0);
     }

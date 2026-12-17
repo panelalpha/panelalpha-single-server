@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'panel_version' => env('PANELALPHA_VERSION', '2.0.0'),
+    'panel_version' => env('PANELALPHA_VERSION', '2.0.1'),
 
     /*
      * The entrypoint writes this file when PANELALPHA_USER_EMAIL /
