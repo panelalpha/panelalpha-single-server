@@ -147,7 +147,7 @@
   --v-deploy-log-text: #1b2420;
   // Fixed literal rgba(7, 192, 126, a), not the brand colour. RGB channels for rgba(var(--v-deploy-accent), a).
   --v-deploy-accent: 7, 192, 126;
-  // `.custom-info-label` chip "Used: X of Y": fixed #EBF2FD in both themes.
+  // `.custom-info-label` chip "Used: X of Y": light value, 4.5:1 or more with the light `text-info` #005EEA.
   --v-custom-info-label-bg: #EBF2FD;
   // Hit area of the card hover overlay.
   --v-card-hit-overlay: rgba(255, 255, 255, 0.01);
@@ -381,8 +381,8 @@
   --v-deploy-log-text: #1b2420;
   // Fixed literal rgba(7, 192, 126, a), not the brand colour. RGB channels for rgba(var(--v-deploy-accent), a).
   --v-deploy-accent: 7, 192, 126;
-  // `.custom-info-label` chip "Used: X of Y": fixed #EBF2FD in both themes.
-  --v-custom-info-label-bg: #EBF2FD;
+  // `.custom-info-label` chip "Used: X of Y": a solid dark blue (not an alpha tint) so it looks the same on the page and on a card; 4.76:1 with the dark `text-info` #0C9EF1.
+  --v-custom-info-label-bg: #1A2E40;
   // Hit area of the card hover overlay.
   --v-card-hit-overlay: rgba(255, 255, 255, 0.01);
   // Import step icon stroke.
@@ -559,13 +559,36 @@
   // (app-lite has no dark override); `--v-text-darken1` (#FFFFFF in dark) and `--v-warning-base` (#FFC107 in dark) would change the list in dark.
   --v-security-modal-list-text: #333342;
   --v-security-modal-list-bullet: #FF7A2F;
-  // Code editor surface: legacy CodeMirror 5 `default` theme in both themes (`theme: 'default'`, `codemirror ^5.65.1`).
-  // Values from the deployed legacy `/fm/` chunk: `.CodeMirror{color:#000}`, `.CodeMirror-gutters{border-right:1px solid #ddd;background-color:#f7f7f7}`, `.CodeMirror-linenumber{color:#999}`. Static: legacy has no dark override.
+}
+
+.v-theme--light {
+  // Code editor surface, light: the legacy CodeMirror 5 `default` theme (`theme: 'default'`, `codemirror ^5.65.1`).
+  // Values from the deployed legacy `/fm/` chunk: `.CodeMirror{color:#000}`, `.CodeMirror-gutters{border-right:1px solid #ddd;background-color:#f7f7f7}`, `.CodeMirror-linenumber{color:#999}`.
   --v-fm-editor-bg: #FFFFFF;
   --v-fm-editor-text: #000000;
   --v-fm-editor-gutter-bg: #F7F7F7;
   --v-fm-editor-gutter-border: #DDDDDD;
   --v-fm-editor-line-number: #999999;
+}
+
+.v-theme--dark {
+  // Code editor surface, dark: the panel surface colours with One Dark text and syntax colours (base#421 note 618113).
+  // Selection and syntax tokens exist only here, because only the dark editor extensions use them.
+  --v-fm-editor-bg: #21212B; // panel `--v-body-base` in dark
+  --v-fm-editor-gutter-bg: #21212B;
+  --v-fm-editor-gutter-border: #49495F; // panel `--v-gray-lighten4` in dark
+  --v-fm-editor-line-number: #7B7A8B; // panel `--v-gray-lighten3` in dark
+  --v-fm-editor-text: #ABB2BF; // One Dark ivory (the caret stays white: the CodeMirror dark default)
+  --v-fm-editor-selection: #3E4451;
+  --v-fm-editor-syntax-keyword: #C678DD;
+  --v-fm-editor-syntax-name: #E06C75;
+  --v-fm-editor-syntax-function: #61AFEF;
+  --v-fm-editor-syntax-constant: #D19A66;
+  --v-fm-editor-syntax-type: #E5C07B;
+  --v-fm-editor-syntax-operator: #56B6C2;
+  --v-fm-editor-syntax-string: #98C379;
+  --v-fm-editor-syntax-comment: #7D8799;
+  --v-fm-editor-syntax-invalid: #FFFFFF;
 }
 
 // Working bar fill in brand colour: `&:before` / `&:after`

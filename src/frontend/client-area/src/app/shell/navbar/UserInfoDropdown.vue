@@ -21,7 +21,7 @@
         <v-icon
           v-if="!mobile"
           class="button-activator__chevron"
-          color="black"
+          color="darkicon"
           size="20"
         >
           $chevrondown

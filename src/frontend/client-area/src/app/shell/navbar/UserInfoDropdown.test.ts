@@ -228,6 +228,16 @@ describe('UserInfoDropdown activator name', () => {
   })
 })
 
+// A fixed `black` ignores the theme: `darkicon` is `#21212B` in light and white in dark, like the bell next to it.
+describe('UserInfoDropdown chevron colour', () => {
+  it('follows the theme (text-darkicon) and is not fixed to black', async () => {
+    const { wrapper } = await openMenu({ ...editionApp('single-server-pro'), single_server: { active: true } })
+    const chevron = wrapper.get('.button-activator__chevron')
+    expect(chevron.classes()).toContain('text-darkicon')
+    expect(chevron.classes()).not.toContain('text-black')
+  })
+})
+
 // The row is the control: one click anywhere on it (the label, the switch) and Enter/Space each toggle the mode once, and
 // the switch inside only shows the state, so a screen reader meets a single switch that says what it controls.
 describe('UserInfoDropdown mode row', () => {

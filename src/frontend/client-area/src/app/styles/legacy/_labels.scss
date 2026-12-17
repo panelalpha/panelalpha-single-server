@@ -74,7 +74,7 @@
   font-size: v.$font-size-sm;
   line-height: 21px;
   font-weight: 700;
-  background: #EBF2FD;
+  background: var(--v-custom-info-label-bg);
 
   .v-icon {
     cursor: pointer;
