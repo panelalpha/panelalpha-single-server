@@ -9,7 +9,7 @@
       class="fm-selected-list__row"
     >
       <v-icon
-        class="fm-selected-list__icon"
+        color="var(--v-gray-lighten1)"
         :icon="fileTypeInfo(item).icon"
         size="18"
       />
@@ -52,10 +52,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.fm-selected-list__icon {
-  color: var(--v-gray-lighten1);
 }
 
 .fm-selected-list__name {

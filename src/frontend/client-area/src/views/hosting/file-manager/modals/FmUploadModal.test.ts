@@ -46,6 +46,18 @@ describe('FmUploadModal', () => {
     wrapper.unmount()
   })
 
+  it('shows grey row icons', async () => {
+    const wrapper = await mountKit(FmUploadModal, { global: { plugins: [pinia] }, attachTo: document.body })
+    await flushPromises()
+
+    select([sized('a.bin', 10)])
+    await flushPromises()
+
+    const icon = document.querySelector('[data-testid="fm-upload-row"] .v-icon')
+    expect(icon?.getAttribute('style')).toContain('color: var(--v-gray-lighten1)')
+    wrapper.unmount()
+  })
+
   it('blocks the upload when the sum of the selected files is above the limit', async () => {
     const wrapper = await mountKit(FmUploadModal, { global: { plugins: [pinia] }, attachTo: document.body })
     await flushPromises()

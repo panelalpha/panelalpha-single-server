@@ -30,9 +30,22 @@ export function clipboardRows (clipboard: FmClipboard | null): FmClipboardRow[] 
   return [...directories, ...files]
 }
 
-/** The icon and the label key of the clipboard type (shown as the title of the icon). */
-export function clipboardTypeInfo (type: FmClipboard['type']): { icon: string, label: string } {
+/** The icon of the clipboard type and the key of its summary text ("Copied: N items"). */
+export function clipboardTypeInfo (type: FmClipboard['type']): { icon: string, summary: string } {
   return type === 'copy'
-    ? { icon: '$copy', label: 'button.copy' }
-    : { icon: '$cut', label: 'button.fileManager.cut' }
+    ? { icon: '$copy', summary: 'message.fileManager.clipboard.copied' }
+    : { icon: '$cut', summary: 'message.fileManager.clipboard.cut' }
+}
+
+/** The header of the clipboard dialog: the type icon, the summary key and the number of items. Null when empty. */
+export function clipboardSummary (clipboard: FmClipboard | null): { icon: string, key: string, count: number } | null {
+  if (clipboard === null) {
+    return null
+  }
+  const count = clipboardRows(clipboard).length
+  if (count === 0) {
+    return null
+  }
+  const info = clipboardTypeInfo(clipboard.type)
+  return { icon: info.icon, key: info.summary, count }
 }

@@ -44,6 +44,7 @@
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   import { useTranslation } from 'i18next-vue'
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+  import { useTheme } from 'vuetify'
   import * as fmApi from '@/views/hosting/file-manager/file-manager.api'
   import { useFileManagerStore } from '@/views/hosting/file-manager/file-manager.store'
   import { fmResultText } from '@/views/hosting/file-manager/fm-response'
@@ -74,10 +75,13 @@
   const submitting = ref(false)
   let disposed = false
 
+  const theme = useTheme()
+
   const editor = useCodeEditor(host, {
     text,
     extension: ref(item?.type === 'file' ? item.extension : ''),
     readOnly,
+    dark: computed(() => theme.global.current.value.dark),
     // A chunk that does not load (for example after a deploy) is the same failure as an unreadable file: an alert and a close.
     onError: () => {
       if (!disposed) {

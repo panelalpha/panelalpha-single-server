@@ -50,6 +50,18 @@ describe('FmDeleteModal', () => {
     wrapper.unmount()
   })
 
+  it('shows grey row icons', async () => {
+    const store = useFileManagerStore()
+    store.directories = [folder('docs')]
+    store.select(folder('docs'))
+    const wrapper = await mountKit(FmDeleteModal, { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    const icon = document.querySelector('[data-testid="fm-selected-list"] .v-icon')
+    expect(icon?.getAttribute('style')).toContain('color: var(--v-gray-lighten1)')
+    wrapper.unmount()
+  })
+
   it('shows the empty notice and disables Delete when nothing is selected', async () => {
     const wrapper = await mountKit(FmDeleteModal, { global: { plugins: [pinia] } })
     await flushPromises()

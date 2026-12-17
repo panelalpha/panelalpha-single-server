@@ -49,7 +49,7 @@
             data-testid="fm-upload-row"
           >
             <v-icon
-              class="fm-upload__icon"
+              color="var(--v-gray-lighten1)"
               :icon="fileIcon(file.name)"
               size="18"
             />
@@ -239,10 +239,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.fm-upload__icon {
-  color: var(--v-gray-lighten1);
 }
 
 .fm-upload__name {

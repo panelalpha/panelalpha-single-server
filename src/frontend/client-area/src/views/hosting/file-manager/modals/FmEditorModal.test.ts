@@ -102,6 +102,19 @@ describe('FmEditorModal', () => {
     wrapper.unmount()
   })
 
+  it('follows the app theme: light editor by default, dark editor after the theme switches', async () => {
+    setup('a.txt', 'txt')
+    vi.mocked(fmApi.downloadText).mockResolvedValue({ ok: true, text: 'hello' })
+    const wrapper = await mountKit(FmEditorModal, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const view = await editorView()
+    expect(view.state.facet(EditorView.darkTheme)).toBe(false)
+
+    wrapper.vm.$vuetify.theme.global.name = 'dark'
+    await vi.waitFor(() => expect(view.state.facet(EditorView.darkTheme)).toBe(true))
+    wrapper.unmount()
+  })
+
   it('keeps Submit disabled until the text differs from the loaded one', async () => {
     setup('notes.txt', 'txt')
     vi.mocked(fmApi.downloadText).mockResolvedValue({ ok: true, text: 'hello' })

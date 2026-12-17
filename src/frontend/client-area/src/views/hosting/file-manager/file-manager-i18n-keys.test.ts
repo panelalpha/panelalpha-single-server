@@ -25,6 +25,13 @@ function flatten (node: unknown, prefix = '', out: Flat = {}): Flat {
 const app = flatten(JSON.parse(readFileSync(join(fixtureRoot, 'translation.en.json'), 'utf8')))
 const lite = flatten(JSON.parse(readFileSync(join(fixtureRoot, 'lite/translation.en.json'), 'utf8')))
 
+const hasKey = (flat: Flat, key: string) => key in flat || `${key}_one` in flat || `${key}_other` in flat
+
+const PLURAL_KEYS = [
+  'message.fileManager.clipboard.copied',
+  'message.fileManager.clipboard.cut',
+]
+
 const KEYS = [
   'heading.hosting.fileManager.permissions.title',
   'heading.hosting.fileManager.fetchUrl.title',
@@ -65,5 +72,17 @@ describe('file manager i18n keys', () => {
 
   it.each(KEYS)('%s exists in the lite fixture', key => {
     expect(key in lite).toBe(true)
+  })
+
+  it.each(PLURAL_KEYS)('%s exists in the app fixture', key => {
+    expect(hasKey(app, key)).toBe(true)
+    expect(`${key}_one` in app).toBe(true)
+    expect(`${key}_other` in app).toBe(true)
+  })
+
+  it.each(PLURAL_KEYS)('%s exists in the lite fixture', key => {
+    expect(hasKey(lite, key)).toBe(true)
+    expect(`${key}_one` in lite).toBe(true)
+    expect(`${key}_other` in lite).toBe(true)
   })
 })

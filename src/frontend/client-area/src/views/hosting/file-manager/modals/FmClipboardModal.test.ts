@@ -37,6 +37,25 @@ describe('FmClipboardModal', () => {
     wrapper.unmount()
   })
 
+  it('shows a header with the summary and a grey icon, and grey row icons', async () => {
+    const store = useFileManagerStore()
+    store.clipboard = { type: 'copy', directories: ['docs'], files: ['a.png'] }
+    const wrapper = await mountKit(FmClipboardModal, { props: { open: true }, global: { plugins: [pinia] }, attachTo: document.body })
+    await flushPromises()
+
+    const header = document.querySelector<HTMLElement>('[data-testid="fm-clipboard-type"]')
+    expect(header?.textContent).toContain('message.fileManager.clipboard.copied')
+    expect(header?.querySelector('.v-icon')?.getAttribute('style')).toContain('color: var(--v-gray-lighten1)')
+
+    const rowIcons = document.querySelectorAll('[data-testid="fm-clipboard-row"] > .v-icon')
+    expect(rowIcons).toHaveLength(2)
+    for (const icon of rowIcons) {
+      expect(icon.getAttribute('style')).toContain('color: var(--v-gray-lighten1)')
+    }
+    expect(document.querySelectorAll('.fm-clipboard__body > .fm-clipboard__type')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('clears the whole clipboard with the Clear button', async () => {
     const store = useFileManagerStore()
     store.clipboard = { type: 'copy', directories: [], files: ['a.png'] }

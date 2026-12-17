@@ -20,14 +20,17 @@
           class="fm-clipboard__body"
         >
           <div
+            v-if="summary"
             class="fm-clipboard__type"
             data-testid="fm-clipboard-type"
-            :title="typeTitle"
           >
             <v-icon
-              :icon="typeIcon"
+              color="var(--v-gray-lighten1)"
+              :icon="summary.icon"
               size="18"
             />
+
+            <span>{{ t(summary.key, { count: summary.count }) }}</span>
           </div>
 
           <div
@@ -37,7 +40,7 @@
             data-testid="fm-clipboard-row"
           >
             <v-icon
-              class="fm-clipboard__icon"
+              color="var(--v-gray-lighten1)"
               :icon="row.icon"
               size="18"
             />
@@ -69,11 +72,12 @@
 <script lang="ts" setup>
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   // The disk badge is left out (the disk is always `local` here).
-  // Rows and the type come from fm-clipboard.ts; the buttons are the modal buttons of BasicModal (Clear is red, Cancel is text).
+  // The icons use the `color` prop (inline style): the global icon rule in legacy/_icons.scss beats a scoped class (same as FmManager.vue).
+  // Rows and the header summary come from fm-clipboard.ts; the buttons are the modal buttons of BasicModal (Clear is red, Cancel is text).
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import { useFileManagerStore } from '@/views/hosting/file-manager/file-manager.store'
-  import { clipboardRows, clipboardTypeInfo } from '@/views/hosting/file-manager/fm-clipboard'
+  import { clipboardRows, clipboardSummary } from '@/views/hosting/file-manager/fm-clipboard'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
@@ -91,14 +95,7 @@
 
   const rows = computed(() => clipboardRows(store.clipboard))
 
-  const typeIcon = computed(() => (store.clipboard ? clipboardTypeInfo(store.clipboard.type).icon : ''))
-
-  const typeTitle = computed(() => {
-    if (!store.clipboard) {
-      return ''
-    }
-    return `${t('table.header.type')} - ${t(clipboardTypeInfo(store.clipboard.type).label)}`
-  })
+  const summary = computed(() => clipboardSummary(store.clipboard))
 
   const buttons = computed<ModalButton[]>(() => [
     { id: 'clear', label: t('button.fileManager.clear'), color: 'error', disabled: store.clipboard === null },
@@ -122,7 +119,9 @@
 
 .fm-clipboard__type {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
   color: var(--v-gray-lighten1);
 }
 
@@ -131,10 +130,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.fm-clipboard__icon {
-  color: var(--v-gray-lighten1);
 }
 
 .fm-clipboard__name {

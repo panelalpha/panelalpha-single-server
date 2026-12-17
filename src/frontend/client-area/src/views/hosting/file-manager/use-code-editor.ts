@@ -1,5 +1,7 @@
-import type { ChangeSet, Text } from '@codemirror/state'
+import type { TagStyle } from '@codemirror/language'
+import type { ChangeSet, Compartment, Extension, Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
+import type { tags } from '@lezer/highlight'
 import { onScopeDispose, ref, type Ref, watch } from 'vue'
 import { editorLanguageFor } from './fm-editor-language'
 
@@ -8,6 +10,8 @@ export interface CodeEditorOptions {
   extension: Ref<string>
   /** Read at each build (not watched): a read-only editor cannot change its text. */
   readOnly?: Ref<boolean>
+  /** The app theme is dark. Read at each build and watched: a change swaps the theme and the highlighting without a rebuild. Default: light. */
+  dark?: Ref<boolean>
   /** The editor could not be built (a core or language chunk failed to load); the caller shows the failure. */
   onError?: (error: unknown) => void
 }
@@ -66,7 +70,7 @@ function trackLineBreaks (breaks: readonly LineBreak[], changes: ChangeSet): Lin
 }
 
 /**
- * Surface of the editor: the legacy CodeMirror 5 `default` theme, the same in light and dark (tokens `--v-fm-editor-*`).
+ * Light surface of the editor: the legacy CodeMirror 5 `default` theme (tokens `--v-fm-editor-*`, values per theme in `themes-variables.scss`).
  * Kept as plain data so the core stays in its dynamic import; `build` turns it into `EditorView.theme`.
  */
 export const fmEditorTheme: Record<string, Record<string, string>> = {
@@ -80,10 +84,53 @@ export const fmEditorTheme: Record<string, Record<string, string>> = {
   },
 }
 
+/** Dark surface: the rules of the light one plus the selection colour (the editor has no drawn selection, so the native one is styled). */
+export const fmEditorDarkTheme: Record<string, Record<string, string>> = {
+  ...fmEditorTheme,
+  '.cm-content ::selection': { backgroundColor: 'var(--v-fm-editor-selection)' },
+}
+
 /**
- * Mounts a CodeMirror 6 editor in `host` for `options.text` (legacy line numbers and history, no wrapping, legacy surface in both themes).
+ * Dark syntax colours, grouped like `@codemirror/theme-one-dark`, but every colour is a syntax token of the dark theme.
+ * Plain data again: it takes the `tags` of the dynamic `@lezer/highlight` import, so the import stays out of the File Manager chunk.
+ */
+export function fmEditorDarkHighlight (t: typeof tags): TagStyle[] {
+  const tokens = {
+    keyword: 'var(--v-fm-editor-syntax-keyword)',
+    name: 'var(--v-fm-editor-syntax-name)',
+    function: 'var(--v-fm-editor-syntax-function)',
+    constant: 'var(--v-fm-editor-syntax-constant)',
+    type: 'var(--v-fm-editor-syntax-type)',
+    operator: 'var(--v-fm-editor-syntax-operator)',
+    string: 'var(--v-fm-editor-syntax-string)',
+    comment: 'var(--v-fm-editor-syntax-comment)',
+    invalid: 'var(--v-fm-editor-syntax-invalid)',
+  }
+  const color = (name: keyof typeof tokens): string => tokens[name]
+  return [
+    { tag: t.keyword, color: color('keyword') },
+    { tag: [t.name, t.deleted, t.character, t.propertyName, t.macroName], color: color('name') },
+    { tag: [t.function(t.variableName), t.labelName], color: color('function') },
+    { tag: [t.color, t.constant(t.name), t.standard(t.name), t.atom, t.bool, t.special(t.variableName)], color: color('constant') },
+    { tag: [t.definition(t.name), t.separator], color: 'var(--v-fm-editor-text)' },
+    { tag: [t.typeName, t.className, t.number, t.changed, t.annotation, t.modifier, t.self, t.namespace], color: color('type') },
+    { tag: [t.operator, t.operatorKeyword, t.url, t.escape, t.regexp, t.special(t.string)], color: color('operator') },
+    { tag: [t.meta, t.comment], color: color('comment') },
+    { tag: t.strong, fontWeight: 'bold' },
+    { tag: t.emphasis, fontStyle: 'italic' },
+    { tag: t.strikethrough, textDecoration: 'line-through' },
+    { tag: t.link, color: color('comment'), textDecoration: 'underline' },
+    { tag: t.heading, fontWeight: 'bold', color: color('name') },
+    { tag: [t.processingInstruction, t.string, t.inserted], color: color('string') },
+    { tag: t.invalid, color: color('invalid') },
+  ]
+}
+
+/**
+ * Mounts a CodeMirror 6 editor in `host` for `options.text` (legacy line numbers and history, no wrapping; the legacy light surface, or the dark one when `options.dark` is true).
  * The core and the language are imported dynamically, so they stay out of the File Manager chunk.
  * Every change of `host`, `text` or `extension` rebuilds the editor; the editor is destroyed with the scope.
+ * A change of `dark` only reconfigures the theme of the live editor, so typed text and the undo history stay.
  */
 export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEditorOptions): CodeEditor {
   const dirty = ref(false)
@@ -95,6 +142,10 @@ export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEdito
   let generation = 0
   /** The document as loaded (CodeMirror `Text`), compared with `eq` on every change. */
   let initialDoc: Text | null = null
+  /** Builds the theme and highlighting extensions for a flag; set by the last build (it holds the dynamically loaded modules). */
+  let themeFor: ((dark: boolean) => Extension) | null = null
+  /** The slot of the live view that holds the theme and highlighting. */
+  let themeSlot: Compartment | null = null
 
   function getText (): string {
     return view ? restoreLineBreaks(view.state.doc.toString(), breaks, fallback) : baseline
@@ -104,6 +155,8 @@ export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEdito
     view?.destroy()
     view = null
     initialDoc = null
+    themeFor = null
+    themeSlot = null
     dirty.value = false
   }
 
@@ -116,11 +169,12 @@ export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEdito
     }
     const loaded = splitLineBreaks(options.text.value)
     const loader = editorLanguageFor(options.extension.value)
-    const [{ EditorView, lineNumbers, keymap }, { EditorState }, { syntaxHighlighting, defaultHighlightStyle }, { defaultKeymap, history, historyKeymap }, language] = await Promise.all([
+    const [{ EditorView, lineNumbers, keymap }, { EditorState, Compartment }, { syntaxHighlighting, defaultHighlightStyle, HighlightStyle }, { defaultKeymap, history, historyKeymap }, { tags }, language] = await Promise.all([
       import('@codemirror/view'),
       import('@codemirror/state'),
       import('@codemirror/language'),
       import('@codemirror/commands'),
+      import('@lezer/highlight'),
       loader ? loader() : Promise.resolve(null),
     ])
     if (token !== generation || host.value !== element) {
@@ -129,12 +183,17 @@ export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEdito
     baseline = options.text.value
     breaks = loaded.breaks
     fallback = baseline.includes('\r\n') ? '\r\n' : '\n'
-    const extensions = [
-      EditorView.theme(fmEditorTheme, { dark: false }),
+    const darkHighlight = HighlightStyle.define(fmEditorDarkHighlight(tags))
+    // Light is exactly the legacy editor; dark is the panel surface with the One Dark syntax colours.
+    const themeExtensions = (dark: boolean): Extension => dark
+      ? [EditorView.theme(fmEditorDarkTheme, { dark: true }), syntaxHighlighting(darkHighlight, { fallback: true })]
+      : [EditorView.theme(fmEditorTheme, { dark: false }), syntaxHighlighting(defaultHighlightStyle, { fallback: true })]
+    const slot = new Compartment()
+    const extensions: Extension[] = [
+      slot.of(themeExtensions(options.dark?.value === true)),
       lineNumbers(),
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       EditorState.readOnly.of(options.readOnly?.value === true),
       EditorView.updateListener.of(update => {
         if (update.docChanged) {
@@ -151,11 +210,20 @@ export function useCodeEditor (host: Ref<HTMLElement | null>, options: CodeEdito
     const state = EditorState.create({ doc: loaded.text, extensions })
     initialDoc = state.doc
     view = new EditorView({ parent: element, state })
+    themeFor = themeExtensions
+    themeSlot = slot
   }
 
   watch([host, options.text, options.extension], () => {
     build().catch(error => options.onError?.(error))
   }, { immediate: true, flush: 'post' })
+
+  // Not part of the rebuild watch: a theme switch must keep the typed text. Before the first build finishes there is no view; the build reads the flag.
+  watch(() => options.dark?.value === true, dark => {
+    if (view && themeFor && themeSlot) {
+      view.dispatch({ effects: themeSlot.reconfigure(themeFor(dark)) })
+    }
+  })
 
   onScopeDispose(() => {
     generation++
