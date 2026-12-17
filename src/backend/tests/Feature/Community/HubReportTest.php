@@ -107,7 +107,7 @@ class HubReportTest extends TestCase
                 ['id' => $blog, 'name' => 'blog', 'type' => 'wordpress', 'status' => 'active', 'public_url' => 'https://blog.example.com', 'domain' => 'blog.example.com', 'created_at' => null],
                 ['id' => $shop, 'name' => 'shop', 'type' => 'other', 'status' => 'suspended', 'public_url' => 'https://shop.example.com', 'domain' => 'shop.example.com', 'created_at' => null],
             ],
-            'panel_version' => '2.0.0',
+            'panel_version' => '2.0.1',
             'admin_sso_supported' => true,
             'admin_url' => 'https://panel.example.com',
             'product' => 'single-server-community',
