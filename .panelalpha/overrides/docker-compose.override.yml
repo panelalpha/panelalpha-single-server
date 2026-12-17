@@ -10,5 +10,5 @@
 services:
   app:
     container_name: panelalpha-single-server
-    image: ghcr.io/panelalpha/panel:v2.0.0
+    image: ghcr.io/panelalpha/panel:v2.0.1
     pull_policy: missing
