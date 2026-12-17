@@ -144,6 +144,52 @@ class Import1xTest extends TestCase
         $this->assertSame([], array_values(array_filter((array) $report['not_carried'], static fn (string $line): bool => str_starts_with($line, 'Backup #'))));
     }
 
+    /**
+     * 1.x `ssl_logs.ssl_order_id` has no foreign key, so a log outlives its order; and an order of a project not
+     * imported is not imported either. Here a log needs its order (`cascadeOnDelete`): such logs are left out and
+     * named in the report, not refused with the whole import.
+     */
+    public function test_rows_pointing_at_a_row_that_does_not_exist_are_left_out_and_reported(): void
+    {
+        $this->createSslTables();
+        $order = ['user_id' => 1, 'user_domain' => 'blog.example.com', 'provider_id' => 1, 'remote_order_id' => null, 'status' => 'finished', 'status_message' => null, 'domains' => ['blog.example.com'], 'details' => null, 'created_at' => '2026-01-05 00:00:00', 'updated_at' => '2026-01-05 00:00:00'];
+        $this->addTable('ssl_orders', [
+            ['id' => 1, 'server_account_id' => 20, ...$order],
+            ['id' => 2, 'server_account_id' => 22, ...$order],
+        ]);
+        $log = ['action' => 'request', 'request' => '{}', 'response' => '{}', 'time' => 0.5, 'created_at' => '2026-01-05 00:00:00', 'updated_at' => '2026-01-05 00:00:00'];
+        $this->addTable('ssl_logs', [
+            ['id' => 1, 'ssl_order_id' => 99, ...$log],
+            ['id' => 2, 'ssl_order_id' => 1, ...$log],
+            ['id' => 3, 'ssl_order_id' => 2, ...$log],
+        ]);
+
+        $this->artisan('panel:import-1x', ['export' => $this->dir])->assertSuccessful();
+
+        $this->assertSame([1], DB::table('ssl_orders')->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame([2], DB::table('ssl_logs')->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $report = (array) json_decode(File::get(storage_path('app/import-1x-report.json')), true);
+        $this->assertSame(['exported' => 3, 'imported' => 1, 'note' => '2 rows of ssl_orders rows that do not exist not imported; 1 rows read back identical'], ((array) $report['tables'])['ssl_logs']);
+    }
+
+    public function test_a_nullable_link_to_a_row_that_does_not_exist_is_cleared(): void
+    {
+        $this->createSslTables();
+        Schema::create('ssl_order_notes', function (Blueprint $t): void {
+            $t->id();
+            $t->foreignId('ssl_order_id')->nullable()->constrained('ssl_orders')->nullOnDelete();
+            $t->string('note');
+        });
+        $this->addTable('ssl_orders', []);
+        $this->addTable('ssl_order_notes', [['id' => 1, 'ssl_order_id' => 99, 'note' => 'kept']]);
+
+        $this->artisan('panel:import-1x', ['export' => $this->dir])->assertSuccessful();
+
+        $this->assertSame([['id' => 1, 'ssl_order_id' => null, 'note' => 'kept']], DB::table('ssl_order_notes')->get()->map(fn ($r) => ['id' => (int) $r->id, 'ssl_order_id' => $r->ssl_order_id, 'note' => $r->note])->all());
+        $report = (array) json_decode(File::get(storage_path('app/import-1x-report.json')), true);
+        $this->assertSame('1 links to ssl_orders rows that do not exist cleared; 1 rows read back identical', ((array) ((array) $report['tables'])['ssl_order_notes'])['note']);
+    }
+
     public function test_reads_an_export_of_a_panel_older_than_1_9(): void
     {
         $this->dropColumns('applications', ['type']);
@@ -573,6 +619,39 @@ class Import1xTest extends TestCase
         $lines = array_filter(explode("\n", File::get($file)));
         $rows = array_map(static fn (string $line): string => json_encode(array_diff_key((array) json_decode($line, true), array_flip($columns)), JSON_THROW_ON_ERROR), $lines);
         File::put($file, implode("\n", $rows)."\n");
+    }
+
+    /**
+     * admin-area-controller's SSL order tables, as its migration creates them, where this edition does not have them.
+     */
+    private function createSslTables(): void
+    {
+        if (! Schema::hasTable('ssl_orders')) {
+            Schema::create('ssl_orders', function (Blueprint $t): void {
+                $t->id();
+                $t->unsignedBigInteger('user_id')->nullable()->index();
+                $t->unsignedBigInteger('server_account_id')->index();
+                $t->string('user_domain');
+                $t->unsignedBigInteger('provider_id');
+                $t->string('remote_order_id')->nullable();
+                $t->string('status');
+                $t->text('status_message')->nullable();
+                $t->json('domains')->nullable();
+                $t->json('details')->nullable();
+                $t->timestamps();
+            });
+        }
+        if (! Schema::hasTable('ssl_logs')) {
+            Schema::create('ssl_logs', function (Blueprint $t): void {
+                $t->id();
+                $t->foreignId('ssl_order_id')->constrained('ssl_orders')->cascadeOnDelete();
+                $t->string('action');
+                $t->text('request')->nullable();
+                $t->text('response')->nullable();
+                $t->float('time')->default(0);
+                $t->timestamps();
+            });
+        }
     }
 
     /**

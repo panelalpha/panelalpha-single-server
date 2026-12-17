@@ -172,6 +172,9 @@ final class Importer
     /** @var array<string, list<array<string, mixed>>> rows of the rebuilt tables, ready to insert */
     private array $prepared = [];
 
+    /** @var list<string> the tables this import writes, parents first */
+    private array $written = [];
+
     public function __construct(private readonly EngineSystemInfo $system)
     {
         $this->report = new Report(true);
@@ -893,6 +896,7 @@ final class Importer
     private function writeTables(Export $export): void
     {
         $tables = self::inDependencyOrder([...$this->copiedTables($export), ...array_keys($this->prepared)]);
+        $this->written = $tables;
         $cleared = Schema::hasTable('engine_sync_states') ? [...$tables, 'engine_sync_states'] : $tables;
         foreach (array_reverse(self::inDependencyOrder($cleared)) as $table) {
             DB::table($table)->delete();
@@ -953,8 +957,11 @@ final class Importer
 
     private function copyTable(Export $export, string $table): void
     {
+        $parents = $this->parentKeys($table);
         $imported = 0;
         $dropped = 0;
+        /** @var array<string, array{dropped: int, cleared: int}> $orphans parent table => rows that pointed at a missing row of it */
+        $orphans = [];
         foreach ($export->rows($table) as $row) {
             $row = $this->relink($table, $row);
             if ($row === null) {
@@ -962,11 +969,85 @@ final class Importer
 
                 continue;
             }
+            $row = $this->unlinkMissingParents($table, $row, $parents, $orphans);
+            if ($row === null) {
+                continue;
+            }
             $this->insert($table, $row);
             $imported++;
         }
-        $note = $dropped > 0 ? "{$dropped} rows of projects or services not imported" : '';
-        $this->report->record($table, $export->exportedRows($table), $imported, $note);
+        $notes = $dropped > 0 ? ["{$dropped} rows of projects or services not imported"] : [];
+        foreach ($orphans as $parent => $count) {
+            if ($count['dropped'] > 0) {
+                $notes[] = "{$count['dropped']} rows of {$parent} rows that do not exist not imported";
+            }
+            if ($count['cleared'] > 0) {
+                $notes[] = "{$count['cleared']} links to {$parent} rows that do not exist cleared";
+            }
+        }
+        $this->report->record($table, $export->exportedRows($table), $imported, implode('; ', $notes));
+    }
+
+    /**
+     * The foreign keys of `$table` whose parent rows are all in place before
+     * its rows are copied: a parent this import writes earlier (dependency
+     * order), or one it does not write at all. A key to the table itself or to
+     * a table of a cycle written later is left to the final foreign key check.
+     *
+     * @return list<array{column: string, parent: string, ids: array<string, true>}>
+     */
+    private function parentKeys(string $table): array
+    {
+        $position = array_search($table, $this->written, true);
+        $keys = [];
+        foreach (Payload::objects(Schema::getForeignKeys($table)) as $key) {
+            $columns = Payload::strings($key['columns'] ?? []);
+            $parentColumns = Payload::strings($key['foreign_columns'] ?? []);
+            $parent = Payload::string($key['foreign_table'] ?? '');
+            if (count($columns) !== 1 || count($parentColumns) !== 1 || $parent === $table) {
+                continue;
+            }
+            $parentPosition = array_search($parent, $this->written, true);
+            if ($parentPosition !== false && ($position === false || $parentPosition > $position)) {
+                continue;
+            }
+            $ids = array_map(static fn (mixed $id): string => Payload::string($id), DB::table($parent)->pluck($parentColumns[0])->all());
+            $keys[] = ['column' => $columns[0], 'parent' => $parent, 'ids' => array_fill_keys($ids, true)];
+        }
+
+        return $keys;
+    }
+
+    /**
+     * 1.x declared few foreign keys, so a row can point at a row deleted long
+     * ago (an SSL order's logs outlive the order), and a row can point at one
+     * this import left out (the SSL order of a project not imported). Such a
+     * link is cleared where the column allows it; the row is dropped where it
+     * does not, as this panel would have deleted it with its parent.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  list<array{column: string, parent: string, ids: array<string, true>}>  $parents
+     * @param  array<string, array{dropped: int, cleared: int}>  $orphans
+     * @return array<string, mixed>|null
+     */
+    private function unlinkMissingParents(string $table, array $row, array $parents, array &$orphans): ?array
+    {
+        foreach ($parents as $key) {
+            $value = Payload::string($row[$key['column']] ?? null);
+            if ($value === '' || isset($key['ids'][$value])) {
+                continue;
+            }
+            $orphans[$key['parent']] ??= ['dropped' => 0, 'cleared' => 0];
+            if (! ($this->columns($table)[$key['column']]['nullable'] ?? false)) {
+                $orphans[$key['parent']]['dropped']++;
+
+                return null;
+            }
+            $orphans[$key['parent']]['cleared']++;
+            $row[$key['column']] = null;
+        }
+
+        return $row;
     }
 
     /**
@@ -1030,8 +1111,11 @@ final class Importer
             $differences = 0;
             $checked = 0;
             $columns = [];
+            $parents = $table === 'services' ? [] : $this->parentKeys($table);
+            $orphans = [];
             foreach ($export->rows($table) as $row) {
                 $row = $table === 'services' ? $row : $this->relink($table, $row);
+                $row = $row === null ? null : $this->unlinkMissingParents($table, $row, $parents, $orphans);
                 $stored = $row === null ? null : DB::table($table)->where('id', $row['id'])->first();
                 if ($row === null || $stored === null) {
                     continue;
