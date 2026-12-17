@@ -212,6 +212,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   { file: 'src/entities/api-access/risk-groups.ts', strict: true },
   // Settings > AI Console (package `panelalpha/ai-console`): the console's language model and its skills, each with its pure half beside it.
   { file: 'src/views/account/settings/ai-console/AiConsoleSettings.vue', strict: true },
+  { file: 'src/views/account/settings/ai-console/AiConsoleRemoveKeyModal.vue', strict: true },
   { file: 'src/views/account/settings/ai-console/ai-console-settings.ts', strict: true },
   { file: 'src/views/account/settings/ai-console/AiConsoleSkills.vue', strict: true },
   { file: 'src/views/account/settings/ai-console/ai-console-skills.ts', strict: true },
@@ -232,6 +233,8 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // Signed-in shell (ui-shell)
   { file: 'src/app/App.vue', strict: true },
   { file: 'src/app/shell/AppFooter.vue', strict: true },
+  { file: 'src/app/shell/demo/DemoFooter.vue', strict: true },
+  { file: 'src/app/shell/demo/DemoSendFeedbackButton.vue', strict: true },
   { file: 'src/app/shell/NewInstanceFloatingButton.vue', strict: true },
   { file: 'src/app/shell/navbar/AddNewInstanceButton.vue', strict: true },
   { file: 'src/app/shell/navbar/AdminAreaDropdown.vue', strict: true },
