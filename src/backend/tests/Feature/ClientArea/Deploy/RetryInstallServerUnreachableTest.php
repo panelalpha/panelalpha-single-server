@@ -63,6 +63,8 @@ final class RetryInstallServerUnreachableTest extends TestCase
         $this->assertContains('GET /api/projects/site1', $this->calls);
         $this->assertContains('POST /api/projects/site1/rebuild', $this->calls);
         Queue::assertPushed(InstallWordPressJob::class, 1);
+        // The retry asked for gets its own runs after a server that does not answer.
+        $this->assertArrayNotHasKey(InstallWordPressJob::SERVER_RETRIES, $application->fresh()?->wordpressInstall?->params ?? []);
     }
 
     /**
@@ -89,6 +91,8 @@ final class RetryInstallServerUnreachableTest extends TestCase
                 'dir' => '',
                 'db_prefix' => 'wp_',
                 'theme' => null,
+                // The runs queued after a server that did not answer were all used.
+                InstallWordPressJob::SERVER_RETRIES => count(InstallWordPressJob::SERVER_RETRY_DELAYS),
             ],
         ]);
 

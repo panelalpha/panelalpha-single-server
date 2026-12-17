@@ -12,6 +12,8 @@ use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
+use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
+use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\ProtectedProject;
@@ -277,6 +279,10 @@ final class DeployService
         ProtectedProject::refuse($target->engineProject());
 
         $dir = $target->archiveUploadDir();
+        // A files project the Engine is still creating names no directory yet.
+        if ($dir === null && ($target->status === 'pending' || FollowFilesCreateJob::following($target->id))) {
+            throw new EngineRequestException(409, ProvisionWaiter::STILL_CREATING);
+        }
         if ($dir === null) {
             // A classic project (the Engine's archive deploy is Dind-only) or a
             // project with no application directory: the Engine's archive

@@ -10,7 +10,9 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\DeployTaskTail;
 use PanelAlpha\ClientArea\Models\GitOperation;
 use PanelAlpha\ClientArea\Projects\GitOperationLog;
+use PanelAlpha\ClientArea\Projects\GitOperationSettlement;
 use PanelAlpha\ClientArea\Projects\GitService;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -129,6 +131,41 @@ class GitOperationLogGapsTest extends TestCase
         $operation = GitOperation::query()->firstOrFail();
         $this->assertSame(GitOperation::STATUS_SUCCESS, $operation->status);
         $this->assertNull($operation->commit_hash);
+    }
+
+    public function test_a_request_the_engine_refuses_as_busy_is_not_recorded_as_a_failed_operation(): void
+    {
+        $application = $this->application();
+
+        try {
+            $this->log()->record($application, GitOperation::ACTION_REVERT, static function (): never {
+                // Engine: core/app/Http/Controllers/User/GitController.php:413 -> GitController::revert (409 while another git task runs)
+                $busy = "Project 'site1' is busy: git revert task 55 is running.";
+
+                throw new EngineRequestException(409, $busy, engineMessage: $busy);
+            });
+            $this->fail('the refusal bubbles');
+        } catch (EngineRequestException $e) {
+            $this->assertSame(409, $e->engineStatus);
+        }
+
+        $this->assertSame(0, GitOperation::query()->count());
+    }
+
+    public function test_a_task_the_user_cancelled_is_recorded_as_cancelled(): void
+    {
+        $application = $this->application();
+        $operation = GitOperation::query()->create([
+            'application_id' => $application->id,
+            'action' => GitOperation::ACTION_BRANCH_CHANGE,
+            'status' => GitOperation::STATUS_IN_PROGRESS,
+            'engine_task_id' => 4242,
+        ]);
+
+        // Engine: core/app/Http/Controllers/TaskController.php:180 -> TaskController::show (a change-branch rebuild the user cancelled)
+        GitOperationSettlement::settle($application, $operation, ['id' => 4242, 'status' => 'cancelled', 'details' => ['error' => 'Deployment cancelled by user']]);
+
+        $this->assertSame(GitOperation::STATUS_CANCELLED, $operation->refresh()->status);
     }
 
     public function test_a_commit_date_the_panel_cannot_parse_leaves_the_time_empty(): void

@@ -10,6 +10,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Tasks\EngineTaskError;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -131,7 +132,7 @@ final class ProvisionWaiter
                 // A hiccup is not a failure.
             } catch (EngineValidationException|EngineRequestException $e) {
                 if ($e instanceof EngineValidationException || $e->engineStatus < 500) {
-                    throw ValidationException::withMessages(['domain' => [EngineErrors::message($e)]]);
+                    throw ValidationException::withMessages(['domain' => [EngineText::forClient(EngineErrors::message($e))]]);
                 }
             }
 

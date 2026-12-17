@@ -6,6 +6,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
@@ -236,6 +237,18 @@ final class WatchDeployJob implements ShouldQueue
         $application = Application::query()->find($this->applicationId);
         if ($application === null) {
             return;
+        }
+
+        // The worker running this poll died (e.g. the panel container was
+        // replaced) while the Engine deploy went on: follow it again and
+        // report its real outcome.
+        if ($exception instanceof MaxAttemptsExceededException) {
+            $startedAt = $this->startedAt > 0 ? $this->startedAt : now()->getTimestamp();
+            if (now()->getTimestamp() < $startedAt + self::WALL_CLOCK_SECONDS) {
+                $this->retryLater($application, $startedAt, $this->deployId, $this->offset, 0);
+
+                return;
+            }
         }
 
         StagedArchive::delete($application, $this->archivePath);

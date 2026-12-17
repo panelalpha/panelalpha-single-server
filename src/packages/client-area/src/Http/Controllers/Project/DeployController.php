@@ -94,10 +94,9 @@ final class DeployController extends Controller
     private function assertCustom(Application $application): void
     {
         // Deploy-log/deploy-cancel are container (DinD) only on the Engine; a
-        // classic project is refused up front. A row the Engine has not
-        // described yet (created seconds ago, its first deploy running) is not
-        // known to be classic: the Engine answers for it.
-        if ($application->isMirrored() && ! $application->isContainer()) {
+        // classic project is refused up front. A project still being created
+        // is not known to be classic: the Engine answers for it.
+        if ($application->isKnownClassic()) {
             abort(422, 'Deploys can be cancelled for container projects only.');
         }
     }

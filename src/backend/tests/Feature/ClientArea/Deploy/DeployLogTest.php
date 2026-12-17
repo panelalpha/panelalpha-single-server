@@ -15,6 +15,7 @@ use PanelAlpha\ClientArea\Projects\ProjectSourceReport;
 use PanelAlpha\ClientArea\Jobs\Application\WatchApplicationTaskJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineConnection;
@@ -714,6 +715,25 @@ class DeployLogTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload'));
     }
 
+    /** The domain step answers before the Engine created the files project: the upload says so. */
+    public function test_upload_while_the_files_project_is_still_being_created_is_409_with_that_reason(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user, ['template' => '']);
+        $application->forceFill(['status' => 'pending', 'engine_payload' => null])->save();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
+            ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
+                'CONTENT_TYPE' => 'application/octet-stream',
+            ], 'PK-zip-bytes')
+            ->assertStatus(409)
+        // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55
+            ->assertJsonPath('message', ProvisionWaiter::STILL_CREATING);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/upload'));
+    }
+
     public function test_classic_files_redeploy_is_422(): void
     {
         Queue::fake();
@@ -1071,6 +1091,24 @@ class DeployLogTest extends TestCase
             ->assertJsonPath('message', 'Deploys can be cancelled for container projects only.');
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/deploy-cancel'));
+    }
+
+    /** A git deploy's new project carries only the asked branch until the Engine describes it. */
+    public function test_cancel_of_a_container_project_whose_first_deploy_is_being_created_reaches_the_engine(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['status' => 'pending', 'engine_payload' => ['details' => ['git_branch' => 'no-parent']]])->save();
+
+        // Engine: core/app/Http/Controllers/User/DeployLogController.php:140 -> DeployLogController::cancel
+        Http::fake(['engine.example.com/api/projects/site1/deploy-cancel' => Http::response(['data' => ['cancelled' => true]])]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-deploy-logs.api.ts:62
+            ->postJson("/api/projects/{$application->id}/deploy-cancel")
+            ->assertOk();
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/projects/site1/deploy-cancel'));
     }
 
     public function test_retry_install_requires_a_failed_last_deploy(): void

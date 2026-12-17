@@ -61,6 +61,8 @@ class GitOperation extends Model
 
     public const string STATUS_FAILED = 'failed';
 
+    public const string STATUS_CANCELLED = 'cancelled';
+
     public const string STATUS_SKIPPED = GitOperationRecorder::STATUS_SKIPPED;
 
     protected $fillable = [

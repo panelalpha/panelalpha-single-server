@@ -15,6 +15,7 @@ use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Jobs\Git\WatchGitOperationJob;
@@ -1437,7 +1438,7 @@ class GitTest extends TestCase
 
         $this->actingAs($user)
         // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:103
-        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:336 (`error_code === 'git_working_tree_dirty'` opens the pull dirty dialog),
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:340 (`error_code === 'git_working_tree_dirty'` opens the pull dirty dialog),
         // packages/client-area/src/apis/Api.js:79-85 (`error_code`, the `errors` groups and `message` of the error body)
             ->postJson("/api/projects/{$application->id}/git/pull")
             ->assertStatus(422)
@@ -2367,6 +2368,53 @@ class GitTest extends TestCase
         $this->assertTrue(str_ends_with($order[0], '/site1/rebuild'));
         $this->assertTrue(str_ends_with((string) end($order), '/git/change-branch'));
         Queue::assertPushed(WatchDeployJob::class, fn (WatchDeployJob $job) => $job->taskId === 48);
+    }
+
+    /**
+     * A server that is not an Engine (a control panel) has no welcome files to
+     * settle and no rebuild: the switch goes straight to the checkout.
+     */
+    public function test_change_branch_on_a_server_that_is_not_an_engine_switches_without_a_rebuild(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->app->instance(ServerTypes::class, new class implements ServerTypes
+        {
+            public function ofServer(?int $serverId): string
+            {
+                return 'cpanel';
+            }
+
+            public function offersControlPanelSso(?int $serverId): bool
+            {
+                return true;
+            }
+
+            public function controlPanelSsoUrl(Application $application): string
+            {
+                return 'https://panel.example.test/sso';
+            }
+        });
+
+        Queue::fake();
+        $this->fakeEngineDeploys('site1');
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:162 -> GitController::commits (the branch is on the remote)
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response(['data' => [['hash' => str_repeat('a', 40), 'message' => 'Initial']]]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => ['connected' => true, 'branch' => 'main', 'repository_exists' => true, 'dirty' => false]]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:252-257 -> GitController::changeBranch (a site checkout switches at once: 200)
+            'engine.example.com/api/projects/site1/git/change-branch' => Http::response(['data' => ['connected' => true, 'branch' => 'develop', 'dirty' => false]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
+            ->assertOk();
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/site1/rebuild'));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/site1/git/change-branch') && $r['branch'] === 'develop');
     }
 
     /**

@@ -54,7 +54,7 @@ final class GitOperationSettlement
         }
 
         $operation->forceFill([
-            'status' => GitOperation::STATUS_FAILED,
+            'status' => $status === 'cancelled' ? GitOperation::STATUS_CANCELLED : GitOperation::STATUS_FAILED,
             'error_message' => EngineTaskError::message($task),
         ])->save();
     }

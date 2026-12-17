@@ -6,6 +6,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Jobs\Git\WatchGitOperationJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\GitOperation;
@@ -37,12 +38,16 @@ final class GitOperationLog implements GitOperationRecorder
         try {
             $result = $operation();
         } catch (EngineException $e) {
-            GitOperation::query()->create([
-                'application_id' => $application->id,
-                'action' => $action,
-                'status' => GitOperation::STATUS_FAILED,
-                'error_message' => EngineErrors::message($e),
-            ] + $attributes);
+            $message = EngineErrors::message($e);
+            // A busy refusal ran nothing, so it is no operation of the history.
+            if ($message !== EngineText::SAFE_REFUSAL) {
+                GitOperation::query()->create([
+                    'application_id' => $application->id,
+                    'action' => $action,
+                    'status' => GitOperation::STATUS_FAILED,
+                    'error_message' => $message,
+                ] + $attributes);
+            }
 
             throw $e;
         }

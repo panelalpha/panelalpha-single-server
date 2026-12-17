@@ -4,6 +4,7 @@ namespace Tests\Feature\ClientArea\Jobs;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -508,6 +509,48 @@ class WatchDeployJobFailuresTest extends TestCase
         (new WatchDeployJob($application->id, 7, self::FINISHED, self::FAILED, archivePath: 'project/.panelalpha-upload/site.zip'))->failed();
 
         Http::assertSent(fn ($request): bool => $request->method() === 'DELETE' && $request['path'] === 'project/.panelalpha-upload/site.zip');
+        $this->assertNotified(self::FAILED, true, 'The deploy watcher stopped.');
+    }
+
+    public function test_a_watcher_whose_worker_died_reports_the_deploy_that_finished_meanwhile(): void
+    {
+        $application = $this->bareApplication();
+        $this->fakeProjectListing();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DeployLogController.php:59 -> DeployLogController::show (the deploy ended while no worker watched it)
+            'engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => $this->page('success')]),
+        ]);
+        Queue::fake();
+        $startedAt = now()->getTimestamp() - 300;
+
+        // The worker was replaced mid-poll; the new one gives up on the reserved job.
+        (new WatchDeployJob($application->id, 7, self::FINISHED, self::FAILED, startedAt: $startedAt, deployId: 'd-1'))
+            ->failed(new MaxAttemptsExceededException('WatchDeployJob has been attempted too many times.'));
+
+        $this->assertNotNotified();
+        $followUp = null;
+        Queue::assertPushed(WatchDeployJob::class, function (WatchDeployJob $job) use (&$followUp, $startedAt): bool {
+            $followUp = $job;
+
+            return $job->deployId === 'd-1' && $job->startedAt === $startedAt;
+        });
+
+        $followUp->handle(app(ApplicationSynchronizer::class));
+
+        $this->endedAs('finished');
+        $this->assertNotified(self::FINISHED, false);
+        Event::assertNotDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $event): bool => $event->type === self::FAILED);
+    }
+
+    public function test_a_watcher_whose_worker_died_after_the_wall_clock_cap_still_fails(): void
+    {
+        $application = $this->bareApplication();
+        Queue::fake();
+
+        (new WatchDeployJob($application->id, 7, self::FINISHED, self::FAILED, startedAt: now()->getTimestamp() - WatchDeployJob::WALL_CLOCK_SECONDS, deployId: 'd-1'))
+            ->failed(new MaxAttemptsExceededException('WatchDeployJob has been attempted too many times.'));
+
+        Queue::assertNothingPushed();
         $this->assertNotified(self::FAILED, true, 'The deploy watcher stopped.');
     }
 }

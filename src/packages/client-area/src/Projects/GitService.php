@@ -15,6 +15,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\EngineClient\Support\RefusalCodes;
+use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Git\Providers\ProviderFactory;
 use PanelAlpha\ClientArea\Git\Providers\TokenRefusedException;
 use PanelAlpha\ClientArea\Git\ProviderTarget;
@@ -149,6 +150,7 @@ final class GitService
         private readonly ProviderFactory $providers,
         private readonly ApplicationSynchronizer $synchronizer,
         private readonly HookDeployFollower $hookDeploys,
+        private readonly ServerTypes $serverTypes,
     ) {}
 
     /**
@@ -1091,8 +1093,10 @@ final class GitService
     public function changeBranch(Application $application, string $branch): void
     {
         // A checkout that was never deployed still has the Engine's untracked
-        // welcome files, which make it refuse the switch.
-        if (! $this->deploys->hasGitInstall($application)
+        // welcome files, which make it refuse the switch. A server that is not
+        // an Engine has neither those files nor a rebuild.
+        if ($this->serverTypes->ofServer($application->engine_id) === ServerTypes::ENGINE
+            && ! $this->deploys->hasGitInstall($application)
             && $this->assertRemoteHasBranch($application, $branch)) {
             $this->settleCheckout($application, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
         }
