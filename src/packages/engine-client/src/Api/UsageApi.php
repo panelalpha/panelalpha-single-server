@@ -49,6 +49,21 @@ final class UsageApi
     }
 
     /**
+     * One domain's transfer, in the same bare shape as {@see bandwidth()}
+     * (Engine: core/routes/api.php `GET /projects/{username}/domains/{domain}/bandwidth`).
+     *
+     * @return array<string, mixed>
+     */
+    public function domainBandwidth(EngineProject $project, string $domain, string $start, string $end, string $groupBy): array
+    {
+        return Payload::object($this->engine->get($project->enginePath('domains/'.rawurlencode($domain).'/bandwidth'), [
+            'start' => $start,
+            'end' => $end,
+            'group_by' => $groupBy,
+        ])->json());
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function visitors(EngineProject $project, string $domain, string $start, string $end): array

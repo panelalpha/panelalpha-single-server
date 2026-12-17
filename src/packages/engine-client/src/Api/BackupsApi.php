@@ -157,8 +157,10 @@ final class BackupsApi
     /**
      * Start a backup (Engine `POST /projects/{u}/backups`, 202). `container` is
      * the Engine container id or name; `files`/`databases` default to true.
+     * `convert_from` is not an Engine field: only a control-panel server takes
+     * it (a full backup made of that incremental one).
      *
-     * @param  array{container: string, files?: bool, databases?: bool, note?: string|null}  $params
+     * @param  array{container: string, files?: bool, databases?: bool, note?: string|null, convert_from?: int}  $params
      * @return array<string, mixed>
      */
     public function create(EngineProject $project, array $params): array

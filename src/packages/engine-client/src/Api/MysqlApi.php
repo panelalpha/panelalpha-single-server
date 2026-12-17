@@ -112,12 +112,16 @@ final class MysqlApi
     }
 
     /**
-     * A single-use phpMyAdmin login token URL.
+     * A single-use phpMyAdmin login token URL. `$databaseId` is the database
+     * the user chose, as the database list gave its `id`; it is sent only
+     * when given, and a server whose phpMyAdmin opens all databases ignores it.
      *
      * @return array<string, mixed>
      */
-    public function phpmyadminSsoToken(EngineProject $project): array
+    public function phpmyadminSsoToken(EngineProject $project, ?int $databaseId = null): array
     {
-        return Payload::object($this->engine->post($project->enginePath('mysql/phpmyadmin-sso-token'))->json('data'));
+        $body = $databaseId === null ? [] : ['database_id' => $databaseId];
+
+        return Payload::object($this->engine->post($project->enginePath('mysql/phpmyadmin-sso-token'), $body)->json('data'));
     }
 }

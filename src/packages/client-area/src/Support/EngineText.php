@@ -2,7 +2,10 @@
 
 namespace PanelAlpha\ClientArea\Support;
 
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use PanelAlpha\ClientArea\Contracts\ServerTextForClients;
 use PanelAlpha\EngineClient\Support\PgsqlRefusal;
 
 /**
@@ -239,14 +242,14 @@ final class EngineText
             }
         }
 
-        $trimmed = trim($message);
+        $trimmed = trim(self::utf8($message));
 
         // A PHP error from the customer's plugin or theme is theirs to fix: keep
         // the name of the plugin or theme and drop the rest. The name comes
         // only from the error line itself, never from a stack trace frame, where
         // a plugin is often just one caller of an Engine or WP-CLI error.
         if (preg_match(self::PHP_ERROR, $trimmed) === 1) {
-            foreach (preg_split('/\R/', $trimmed) ?: [] as $line) {
+            foreach (preg_split('/\R/u', $trimmed) ?: [] as $line) {
                 $line = trim($line);
                 if (str_starts_with($line, '#') || str_starts_with($line, 'Stack trace:')) {
                     continue;
@@ -288,7 +291,7 @@ final class EngineText
         }
 
         $lines = [];
-        foreach (preg_split('/\R/', $found[2]) ?: [] as $line) {
+        foreach (preg_split('/\R/u', $found[2]) ?: [] as $line) {
             $line = trim((string) preg_replace("/ in file: '[^']*'/", '', $line));
             if ($line !== '') {
                 $lines[] = self::redact($line);
@@ -376,6 +379,66 @@ final class EngineText
     }
 
     /**
+     * A server's failure text as the Client Area shows it: what a hosting
+     * server words for its own administrator (an edition's control panel: its
+     * internal error ids, the login the panel uses on it) reads as the client
+     * can act on it ({@see ServerTextForClients}). An Admin API request keeps
+     * the text as it is: the admin reads the server's own words, and so do
+     * the admin notifications and the logs, which never call this.
+     */
+    public static function forClient(string $text): string
+    {
+        if (trim($text) === '' || self::adminRequest()) {
+            return $text;
+        }
+
+        $container = Container::getInstance();
+        if (! $container->bound(ServerTextForClients::class)) {
+            return $text;
+        }
+
+        /** @var mixed $reasons */
+        $reasons = $container->make(ServerTextForClients::class);
+
+        return $reasons instanceof ServerTextForClients ? $reasons->forClient(self::utf8($text)) : $text;
+    }
+
+    /**
+     * Each text of the list {@see forClient()}, in order; two texts that read
+     * the same afterwards are kept once.
+     *
+     * @param  list<string>  $texts
+     * @return list<string>
+     */
+    public static function allForClient(array $texts): array
+    {
+        return array_values(array_unique(array_map(self::forClient(...), $texts)));
+    }
+
+    /** The current HTTP request is one of the Admin API (`/api/admin/…`). */
+    private static function adminRequest(): bool
+    {
+        $container = Container::getInstance();
+        if (! $container->bound('request')) {
+            return false;
+        }
+        /** @var mixed $request */
+        $request = $container->make('request');
+
+        return $request instanceof Request && $request->is('api/admin', 'api/admin/*');
+    }
+
+    /**
+     * The text with every invalid UTF-8 sequence replaced: one bad byte would
+     * make the whole response or queued notification that carries it
+     * impossible to encode as JSON.
+     */
+    public static function utf8(string $text): string
+    {
+        return mb_check_encoding($text, 'UTF-8') ? $text : mb_scrub($text, 'UTF-8');
+    }
+
+    /**
      * Redact the internal fragments of a message and log the full message for
      * operators. Idempotent: the placeholders name nothing internal. Used by the
      * deploy watcher, the notifier and the auto-deploy import, where the Engine's
@@ -383,6 +446,7 @@ final class EngineText
      */
     public static function sanitize(string $message): string
     {
+        $message = self::utf8($message);
         if (! self::leaksInternals($message)) {
             return $message;
         }
@@ -399,6 +463,7 @@ final class EngineText
      */
     public static function redact(string $message): string
     {
+        $message = self::utf8($message);
         if (! self::leaksInternals($message)) {
             return $message;
         }

@@ -84,7 +84,7 @@ final class EngineErrors
      */
     public static function register(Handler $handler): void
     {
-        $handler->map(EngineValidationException::class, static fn (EngineValidationException $e): ValidationException => self::validation($e));
+        $handler->map(EngineValidationException::class, static fn (EngineValidationException $e): ValidationException => self::forClient(self::validation($e)));
         $handler->map(ProjectProtectedException::class, static fn (ProjectProtectedException $e): ValidationException => ProtectedProject::refusal());
         $handler->map(EngineRequestException::class, static fn (EngineRequestException $e): EngineRequestError => new EngineRequestError($e));
         $handler->renderable(static fn (EngineNotConfiguredException $e): JsonResponse => self::render($e));
@@ -178,6 +178,30 @@ final class EngineErrors
     public static function validation(EngineValidationException $e): ValidationException
     {
         return self::presentValidation($e)['exception'];
+    }
+
+    /**
+     * The field errors as the caller reads them: on a Client Area route a
+     * control panel's own words (its error ids, the server's login) read as
+     * the client can act on them ({@see EngineText::forClient()}); the Admin API
+     * keeps them. The same exception when nothing changes.
+     */
+    private static function forClient(ValidationException $e): ValidationException
+    {
+        /** @var array<string, list<string>> $errors */
+        $errors = $e->errors();
+        $changed = false;
+        foreach ($errors as $field => $messages) {
+            foreach ($messages as $i => $message) {
+                $client = EngineText::forClient($message);
+                if ($client !== $message) {
+                    $errors[$field][$i] = $client;
+                    $changed = true;
+                }
+            }
+        }
+
+        return $changed ? ValidationException::withMessages($errors)->status($e->status) : $e;
     }
 
     /**
