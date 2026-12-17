@@ -53,10 +53,37 @@ final class SocialLoginService
         'linkedin-openid' => LinkedInOpenIdProvider::class,
     ];
 
+    /** Host-only session key; no package reads it. */
+    private const string SIGN_UP_PLAN_KEY = 'social_sign_up_plan_id';
+
     public function __construct(
         private readonly StatefulGuard $guard,
         private readonly SocialUserResolver $resolver,
     ) {}
+
+    /**
+     * Ask the resolver which plan this sign-up is for and keep it for the
+     * callback. A null answer removes a plan left by an earlier click, so a
+     * login-page click never inherits one.
+     *
+     * @throws \Illuminate\Validation\ValidationException the edition refuses the plan
+     */
+    public function rememberSignUpPlan(Request $request): void
+    {
+        $planId = $this->resolver->signUpPlan($request);
+
+        if (! $request->hasSession()) {
+            return;
+        }
+
+        if ($planId === null) {
+            $request->session()->forget(self::SIGN_UP_PLAN_KEY);
+
+            return;
+        }
+
+        $request->session()->put(self::SIGN_UP_PLAN_KEY, $planId);
+    }
 
     public function redirectUrl(string $provider, Request $request): string
     {
@@ -72,6 +99,9 @@ final class SocialLoginService
      */
     public function callback(string $provider, Request $request): LoginResult
     {
+        // First, before the provider is asked: every outcome below leaves no plan behind.
+        $signUpPlan = $request->hasSession() ? Payload::int($request->session()->pull(self::SIGN_UP_PLAN_KEY)) : null;
+
         $remote = $this->provider($provider, $request)
             ->redirectUrl(SocialProviders::callbackUrl($provider))
             ->user();
@@ -98,7 +128,7 @@ final class SocialLoginService
 
         if ($resolution->status === SocialUserResolution::REGISTER) {
             try {
-                $user = $this->panelUser($this->resolver->register($request, $identity));
+                $user = $this->panelUser($this->resolver->register($request, $identity, $signUpPlan));
             } catch (UniqueConstraintViolationException $e) {
                 // A parallel callback for the same new e-mail won; look again,
                 // never register twice.

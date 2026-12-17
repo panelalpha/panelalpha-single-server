@@ -60,6 +60,9 @@ final class SocialAuthController extends Controller
             abort(404, 'Not found');
         }
 
+        // Outside the `try`: a refused plan is a 422 on `plan_id`, not the generic provider error.
+        $this->social->rememberSignUpPlan($request);
+
         try {
             $url = $this->social->redirectUrl($provider, $request);
         } catch (Throwable $e) {

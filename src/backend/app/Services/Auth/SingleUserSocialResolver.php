@@ -59,7 +59,12 @@ final class SingleUserSocialResolver implements SocialUserResolver
         return SocialUserResolution::accountExists();
     }
 
-    public function register(Request $request, SocialIdentity $identity): PanelUser
+    public function signUpPlan(Request $request): ?int
+    {
+        return null;
+    }
+
+    public function register(Request $request, SocialIdentity $identity, ?int $planId = null): PanelUser
     {
         throw new LogicException('Community never registers a social user.');
     }

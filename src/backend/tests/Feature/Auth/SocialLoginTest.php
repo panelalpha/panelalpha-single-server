@@ -23,6 +23,7 @@ use PanelAlpha\ClientArea\Contracts\SocialUserResolution;
 use PanelAlpha\ClientArea\Contracts\SocialUserResolver;
 use App\Services\Auth\SingleUserSocialResolver;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PragmaRX\Google2FA\Google2FA;
 use RuntimeException;
@@ -718,16 +719,27 @@ class SocialLoginTest extends TestCase
      *
      * @param  list<SocialUserResolution>  $finds  one answer per `find()` call
      * @param  list<string>  $log  filled with the calls in order
+     * @param  (\Closure(Request): ?int)|null  $signUpPlan  the answer of `signUpPlan()` (it may throw); null answers null
+     * @param  list<int|null>  $registerPlans  filled with the `$planId` each `register()` call got
      */
-    private function fakeResolver(array $finds, ?User $registered, array &$log, ?\Closure $onSignedIn = null): void
+    private function fakeResolver(array $finds, ?User $registered, array &$log, ?\Closure $onSignedIn = null, ?\Closure $signUpPlan = null, array &$registerPlans = []): void
     {
-        $this->app->instance(SocialUserResolver::class, new class($finds, $registered, $log, $onSignedIn) implements SocialUserResolver
+        $this->app->instance(SocialUserResolver::class, new class($finds, $registered, $log, $onSignedIn, $signUpPlan, $registerPlans) implements SocialUserResolver
         {
             /**
              * @param  list<SocialUserResolution>  $finds
              * @param  list<string>  $log
+             * @param  (\Closure(Request): ?int)|null  $signUpPlan
+             * @param  list<int|null>  $registerPlans
              */
-            public function __construct(private array $finds, private readonly ?User $registered, private array &$log, private readonly ?\Closure $onSignedIn) {}
+            public function __construct(private array $finds, private readonly ?User $registered, private array &$log, private readonly ?\Closure $onSignedIn, private readonly ?\Closure $signUpPlan, private array &$registerPlans) {}
+
+            public function signUpPlan(Request $request): ?int
+            {
+                $this->log[] = 'signUpPlan';
+
+                return $this->signUpPlan === null ? null : ($this->signUpPlan)($request);
+            }
 
             public function find(SocialIdentity $identity): SocialUserResolution
             {
@@ -736,9 +748,10 @@ class SocialLoginTest extends TestCase
                 return array_shift($this->finds) ?? throw new RuntimeException('find() called too often');
             }
 
-            public function register(Request $request, SocialIdentity $identity): PanelUser
+            public function register(Request $request, SocialIdentity $identity, ?int $planId = null): PanelUser
             {
                 $this->log[] = 'register';
+                $this->registerPlans[] = $planId;
 
                 return $this->registered ?? throw new UniqueConstraintViolationException('sqlite', 'insert into users', [], new RuntimeException('duplicate'));
             }
@@ -752,6 +765,166 @@ class SocialLoginTest extends TestCase
                 }
             }
         });
+    }
+
+    /** The double's `signUpPlan()`: the `plan_id` query value as an int, or null (what a register page sends or a login page leaves out). */
+    private static function planFromQuery(): \Closure
+    {
+        return static fn (Request $request): ?int => $request->query('plan_id') === null ? null : (int) $request->query('plan_id');
+    }
+
+    public function test_the_plan_the_resolver_returns_at_redirect_url_reaches_register_at_the_callback_once(): void
+    {
+        $user = User::factory()->create(['email' => 'new@example.com']);
+        $log = [];
+        $plans = [];
+        $this->fakeResolver([SocialUserResolution::register()], $user, $log, null, self::planFromQuery(), $plans);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('g-9', 'new@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318 (the register page sends `plan_id`)
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url?plan_id=7')->assertOk();
+        $this->assertSame(7, session('social_sign_up_plan_id'));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->fromClientArea()->postJson('/api/auth/google/callback')->assertOk();
+
+        $this->assertSame(['signUpPlan', 'find', 'register', 'signedIn'], $log);
+        $this->assertSame([7], $plans);
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
+    }
+
+    public function test_a_redirect_without_a_plan_removes_the_plan_of_an_earlier_click(): void
+    {
+        $user = User::factory()->create(['email' => 'new@example.com']);
+        $log = [];
+        $plans = [];
+        $this->fakeResolver([SocialUserResolution::register()], $user, $log, null, self::planFromQuery(), $plans);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('g-9', 'new@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318 (the register page, then the login page)
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url?plan_id=7')->assertOk();
+        $this->assertSame(7, session('social_sign_up_plan_id'));
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url')->assertOk();
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->fromClientArea()->postJson('/api/auth/google/callback')->assertOk();
+
+        $this->assertSame([null], $plans);
+    }
+
+    public function test_a_plan_the_resolver_refuses_is_a_422_on_plan_id_and_no_provider_url(): void
+    {
+        $log = [];
+        $this->fakeResolver([], null, $log, null, static function (): never {
+            throw ValidationException::withMessages(['plan_id' => 'Invalid value']);
+        });
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('1', 'a@example.com'), 'https://accounts.google.com/o/oauth2/auth?x=1');
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $response = $this->fromClientArea()->getJson('/api/auth/google/redirect-url?plan_id=99');
+
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:40 (the `errors` bag messages, not the generic key 0 error)
+        $response->assertStatus(422)
+            ->assertJsonPath('errors.plan_id.0', 'Invalid value')
+            ->assertJsonMissingPath('errors.0')
+            ->assertJsonMissingPath('data.url');
+        $this->assertSame(['signUpPlan'], $log);
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
+    }
+
+    public function test_an_unknown_provider_with_a_plan_is_404_and_the_resolver_is_not_asked(): void
+    {
+        $log = [];
+        $this->fakeResolver([], null, $log, null, self::planFromQuery());
+        $this->enableProvider('google');
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $this->fromClientArea()->getJson('/api/auth/unknown/redirect-url?plan_id=7')->assertNotFound();
+
+        $this->assertSame([], $log);
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function callbackOutcomes(): array
+    {
+        return [
+            'found' => ['found'],
+            'account exists' => ['account_exists'],
+            'two factor refusal' => ['two_factor'],
+        ];
+    }
+
+    #[DataProvider('callbackOutcomes')]
+    public function test_every_callback_outcome_clears_the_kept_plan(string $outcome): void
+    {
+        $attributes = ['email' => 'panel@example.com'];
+        if ($outcome === 'two_factor') {
+            $attributes += [
+                'two_factor_secret' => encrypt(app(Google2FA::class)->generateSecretKey()),
+                'two_factor_confirmed_at' => now(),
+            ];
+        }
+        $user = User::factory()->create($attributes);
+        $log = [];
+        $plans = [];
+        $resolution = $outcome === 'account_exists' ? SocialUserResolution::accountExists() : SocialUserResolution::found($user);
+        $this->fakeResolver([$resolution], null, $log, null, self::planFromQuery(), $plans);
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('1', 'panel@example.com', ['verified_email' => true]));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url?plan_id=7')->assertOk();
+        $this->assertSame(7, session('social_sign_up_plan_id'));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->fromClientArea()->postJson('/api/auth/google/callback');
+
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
+        $this->assertSame([], $plans);
+    }
+
+    public function test_a_callback_with_a_wrong_state_clears_the_kept_plan(): void
+    {
+        User::factory()->create(['email' => 'panel@example.com']);
+        $log = [];
+        $this->fakeResolver([], null, $log, null, self::planFromQuery());
+        $this->enableProvider('google');
+        $calls = 0;
+        $this->fakeGoogleRoundTrip(['sub' => '1', 'email' => 'panel@example.com', 'email_verified' => true], $calls);
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url?plan_id=7')->assertOk();
+        $this->assertSame(7, session('social_sign_up_plan_id'));
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (any other `error_type` goes back to the login page)
+        $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state=someone-elses')
+            ->assertStatus(422)->assertJsonPath('error_type', 'invalid_state');
+
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
+        $this->assertSame(['signUpPlan'], $log);
+    }
+
+    public function test_community_keeps_no_sign_up_plan(): void
+    {
+        $this->enableProvider('google');
+        $this->fakeSocialite('google', $this->remoteUser('1', 'a@example.com'), 'https://accounts.google.com/o/oauth2/auth?x=1');
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $this->fromClientArea()->getJson('/api/auth/google/redirect-url?plan_id=5')
+            // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:318
+            ->assertOk()->assertJsonPath('data.url', 'https://accounts.google.com/o/oauth2/auth?x=1');
+
+        $this->assertInstanceOf(SingleUserSocialResolver::class, app(SocialUserResolver::class));
+        $this->assertFalse(session()->has('social_sign_up_plan_id'));
     }
 
     public function test_the_default_resolver_is_the_single_user_one(): void
