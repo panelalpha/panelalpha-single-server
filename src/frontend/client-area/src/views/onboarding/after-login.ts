@@ -24,8 +24,10 @@ export interface AfterLoginDeps {
 
 /**
  * The `after-login` listener. A `-redirect` key left by the register or
- * quick-register page opens the onboarding on its path, but only while an active service still has room. The key is removed
- * on every path, also when the storage throws. Returns the redirect that was acted on, or null.
+ * quick-register page opens the onboarding on its path: a new site or an import only while an active service still has room,
+ * the control-panel upgrade's sync always (it brings an existing hosting account in and creates no project; the account may fill
+ * the plan's last slot, or the client may have no service yet when the administrator adds the account). The key is removed on
+ * every path, also when the storage throws. Returns the redirect that was acted on, or null.
  *
  * Without a `-redirect` key (null or empty) nothing opens: a sign-in never starts a project on its own. The legacy forced install (an active
  * service with `force_install` and no instance opened Create, which on a plan that asks nothing created a project with a generated domain) is
@@ -44,7 +46,7 @@ export function handleAfterLogin (deps: AfterLoginDeps): AfterLoginResult | null
       return null
     }
 
-    if (!isAfterLoginRedirect(redirect) || hasLimitReached(deps.services)) {
+    if (!isAfterLoginRedirect(redirect) || (redirect !== 'control-panel-upgrade' && hasLimitReached(deps.services))) {
       return null
     }
 

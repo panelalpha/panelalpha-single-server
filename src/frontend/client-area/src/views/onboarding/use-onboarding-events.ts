@@ -191,8 +191,12 @@ export function useOnboardingEvents (): void {
   })
 
   // Echo results of the sync: the same result flags as the install.
-  useAppEvent('service-sync-hosting-account-finished', () => {
+  // The panel's note (an account the administrator still has to add) is shown once the progress ends.
+  useAppEvent('service-sync-hosting-account-finished', note => {
     applySyncFinished(installationDeps)
+    if (typeof note === 'string' && note.trim() !== '') {
+      useAlertsStore().addAlert({ success: true, successMessage: note, sticky: true, event: true })
+    }
   })
   useAppEvent('service-sync-hosting-account-failed', () => {
     applySyncFailed(installationDeps)

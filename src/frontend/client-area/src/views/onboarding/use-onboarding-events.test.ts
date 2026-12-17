@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type EffectScope, effectScope } from 'vue'
 import { createSsoUrl } from '@/entities/project/instance-actions.api'
+import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import { emit, resetAppEvents } from '@/shared/events/app-events'
 import { useSessionStore } from '@/shared/session/session.store'
 import { INSTALLATION_POLL_INTERVAL_MS, readInstallationInstance } from './installation-poll'
@@ -204,6 +205,21 @@ describe('useOnboardingEvents', () => {
 
     emit('service-sync-hosting-account-failed', {})
     expect(onboarding.installationError).toBe(true)
+  })
+
+  it('shows the panel\'s note when the sync ends with one, and nothing without', () => {
+    const onboarding = useOnboardingStore()
+    const alerts = useAlertsStore()
+    onboarding.show('sync-progress')
+
+    emit('service-sync-hosting-account-finished', undefined)
+    expect(alerts.activeAlerts).toHaveLength(0)
+
+    emit('service-sync-hosting-account-finished', 'Your hosting account will be added to your account by the administrator.')
+    expect(onboarding.installationCompleted).toBe(true)
+    expect(onboarding.installationError).toBe(false)
+    expect(alerts.activeAlerts).toHaveLength(1)
+    expect(alerts.activeAlerts[0]).toMatchObject({ success: true, successMessage: 'Your hosting account will be added to your account by the administrator.', sticky: true })
   })
 
   it('opens the standard form in retry mode on instance-retry-install-with-form', () => {

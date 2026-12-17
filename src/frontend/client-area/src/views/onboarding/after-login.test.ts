@@ -96,14 +96,18 @@ describe('handleAfterLogin', () => {
     expect(storage.data.has(`${ORIGIN}-token`)).toBe(false)
   })
 
-  it('control-panel-upgrade does not start the sync when the limit is reached', () => {
+  it.each([
+    ['the brought account fills the plan', full],
+    ['the client has no service until the administrator adds the account', []],
+  ] as Array<[string, OnboardingService[]]>)('control-panel-upgrade starts the sync without room: %s', (_, services) => {
     const storage = makeStorage({ [`${ORIGIN}-redirect`]: 'control-panel-upgrade', [`${ORIGIN}-token`]: 'abc' })
-    const deps = makeDeps({ services: full }, storage)
+    const deps = makeDeps({ services }, storage)
 
-    expect(handleAfterLogin(deps)).toBeNull()
+    expect(handleAfterLogin(deps)).toBe('control-panel-upgrade')
 
-    expect(deps.startSync).not.toHaveBeenCalled()
-    expect(storage.data.has(`${ORIGIN}-token`)).toBe(true)
+    expect(deps.startSync).toHaveBeenCalledOnce()
+    expect(storage.data.has(`${ORIGIN}-token`)).toBe(false)
+    expect(storage.data.has(`${ORIGIN}-redirect`)).toBe(false)
   })
 
   it('new-site and new-import do not start the sync', () => {
