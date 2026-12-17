@@ -631,8 +631,8 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/InstanceSubinstanceIndicator.vue 1`] = `
 [
-  "@click="emit('restart-installation')" class="mr-2 px-2" | button.try",
-  "@click="emit('cancel-installation')" class="px-2" | button.installation.cancel",
+  "@click="emit('restart-installation')" class="mr-2 px-2" data-testid="subinstance-indicator-retry" | button.try",
+  "@click="emit('cancel-installation')" class="px-2" data-testid="subinstance-indicator-cancel" | button.installation.cancel",
   "class="px-2" | button.action.cancel",
 ]
 `;

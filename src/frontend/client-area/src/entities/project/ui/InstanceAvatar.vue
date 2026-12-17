@@ -137,6 +137,12 @@
               {{ t('message.status.action.error') }}
             </span>
 
+            <FailureReasons
+              class="mt-2 text-left"
+              data-testid="instance-avatar-failure-reasons"
+              :reasons="instance.statusWarnings"
+            />
+
             <div class="d-flex w-100 justify-center mt-2">
               <AppButton
                 class="mr-2 px-2"
@@ -219,6 +225,7 @@
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import Loader from '@/shared/ui/loader/Loader.vue'
   import DnsSslIndicator from './DnsSslIndicator.vue'
+  import FailureReasons from './FailureReasons.vue'
   import InstanceAvatarImgError from './InstanceAvatarImgError.vue'
   import InstanceAvatarImgNotAvailable from './InstanceAvatarImgNotAvailable.vue'
 

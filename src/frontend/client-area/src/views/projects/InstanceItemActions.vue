@@ -107,6 +107,13 @@
         {{ t('message.status.install.failed') }} {{ t('button.try') }}
       </span>
 
+      <FailureReasons
+        clamped
+        class="instance-actions__reasons mt-2"
+        data-testid="instance-actions-failure-reasons"
+        :reasons="instance.statusWarnings"
+      />
+
       <div
         v-if="isCustom"
         class="instance-actions__row mt-3"
@@ -319,6 +326,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, ref } from 'vue'
   import { useRouter } from 'vue-router'
+  import FailureReasons from '@/entities/project/ui/FailureReasons.vue'
   import { useCapabilities } from '@/shared/session/use-capabilities'
   import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'

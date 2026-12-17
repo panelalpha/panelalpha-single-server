@@ -50,6 +50,9 @@ const itemIds = () => bodyQueryAll('[data-testid^="instance-menu-"]').map(node =
 
 interface MountOptions {
   overrides?: Partial<RawInstance>
+  /** Only the live instance, or only the staging copy of a sub-row (after `overrides`). */
+  liveOverrides?: Partial<RawInstance>
+  stagingOverrides?: Partial<RawInstance>
   sub?: boolean
   props?: Record<string, unknown>
   /** `true`: Pro (`single-server-pro`), else Multi (`multi-server-business`). */
@@ -57,15 +60,15 @@ interface MountOptions {
   edition?: string
 }
 
-async function mountMenu ({ overrides = {}, sub = false, props = {}, singleServer = false, edition }: MountOptions = {}) {
+async function mountMenu ({ overrides = {}, liveOverrides = {}, stagingOverrides = {}, sub = false, props = {}, singleServer = false, edition }: MountOptions = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const name = edition ?? (singleServer ? 'single-server-pro' : 'multi-server-business')
   useSessionStore().hydrateHome({ app: { integrations: {}, ...editionApp(name), single_server: { active: !name.startsWith('multi') } }, user: {} })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { template: '<div />' } }] })
 
-  const item = toInstanceResource(raw(overrides))
-  const staging = toInstanceResource(raw({ id: 8, name: 'Staging', staging: true, ...overrides }))
+  const item = toInstanceResource(raw({ ...overrides, ...liveOverrides }))
+  const staging = toInstanceResource(raw({ id: 8, name: 'Staging', staging: true, ...overrides, ...stagingOverrides }))
   const instance = sub ? { ...item, subinstance: staging } as typeof item : item
   const subinstance = sub ? staging : item
 
@@ -233,6 +236,40 @@ describe('InstanceItemMenu', () => {
     bodyQuery('[data-testid="instance-menu-cancel-install"]')!.click()
     await flushPromises()
     expect(wrapper.emitted('cancel-install')![0]![0]).toMatchObject({ id: item.id })
+    wrapper.unmount()
+  })
+
+  // A failed staging copy's sub-row: Try again sends the copy again for its live project and Cancel removes only the copy. The live
+  // project is never the target, and a broken copy offers no Push to live.
+  it('shows Try again and Cancel installation on a failed staging sub-row and acts on the copy', async () => {
+    const failed = { status: 'failed', display_status: 'failed', async_status: { installation: 'failed' } } as Partial<RawInstance>
+    const { wrapper, staging } = await mountMenu({ sub: true, stagingOverrides: failed })
+    await openMenu(wrapper)
+
+    expect(itemIds()).toEqual(['instance-menu-retry', 'instance-menu-cancel-install'])
+
+    bodyQuery('[data-testid="instance-menu-retry"]')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('retry-staging')).toEqual([[staging]])
+    expect(wrapper.emitted('retry-install')).toBeUndefined()
+
+    await openMenu(wrapper)
+    bodyQuery('[data-testid="instance-menu-cancel-install"]')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('cancel-install')).toEqual([[staging]])
+    wrapper.unmount()
+  })
+
+  it('keeps the menu of a healthy staging sub-row when the live install failed: nothing there acts on the live project', async () => {
+    const { wrapper } = await mountMenu({ sub: true, liveOverrides: { async_status: { installation: 'failed' } } })
+    await openMenu(wrapper)
+
+    expect(itemIds()).not.toContain('instance-menu-retry')
+    expect(itemIds()).not.toContain('instance-menu-cancel-install')
+    expect(itemIds()).toContain('instance-menu-delete')
+    bodyQuery('[data-testid="instance-menu-delete"]')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('delete')![0]![0]).toMatchObject({ id: 8 })
     wrapper.unmount()
   })
 

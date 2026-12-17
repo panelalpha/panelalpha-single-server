@@ -1,11 +1,11 @@
+import type SelectDropdown from '@/shared/ui/form/SelectDropdown.vue'
 import type { InstanceResource } from '@/entities/project/instance-resource'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getVisitorsReport, getVisitsBreakdown, type VisitorsReport } from '@/entities/project/instance-reporting.api'
+import { getReportingDomains, getVisitorsReport, getVisitsBreakdown, type VisitorsReport } from '@/entities/project/instance-reporting.api'
 import { useAlertsStore } from '@/shared/alerts/alerts.store'
 import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
-import SelectDropdown from '@/shared/ui/form/SelectDropdown.vue'
 import ChartCardSkeleton from '@/shared/ui/skeletons/ChartCardSkeleton.vue'
 import { mountKit } from '@/test/mount-kit'
 import DoughnutChartCard from './cards/DoughnutChartCard.vue'
@@ -17,6 +17,7 @@ import SharesCardSkeleton from './cards/SharesCardSkeleton.vue'
 import MonitoringView from './MonitoringView.vue'
 
 vi.mock('@/entities/project/instance-reporting.api', () => ({
+  getReportingDomains: vi.fn(),
   getVisitorsReport: vi.fn(),
   getVisitsBreakdown: vi.fn(),
 }))
@@ -94,6 +95,14 @@ function sharesCard (wrapper: Awaited<ReturnType<typeof mountMonitoring>>['wrapp
   return card
 }
 
+function periodSelect (wrapper: Awaited<ReturnType<typeof mountMonitoring>>['wrapper']) {
+  return wrapper.findComponent<typeof SelectDropdown>('[data-testid="report-period-select"]')
+}
+
+function domainSelect (wrapper: Awaited<ReturnType<typeof mountMonitoring>>['wrapper']) {
+  return wrapper.findComponent<typeof SelectDropdown>('[data-testid="report-domain-select"]')
+}
+
 function countryCard (wrapper: Awaited<ReturnType<typeof mountMonitoring>>['wrapper']) {
   return sharesCard(wrapper, 'heading.instance.monitoring.chart.visits.country')
 }
@@ -103,6 +112,7 @@ describe('MonitoringView', () => {
     vi.resetAllMocks()
     vi.mocked(getVisitorsReport).mockResolvedValue(visitsReport(8, 4))
     vi.mocked(getVisitsBreakdown).mockImplementation(async (_id, metric) => BREAKDOWN_DATA[metric] as never)
+    vi.mocked(getReportingDomains).mockResolvedValue(['example.com'])
   })
 
   it('shows the skeleton of the visits card and no breakdown card while loading', async () => {
@@ -240,14 +250,14 @@ describe('MonitoringView', () => {
     vi.mocked(getVisitorsReport).mockReturnValue(neverSettles())
     vi.mocked(getVisitsBreakdown).mockReturnValue(neverSettles())
 
-    wrapper.findComponent(SelectDropdown).vm.$emit('update:modelValue', 'last-month')
+    periodSelect(wrapper).vm.$emit('update:modelValue', 'last-month')
     await flushPromises()
 
     expect(getVisitorsReport).toHaveBeenCalledTimes(1)
-    expect(getVisitorsReport).toHaveBeenCalledWith(INSTANCE_ID, 'last-month')
+    expect(getVisitorsReport).toHaveBeenCalledWith(INSTANCE_ID, 'last-month', null)
     expect(getVisitsBreakdown).toHaveBeenCalledTimes(9)
     for (const metric of ['country', 'page', 'continent', 'region', 'referrer', 'device', 'device-brand', 'device-os', 'device-browser']) {
-      expect(getVisitsBreakdown).toHaveBeenCalledWith(INSTANCE_ID, metric, 'last-month')
+      expect(getVisitsBreakdown).toHaveBeenCalledWith(INSTANCE_ID, metric, 'last-month', null)
     }
     // The cards keep their rows and show their own skeleton: five shares, four pies and doughnuts, and the visits card.
     expect(wrapper.findComponent(ChartCardSkeleton).exists()).toBe(true)
@@ -260,7 +270,7 @@ describe('MonitoringView', () => {
     const { wrapper } = await mountMonitoring()
     vi.mocked(getVisitorsReport).mockRejectedValue(new Error('visits failed'))
 
-    wrapper.findComponent(SelectDropdown).vm.$emit('update:modelValue', 'last-year')
+    periodSelect(wrapper).vm.$emit('update:modelValue', 'last-year')
     await flushPromises()
 
     const visits = wrapper.findComponent(MonitoringVisitorsCard)
@@ -275,7 +285,7 @@ describe('MonitoringView', () => {
     vi.mocked(getVisitorsReport).mockImplementation((_id, period) => (period === 'last-week' ? weekAnswer.promise : monthAnswer.promise))
 
     const { wrapper } = await mountMonitoring()
-    wrapper.findComponent(SelectDropdown).vm.$emit('update:modelValue', 'last-month')
+    periodSelect(wrapper).vm.$emit('update:modelValue', 'last-month')
     await flushPromises()
 
     monthAnswer.resolve(visitsReport(20, 10))
@@ -299,7 +309,7 @@ describe('MonitoringView', () => {
       return BREAKDOWN_DATA[metric] as never
     })
 
-    wrapper.findComponent(SelectDropdown).vm.$emit('update:modelValue', 'last-year')
+    periodSelect(wrapper).vm.$emit('update:modelValue', 'last-year')
     await flushPromises()
 
     expect(countryCard(wrapper).props('loading')).toBe(false)
@@ -318,7 +328,7 @@ describe('MonitoringView', () => {
     })
 
     const { wrapper } = await mountMonitoring()
-    wrapper.findComponent(SelectDropdown).vm.$emit('update:modelValue', 'last-month')
+    periodSelect(wrapper).vm.$emit('update:modelValue', 'last-month')
     await flushPromises()
 
     monthAnswer.resolve([{ label: 'Germany', visits: 9, code: 'DE' }])
@@ -330,6 +340,105 @@ describe('MonitoringView', () => {
     await flushPromises()
     expect(countryCard(wrapper).props('data')).toEqual([{ label: 'Germany', data: 9, img: 'img/flags/DE.png' }])
     expect(countryCard(wrapper).props('loading')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('hides the domain select when the project has one domain and asks for the project\'s own reports', async () => {
+    const { wrapper } = await mountMonitoring()
+
+    expect(getReportingDomains).toHaveBeenCalledWith(INSTANCE_ID)
+    expect(domainSelect(wrapper).exists()).toBe(false)
+    expect(getVisitorsReport).toHaveBeenCalledWith(INSTANCE_ID, 'last-week', null)
+    expect(getVisitsBreakdown).toHaveBeenCalledWith(INSTANCE_ID, 'country', 'last-week', null)
+    wrapper.unmount()
+  })
+
+  it('hides the domain select when the list cannot be read', async () => {
+    vi.mocked(getReportingDomains).mockRejectedValue(new Error('domains failed'))
+
+    const { wrapper, addAlert } = await mountMonitoring()
+
+    expect(domainSelect(wrapper).exists()).toBe(false)
+    expect(addAlert).not.toHaveBeenCalled()
+    expect(cardTitles(wrapper)).toEqual(CARD_TITLES)
+    wrapper.unmount()
+  })
+
+  it('shows the project\'s domains with its own selected when it has several', async () => {
+    vi.mocked(getReportingDomains).mockResolvedValue(['example.com', 'shop.example.net', 'blog.example.com'])
+
+    const { wrapper } = await mountMonitoring()
+
+    const select = domainSelect(wrapper)
+    expect(select.exists()).toBe(true)
+    expect(select.props('items')).toEqual([
+      { text: 'example.com', value: 'example.com' },
+      { text: 'shop.example.net', value: 'shop.example.net' },
+      { text: 'blog.example.com', value: 'blog.example.com' },
+    ])
+    expect(select.props('modelValue')).toBe('example.com')
+    wrapper.unmount()
+  })
+
+  it('refetches all ten cards for a picked domain and back without it for the project\'s own', async () => {
+    vi.mocked(getReportingDomains).mockResolvedValue(['example.com', 'shop.example.net'])
+    const { wrapper } = await mountMonitoring()
+    vi.mocked(getVisitorsReport).mockClear()
+    vi.mocked(getVisitsBreakdown).mockClear()
+
+    domainSelect(wrapper).vm.$emit('update:modelValue', 'shop.example.net')
+    // The select emits twice; the repeat asks for nothing.
+    domainSelect(wrapper).vm.$emit('update:modelValue', 'shop.example.net')
+    await flushPromises()
+
+    expect(getVisitorsReport).toHaveBeenCalledTimes(1)
+    expect(getVisitorsReport).toHaveBeenCalledWith(INSTANCE_ID, 'last-week', 'shop.example.net')
+    expect(getVisitsBreakdown).toHaveBeenCalledTimes(9)
+    for (const metric of ['country', 'page', 'continent', 'region', 'referrer', 'device', 'device-brand', 'device-os', 'device-browser']) {
+      expect(getVisitsBreakdown).toHaveBeenCalledWith(INSTANCE_ID, metric, 'last-week', 'shop.example.net')
+    }
+    expect(domainSelect(wrapper).props('modelValue')).toBe('shop.example.net')
+
+    periodSelect(wrapper).vm.$emit('update:modelValue', 'last-month')
+    await flushPromises()
+    expect(getVisitorsReport).toHaveBeenLastCalledWith(INSTANCE_ID, 'last-month', 'shop.example.net')
+
+    domainSelect(wrapper).vm.$emit('update:modelValue', 'example.com')
+    await flushPromises()
+    expect(getVisitorsReport).toHaveBeenLastCalledWith(INSTANCE_ID, 'last-month', null)
+    wrapper.unmount()
+  })
+
+  it('ignores a domain the list does not have', async () => {
+    vi.mocked(getReportingDomains).mockResolvedValue(['example.com', 'shop.example.net'])
+    const { wrapper } = await mountMonitoring()
+    vi.mocked(getVisitorsReport).mockClear()
+
+    domainSelect(wrapper).vm.$emit('update:modelValue', 'other.example.org')
+    await flushPromises()
+
+    expect(getVisitorsReport).not.toHaveBeenCalled()
+    expect(domainSelect(wrapper).props('modelValue')).toBe('example.com')
+    wrapper.unmount()
+  })
+
+  it('ignores an answer of the old domain that arrives after the new one', async () => {
+    vi.mocked(getReportingDomains).mockResolvedValue(['example.com', 'shop.example.net'])
+    const ownAnswer = deferred<VisitorsReport>()
+    const shopAnswer = deferred<VisitorsReport>()
+    vi.mocked(getVisitorsReport).mockImplementation((_id, _period, domain) => (domain ? shopAnswer.promise : ownAnswer.promise))
+
+    const { wrapper } = await mountMonitoring()
+    domainSelect(wrapper).vm.$emit('update:modelValue', 'shop.example.net')
+    await flushPromises()
+
+    shopAnswer.resolve(visitsReport(30, 15))
+    await flushPromises()
+    ownAnswer.resolve(visitsReport(10, 5))
+    await flushPromises()
+
+    expect(wrapper.findComponent(MonitoringVisitorsCard).props('dataIndicators')[0]?.value).toBe(30)
+    expect(wrapper.findComponent(MonitoringVisitorsCard).props('loading')).toBe(false)
     wrapper.unmount()
   })
 })

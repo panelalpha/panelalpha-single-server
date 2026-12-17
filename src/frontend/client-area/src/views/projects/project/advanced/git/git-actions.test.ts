@@ -359,6 +359,25 @@ describe('runPull', () => {
     expect(deps.setSubmitting).toHaveBeenLastCalledWith('pull', false)
   })
 
+  it('opens the force dialog for a diverged history without sending the pull', async () => {
+    const deps = makeDeps()
+
+    const outcome = await runPull(9, undefined, deps, { commits_behind: 2, commits_ahead: 1 })
+
+    expect(outcome).toBe('dirty')
+    expect(deps.pullGit).not.toHaveBeenCalled()
+    expect(deps.addErrorAlert).not.toHaveBeenCalled()
+  })
+
+  it('sends the chosen strategy of a diverged history', async () => {
+    const deps = makeDeps()
+
+    const outcome = await runPull(9, 'force', deps, { commits_behind: 2, commits_ahead: 1 })
+
+    expect(outcome).toBe('done')
+    expect(deps.pullGit).toHaveBeenCalledWith(9, 'force')
+  })
+
   it('shows the error toast for a dirty tree when a strategy was sent', async () => {
     const deps = makeDeps({ pullGit: vi.fn().mockRejectedValue(gitError('git_working_tree_dirty', 'Dirty.')) })
 

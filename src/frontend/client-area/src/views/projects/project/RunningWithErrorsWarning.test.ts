@@ -31,4 +31,19 @@ describe('RunningWithErrorsWarning', () => {
     expect(wrapper.find('[data-testid="running-with-errors-warning"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-testid="running-with-errors-warning-item"]')).toHaveLength(0)
   })
+
+  it('shows why a project failed to be made, as an error, and nothing for a failed project without a reason list', async () => {
+    const reason = 'The installation failed: A DNS zone already exists for the domain, “example.com”.'
+    const wrapper = await mountKit(RunningWithErrorsWarning, { props: { instance: { runningWithErrors: false, failed: true, staging: false, statusWarnings: [reason] } } })
+    const box = wrapper.find('[data-testid="failed-project-warning"]')
+    expect(box.exists()).toBe(true)
+    expect(box.classes()).toContain('app-message--error')
+    expect(box.text()).toContain('message.status.instanceInstall.failed')
+    expect(wrapper.findAll('[data-testid="failed-project-warning-item"]').map(item => item.text())).toEqual([reason])
+    expect(wrapper.find('[data-testid="running-with-errors-warning"]').exists()).toBe(false)
+
+    const staging = await mountKit(RunningWithErrorsWarning, { props: { instance: { runningWithErrors: false, failed: true, staging: true, statusWarnings: [] } } })
+    expect(staging.find('[data-testid="failed-project-warning"]').text()).toContain('message.status.staging.failed')
+    expect(staging.findAll('[data-testid="failed-project-warning-item"]')).toHaveLength(0)
+  })
 })

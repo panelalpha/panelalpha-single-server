@@ -97,6 +97,8 @@
                 <status-item
                   :item="item.subInstances[0]!"
                   main
+                  @cancel-installation="emit('cancel-install', item)"
+                  @restart-installation="emit('retry-install', item)"
                 />
 
                 <visitors-item
@@ -185,7 +187,12 @@
                     :item="{ ...item, subinstance }"
                   />
 
-                  <status-item :item="subinstance" />
+                  <!-- A failed staging copy: Try again sends the copy again for its live project, Cancel removes only the copy. -->
+                  <status-item
+                    :item="subinstance"
+                    @cancel-installation="emit('cancel-install', subinstance)"
+                    @restart-installation="emit('retry-staging', item, subinstance)"
+                  />
 
                   <visitors-item
                     v-if="visitorsShown"
@@ -239,6 +246,7 @@
                         @log-in="emit('log-in', $event)"
                         @push-to-live="emit('push-to-live', $event)"
                         @retry-install="emit('retry-install', $event)"
+                        @retry-staging="emit('retry-staging', item, $event)"
                         @share="emit('share', $event)"
                         @show-deploy-logs="emit('show-deploy-logs', $event)"
                         @staging="emit('staging', $event)"
@@ -343,6 +351,7 @@
     'unsuspend': [link: string | true]
     'cancel-install': [instance: InstanceResource]
     'retry-install': [instance: InstanceResource]
+    'retry-staging': [live: InstanceResource, staging: InstanceResource]
     'import-details': [instance: InstanceResource]
     'share': [instance: InstanceResource]
     // The kebab (`InstanceItemMenu`); each carries the action instance (the staging instance on a sub-row).

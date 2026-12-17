@@ -18,6 +18,8 @@ export interface InstalledTheme {
     install?: string | null
     update?: string | null
   }
+  /** Why the last install or update failed (the panel's text); null unless it failed. */
+  async_message?: string | null
 }
 
 /** One theme of the WordPress.org catalogue. `featured` is set by the screen, not by the API. */
@@ -41,8 +43,9 @@ export interface RepositoryTheme {
 /** `GET /instances/{id}/wordpress/themes`. */
 export async function fetchThemes (id: number): Promise<InstalledTheme[]> {
   const { data } = await api.get<{ data: InstalledTheme[] }>(`/instances/${id}/wordpress/themes`)
-  // A failed install stays listed a while for API callers; the screen learns it from the notification.
-  return (data.data ?? []).filter(theme => !(theme.async_status?.install === 'failed' && !theme.status))
+  // A recent install that failed and left nothing comes with the list too (`async_status.install` failed, no `status`, the
+  // reason in `async_message`): the page shows it apart from the installed themes (`useThemesPage`).
+  return data.data ?? []
 }
 
 /**

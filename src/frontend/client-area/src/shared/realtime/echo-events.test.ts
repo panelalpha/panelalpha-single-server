@@ -58,10 +58,16 @@ describe('dispatchNotification', () => {
     ['user.instance.wordpress_mcp.disable_finished', [['wordpress-mcp-status-changed', entity]]],
     ['user.instance.wordpress_mcp.disable_failed', [['wordpress-mcp-status-changed', entity]]],
     ['user.service.sync_hosting_account.failed', [['service-sync-hosting-account-failed']]],
-    ['user.service.sync_hosting_account.finished', [['service-sync-hosting-account-finished']]],
+    ['user.service.sync_hosting_account.finished', [['service-sync-hosting-account-finished', undefined]]],
   ] as Array<[string, unknown[][]]>)('%s emits the legacy events with the legacy payloads', (type, calls) => {
     const { emit } = run(type)
     expect(emit.mock.calls).toEqual(calls)
+  })
+
+  it('passes the panel\'s note of a finished sync', () => {
+    const emit = vi.fn()
+    dispatchNotification({ type: 'user.service.sync_hosting_account.finished', message: 'Added later.' }, emit)
+    expect(emit.mock.calls).toEqual([['service-sync-hosting-account-finished', 'Added later.']])
   })
 
   it('covers every rule in the table', () => {

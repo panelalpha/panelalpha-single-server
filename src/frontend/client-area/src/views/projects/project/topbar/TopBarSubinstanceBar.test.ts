@@ -38,10 +38,10 @@ function raw (overrides: Partial<RawInstance> = {}): RawInstance {
   } as RawInstance
 }
 
-async function mountBar (installation: 'failed' | 'in_progress') {
+async function mountBar (installation: 'failed' | 'in_progress', staging: Partial<RawInstance> = {}) {
   setActivePinia(createPinia())
   const live = toInstanceResource(raw({
-    staging_apps: [raw({ id: 8, staging: true, domain: 'staging.acme.example.com', async_status: { installation } } as Partial<RawInstance>)],
+    staging_apps: [raw({ id: 8, staging: true, domain: 'staging.acme.example.com', async_status: { installation }, ...staging } as Partial<RawInstance>)],
   }))
   const wrapper = await mountKit(TopBarSubinstanceBar, {
     props: { instance: live, fetching: false },
@@ -67,6 +67,21 @@ describe('TopBarSubinstanceBar failed staging', () => {
 
     expect(wrapper.emitted('action-button-cancel-staging')).toEqual([[staging]])
     expect(wrapper.emitted('action-button-retry-staging')).toBeUndefined()
+  })
+
+  it('shows why the copy failed next to Try again and Cancel', async () => {
+    const reason = 'The staging copy failed: Error: \'wp-config.php\' not found.'
+    const { wrapper } = await mountBar('failed', { status: 'failed', display_status: 'failed', status_warnings: [reason] } as Partial<RawInstance>)
+
+    expect(wrapper.text()).toContain('notification.instance.topBar.subInstance.error.plain')
+    expect(wrapper.get('[data-testid="subinstance-failure-reasons"]').text()).toBe(reason)
+    expect(wrapper.find('[data-testid="subinstance-retry"]').exists()).toBe(true)
+  })
+
+  it('shows no reason list for a failed copy the server gave no reason for', async () => {
+    const { wrapper } = await mountBar('failed')
+
+    expect(wrapper.find('.failure-reasons').exists()).toBe(false)
   })
 
   it('offers neither while the copy is still in progress', async () => {

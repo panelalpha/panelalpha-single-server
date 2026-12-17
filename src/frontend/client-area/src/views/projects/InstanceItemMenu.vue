@@ -24,15 +24,17 @@
       </AppButton>
     </template>
 
+    <!-- The failed menu is the row's own: the project on the main row, the staging copy on a sub-row. A failed copy offers no
+         Push to live, and nothing in it acts on the live project. -->
     <v-list
-      v-if="instance.hasInstallFailed()"
+      v-if="rowTarget.hasInstallFailed()"
       class="v-list--small"
     >
       <v-list-item
-        v-if="showDeployLogsItem"
+        v-if="showFailedDeployLogsItem"
         class="text-primary"
         data-testid="instance-menu-show-logs"
-        @click.stop.prevent="showDeployLogs"
+        @click.stop.prevent="showFailedDeployLogs"
       >
         <v-icon
           class="mr-4"
@@ -46,7 +48,7 @@
       <v-list-item
         class="text-primary"
         data-testid="instance-menu-retry"
-        @click.stop.prevent="act('retry-install', instance)"
+        @click.stop.prevent="retry"
       >
         <v-icon
           class="mr-4"
@@ -60,7 +62,7 @@
       <v-list-item
         class="text-error"
         data-testid="instance-menu-cancel-install"
-        @click.stop.prevent="act('cancel-install', instance)"
+        @click.stop.prevent="act('cancel-install', rowTarget)"
       >
         <v-icon
           class="mr-4"
@@ -334,6 +336,8 @@
     'share': [instance: InstanceResource]
     'delete': [instance: InstanceResource]
     'retry-install': [instance: InstanceResource]
+    // Try again of a failed staging copy (sub-row): the host sends the copy again for its live project.
+    'retry-staging': [staging: InstanceResource]
     'cancel-install': [instance: InstanceResource]
   }>()
 
@@ -368,9 +372,14 @@
     open.value = false
   }
 
-  /** A sub-row acts on its subinstance, the main row on the instance. */
+  /**
+   * A sub-row acts on its subinstance, the main row on the instance. A sub-row's `instance` is the live project spread with the
+   * copy, so its id and install state are the live project's.
+   */
+  const rowTarget = computed<InstanceResource>(() => props.main ? props.instance : props.subinstance)
+
   function loginInstance (): InstanceResource {
-    return props.main ? props.instance : props.subinstance
+    return rowTarget.value
   }
 
   // The actions that resolve at once (the view opens a dialog): close after the emit.
@@ -384,6 +393,24 @@
 
   function showDeployLogs (): void {
     emit('show-deploy-logs', props.instance)
+    close()
+  }
+
+  // The failed menu reads the row's own install state (the copy on a sub-row).
+  const showFailedDeployLogsItem = computed(() => isContainerProject(rowTarget.value) && rowTarget.value.hasViewLogsPrivilege())
+
+  function showFailedDeployLogs (): void {
+    emit('show-deploy-logs', rowTarget.value)
+    close()
+  }
+
+  // Try again: the project's install on the main row; a failed staging copy is sent again for its live project.
+  function retry (): void {
+    if (props.main) {
+      act('retry-install', props.instance)
+      return
+    }
+    emit('retry-staging', props.subinstance)
     close()
   }
 

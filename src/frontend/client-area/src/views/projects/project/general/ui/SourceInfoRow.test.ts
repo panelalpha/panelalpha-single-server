@@ -61,4 +61,12 @@ describe('SourceInfoRow', () => {
     expect(wrapper.find('.source-info-row__action').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it('shows one text bone and no value line while loading', async () => {
+    const wrapper = await mountKit(SourceInfoRow, { props: { label: 'Database', value: 'MySQL 8', loading: true } })
+
+    expect(wrapper.get('.source-info-row__skeleton').findAll('.v-skeleton-loader__text')).toHaveLength(1)
+    expect(wrapper.find('.source-info-row__value').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

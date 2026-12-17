@@ -6,7 +6,7 @@ import { type AiConsoleEventPayload, type AppEventName, type AppEvents, emit as 
  */
 
 /** Which field of the notification body a bus event carries as its payload. */
-export type NotificationPayloadKey = 'instance' | 'backup' | 'plugin' | 'theme' | null
+export type NotificationPayloadKey = 'instance' | 'backup' | 'plugin' | 'theme' | 'message' | null
 
 export interface NotificationRule {
   events: ReadonlyArray<readonly [AppEventName, NotificationPayloadKey]>
@@ -70,7 +70,8 @@ export const NOTIFICATION_RULES: Readonly<Record<string, NotificationRule>> = {
   'user.instance.wordpress_mcp.disable_finished': { events: [['wordpress-mcp-status-changed', instance]] },
   'user.instance.wordpress_mcp.disable_failed': { events: [['wordpress-mcp-status-changed', instance]] },
   'user.service.sync_hosting_account.failed': { events: [['service-sync-hosting-account-failed', null]] },
-  'user.service.sync_hosting_account.finished': { events: [['service-sync-hosting-account-finished', null]] },
+  // `message`: a note the panel adds when the account still has to be placed (the administrator adds it).
+  'user.service.sync_hosting_account.finished': { events: [['service-sync-hosting-account-finished', 'message']] },
 }
 
 /** The `.notification(...)` body: `enabled`, `type`, plus the entity under `instance` / `backup` / `plugin` / `theme`. */

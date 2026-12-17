@@ -18,6 +18,8 @@ export interface InstalledPlugin {
     install?: string | null
     update?: string | null
   }
+  /** Why the last install or update failed (the panel's text); null unless it failed. */
+  async_message?: string | null
   activation_disabled?: boolean
 }
 
@@ -46,9 +48,9 @@ export interface RepositoryPlugin {
 /** `GET /instances/{id}/wordpress/plugins`. */
 export async function fetchPlugins (id: number): Promise<InstalledPlugin[]> {
   const { data } = await api.get<{ data: InstalledPlugin[] }>(`/instances/${id}/wordpress/plugins`)
-  // A failed install stays listed a while for API callers; the screen learns it from the notification, and the row
-  // would stay as a plugin with no version that cannot be activated or removed.
-  return (data.data ?? []).filter(plugin => !(plugin.async_status?.install === 'failed' && !plugin.status))
+  // A recent install that failed and left nothing comes with the list too (`async_status.install` failed, no `status`, the
+  // reason in `async_message`): the page shows it apart from the installed plugins (`usePluginsPage`).
+  return data.data ?? []
 }
 
 /** `GET /instances/{id}/wordpress/plugins/new/featured`. */

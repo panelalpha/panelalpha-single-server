@@ -5,9 +5,24 @@
       variant="project"
     >
       <template #title-append>
-        <div class="ml-auto">
+        <div class="ml-auto d-flex flex-wrap justify-end ga-3">
+          <SelectDropdown
+            v-if="showDomainSelect"
+            data-testid="report-domain-select"
+            item-text="text"
+            item-value="value"
+            :items="domainOptions"
+            :model-value="domain"
+            :placeholder="t('form.label.domain')"
+            :raw-item-text="true"
+            :return-object="false"
+            size="lg"
+            @update:model-value="changeDomain"
+          />
+
           <SelectDropdown
             ref="periodSelect"
+            data-testid="report-period-select"
             item-text="text"
             item-value="value"
             :items="ANALYTICS_PERIOD_OPTIONS"
@@ -88,6 +103,7 @@
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
   import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+  import { useReportDomains } from '@/views/projects/project/use-report-domains'
   import {
     ANALYTICS_PERIOD_OPTIONS,
     type AnalyticsPeriod,
@@ -123,6 +139,29 @@
   const { t } = useTranslation()
 
   const period = ref<AnalyticsPeriod>(DEFAULT_ANALYTICS_PERIOD)
+  const {
+    options: domainOptions,
+    selected: domain,
+    showSelect: showDomainSelect,
+    requestDomain,
+    loadDomains,
+    pickDomain,
+  } = useReportDomains(() => props.instance.id)
+
+  // What one round of requests asked for: an answer for a period or a domain the user has left is stale.
+  interface ReportRequest {
+    period: AnalyticsPeriod
+    domain: string | null
+  }
+
+  function currentRequest (): ReportRequest {
+    return { period: period.value, domain: requestDomain.value }
+  }
+
+  function isCurrent (requested: ReportRequest): boolean {
+    return requested.period === period.value && requested.domain === requestDomain.value
+  }
+
   // Empty until the first report lands.
   const visits = ref<VisitorsChart>({ labels: [], datasets: [], indicators: [] })
   const visitsLoading = ref(true)
@@ -131,18 +170,18 @@
   const visitsSeries = computed(() => normalizeSeries(visits.value))
 
   // A report that legacy would not read keeps the current data. The error is swallowed, with no alert.
-  // An answer for a period the user has left writes nothing and does not clear `loading`.
-  async function fetchVisitors (id: number, requested: AnalyticsPeriod): Promise<void> {
+  // An answer for a period or a domain the user has left writes nothing and does not clear `loading`.
+  async function fetchVisitors (id: number, requested: ReportRequest): Promise<void> {
     visitsLoading.value = true
     try {
-      const chart = visitorsChart(await getVisitorsReport(id, requested))
-      if (chart !== null && requested === period.value) {
+      const chart = visitorsChart(await getVisitorsReport(id, requested.period, requested.domain))
+      if (chart !== null && isCurrent(requested)) {
         visits.value = chart
       }
     } catch {
       // The error is ignored, as in legacy.
     } finally {
-      if (requested === period.value) {
+      if (isCurrent(requested)) {
         visitsLoading.value = false
       }
     }
@@ -161,16 +200,16 @@
   ) as Record<VisitsBreakdownMetric, BreakdownState>)
 
   // A null answer throws in legacy (no list to read), so it takes the same `catch` path as a failed request.
-  // Only the page card alerts; the other errors are swallowed and keep the card's rows. The period guard is as in `fetchVisitors`.
-  async function fetchBreakdown (id: number, card: MonitoringBreakdownCard, requested: AnalyticsPeriod): Promise<void> {
+  // Only the page card alerts; the other errors are swallowed and keep the card's rows. The guard is as in `fetchVisitors`.
+  async function fetchBreakdown (id: number, card: MonitoringBreakdownCard, requested: ReportRequest): Promise<void> {
     const state = breakdown[card.metric]
     state.loading = true
     try {
-      const items = breakdownItems(await getVisitsBreakdown(id, card.metric, requested), card)
+      const items = breakdownItems(await getVisitsBreakdown(id, card.metric, requested.period, requested.domain), card)
       if (items === null) {
         throw new Error(`Unexpected visits-by-${card.metric} answer`)
       }
-      if (requested === period.value) {
+      if (isCurrent(requested)) {
         state.items = items
       }
     } catch (error) {
@@ -178,19 +217,27 @@
         alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
       }
     } finally {
-      if (requested === period.value) {
+      if (isCurrent(requested)) {
         state.loading = false
       }
     }
   }
 
-  // The visitors report and the nine breakdowns start together for the current period, none
-  // waits for another. The period is not remembered: a new visit starts from the default.
+  // The visitors report and the nine breakdowns start together for the current period and domain, none
+  // waits for another. Neither is remembered: a new visit starts from the default period and the project's own domain.
   function loadAll (): void {
     const id = props.instance.id
-    void fetchVisitors(id, period.value)
+    const requested = currentRequest()
+    void fetchVisitors(id, requested)
     for (const card of MONITORING_BREAKDOWN_CARDS) {
-      void fetchBreakdown(id, card, period.value)
+      void fetchBreakdown(id, card, requested)
+    }
+  }
+
+  // The select emits twice, `pickDomain` ignores the repeat.
+  function changeDomain (selected: unknown): void {
+    if (pickDomain(selected)) {
+      loadAll()
     }
   }
 
@@ -206,8 +253,10 @@
     void nextTick(() => periodSelect.value?.$el?.querySelector('input')?.focus())
   }
 
+  // The reports of the project's own domain do not wait for the list: it only fills the select.
   onMounted(() => {
     loadAll()
+    void loadDomains()
   })
 </script>
 

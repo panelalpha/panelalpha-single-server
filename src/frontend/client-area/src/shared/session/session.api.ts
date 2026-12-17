@@ -180,6 +180,8 @@ export interface RegisterRequest {
   'language'?: string
   'g-recaptcha-response'?: string
   'control-panel-upgrade-token'?: string
+  /** The plan of a "Trial Registration Link" (`/register?plan_id=<id>`). */
+  'plan_id'?: number
 }
 
 /** Intermediate flags from POST /register plus home-shaped body on success. */
@@ -308,21 +310,27 @@ export async function resendVerificationCode (): Promise<void> {
   await api.post('/resend-code')
 }
 
-/** OAuth/social redirect URL used by login/register social buttons. Optional token appends to the API GET only. */
+/**
+ * OAuth/social redirect URL used by login/register social buttons. The optional `token` (control panel upgrade) and
+ * `planId` (the plan of a trial registration link) are sent as the `token` and `plan_id` query params of the API GET only.
+ * With no value set the call has no second argument.
+ */
 export async function fetchSocialRedirectUrl (
   provider: string,
-  options?: { token?: string | null },
+  options?: { token?: string | null, planId?: number | null },
 ): Promise<string> {
-  const token = options?.token
-  if (token) {
-    const { data } = await api.get<{ data: { url: string } }>(
-      `/auth/${provider}/redirect-url`,
-      { params: { token } },
-    )
-    return data.data.url
+  const params: Record<string, string | number> = {}
+  if (options?.token) {
+    params.token = options.token
+  }
+  if (options?.planId != null) {
+    params.plan_id = options.planId
   }
 
-  const { data } = await api.get<{ data: { url: string } }>(`/auth/${provider}/redirect-url`)
+  const url = `/auth/${provider}/redirect-url`
+  const { data } = Object.keys(params).length > 0
+    ? await api.get<{ data: { url: string } }>(url, { params })
+    : await api.get<{ data: { url: string } }>(url)
   return data.data.url
 }
 
@@ -341,6 +349,10 @@ export async function register (
 
   if (payload['g-recaptcha-response']) {
     body['g-recaptcha-response'] = payload['g-recaptcha-response']
+  }
+
+  if (payload.plan_id !== undefined) {
+    body.plan_id = payload.plan_id
   }
 
   const cpToken = payload['control-panel-upgrade-token']

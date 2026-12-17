@@ -69,8 +69,27 @@
             {{ t('heading.instance.siteDetails.analytics.title') }}
           </h4>
 
+          <div
+            v-if="showDomainSelect"
+            class="analytics-select analytics-select--domain"
+          >
+            <SelectDropdown
+              data-testid="report-domain-select"
+              item-text="text"
+              item-value="value"
+              :items="domainOptions"
+              :model-value="domain"
+              :placeholder="t('form.label.domain')"
+              :raw-item-text="true"
+              :return-object="false"
+              size="xlg"
+              @update:model-value="changeDomain"
+            />
+          </div>
+
           <div class="analytics-select">
             <SelectDropdown
+              data-testid="report-period-select"
               item-text="text"
               item-value="value"
               :items="ANALYTICS_PERIOD_OPTIONS"
@@ -123,6 +142,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, defineAsyncComponent, onMounted, ref, useTemplateRef } from 'vue'
   import { useDisplay } from 'vuetify'
+  import { useReportDomains } from '@/views/projects/project/use-report-domains'
   import {
     ANALYTICS_PERIOD_OPTIONS,
     type AnalyticsPeriod,
@@ -219,6 +239,14 @@
   const analyticsEnabled = computed(() => props.instance.hasViewReportsPrivilege())
 
   const period = ref<AnalyticsPeriod>(DEFAULT_ANALYTICS_PERIOD)
+  const {
+    options: domainOptions,
+    selected: domain,
+    showSelect: showDomainSelect,
+    requestDomain,
+    loadDomains,
+    pickDomain,
+  } = useReportDomains(() => props.instance.id)
   const visitorsReport = ref<VisitorsReport>({})
   const bandwidthReport = ref<BandwidthReport>({})
   const visitorsLoading = ref(true)
@@ -250,45 +278,56 @@
   ))
   const bandwidthMetric = computed(() => toBandwidthMetric(bandwidthReport.value, period.value, sizeUnits.value))
 
-  async function fetchVisitors (id: number, requested: AnalyticsPeriod): Promise<void> {
+  // What one round of requests asked for: an answer for a period or a domain the user has left writes nothing.
+  interface ReportRequest {
+    period: AnalyticsPeriod
+    domain: string | null
+  }
+
+  function isCurrent (requested: ReportRequest): boolean {
+    return requested.period === period.value && requested.domain === requestDomain.value
+  }
+
+  async function fetchVisitors (id: number, requested: ReportRequest): Promise<void> {
     visitorsLoading.value = true
     try {
-      const report = await getVisitorsReport(id, requested)
-      if (requested === period.value) {
+      const report = await getVisitorsReport(id, requested.period, requested.domain)
+      if (isCurrent(requested)) {
         visitorsReport.value = report
       }
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
-      if (requested === period.value) {
+      if (isCurrent(requested)) {
         visitorsLoading.value = false
       }
     }
   }
 
-  async function fetchBandwidth (id: number, requested: AnalyticsPeriod): Promise<void> {
+  async function fetchBandwidth (id: number, requested: ReportRequest): Promise<void> {
     bandwidthLoading.value = true
     try {
-      const report = await getBandwidthReport(id, requested)
-      if (requested === period.value) {
+      const report = await getBandwidthReport(id, requested.period, requested.domain)
+      if (isCurrent(requested)) {
         bandwidthReport.value = report
       }
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
-      if (requested === period.value) {
+      if (isCurrent(requested)) {
         bandwidthLoading.value = false
       }
     }
   }
 
-  // Visitors and bandwidth are fetched, both only under the privilege.
+  // Visitors and bandwidth are fetched, both only under the privilege, for the current period and domain.
   async function loadAnalytics (): Promise<void> {
     if (!analyticsEnabled.value) {
       return
     }
     const id = props.instance.id
-    await Promise.all([fetchVisitors(id, period.value), fetchBandwidth(id, period.value)])
+    const requested = { period: period.value, domain: requestDomain.value }
+    await Promise.all([fetchVisitors(id, requested), fetchBandwidth(id, requested)])
   }
 
   // The select emits twice, `nextPeriod` ignores the repeat.
@@ -306,8 +345,22 @@
     void loadAnalytics()
   }
 
+  // The select emits twice, `pickDomain` ignores the repeat. Another domain's bandwidth is that domain's transfer only.
+  function changeDomain (selected: unknown): void {
+    if (!analyticsEnabled.value || !pickDomain(selected)) {
+      return
+    }
+    visitorsLoading.value = true
+    bandwidthLoading.value = true
+    void loadAnalytics()
+  }
+
+  // The reports of the project's own domain do not wait for the domain list: it only fills the select.
   onMounted(() => {
     void loadAnalytics()
+    if (analyticsEnabled.value) {
+      void loadDomains()
+    }
   })
 </script>
 
@@ -334,6 +387,12 @@
     max-width: none;
     width: 100%;
   }
+}
+
+// The domain select sits before the period select with the legacy gap of the header; a long name shrinks it.
+.analytics-select--domain {
+  margin-left: auto;
+  margin-right: 16px;
 }
 
 // V2 `.container` padding is 12px; V4 `.v-container` pads 16px (the horizontal padding is `px-0`).

@@ -4,7 +4,7 @@ import type { FieldRule } from '@/shared/ui/form/field-rule'
 import type { ActionModal } from '@/entities/project/action-modal'
 import { getErrorCode } from '@/shared/api/error-message'
 import { cancelButton, MODAL_WIDTH } from '@/shared/ui/modal/action-modal'
-import { isRemoteAheadOfSite } from './git-status'
+import { isDiverged, isRemoteAheadOfSite } from './git-status'
 
 // The modal builders and the runners of the actions the page starts from a dialog or a card. Pure
 // builders and runners: the view owns the dialog (`useActionModal`) and the page state (`useGitPage`), the requests come in `GitActionDeps`.
@@ -323,8 +323,12 @@ export type PullOutcome = 'done' | 'dirty' | 'push-first' | 'failed'
  * A pull without a strategy that finds local changes returns `dirty` (no toast), and
  * a missing remote branch returns `push-first` (no toast). On success the dialog closes, the status and the logs are refetched and the toast
  * follows. A token or access error refetches the status before its toast.
+ * A diverged status returns `dirty` before any request: the Engine refuses that fast-forward only after the deploy started.
  */
-export async function runPull (instanceId: number | string, strategy: 'force' | 'push_first' | undefined, deps: GitActionDeps): Promise<PullOutcome> {
+export async function runPull (instanceId: number | string, strategy: 'force' | 'push_first' | undefined, deps: GitActionDeps, status?: Pick<GitStatus, 'commits_behind' | 'commits_ahead'>): Promise<PullOutcome> {
+  if (strategy === undefined && status && isDiverged(status)) {
+    return 'dirty'
+  }
   deps.setSubmitting('pull', true)
   try {
     await deps.pullGit(instanceId, strategy)

@@ -27,6 +27,12 @@ describe('instance-plugins.api', () => {
     expect(api.get).toHaveBeenCalledWith('/instances/5/wordpress/plugins')
   })
 
+  it('keeps the row of a recent install that failed and left nothing, with its reason, for the page to show', async () => {
+    const failed = { name: 'hello-dolly', status: null, version: null, async_status: { install: 'failed' }, async_message: 'Hello Dolly is already installed (as "hello").' }
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { data: [{ name: 'akismet', title: 'Akismet', status: 'active' }, failed] } })
+    expect((await fetchPlugins(5)).map(plugin => plugin.name)).toEqual(['akismet', 'hello-dolly'])
+  })
+
   it('returns an empty list when the installed plugins response has no data', async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: {} })
     expect(await fetchPlugins(5)).toEqual([])

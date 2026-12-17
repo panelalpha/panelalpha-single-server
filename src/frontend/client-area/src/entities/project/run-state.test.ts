@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { toInstanceResource } from './instance-resource'
-import { RUNNING_WITH_ERRORS, runsWithErrors, statusWarnings } from './run-state'
+import { FAILED, hasFailed, RUNNING_WITH_ERRORS, runsWithErrors, statusWarnings } from './run-state'
 
 describe('run state', () => {
   it('reads running with errors from display_status, never from status', () => {
@@ -33,5 +33,17 @@ describe('run state', () => {
 
     // A payload without the fields (an older panel) shows the project as before.
     expect(toInstanceResource(base).runningWithErrors).toBe(false)
+  })
+
+  it('reads a failed project from display_status and keeps why it failed', () => {
+    expect(hasFailed({ display_status: FAILED })).toBe(true)
+    expect(hasFailed({ display_status: 'pending' })).toBe(false)
+    expect(statusWarnings({ display_status: FAILED, status_warnings: [' The installation failed: The hosting plan is not set. '] }))
+      .toEqual(['The installation failed: The hosting plan is not set.'])
+
+    const failed = toInstanceResource({ id: 2, url: 'https://b.example.com', status: 'failed', display_status: FAILED, status_warnings: ['The staging copy failed.'] })
+    expect(failed.failed).toBe(true)
+    expect(failed.runningWithErrors).toBe(false)
+    expect(failed.statusWarnings).toEqual(['The staging copy failed.'])
   })
 })

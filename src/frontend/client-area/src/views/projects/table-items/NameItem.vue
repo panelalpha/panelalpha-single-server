@@ -79,6 +79,12 @@
                     class="text-underline text-info"
                     @click.stop.prevent="restartInstall"
                   >{{ t('button.try') }}</a>
+
+                  <FailureReasons
+                    class="mt-2 text-left"
+                    data-testid="instance-table-failure-reasons"
+                    :reasons="item.statusWarnings"
+                  />
                 </div>
               </span>
             </v-menu>
@@ -102,7 +108,12 @@
     <template v-else>
       <div class="item">
         <div class="item__title-box">
-          <router-link :to="spaPath(`${item.subinstance!.id}/general`)">
+          <!-- A failed staging copy has no page to open (as its card indicator): the name is not a link, and the error icon says why. -->
+          <component
+            :is="subinstanceFailed ? 'div' : RouterLink"
+            :class="subinstanceFailed ? 'd-flex align-center' : ''"
+            :to="subinstanceFailed ? undefined : spaPath(`${item.subinstance!.id}/general`)"
+          >
             <p class="mb-0 p-2 font-weight-600 item__title">
               <v-tooltip
                 location="bottom"
@@ -129,7 +140,45 @@
               </v-tooltip>
               {{ item.subinstance!.title }}
             </p>
-          </router-link>
+
+            <v-menu
+              v-if="subinstanceFailed"
+              center
+              :close-on-content-click="false"
+              location="bottom"
+              :max-width="292"
+              open-delay="150"
+              open-on-hover
+              transition="custom-tooltip"
+            >
+              <template #activator="{ props: activatorProps }">
+                <div
+                  data-testid="instance-table-sub-failed"
+                  v-bind="activatorProps"
+                >
+                  <v-icon
+                    :aria-label="t('message.status.failed')"
+                    class="ml-2 item__tooltip item__tooltip--failed"
+                    color="error"
+                    icon="$alertcircle"
+                    size="16"
+                  />
+                </div>
+              </template>
+
+              <span>
+                <div class="item__tooltip-content py-3 px-4 mb-0 p-sm text-center">
+                  {{ t('message.status.staging.failed') }}
+
+                  <FailureReasons
+                    class="mt-2 text-left"
+                    data-testid="instance-table-sub-failure-reasons"
+                    :reasons="item.subinstance!.statusWarnings"
+                  />
+                </div>
+              </span>
+            </v-menu>
+          </component>
 
           <a
             class="item__url p-4 instance-domain-link"
@@ -150,6 +199,7 @@
   import { RouterLink } from 'vue-router'
   import PreviewSiteButton from '@/views/projects/PreviewSiteButton.vue'
   import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
+  import FailureReasons from '@/entities/project/ui/FailureReasons.vue'
   import InstanceAvatar from '@/entities/project/ui/InstanceAvatar.vue'
   import RunningWithErrorsChip from '@/entities/project/ui/RunningWithErrorsChip.vue'
   import SuspendChip from '@/entities/project/ui/SuspendChip.vue'
@@ -185,6 +235,9 @@
   const documentationLink = computed(() => String(session.home?.app?.documentation_link ?? ''))
 
   const isSuspended = computed(() => props.item.service_status === 'suspended' || props.item.service_status === 'cancelled')
+
+  // The sub-row's staging copy failed (its copy, or the project it belongs to, could not be made).
+  const subinstanceFailed = computed(() => Boolean(props.item.subinstance && (props.item.subinstance.hasInstallFailed() || props.item.subinstance.failed)))
 
   const isImportFailed = computed(() => props.item.hasInstallFailed() && props.item.import_details !== null)
 

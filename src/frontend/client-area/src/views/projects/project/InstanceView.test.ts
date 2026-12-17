@@ -444,6 +444,23 @@ describe('InstanceView failed staging copy', () => {
     expect(push).toHaveBeenCalledWith({ name: 'project-general', params: { id: '3' } })
   })
 
+  // The page of the failed copy itself: the Installation card's Try again sends the copy again for its live project, as the bar's
+  // Try again does; it never retries an install on its own.
+  it('retries a failed copy from its own Installation card through the staging dialog of its live project', async () => {
+    const { wrapper, resource } = await mountFrame(failedStaging({ id: 7, parent_app: raw({ id: 3 }) } as Partial<RawInstance>))
+    const seen = vi.fn()
+    const stop = on('instance-retry-install', seen)
+
+    wrapper.findComponent(RouterViewStub).vm.$emit('action-button-retry', resource)
+    await flushPromises()
+    stop()
+
+    expect(seen).not.toHaveBeenCalled()
+    expect(openStagingModal).toHaveBeenCalledOnce()
+    expect(openStagingModal.mock.calls[0]![0]).toMatchObject({ id: 3 })
+    expect(openStagingModal.mock.calls[0]![1]).toBe(7)
+  })
+
   it('keeps the copy and the dialog and shows the error when the delete fails', async () => {
     const { wrapper, resource } = await mountFrame({ staging_apps: [failedStaging()] })
     vi.mocked(deleteInstance).mockRejectedValue({ response: { status: 500, data: { message: 'Engine unavailable' } } })

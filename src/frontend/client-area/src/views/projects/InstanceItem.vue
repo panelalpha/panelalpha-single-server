@@ -198,12 +198,18 @@
 
         <div
           v-else-if="item.hasInstallFailed()"
-          class="d-flex data-iterator-card__url-box"
+          class="d-flex data-iterator-card__url-box flex-wrap"
         >
           <span
             class="instance-domain-link p-4"
             data-testid="instance-card-url"
             v-text="item.url"
+          />
+
+          <FailureReasons
+            class="w-100 mt-1"
+            data-testid="instance-card-failure-reasons"
+            :reasons="item.statusWarnings"
           />
         </div>
 
@@ -276,12 +282,14 @@
             @restart-installation="emit('retry-install', item)"
           />
 
+          <!-- A failed staging copy: Try again sends the copy again for its live project, Cancel removes only the copy. The live
+               project is never their target (its Cancel would delete the live site). -->
           <instance-subinstance-indicator
             v-for="subinstanceItem in item.subInstances"
             :key="`subinstance-${subinstanceItem.id}`"
             :instance="subinstanceItem"
-            @cancel-installation="emit('cancel-installation', item)"
-            @restart-installation="emit('retry-install', item)"
+            @cancel-installation="emit('cancel-installation', subinstanceItem)"
+            @restart-installation="emit('retry-staging', item, subinstanceItem)"
           />
         </div>
 
@@ -336,6 +344,7 @@
   import { useAccessDetailsPopupStore } from '@/entities/project/access-details-popup.store'
   import { inactiveServiceMessageKey } from '@/entities/project/service-status'
   import DnsSslIndicator from '@/entities/project/ui/DnsSslIndicator.vue'
+  import FailureReasons from '@/entities/project/ui/FailureReasons.vue'
   import InstanceCardImgNotAvailable from '@/entities/project/ui/InstanceCardImgNotAvailable.vue'
   import PreviewSiteModal from '@/entities/project/ui/PreviewSiteModal.vue'
   import RunningWithErrorsChip from '@/entities/project/ui/RunningWithErrorsChip.vue'
@@ -383,6 +392,8 @@
     'cancel-installation': [instance: InstanceResource]
     'import-details': [instance: InstanceResource]
     'retry-install': [instance: InstanceResource]
+    // Try again of a failed staging copy: the host opens the staging dialog for the live project with the copy's id.
+    'retry-staging': [live: InstanceResource, staging: InstanceResource]
     'share': [instance: InstanceResource]
   }>()
 

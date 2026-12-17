@@ -176,6 +176,7 @@
                   @checked="store.handleItemCheck(item)"
                   @import-details="showImportDetails"
                   @retry-install="retryInstall"
+                  @retry-staging="showRetryStagingModal"
                   @share="openShare"
                   @toggle-filter="toggleFilterLabel"
                   @unsuspend="showUnsuspendInstance"
@@ -213,6 +214,7 @@
             @log-in="showKebabLoginModal"
             @push-to-live="showPushModal"
             @retry-install="retryInstall"
+            @retry-staging="showRetryStagingModal"
             @share="openShare"
             @show-deploy-logs="showDeployLogs"
             @staging="showStagingModal"
@@ -272,6 +274,7 @@
     <create-staging-modal
       ref="stagingModal"
       @created="onStagingCreated"
+      @retried="onStagingCreated"
     />
 
     <cancel-installation-dialog
@@ -611,6 +614,12 @@
 
   function showStagingModal (instance: InstanceResource): void {
     void stagingModal.value?.open(instance)
+  }
+
+  // Try again of a failed staging copy (the card's staging indicator, the table's Status column and sub-row menu): the same dialog for its live project with the copy's id
+  // sends it to `retry-staging`, as the project page's staging tab does.
+  function showRetryStagingModal (live: InstanceResource, staging: InstanceResource): void {
+    void stagingModal.value?.open(live, staging.id)
   }
 
   function onStagingCreated (): void {

@@ -28,12 +28,12 @@ describe('CopyTextCustomButton', () => {
   // Activator div wrapping the slot (mouseenter/mouseleave do not bubble from the span)
   const activator = (wrapper: VueWrapper) => new DOMWrapper(wrapper.get('.slot-activator').element.parentElement!)
 
-  async function mountCustom () {
+  async function mountCustom (slot = '<span class="slot-activator">Copy me</span>') {
     host = document.createElement('div')
     document.body.append(host)
     return mountKit(CopyTextCustomButton, {
       props: { text: 'abc' },
-      slots: { default: '<span class="slot-activator">Copy me</span>' },
+      slots: { default: slot },
       attachTo: host,
     })
   }
@@ -60,11 +60,38 @@ describe('CopyTextCustomButton', () => {
     // min-width is passed to the overlay (jsdom has no layout, so the inline style is not stable)
     expect(wrapper.findComponent(VMenu).props('minWidth')).toBe(110)
     expect(content!.closest<HTMLElement>('.v-overlay')!.style.zIndex).toBe('9999')
-    // The tooltip sits at the bottom, nudged left 32 and down 32 from the activator top.
+    // The tooltip sits below the button. The gap is measured from the activator bottom, and 18 is above the 17 px arrow.
     const menu = wrapper.findComponent(VMenu)
-    expect(menu.props('location')).toBe('top start')
+    expect(menu.props('location')).toBe('bottom start')
     expect(menu.props('origin')).toBe('top start')
-    expect(menu.props('offset')).toEqual([-32, 32])
+    expect(menu.props('offset')).toEqual([18, 32])
+    wrapper.unmount()
+  })
+
+  it('opens on keyboard focus and closes on focus out', async () => {
+    const wrapper = await mountCustom('<button class="slot-activator">Copy me</button>')
+    const button = wrapper.get('.slot-activator')
+    // jsdom does not reliably track :focus-visible, so only that selector answers true.
+    const originalMatches = button.element.matches.bind(button.element)
+    vi.spyOn(button.element, 'matches').mockImplementation(selector => selector === ':focus-visible' || originalMatches(selector))
+    await button.trigger('focusin')
+    await nextTick()
+    const menu = wrapper.findComponent(VMenu)
+    expect(menu.props('modelValue')).toBe(true)
+    expect(document.body.querySelector('.v-overlay__content.menu-tooltip')?.textContent).toContain('tooltip.copy')
+    await button.trigger('focusout')
+    await nextTick()
+    expect(menu.props('modelValue')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not open on mouse focus', async () => {
+    const wrapper = await mountCustom('<button class="slot-activator">Copy me</button>')
+    const button = wrapper.get('.slot-activator')
+    vi.spyOn(button.element, 'matches').mockReturnValue(false)
+    await button.trigger('focusin')
+    await nextTick()
+    expect(wrapper.findComponent(VMenu).props('modelValue')).toBe(false)
     wrapper.unmount()
   })
 

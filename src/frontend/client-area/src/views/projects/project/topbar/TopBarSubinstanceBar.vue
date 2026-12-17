@@ -87,6 +87,12 @@
                 </i18next>
               </p>
 
+              <FailureReasons
+                class="mb-3 text-left subinstance-bar__reasons"
+                data-testid="subinstance-failure-reasons"
+                :reasons="item.statusWarnings"
+              />
+
               <!-- The frame runs both: Try again opens the create staging dialog for the live instance, Cancel the delete
                    confirmation of the copy. -->
               <div class="d-flex justify-center">
@@ -167,6 +173,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, ref } from 'vue'
   import { useRoute } from 'vue-router'
+  import FailureReasons from '@/entities/project/ui/FailureReasons.vue'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import Loader from '@/shared/ui/loader/Loader.vue'
@@ -397,5 +404,12 @@
 // An app that runs with errors (`display_status`): the dot takes the warning colour instead of the environment's green or blue.
 .subinstance-bar__item--warning.v-btn :deep(.v-btn__content::before) {
   background: var(--v-warning-base);
+}
+
+// The hover card is teleported: a long reason wraps inside the card's width instead of widening it.
+.subinstance-bar__reasons {
+  max-width: 320px;
+  margin-left: auto;
+  margin-right: auto;
 }
 </style>

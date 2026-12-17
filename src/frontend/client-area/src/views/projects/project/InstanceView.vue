@@ -539,8 +539,13 @@
     openModal(buildCopyModal(session.services as CopyService[], deps.t), target)
   }
 
-  // Try again of a failed installation (General, Installation card): the shell's `instance-retry-install` consumer runs it.
+  // Try again of a failed installation (General, Installation card): the shell's `instance-retry-install` consumer runs it. On the
+  // page of a failed staging copy it is the copy's Try again: the staging dialog of its live project with the copy's id.
   function retryInstall (target: InstanceResource): void {
+    if (target.staging) {
+      showRetryStagingModal(target)
+      return
+    }
     emitAppEvent('instance-retry-install', { id: target.id, import_details: target.import_details, install_details: target.install_details })
   }
 

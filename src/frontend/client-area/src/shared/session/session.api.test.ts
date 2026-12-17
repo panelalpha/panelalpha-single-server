@@ -312,6 +312,23 @@ describe('session.api', () => {
     expect(data).toEqual({ set_password: true })
   })
 
+  it('POSTs the plan_id of a trial registration link, and none without one', async () => {
+    setTestCookie('XSRF-TOKEN', 'present')
+    i18nState.language = 'en'
+    vi.mocked(api.post).mockResolvedValue({ data: { set_password: true } })
+
+    await register({ email: 'user@example.com', plan_id: 4 })
+    expect(api.post).toHaveBeenLastCalledWith('/register', {
+      email: 'user@example.com',
+      password: null,
+      language: 'en',
+      plan_id: 4,
+    })
+
+    await register({ email: 'user@example.com' })
+    expect(vi.mocked(api.post).mock.lastCall?.[1]).not.toHaveProperty('plan_id')
+  })
+
   it('resolves register language from localStorage when i18next language is empty', async () => {
     setTestCookie('XSRF-TOKEN', 'present')
     i18nState.language = ''
@@ -423,6 +440,30 @@ describe('session.api', () => {
     })
     expect(url).toBe('https://github.com/login/oauth/authorize?x=1')
     expect(url).not.toContain('cp-token')
+  })
+
+  it('sends planId alone as the plan_id param', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { data: { url: 'https://github.com/x' } } })
+
+    await fetchSocialRedirectUrl('github', { planId: 5 })
+
+    expect(api.get).toHaveBeenCalledWith('/auth/github/redirect-url', { params: { plan_id: 5 } })
+  })
+
+  it('sends token and planId together', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { data: { url: 'https://github.com/x' } } })
+
+    await fetchSocialRedirectUrl('github', { token: 'cp-token', planId: 5 })
+
+    expect(api.get).toHaveBeenCalledWith('/auth/github/redirect-url', { params: { token: 'cp-token', plan_id: 5 } })
+  })
+
+  it('sends no second argument when planId is null and there is no token', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { data: { url: 'https://github.com/x' } } })
+
+    await fetchSocialRedirectUrl('github', { planId: null })
+
+    expect(api.get).toHaveBeenCalledWith('/auth/github/redirect-url')
   })
 
   it('POSTs social callback after ensuring CSRF with provider and search', async () => {

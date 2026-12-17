@@ -1182,7 +1182,7 @@
     if (submitting.pull) {
       return
     }
-    const outcome = await runPull(props.instance.id, undefined, actionDeps)
+    const outcome = await runPull(props.instance.id, undefined, actionDeps, gitStatus.value)
     if (outcome === 'dirty') {
       openModal(buildPullDirtyModal(gitStatus.value, translate))
     } else if (outcome === 'push-first') {

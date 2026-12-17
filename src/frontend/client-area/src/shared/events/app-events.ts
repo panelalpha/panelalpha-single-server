@@ -80,7 +80,8 @@ export interface AppEvents {
   'theme-item-changed': EntityPayload
   // Echo: services
   'service-sync-hosting-account-failed': void
-  'service-sync-hosting-account-finished': void
+  /** The panel's note, when it sends one (the account is added later by the administrator). */
+  'service-sync-hosting-account-finished': unknown
   // Echo: `listen` channels
   'diagnostic-mode-enabled': EntityPayload
   'ssl-certificate-installed': EntityPayload

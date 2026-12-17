@@ -504,3 +504,24 @@ describe('InstanceItem', () => {
     })
   })
 })
+
+describe('InstanceItem failed project reason', () => {
+  const reason = 'The installation failed: The hosting plan is not set. Select a hosting plan in the server settings.'
+  const failed = { status: 'failed', display_status: 'failed', status_warnings: [reason], async_status: { installation: 'failed' }, import_details: null } as Partial<RawInstance>
+
+  it('shows why the project failed on the card and next to Try again and Cancel', async () => {
+    const { wrapper } = await mountItem(failed)
+    expect(wrapper.get('[data-testid="instance-card-failure-reasons"]').text()).toBe(reason)
+    const overlay = wrapper.get('.instance-actions__content')
+    expect(overlay.get('[data-testid="instance-actions-failure-reasons"]').text()).toBe(reason)
+    expect(overlay.findAll('.v-btn').map(button => button.text())).toEqual(['button.try', 'button.installation.cancel'])
+    wrapper.unmount()
+  })
+
+  it('keeps the plain failed card while the server has no reason yet', async () => {
+    const { wrapper } = await mountItem({ async_status: { installation: 'failed' }, import_details: null } as Partial<RawInstance>)
+    expect(wrapper.find('.failure-reasons').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="instance-actions-message"]').text()).toContain('message.status.install.failed')
+    wrapper.unmount()
+  })
+})

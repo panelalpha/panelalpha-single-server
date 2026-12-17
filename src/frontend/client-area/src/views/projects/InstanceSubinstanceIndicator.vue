@@ -76,9 +76,16 @@
             {{ t('message.status.action.error') }}
           </span>
 
+          <FailureReasons
+            class="mt-2 text-left"
+            data-testid="subinstance-indicator-failure-reasons"
+            :reasons="instance.statusWarnings"
+          />
+
           <div class="d-flex w-100 justify-center mt-2">
             <AppButton
               class="mr-2 px-2"
+              data-testid="subinstance-indicator-retry"
               kind="primary"
               max-height="24px"
               size="x-small"
@@ -89,6 +96,7 @@
 
             <AppButton
               class="px-2"
+              data-testid="subinstance-indicator-cancel"
               kind="danger"
               max-height="24px"
               size="x-small"
@@ -126,6 +134,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import { useRtl } from 'vuetify'
+  import FailureReasons from '@/entities/project/ui/FailureReasons.vue'
   import { useSpaResourcePath } from '@/shared/session/use-spa-resource-path'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import LabelSimple from '@/shared/ui/labels/LabelSimple.vue'

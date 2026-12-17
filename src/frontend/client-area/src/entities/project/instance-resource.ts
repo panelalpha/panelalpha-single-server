@@ -7,7 +7,7 @@ import {
   type InstancePrivilegeMethods,
 } from '@/entities/privileges/instance-privilege-methods'
 import { offeredAppCredentials } from '@/entities/project/app-credentials.api'
-import { runsWithErrors, statusWarnings } from '@/entities/project/run-state'
+import { hasFailed, runsWithErrors, statusWarnings } from '@/entities/project/run-state'
 import { formatBytes } from '@/shared/format/format-bytes'
 import { fromNow } from '@/shared/time/from-now'
 import { highestVersion } from '@/shared/version/compare-versions'
@@ -307,7 +307,9 @@ export interface InstanceResource extends InstancePrivilegeMethods, Omit<Instanc
   isContainer: boolean
   /** The app runs but did not come up cleanly (`display_status` is `running_with_errors`); `status` stays active. */
   runningWithErrors: boolean
-  /** The Engine's warnings of a project that runs with errors; empty otherwise. */
+  /** The project failed to be made (`display_status` is `failed`): its create, install or staging copy failed. */
+  failed: boolean
+  /** The Engine's warnings of a project that runs with errors, or why a failed project failed; empty otherwise. */
   statusWarnings: string[]
   hostingServerType: string | undefined
   staging: boolean | undefined
@@ -516,6 +518,7 @@ export function toInstanceResource (
     hostingAccountDetails: app.server_account_details,
     isContainer: !!app.is_container,
     runningWithErrors: runsWithErrors(app),
+    failed: hasFailed(app),
     statusWarnings: statusWarnings(app),
     hostingName: app['plans.name'],
     hostingServerType: app.hosting_server_type as string | undefined,

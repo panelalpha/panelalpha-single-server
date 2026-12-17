@@ -50,6 +50,9 @@
 </script>
 
 <style lang="scss" scoped>
+@use 'sass:map';
+@use '@/app/styles/legacy/tokens/variables' as v;
+
 .source-info-row {
   display: flex;
   align-items: center;
@@ -72,9 +75,17 @@
   text-overflow: ellipsis;
 }
 
+// Vuetify 4 gives the text bone a 16px margin on every side, which moved the bar out of the line (base#421 note 618082).
+// The line height follows `.p-4`, so the loading row and the loaded row are the same height.
 .source-info-row__skeleton {
   width: 110px;
-  height: 24px;
+  height: map.get(v.$paragraphs, xs, line-height);
+  background: transparent;
+}
+
+.source-info-row__skeleton :deep(.v-skeleton-loader__text) {
+  margin: 0;
+  height: 12px;
 }
 
 .source-info-row__action {
