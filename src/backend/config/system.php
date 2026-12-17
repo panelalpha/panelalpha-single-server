@@ -7,5 +7,5 @@ return [
     | building the Dockerfile (.panelalpha/overrides/docker-compose.override.yml;
     | PanelalphaConfigTest keeps the two in step).
     */
-    'version' => '2.0.0',
+    'version' => '2.0.1',
 ];
