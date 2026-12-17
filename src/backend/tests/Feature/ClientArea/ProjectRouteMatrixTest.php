@@ -175,6 +175,7 @@ class ProjectRouteMatrixTest extends TestCase
             'GET reporting/bandwidth' => ['GET', 'projects/{application}/reporting/bandwidth/{period}', 'general.view_reports', 'src/views/instance/General.vue:309'],
             'GET reporting/visitors' => ['GET', 'projects/{application}/reporting/visitors/{period}', 'general.view_reports', 'src/views/instance/General.vue:226'],
             'GET reporting/breakdown' => ['GET', 'projects/{application}/reporting/{type}/{period}', 'general.view_reports', 'src/views/instance/Monitoring.vue:278'],
+            'GET reporting/domains' => ['GET', 'projects/{application}/reporting/domains', 'general.view_reports', 'new: the domain select of the Statistics page'],
         ];
     }
 
@@ -276,6 +277,7 @@ class ProjectRouteMatrixTest extends TestCase
             'PUT change-domain/subdomain' => ['PUT', 'projects/{application}/change-domain/subdomain', 'plain', ['subdomain' => 'shop', 'domain' => 'panelalpha.online']],
             'GET reporting/bandwidth' => ['GET', 'projects/{application}/reporting/bandwidth/last-week', 'plain', []],
             'GET reporting/breakdown' => ['GET', 'projects/{application}/reporting/{type}/{period}', 'plain', []],
+            'GET reporting/domains' => ['GET', 'projects/{application}/reporting/domains', 'plain', []],
             'GET app users' => ['GET', 'projects/{application}/users', 'dind', []],
             // Every app-user route calls the Engine; the reads and the mutations
             // must surface a down Engine.

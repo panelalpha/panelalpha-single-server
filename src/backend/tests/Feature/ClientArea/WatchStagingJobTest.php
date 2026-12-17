@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
+use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
+use PanelAlpha\EngineClient\Events\EngineCallFailed;
 use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
 use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Models\Application;
@@ -101,6 +103,124 @@ class WatchStagingJobTest extends TestCase
         return $seen;
     }
 
+    /**
+     * The staging's WordPress reads: `$version` null is a copy whose WP-CLI
+     * does not answer yet (a control panel answers a 500, "WP-CLI returned
+     * invalid JSON").
+     */
+    private function fakeWordPressAnswers(?string $version): void
+    {
+        Http::fake($version === null ? [
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 (any failing read answers a 500)
+            'engine.example.com/api/projects/site1-staging/wp/*' => Http::response(['message' => 'WP-CLI returned invalid JSON.'], 500),
+        ] : [
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:112 (a list)
+            'engine.example.com/api/projects/site1-staging/wp/core/updates*' => Http::response(['data' => []]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63
+            'engine.example.com/api/projects/site1-staging/wp/core*' => Http::response(['data' => ['installed' => true, 'version' => $version, 'state' => 'installed']]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/site1-staging/wp/plugins*' => Http::response(['data' => []]),
+        ]);
+    }
+
+    /**
+     * A WordPress staging whose copy the watcher follows, and the Engine
+     * reporting the copy completed.
+     */
+    private function completedWordPressStaging(User $user): Application
+    {
+        $staging = $this->staging($user);
+        Application::query()->whereKey($staging->staging_of_id)->update(['type' => Application::TYPE_WORDPRESS]);
+        $staging->update(['staging_creating_at' => now(), 'status' => 'pending']);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show
+            'engine.example.com/api/projects/site1-staging' => Http::response(['data' => [
+                'id' => 50,
+                'username' => 'site1-staging',
+                'domain' => 'staging.site1.example.com',
+                'status' => 'active',
+                'details' => ['async_status' => ['staging' => 'completed']],
+            ]]),
+        ]);
+
+        return $staging;
+    }
+
+    /**
+     * A finished copy (a control panel's reads `active` the moment its copy
+     * task ends) whose WordPress does not answer yet stays `pending`: no
+     * `active` with no version. The watcher asks again, counting the wait
+     * from the first poll that saw the copy completed, and the failed read
+     * mails no admin.
+     */
+    public function test_a_completed_copy_stays_pending_until_its_wordpress_answers(): void
+    {
+        $user = User::factory()->create();
+        $staging = $this->completedWordPressStaging($user);
+        $this->fakeWordPressAnswers(null);
+
+        Notification::fake();
+        Queue::fake();
+        Event::fake([EngineCallFailed::class]);
+
+        $this->runOnce($staging, startedAt: now()->getTimestamp() - 20);
+
+        $this->assertSame('pending', $staging->fresh()->status);
+        $this->assertNotNull($staging->fresh()->staging_creating_at);
+        Notification::assertNothingSent();
+        Queue::assertPushed(WatchStagingJob::class, fn (WatchStagingJob $job): bool => $job->stagingId === $staging->id
+            && $job->completedAt === now()->getTimestamp());
+        Event::assertDispatched(EngineCallFailed::class);
+        Event::assertNotDispatched(EngineCallFailed::class, static fn (EngineCallFailed $e): bool => ! $e->callerReports);
+    }
+
+    /**
+     * Once WordPress answers, the staging turns `active` with its version in
+     * one step: the project answer and the list read the version the watcher
+     * just read.
+     */
+    public function test_a_completed_copy_turns_active_with_its_version_in_one_step(): void
+    {
+        $user = User::factory()->create();
+        $staging = $this->completedWordPressStaging($user);
+        $this->fakeWordPressAnswers('6.8.1');
+
+        Notification::fake();
+        Queue::fake();
+
+        $this->runOnce($staging);
+
+        $fresh = $staging->fresh();
+        $this->assertSame('active', $fresh->status);
+        $this->assertNull($fresh->staging_creating_at);
+        $this->assertSame('6.8.1', ProjectWordPressDetails::knownVersion($fresh));
+        Queue::assertNotPushed(WatchStagingJob::class);
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n): bool => $n->type === WatchStagingJob::FINISHED_TYPE
+            && $n->application->id === $staging->id);
+    }
+
+    /** A WordPress that never answers does not hold the finished copy for ever. */
+    public function test_a_completed_copy_is_made_active_when_its_wordpress_does_not_answer_in_time(): void
+    {
+        $user = User::factory()->create();
+        $staging = $this->completedWordPressStaging($user);
+        $this->fakeWordPressAnswers(null);
+
+        Notification::fake();
+        Queue::fake();
+
+        (new WatchStagingJob(
+            $staging->id,
+            startedAt: now()->getTimestamp() - 200,
+            completedAt: now()->getTimestamp() - WatchStagingJob::READY_WAIT_SECONDS,
+        ))->handle(app(ApplicationSynchronizer::class));
+
+        $this->assertSame('active', $staging->fresh()->status);
+        $this->assertNull($staging->fresh()->staging_creating_at);
+        Queue::assertNotPushed(WatchStagingJob::class);
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n): bool => $n->type === WatchStagingJob::FINISHED_TYPE);
+    }
+
     private function runOnce(Application $staging, int $startedAt = 0, int $parentId = 0): void
     {
         (new WatchStagingJob(
@@ -135,10 +255,15 @@ class WatchStagingJobTest extends TestCase
             ]]),
         ]);
 
+        // A retry of an earlier failed copy.
+        $staging->forceFill(['staging_create_error' => 'rsync failed'])->save();
+
         $this->runOnce($staging);
 
         Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.create_staging_finished'
             && $n->application->id === $staging->id);
+        // The finished copy drops the earlier failure's reason.
+        $this->assertNull($staging->fresh()?->staging_create_error);
     }
 
     /**
@@ -170,6 +295,8 @@ class WatchStagingJobTest extends TestCase
                 $this->engineProject(50, 'site1-staging', ['staging_of' => 'site1']),
             ]]),
         ]);
+
+        $this->fakeWordPressAnswers('6.5');
 
         $this->runOnce($staging);
 
@@ -335,6 +462,31 @@ class WatchStagingJobTest extends TestCase
         Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.create_staging_failed'
             && $n->application->id === $staging->id
             && $n->payload['message'] === 'rsync failed');
+        // The row keeps the reason: the project shows it beside `failed`.
+        $this->assertSame('rsync failed', $staging->fresh()?->staging_create_error);
+    }
+
+    /**
+     * The Engine dropped the failed destination, so no sync reads the end of
+     * its copy: the row must not keep the create answer's
+     * `async_status.staging: running` next to `failed`.
+     */
+    public function test_a_failed_copy_no_longer_reads_running(): void
+    {
+        $user = User::factory()->create();
+        $staging = $this->staging($user);
+        $staging->forceFill(['engine_payload' => ['username' => 'site1-staging', 'status' => 'pending', 'details' => ['async_status' => ['staging' => 'running', 'backup' => 'completed']]]])->save();
+
+        Notification::fake();
+        Queue::fake();
+        // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show
+        Http::fake(['engine.example.com/api/projects/site1-staging' => Http::response(['message' => 'Project not found.'], 404)]);
+
+        $this->runOnce($staging);
+
+        $staging->refresh();
+        $this->assertSame('failed', $staging->status);
+        $this->assertSame(['staging' => 'failed', 'backup' => 'completed'], data_get($staging->engine_payload, 'details.async_status'));
     }
 
     public function test_a_missing_staging_project_falls_back_when_the_task_is_gone(): void
@@ -694,6 +846,7 @@ class WatchStagingJobTest extends TestCase
         $this->assertNull($staging->fresh()->staging_creating_at);
         $this->assertNull($staging->fresh()->staging_create_failed_at);
         $this->assertSame('failed', $staging->fresh()->status);
+        $this->assertSame(WatchStagingJob::WATCHER_STOPPED, $staging->fresh()->staging_create_error);
     }
 
     public function test_the_wall_clock_cap_ends_the_creating_marker_without_the_failed_marker(): void

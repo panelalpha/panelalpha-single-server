@@ -63,6 +63,8 @@ final class ApplicationsSchema
             'replacing_at' => ['datetime', true, null],
             'screenshot_time' => ['integer', false, "'0'"],
             'site_name' => ['varchar', true, null],
+            // Why the last staging copy failed (WatchStagingJob); the project shows it.
+            'staging_create_error' => ['text', true, null],
             'staging_create_failed_at' => ['datetime', true, null],
             'staging_creating_at' => ['datetime', true, null],
             'staging_of_id' => ['integer', true, null],

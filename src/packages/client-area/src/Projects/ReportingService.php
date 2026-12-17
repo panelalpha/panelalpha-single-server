@@ -3,7 +3,12 @@
 namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
+use PanelAlpha\EngineClient\Api\DomainsApi;
 use PanelAlpha\EngineClient\Api\UsageApi;
+use PanelAlpha\EngineClient\Exceptions\EngineException;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
+use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Contracts\VisitorStatistics;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -17,20 +22,106 @@ use PanelAlpha\ClientArea\Support\SessionLength;
  *
  * Visitors and their breakdowns come from the paid product's default report
  * provider instead when it has the project's site ({@see VisitorStatistics}).
+ *
+ * Every report can be asked for one of the project's domains (`$domain`):
+ * each site of a hosting account had its own statistics, and in a project
+ * those sites are its domains. Without one, the reports are the project's
+ * own domain's; the transfer is the whole project's only when the project
+ * has no other domain ({@see ownDomainOfSeveral()}). The report provider
+ * has the project's own site only, so another domain is the Engine's.
  */
 final class ReportingService
 {
+    public const string UNKNOWN_DOMAIN = 'The project has no such domain.';
+
     public function __construct(private readonly VisitorStatistics $statistics) {}
+
+    /**
+     * The domains the reports can be asked for: the project's own first,
+     * then the others the Engine lists for it, each once. A server that
+     * refuses the list (one without domains of its own) has the project's
+     * own domain only.
+     *
+     * @return list<string>
+     */
+    public function domains(Application $application): array
+    {
+        $own = strtolower((string) $application->domain);
+        $names = $own === '' ? [] : [$own => true];
+        try {
+            $listed = (new DomainsApi($application->engine()))->domains($application->engineProject());
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus >= 500) {
+                throw $e;
+            }
+            $listed = [];
+        } catch (EngineValidationException) {
+            $listed = [];
+        }
+        foreach ($listed as $row) {
+            $name = strtolower(trim(Payload::string($row['domain'] ?? null)));
+            if ($name !== '') {
+                $names[$name] = true;
+            }
+        }
+
+        return array_keys($names);
+    }
+
+    /**
+     * The domain a report was asked for, as one of {@see domains()}; null
+     * when none was. A domain the project does not have is refused (422).
+     */
+    public function domainOf(Application $application, mixed $asked): ?string
+    {
+        if ($asked === null || $asked === '') {
+            return null;
+        }
+        $name = is_string($asked) ? strtolower(trim($asked)) : '';
+        if ($name !== '' && $name === strtolower((string) $application->domain)) {
+            return $name;
+        }
+        if ($name === '' || ! in_array($name, $this->domains($application), true)) {
+            throw ValidationException::withMessages(['domain' => [self::UNKNOWN_DOMAIN]]);
+        }
+
+        return $name;
+    }
+
+    /**
+     * The domain whose transfer stands for "no domain asked for": the
+     * project's own when it has others, so the own domain's figure is its
+     * own like its visitors, not every domain's together. With one domain
+     * (or a list that cannot be read) none: the project's transfer, as
+     * before; on the Engine that is the same bytes, on a control-panel
+     * account the account's.
+     */
+    private function ownDomainOfSeveral(Application $application): ?string
+    {
+        $own = strtolower((string) $application->domain);
+        if ($own === '') {
+            return null;
+        }
+        try {
+            return count($this->domains($application)) > 1 ? $own : null;
+        } catch (EngineException) {
+            return null;
+        }
+    }
 
     /**
      * @return array{records: array<string, int|null>, total: int}
      */
-    public function bandwidth(Application $application, string $period): array
+    public function bandwidth(Application $application, string $period, ?string $domain = null): array
     {
         [$start, $end] = $this->periodToRange($period);
         $groupBy = $period === 'last-year' ? 'month' : 'day';
 
-        $raw = (new UsageApi($application->engine()))->bandwidth($application->engineProject(), $start, $end, $groupBy);
+        $domain ??= $this->ownDomainOfSeveral($application);
+        $api = new UsageApi($application->engine());
+        $raw = $domain === null
+            ? $api->bandwidth($application->engineProject(), $start, $end, $groupBy)
+            : $api->domainBandwidth($application->engineProject(), $domain, $start, $end, $groupBy);
         if (is_array($raw['data'] ?? null)) {
             $raw = Payload::object($raw['data']);
         }
@@ -63,9 +154,9 @@ final class ReportingService
      *
      * @return array<array-key, mixed>
      */
-    public function visitors(Application $application, string $period): array
+    public function visitors(Application $application, string $period, ?string $domain = null): array
     {
-        $provided = $this->statistics->visitors($application, $period);
+        $provided = $this->ownSite($application, $domain) ? $this->statistics->visitors($application, $period) : null;
         if ($provided !== null) {
             return $provided;
         }
@@ -74,7 +165,7 @@ final class ReportingService
         [$prevStart, $prevEnd] = $this->previousRange($start, $end);
 
         $api = new UsageApi($application->engine());
-        $domain = (string) $application->domain;
+        $domain ??= (string) $application->domain;
         $current = $api->visitors($application->engineProject(), $domain, $start, $end);
         $previous = $api->visitors($application->engineProject(), $domain, $prevStart, $prevEnd);
 
@@ -115,9 +206,9 @@ final class ReportingService
     /**
      * @return array<array-key, mixed>
      */
-    public function breakdown(Application $application, string $type, string $period): array
+    public function breakdown(Application $application, string $type, string $period, ?string $domain = null): array
     {
-        $provided = $this->statistics->breakdown($application, $type, $period);
+        $provided = $this->ownSite($application, $domain) ? $this->statistics->breakdown($application, $type, $period) : null;
         if ($provided !== null) {
             return $provided;
         }
@@ -132,7 +223,7 @@ final class ReportingService
         [$start, $end] = $this->periodToRange($period);
         $raw = (new UsageApi($application->engine()))->visitorBreakdown(
             $application->engineProject(),
-            (string) $application->domain,
+            $domain ?? (string) $application->domain,
             $dimension,
             $start,
             $end,
@@ -143,6 +234,12 @@ final class ReportingService
         }
 
         return $raw;
+    }
+
+    /** Whether the report is the project's own site's, which a report provider may have. */
+    private function ownSite(Application $application, ?string $domain): bool
+    {
+        return $domain === null || $domain === strtolower((string) $application->domain);
     }
 
     /**

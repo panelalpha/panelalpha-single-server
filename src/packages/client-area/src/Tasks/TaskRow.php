@@ -30,7 +30,7 @@ final class TaskRow
         $username = self::string($task['username'] ?? null);
         $status = self::string($task['status'] ?? null) ?? '';
         $error = self::string(self::map($task['details'] ?? null)['error'] ?? null);
-        $error = $status === 'failed' && $error !== null && $error !== '' ? EngineText::redact($error) : null;
+        $error = $status === 'failed' && $error !== null && $error !== '' ? EngineText::forClient(EngineText::redact($error)) : null;
         [$status, $error] = self::setup($task, $project, $status, $error);
         $finished = $task['completed_at'] ?? $task['failed_at'] ?? $task['cancelled_at'] ?? null;
 

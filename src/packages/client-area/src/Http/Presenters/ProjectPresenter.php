@@ -24,6 +24,7 @@ use PanelAlpha\ClientArea\Models\ApplicationLabel;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
 use PanelAlpha\ClientArea\Projects\AppCredentials;
 use PanelAlpha\ClientArea\Projects\DeployState;
+use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Projects\RunState;
 use PanelAlpha\ClientArea\Projects\StackDetector;
 use PanelAlpha\ClientArea\Projects\StagingService;
@@ -31,6 +32,7 @@ use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\MeasuredBandwidth;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Contracts\ServerIpv4Addresses;
+use PanelAlpha\ClientArea\Contracts\ServerBackupSystems;
 use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Contracts\ServiceDnsEmail;
@@ -70,6 +72,7 @@ final class ProjectPresenter
         private readonly PanelEdition $edition,
         private readonly EngineHealth $health,
         private readonly ServerTypes $serverTypes,
+        private readonly ServerBackupSystems $backupSystems,
     ) {}
 
     /** The edition's answer while a list is presented (read once, not per row). */
@@ -181,9 +184,10 @@ final class ProjectPresenter
         $payload = $app->engine_payload ?? [];
         $details = Payload::object($payload['details'] ?? null);
         // The Engine's error text names home/system paths; the detail page must
-        // not leak the raw `/home/…` text either.
+        // not leak the raw `/home/…` text either, nor a control panel's own
+        // words (its error ids, the server's login).
         if (isset($details['error']) && is_string($details['error'])) {
-            $details['error'] = EngineText::sanitize($details['error']);
+            $details['error'] = EngineText::forClient(EngineText::sanitize($details['error']));
         }
         // The DNS badge's dismiss flag is the panel's (old
         // `details.dns_alerts_enabled`, default true; `Instances.js:441`).
@@ -251,7 +255,8 @@ final class ProjectPresenter
             'status' => $status,
             // The label to show: `status`, or `running_with_errors` with the
             // Engine's warnings for an active project whose app did not come
-            // up cleanly. `status` keeps its values for filters and sorts.
+            // up cleanly; a `failed` project lists why it failed. `status`
+            // keeps its values for filters and sorts.
             'display_status' => RunState::displayStatus($app),
             'status_warnings' => RunState::warnings($app),
             'created_at' => $createdAt,
@@ -260,7 +265,9 @@ final class ProjectPresenter
             // A staging instance carries its parent, recursion-guarded (the
             // CA builds the staging top bar and modals from it).
             'parent_app' => $this->parentApp($app, $user, $depth),
-            'version' => null,
+            // The WordPress version the panel last read; the single project
+            // answer queues a fresh read ({@see ProjectWordPressDetails}).
+            'version' => $appType === Application::TYPE_WORDPRESS ? ProjectWordPressDetails::knownVersion($app) : null,
             // Who owns it and who it is shared with: the
             // edition's answer; Community's is `true`, `null`, `[]`.
             'owned' => $sharing['owned'],
@@ -352,9 +359,10 @@ final class ProjectPresenter
             'async_status' => $this->asyncStatus($app, $details, $stagings),
             'server_settings' => [
                 'domain_transfer_allowed' => false,
-                // The panel runs the schedule itself (Engine `backup-schedule`):
-                // true would hide the Automatic Backups switch (CA: views/instance/Backups.vue:24).
-                'uses_own_backup_system' => false,
+                // The panel runs the schedule itself (Engine `backup-schedule`)
+                // unless the server makes its own backups: true hides the
+                // Automatic Backups switch (CA: views/instance/Backups.vue:24).
+                'uses_own_backup_system' => $this->backupSystems->usesOwnBackupSystem($app->engine_id),
                 'is_staging_billable' => false,
                 'force_separate_accounts' => false,
             ],

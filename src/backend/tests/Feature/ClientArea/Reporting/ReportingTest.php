@@ -41,9 +41,13 @@ class ReportingTest extends TestCase
 
         // Engine: core/app/Http/Controllers/User/UsageController.php:66 -> UsageController::getBandwidth
         // The Engine returns a bare object keyed by date, not a `{data: …}` envelope.
-        Http::fake(['engine.example.com/api/projects/site1/bandwidth*' => Http::response([
-            $today => 1024,
-        ])]);
+        Http::fake([
+            'engine.example.com/api/projects/site1/bandwidth*' => Http::response([
+                $today => 1024,
+            ]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains: its own only)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com']]]),
+        ]);
 
         // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
         // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
@@ -68,7 +72,11 @@ class ReportingTest extends TestCase
         $caKey = now()->subMonths(3)->format('Y-m');
 
         // Engine: core/app/Http/Controllers/User/UsageController.php:66 -> UsageController::getBandwidth
-        Http::fake(['engine.example.com/api/projects/site1/bandwidth*' => Http::response([$engineKey => 2048])]);
+        Http::fake([
+            'engine.example.com/api/projects/site1/bandwidth*' => Http::response([$engineKey => 2048]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains: its own only)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com']]]),
+        ]);
 
         // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
         // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
@@ -79,7 +87,7 @@ class ReportingTest extends TestCase
 
         $this->assertSame(2048, $response['records'][$caKey]);
         $this->assertSame(2048, $response['total']);
-        Http::assertSent(fn ($r) => $r['group_by'] === 'month');
+        Http::assertSent(fn ($r) => ($r->data()['group_by'] ?? null) === 'month');
     }
 
     public function test_visitors_builds_the_old_shape_from_two_ranges(): void
@@ -339,6 +347,224 @@ class ReportingTest extends TestCase
             ->getJson("/api/projects/{$application->id}/reporting/visits-by-device/last-week")
             ->assertOk()
             ->assertExactJson(['data' => []]);
+    }
+
+    /**
+     * Each site of a hosting account had its own statistics; in a project
+     * those sites are its domains, so every report takes one of them.
+     */
+    public function test_the_reports_list_the_projects_domains_its_own_first(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains, its own among them)
+        Http::fake(['engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+            ['domain' => 'Shop.Example.net', 'type' => 'addon'],
+            ['domain' => 'site1.example.com', 'type' => 'main'],
+            ['domain' => 'blog.site1.example.com', 'type' => 'sub'],
+        ]])]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: the domains the Statistics page offers)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/domains")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `data`, the selector's options)
+            ->assertExactJson(['data' => ['site1.example.com', 'shop.example.net', 'blog.site1.example.com']]);
+    }
+
+    public function test_a_report_of_another_domain_asks_the_engine_for_that_domain(): void
+    {
+        $this->travelTo('2026-10-15 12:00:00');
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com'], ['domain' => 'shop.example.net']]]),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:105 -> UsageController::getDomainBandwidth
+            'engine.example.com/api/projects/site1/domains/shop.example.net/bandwidth*' => Http::response(['2026-10-09' => 512]),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:188 -> UsageController::getDomainVisitorBreakdown
+            'engine.example.com/api/projects/site1/domains/shop.example.net/visitors/pages*' => Http::response([['label' => '/cart', 'visits' => 4]]),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:142 -> UsageController::getDomainVisitors
+            'engine.example.com/api/projects/site1/domains/shop.example.net/visitors*' => Http::response([
+                'unique' => 2, 'total' => 5,
+                'visits' => ['records' => ['2026-10-09' => 2], 'total' => 2],
+                'visits_length' => [],
+                'session_length' => ['records' => ['2026-10-09' => 30], 'average' => 30, 'estimated' => true],
+            ]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `?domain=`)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visitors/last-week?domain=Shop.Example.net")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:116 (`data.visits.records`)
+            ->assertJsonPath('data.visits.records.2026-10-09', 2)
+            // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:139 (`visits_length.total` in seconds)
+            ->assertJsonPath('data.visits_length.total', 30);
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52 (new: `?domain=`)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/bandwidth/last-week?domain=shop.example.net")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:53 (`data.data`, `{records, total}`)
+            ->assertJsonPath('data.total', 512);
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61 (new: `?domain=`)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visits-by-page/last-week?domain=shop.example.net")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/projects/project/monitoring/monitoring.ts:19 (`[{label, visits}]`)
+            ->assertExactJson(['data' => [['label' => '/cart', 'visits' => 4]]]);
+
+        // The domain's own transfer, not the project's; nothing of the project's own domain.
+        Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/projects/site1/bandwidth'));
+        Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/domains/site1.example.com/'));
+    }
+
+    public function test_without_a_domain_the_reports_stay_the_projects(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/UsageController.php:66 -> UsageController::getBandwidth (the whole project)
+            'engine.example.com/api/projects/site1/bandwidth*' => Http::response([]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains: its own only)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com']]]),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:188 -> UsageController::getDomainVisitorBreakdown
+            'engine.example.com/api/projects/site1/domains/site1.example.com/visitors/os*' => Http::response([]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/bandwidth/last-week")->assertOk();
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:61
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visits-by-device-os/last-week?domain=")->assertOk();
+
+        // No domain asked for and the project has only its own: the project's transfer, no domain's.
+        Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/bandwidth') && str_contains($request->url(), '/domains/'));
+    }
+
+    /**
+     * With other domains, the select shows the own domain for "no domain":
+     * its transfer must be its own, as its visitors are, not every domain's.
+     */
+    public function test_without_a_domain_a_project_with_several_reports_its_own_domains_transfer(): void
+    {
+        $this->travelTo('2026-10-15 12:00:00');
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com'], ['domain' => 'shop.example.net']]]),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:105 -> UsageController::getDomainBandwidth
+            'engine.example.com/api/projects/site1/domains/site1.example.com/bandwidth*' => Http::response(['2026-10-09' => 640]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52 (the own domain sends no `?domain=`)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/bandwidth/last-week")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:53 (`data.data`, `{records, total}`)
+            ->assertJsonPath('data.total', 640);
+
+        // The own domain's transfer, not the project's (every domain's together).
+        Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/projects/site1/bandwidth'));
+    }
+
+    public function test_without_a_domain_a_domain_list_the_engine_cannot_give_keeps_the_projects_transfer(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (Defensive: the Engine fails the list)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['message' => 'Server Error'], 500),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:66 -> UsageController::getBandwidth (the whole project)
+            'engine.example.com/api/projects/site1/bandwidth*' => Http::response([now()->subDay()->format('Y-m-d') => 99]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:52
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/bandwidth/last-week")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:53 (`data.data`, `{records, total}`)
+            ->assertJsonPath('data.total', 99);
+    }
+
+    public function test_a_domain_the_project_does_not_have_is_refused(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains)
+        Http::fake(['engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com'], ['domain' => 'shop.example.net']]])]);
+
+        foreach (['visitors/last-week', 'bandwidth/last-month', 'visits-by-page/last-year'] as $report) {
+            // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `?domain=`, a domain of another project)
+            $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/{$report}?domain=other-customer.example.org")
+                ->assertUnprocessable()
+                // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: the refusal's `errors.domain`)
+                ->assertJsonValidationErrors(['domain' => 'The project has no such domain.']);
+        }
+
+        // Nothing was reported for it.
+        Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), 'other-customer.example.org'));
+    }
+
+    public function test_a_server_that_refuses_the_domain_list_has_the_projects_own_domain_only(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (Defensive: a server without domains of its own refuses the list)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['message' => 'Not available.'], 422),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:142 -> UsageController::getDomainVisitors
+            'engine.example.com/api/projects/site1/domains/site1.example.com/visitors*' => Http::response(['unique' => 1, 'total' => 1, 'visits' => ['records' => [], 'total' => 1], 'visits_length' => []]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: the domains the Statistics page offers)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/domains")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `data`, one domain hides the selector)
+            ->assertExactJson(['data' => ['site1.example.com']]);
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `?domain=`, the project's own)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visitors/last-week?domain=site1.example.com")->assertOk();
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `?domain=`, a domain it cannot check)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visitors/last-week?domain=shop.example.net")
+            ->assertUnprocessable()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: the refusal's `errors.domain`)
+            ->assertJsonValidationErrors(['domain' => 'The project has no such domain.']);
+    }
+
+    public function test_a_report_provider_has_the_projects_own_domain_only(): void
+    {
+        $this->travelTo('2026-10-15 12:00:00');
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->app->instance(VisitorStatistics::class, new class implements VisitorStatistics
+        {
+            public function visitors(Application $application, string $period): ?array
+            {
+                return ['visits' => ['records' => [], 'total' => 99, 'previous_total' => 0], 'visits_length' => ['records' => [], 'total' => 0, 'previous_total' => 0]];
+            }
+
+            public function breakdown(Application $application, string $type, string $period): ?array
+            {
+                return [['label' => 'from the provider', 'visits' => 99]];
+            }
+
+            public function summary(Application $application): ?array
+            {
+                return null;
+            }
+        });
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com'], ['domain' => 'shop.example.net']]]),
+            // Engine: core/app/Http/Controllers/User/UsageController.php:142 -> UsageController::getDomainVisitors
+            'engine.example.com/api/projects/site1/domains/shop.example.net/visitors*' => Http::response(['unique' => 1, 'total' => 1, 'visits' => ['records' => [], 'total' => 1], 'visits_length' => []]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `?domain=`, the project's own)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visitors/last-week?domain=site1.example.com")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:116 (`data.visits.total`)
+            ->assertJsonPath('data.visits.total', 99);
+        // The provider's site is the project's own: another domain is the Engine's.
+        // CA: src/frontend/client-area/src/entities/project/instance-reporting.api.ts:46 (new: `?domain=`)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/reporting/visitors/last-week?domain=shop.example.net")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/projects/project/general/analytics.ts:116 (`data.visits.total`)
+            ->assertJsonPath('data.visits.total', 1);
     }
 
     public function test_an_unknown_period_is_404(): void

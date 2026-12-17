@@ -54,6 +54,7 @@ use PanelAlpha\ClientArea\Support\SelfProject;
  * @property int|null $staging_of_id
  * @property \Illuminate\Support\Carbon|null $staging_creating_at when the staging copy is still being watched
  * @property \Illuminate\Support\Carbon|null $staging_create_failed_at when the staging copy was seen failing
+ * @property string|null $staging_create_error why the last staging copy failed, as the watcher learned it
  * @property \Illuminate\Support\Carbon|null $onboarding_files_at files-onboarding marker, set after the Engine create task and cleared by the first accepted deploy
  * @property \Illuminate\Support\Carbon|null $onboarding_at classic domain-step marker: the project a plain (no `source_type`) domain step created and no deploy has touched yet
  * @property \Illuminate\Support\Carbon|null $replacing_at classic-onboarding replacement marker: the sync keeps the row while the replace job swaps the Engine project
@@ -108,6 +109,7 @@ class Application extends Model
         'staging_of_id',
         'staging_creating_at',
         'staging_create_failed_at',
+        'staging_create_error',
         'onboarding_files_at',
         'onboarding_at', // classic onboarding (a controller column)
         'replacing_at', // classic onboarding (a controller column)
@@ -605,6 +607,16 @@ class Application extends Model
     public function isMirrored(): bool
     {
         return is_array($this->engine_payload) && $this->engine_payload !== [];
+    }
+
+    /**
+     * Whether the mirror shows a classic (non-container) project. A project
+     * still being created can carry a partial payload (the branch its deploy
+     * was asked for) that does not name its kind yet.
+     */
+    public function isKnownClassic(): bool
+    {
+        return $this->isMirrored() && $this->status !== 'pending' && ! $this->isContainer();
     }
 
     /**

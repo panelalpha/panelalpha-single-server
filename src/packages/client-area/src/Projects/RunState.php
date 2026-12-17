@@ -26,6 +26,10 @@ use PanelAlpha\ClientArea\Support\Payload;
  * container is `down`, or the panel's WordPress install or import failed)
  * reads "running with errors" too. A failed redeploy after a success leaves
  * the earlier version serving, so it does not count.
+ *
+ * A `failed` project (a staging whose copy failed, a project whose hosting
+ * account a control panel refused) keeps its label, and its warnings say why
+ * it failed.
  */
 final class RunState
 {
@@ -52,6 +56,12 @@ final class RunState
     /** The warning of a project whose import failed when no error text was kept. */
     public const string IMPORT_FAILED = 'The WordPress import failed.';
 
+    /** The warning of a staging whose copy failed when no error text was kept. */
+    public const string STAGING_FAILED = 'The staging copy failed.';
+
+    /** The status, and label, of a project whose create, install or staging copy failed. */
+    public const string FAILED = 'failed';
+
     /** The warning of a project whose container the Engine did not find running. */
     public const string NOT_RUNNING = 'The app is not running.';
 
@@ -76,21 +86,62 @@ final class RunState
 
     /**
      * The Engine's warnings of a project that runs with errors, one sentence
-     * each, with server paths and task ids replaced; empty otherwise. A
+     * each, with server paths and task ids replaced; for a `failed` project
+     * the reason it failed ({@see failureReasons()}); empty otherwise. A
      * warning is a finding (`{code, message}`) or, from an older Engine, a
-     * sentence.
+     * sentence. A control panel's own words (its error ids, the server's
+     * login) read as the client can act on them ({@see EngineText::forClient()}),
+     * except for the Admin API, which keeps them.
      *
      * @return list<string>
      */
     public static function warnings(Application $application): array
     {
-        if (self::displayStatus($application) !== self::RUNNING_WITH_ERRORS) {
+        $display = self::displayStatus($application);
+        if ($display === self::FAILED) {
+            return EngineText::allForClient(self::failureReasons($application));
+        }
+        if ($display !== self::RUNNING_WITH_ERRORS) {
             return [];
         }
 
         $down = self::down($application);
 
-        return array_values(array_unique([...($down === null ? [] : [$down]), ...self::faults($application)]));
+        return EngineText::allForClient([...($down === null ? [] : [$down]), ...self::faults($application)]);
+    }
+
+    /**
+     * Why a `failed` project failed, one sentence, or none when that is not
+     * known: a staging's failed copy (the reason the watcher kept, as the
+     * Engine drops the failed destination), otherwise its failed create or
+     * install (a control panel's refusal of the hosting account, the panel's
+     * failed WordPress install or import).
+     *
+     * @return list<string>
+     */
+    private static function failureReasons(Application $application): array
+    {
+        if ($application->isStaging()) {
+            return [self::stagingFailure($application->staging_create_error)];
+        }
+
+        $down = self::down($application);
+
+        return $down === null || $down === self::NOT_RUNNING ? [] : [$down];
+    }
+
+    /**
+     * The failed staging copy's first line, in the panel's words, or
+     * {@see self::STAGING_FAILED} without one.
+     */
+    private static function stagingFailure(?string $error): string
+    {
+        $line = self::firstLine($error);
+        if ($line === '') {
+            return self::STAGING_FAILED;
+        }
+
+        return 'The staging copy failed: '.(EngineText::friendly($line) ?? EngineText::sanitize($line));
     }
 
     /**
@@ -171,7 +222,8 @@ final class RunState
     private static function failure(mixed $error): string
     {
         $line = '';
-        foreach (is_string($error) ? (preg_split('/\R/', trim($error)) ?: []) : [] as $candidate) {
+        // Without `u`, \R also splits inside a multibyte character (the 0x85 in "ą").
+        foreach (is_string($error) ? (preg_split('/\R/u', trim(EngineText::utf8($error))) ?: []) : [] as $candidate) {
             $candidate = trim($candidate);
             // Git's progress output (e.g. "Cloning into ...") is not the reason,
             // and the root broker's transport error is the Engine's internals.
@@ -194,12 +246,17 @@ final class RunState
      */
     private static function importFailure(?string $error): string
     {
-        $line = trim((string) (preg_split('/\R/', trim((string) $error))[0] ?? ''));
+        $line = self::firstLine($error);
         if ($line === '') {
             return self::IMPORT_FAILED;
         }
 
         return 'The WordPress import failed: '.(EngineText::friendly($line) ?? EngineText::sanitize($line));
+    }
+
+    private static function firstLine(?string $text): string
+    {
+        return trim((string) ((preg_split('/\R/u', trim(EngineText::utf8((string) $text))) ?: [])[0] ?? ''));
     }
 
     /**

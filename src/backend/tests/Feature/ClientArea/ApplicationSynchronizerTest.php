@@ -448,6 +448,38 @@ class ApplicationSynchronizerTest extends TestCase
         $this->assertNotNull(Application::query()->where('engine_username', 'site1-staging')->firstOrFail()->staging_creating_at);
     }
 
+    /**
+     * A staging whose watcher still runs stays `pending` even when its server
+     * already lists it `active` (a control panel does the moment the copy
+     * task ends): the watcher turns it `active` once its WordPress answers
+     * with its version, so no `active` with no version shows in between. A
+     * stale marker holds nothing.
+     */
+    public function test_a_creating_staging_stays_pending_in_the_sync_and_the_mirror(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
+            $this->engineProject(10, 'site1'),
+            $this->engineProject(50, 'site1-staging', ['staging_of' => 'site1']),
+        ]])]);
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index (no task runs for the staging any more)
+        Http::fake(['engine.example.com/api/tasks?*' => Http::response(['data' => [], 'meta' => ['last_page' => 1, 'total' => 0]])]);
+        $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+        $staging = fn (): Application => Application::query()->where('engine_username', 'site1-staging')->firstOrFail();
+        $staging()->forceFill(['status' => 'pending', 'staging_creating_at' => now()])->save();
+
+        $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+        $this->assertSame('pending', $staging()->status);
+
+        $this->synchronizer()->mirror(EngineConnection::DEFAULT_ID, $this->engineProject(50, 'site1-staging', ['staging_of' => 'site1']));
+        $this->assertSame('pending', $staging()->status);
+
+        $staging()->forceFill(['staging_creating_at' => now()->subSeconds(WatchStagingJob::STALE_AFTER_SECONDS + 1)])->save();
+        $this->synchronizer()->sync(EngineConnection::DEFAULT_ID);
+        $this->assertSame('active', $staging()->status);
+    }
+
     public function test_a_creating_staging_row_inside_the_max_backoff_window_is_kept_by_the_sync(): void
     {
         // A frozen clock: a slow run (coverage) must not move the marker past the window.

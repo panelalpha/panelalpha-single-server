@@ -279,8 +279,12 @@ class ProjectFlowServicesGapsTest extends TestCase
         $this->travelTo(Carbon::parse('2026-10-15 12:00:00'));
         $application = $this->application(User::factory()->create());
 
-        // Defensive (not an Engine shape): Engine sends the bare series (core/app/Http/Controllers/User/UsageController.php:64), the panel also accepts a `data` wrapper
-        Http::fake(['engine.example.com/api/projects/site1/bandwidth*' => Http::response(['data' => ['2026-10-14' => 4096]])]);
+        Http::fake([
+            // Defensive (not an Engine shape): Engine sends the bare series (core/app/Http/Controllers/User/UsageController.php:64), the panel also accepts a `data` wrapper
+            'engine.example.com/api/projects/site1/bandwidth*' => Http::response(['data' => ['2026-10-14' => 4096]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:60 -> index (the project's domains: its own only)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [['domain' => 'site1.example.com']]]),
+        ]);
 
         $report = app(ReportingService::class)->bandwidth($application, 'last-month');
 

@@ -84,8 +84,10 @@ final class ApplicationSynchronizer
 
         $now = Carbon::now();
         $stillCreating = $this->stillCreating($engineId);
+        $stillInstalling = self::stillInstalling($engineId);
+        $stillCopying = self::stillCopying($engineId);
 
-        $result = DB::transaction(function () use ($engineId, $projects, $now, $stillCreating, $listedBefore) {
+        $result = DB::transaction(function () use ($engineId, $projects, $now, $stillCreating, $stillInstalling, $stillCopying, $listedBefore) {
             $existing = Application::query()
                 ->where('engine_id', $engineId)
                 ->pluck('engine_username')
@@ -113,6 +115,17 @@ final class ApplicationSynchronizer
                 // A row the panel created stays `pending` while the Engine
                 // still runs a task for it (see stillCreating()).
                 if (isset($stillCreating[$username])) {
+                    $row['status'] = 'pending';
+                }
+                // Nor is a site whose WordPress the panel still installs
+                // active yet: the Engine's account is up, but it serves
+                // a placeholder until the install ends (settleInstalled()).
+                if (isset($stillInstalling[$username]) && $row['status'] === 'active') {
+                    $row['status'] = 'pending';
+                }
+                // Nor is a staging its watcher has not finished: the copy may
+                // be done while its WordPress does not answer yet.
+                if (isset($stillCopying[$username]) && $row['status'] === 'active') {
                     $row['status'] = 'pending';
                 }
                 $rows[$username] = $row;
@@ -214,13 +227,18 @@ final class ApplicationSynchronizer
             return null;
         }
 
-        $exists = Application::query()
+        $existing = Application::query()
             ->where('engine_id', $engineId)
             ->where('engine_username', $username)
-            ->exists();
+            ->first();
+        $exists = $existing !== null;
 
         $now = Carbon::now();
         $row = self::row($engineId, $username, $project, $now) + ['panel_created_at' => $panelCreated ? $now : null];
+        // A staging being copied stays `pending` until its watcher ends (stillCopying()).
+        if ($existing?->isStagingCreating() === true && $row['status'] === 'active') {
+            $row['status'] = 'pending';
+        }
 
         self::refreshOrInsert($engineId, [$username => $row], $exists ? [$username] : []);
 
@@ -537,6 +555,46 @@ final class ApplicationSynchronizer
         }
 
         return $busy;
+    }
+
+    /**
+     * The `pending` rows of the Engine whose WordPress the panel is
+     * installing ({@see WordPressInstall::IN_PROGRESS}): they stay `pending`
+     * until the install ends, as the project the Engine installs itself does.
+     *
+     * @return array<string, true>
+     */
+    private static function stillInstalling(int $engineId): array
+    {
+        $usernames = Application::query()
+            ->where('engine_id', $engineId)
+            ->where('status', 'pending')
+            ->whereHas('wordpressInstall', static fn (Builder $install): Builder => $install->where('status', WordPressInstall::IN_PROGRESS))
+            ->pluck('engine_username')
+            ->all();
+
+        return array_fill_keys(Payload::strings($usernames), true);
+    }
+
+    /**
+     * The stagings whose copy {@see WatchStagingJob} still follows (a creating
+     * marker that is not stale): they stay `pending` until the watcher ends,
+     * which waits for a copied WordPress to answer with its version, so the
+     * staging turns `active` with its version in one step. A control panel's
+     * staging reads `active` the moment its copy task ends; an Engine's too.
+     *
+     * @return array<string, true>
+     */
+    private static function stillCopying(int $engineId): array
+    {
+        $usernames = Application::query()
+            ->where('engine_id', $engineId)
+            ->whereNotNull('staging_creating_at')
+            ->where('staging_creating_at', '>', now()->subSeconds(WatchStagingJob::STALE_AFTER_SECONDS))
+            ->pluck('engine_username')
+            ->all();
+
+        return array_fill_keys(Payload::strings($usernames), true);
     }
 
     /**

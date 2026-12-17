@@ -26,9 +26,12 @@ final class WorkingTreeDirtyException extends RuntimeException
         ], 422);
     }
 
-    /** An expected refusal of the request, not a failure of the panel. */
+    /**
+     * An expected refusal of the request, not a failure of the panel: true
+     * marks it handled, false would make Laravel log it with its trace.
+     */
     public function report(): bool
     {
-        return false;
+        return true;
     }
 }

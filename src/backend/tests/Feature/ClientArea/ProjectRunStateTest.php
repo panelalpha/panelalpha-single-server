@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Contracts\ServiceStatusGate;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Projects\RunState;
 use PanelAlpha\ClientArea\Support\EngineText;
 use Tests\TestCase;
@@ -376,6 +377,98 @@ class ProjectRunStateTest extends TestCase
             RunState::NOT_RUNNING,
             'The application started but did not answer on any port it publishes.',
         ], RunState::warnings($application));
+    }
+
+    /**
+     * A project whose hosting account the server refused (a control-panel
+     * server answers it as the Engine answers a failed create: `status`
+     * `failed`, `details.deployment_status = failed` and the server's
+     * `error`): it shows as failed, with the server's reason, not as a
+     * project still being made.
+     */
+    public function test_a_project_whose_create_failed_shows_failed_with_the_reason(): void
+    {
+        $this->fakeNoDeploys();
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'pacpfail', [
+            'status' => 'failed',
+            'details' => ['server_type' => 'cpanel', 'deployment_status' => 'failed', 'error' => 'The domain “pacpfail.example.com” may not be created because a DNS zone already exists for the domain, “example.com”.'],
+        ]);
+        $warnings = ['The installation failed: The domain “pacpfail.example.com” may not be created because a DNS zone already exists for the domain, “example.com”.'];
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/entities/project/run-state.ts:14 (the list item; `status_warnings` at :19)
+        $this->actingAs($user)->getJson('/api/projects')
+            ->assertOk()
+            ->assertJsonPath('data.0.status', 'failed')
+            ->assertJsonPath('data.0.display_status', RunState::FAILED)
+            ->assertJsonPath('data.0.status_warnings', $warnings);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/run-state.ts:14 (the project page; `status_warnings` at :19)
+        $this->actingAs($user)->getJson('/api/projects/'.$application->id)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'failed')
+            ->assertJsonPath('data.display_status', RunState::FAILED)
+            ->assertJsonPath('data.status_warnings', $warnings);
+    }
+
+    /**
+     * A staging whose copy failed keeps the reason its watcher learned (the
+     * Engine drops the failed destination), in the panel's words: a path
+     * the server named is not shown.
+     */
+    public function test_a_failed_staging_copy_shows_its_reason(): void
+    {
+        $this->fakeNoDeploys();
+        $user = User::factory()->create();
+        $parent = $this->syncedApplication($user, 'site1');
+        $staging = Application::query()->create([
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'failed',
+            'staging_of_id' => $parent->id,
+            'staging_create_failed_at' => now(),
+            'staging_create_error' => "Error: This does not seem to be a WordPress installation. The used path is: /home/site1/public_html/staging.site1.example.com/\nsecond line",
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        // CA reads: src/frontend/client-area/src/entities/project/run-state.ts:14 (the project page; `status_warnings` at :19)
+        $this->actingAs($user)->getJson('/api/projects/'.$staging->id)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'failed')
+            ->assertJsonPath('data.display_status', RunState::FAILED)
+            ->assertJsonPath('data.status_warnings', ['The staging copy failed: '.EngineText::NOT_WORDPRESS]);
+
+        $staging->forceFill(['staging_create_error' => null])->save();
+
+        $this->assertSame([RunState::STAGING_FAILED], RunState::warnings($staging->fresh() ?? $staging));
+    }
+
+    /**
+     * A failed project whose WordPress install failed names the install's
+     * reason; one the panel knows no reason for lists none.
+     */
+    public function test_a_failed_project_lists_its_failed_install_and_nothing_it_does_not_know(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site2', ['status' => 'failed', 'details' => ['server_type' => 'plesk']]);
+
+        $this->assertSame(RunState::FAILED, RunState::displayStatus($application));
+        $this->assertSame([], RunState::warnings($application));
+
+        WordPressInstall::query()->create([
+            'application_id' => $application->id,
+            'status' => WordPressInstall::FAILED,
+            'params' => [],
+            'error' => 'The hosting plan is not set. Select a hosting plan in the server settings.',
+        ]);
+
+        $this->assertSame(
+            ['The installation failed: The hosting plan is not set. Select a hosting plan in the server settings.'],
+            RunState::warnings($application->fresh() ?? $application),
+        );
     }
 
     /**

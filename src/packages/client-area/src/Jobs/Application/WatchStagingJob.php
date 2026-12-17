@@ -10,6 +10,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use PanelAlpha\ClientArea\Jobs\EnginePoll;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\EngineClient\Events\QuietEngineFailures;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
@@ -17,6 +18,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
+use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Tasks\EngineTaskError;
@@ -28,6 +30,12 @@ use Throwable;
  * `details.async_status.staging` flips from `running` to `completed` or
  * `failed` + `details.error`. A failed copy is deleted on the Engine, so a 404
  * counts as failed too, and the copy task is then the only record of why.
+ *
+ * A finished copy of a WordPress site stays `pending` until its WordPress
+ * answers with its version (read into the cache the project answers carry),
+ * so the staging turns `active` with its version in one step, as a new
+ * install does; a site that does not answer within READY_WAIT_SECONDS is
+ * made active without it.
  *
  * The notification carries the staging as `instance`. Engine hiccups
  * re-dispatch with backoff until the wall-clock cap; `failed()` is the safety
@@ -55,6 +63,12 @@ final class WatchStagingJob implements ShouldQueue
     /** The longest a re-dispatch may delay a poll. */
     public const BACKOFF_MAX_SECONDS = EnginePoll::BACKOFF_MAX_SECONDS;
 
+    /** How long a finished copy waits for its WordPress to answer with its version. */
+    public const READY_WAIT_SECONDS = 120;
+
+    /** Why a staging copy failed when its watcher stopped without an outcome. */
+    public const string WATCHER_STOPPED = 'The staging watcher stopped.';
+
     /**
      * A `staging_creating_at` older than the wall-clock cap plus the maximum
      * backoff is stale (the watcher was lost): the marker is ignored so the row
@@ -72,6 +86,9 @@ final class WatchStagingJob implements ShouldQueue
         // The staging's Engine username, carried so a row deleted mid-copy can
         // still render its name in a notification `html_text`.
         public readonly string $stagingUsername = '',
+        // When a poll first saw the copy completed: the wait for its
+        // WordPress counts from there.
+        public readonly int $completedAt = 0,
     ) {
         $this->onQueue(self::QUEUE);
     }
@@ -142,7 +159,16 @@ final class WatchStagingJob implements ShouldQueue
         if ($status === 'completed') {
             // The CA copies the notification's `instance` into the sub-instance,
             // so present the fresh mirror, not the row as the job started with.
+            // The creating marker keeps it `pending` (ApplicationSynchronizer).
             $staging = $synchronizer->mirror($staging->engine_id, $project) ?? $staging;
+
+            $completedAt = $this->completedAt > 0 ? $this->completedAt : now()->getTimestamp();
+            if (! $this->wordPressAnswers($staging) && now()->getTimestamp() < $completedAt + self::READY_WAIT_SECONDS) {
+                self::dispatch($this->stagingId, $this->taskId, $startedAt, 0, $this->parentId, $this->stagingUsername, $completedAt)
+                    ->delay(now()->addSeconds(self::POLL_SECONDS));
+
+                return;
+            }
 
             $this->finish($staging, true, null);
 
@@ -176,12 +202,14 @@ final class WatchStagingJob implements ShouldQueue
         }
         if ($staging->status !== 'failed') {
             $update['status'] = 'failed';
+            // The project shows why next to its status.
+            $update['staging_create_error'] = self::WATCHER_STOPPED;
         }
         if ($update !== []) {
             $staging->forceFill($update)->save();
         }
 
-        ClientAreaNotificationRequested::dispatch($staging, self::FAILED_TYPE, message: 'The staging watcher stopped.', isError: true);
+        ClientAreaNotificationRequested::dispatch($staging, self::FAILED_TYPE, message: self::WATCHER_STOPPED, isError: true);
     }
 
     /**
@@ -214,9 +242,19 @@ final class WatchStagingJob implements ShouldQueue
     ): void {
         if ($ok) {
             // A finished copy is no longer "creating", and a retry that
-            // worked clears the panel-owned failure marker.
-            if ($staging->staging_create_failed_at !== null || $staging->staging_creating_at !== null) {
-                $staging->forceFill(['staging_create_failed_at' => null, 'staging_creating_at' => null])->save();
+            // worked clears the panel-owned failure marker. The marker held
+            // the row `pending`; it takes the Engine's status now, in the same
+            // write, so it turns `active` with its version already read.
+            $update = [];
+            if ($staging->staging_create_failed_at !== null || $staging->staging_creating_at !== null || $staging->staging_create_error !== null) {
+                $update = ['staging_create_failed_at' => null, 'staging_creating_at' => null, 'staging_create_error' => null];
+            }
+            if ($staging->status === 'pending') {
+                $engineStatus = Payload::nullableString(Payload::object($staging->engine_payload)['status'] ?? null);
+                $update['status'] = $engineStatus !== null && $engineStatus !== '' ? $engineStatus : 'active';
+            }
+            if ($update !== []) {
+                $staging->forceFill($update)->save();
             }
         } else {
             // The failed marker is panel-owned state the sync reads: it is set
@@ -224,10 +262,18 @@ final class WatchStagingJob implements ShouldQueue
             // `async_status.staging = failed`). A cap or any other error ends
             // the creating marker and marks the row failed without it, so a
             // delete goes to the Engine instead of being handled locally.
+            // The reason stays with the row: the Engine drops a failed
+            // destination, and the project shows why next to its status
+            // (`RunState::warnings()`), not only in the notification.
             $staging->forceFill([
                 'status' => 'failed',
                 'staging_create_failed_at' => $confirmedFailure ? now() : null,
                 'staging_creating_at' => null,
+                'staging_create_error' => is_string($message) && trim($message) !== '' ? $message : null,
+                // The Engine dropped the failed destination, so no sync reads
+                // its end: the payload kept from the create says the copy
+                // still runs, which the project must not show next to `failed`.
+                'engine_payload' => self::copyEnded($staging->engine_payload),
             ])->save();
         }
 
@@ -237,6 +283,44 @@ final class WatchStagingJob implements ShouldQueue
             WordPressSiteCreated::dispatch($staging, WordPressSiteCreated::STAGING);
         }
         ClientAreaNotificationRequested::dispatch($staging, $ok ? self::FINISHED_TYPE : self::FAILED_TYPE, message: $message, isError: ! $ok);
+    }
+
+    /**
+     * Whether the finished copy's WordPress answers: its version is read
+     * into the cache the project answers carry ({@see ProjectWordPressDetails}).
+     * A project that is not WordPress has nothing to wait for. The read is
+     * quiet: a site that does not answer yet is no connection error for the
+     * admins, and the next poll asks again.
+     */
+    private function wordPressAnswers(Application $staging): bool
+    {
+        if (! $this->isWordPress($staging)) {
+            return true;
+        }
+
+        QuietEngineFailures::run(static function () use ($staging): void {
+            app(ProjectWordPressDetails::class)->refresh($staging);
+        });
+
+        return ProjectWordPressDetails::knownVersion($staging) !== null;
+    }
+
+    /**
+     * The staging's payload with its copy ended as failed
+     * (`details.async_status.staging`).
+     *
+     * @return array<string, mixed>
+     */
+    private static function copyEnded(mixed $payload): array
+    {
+        $payload = Payload::object($payload);
+        $details = Payload::object($payload['details'] ?? null);
+        $async = Payload::object($details['async_status'] ?? null);
+        $async['staging'] = 'failed';
+        $details['async_status'] = $async;
+        $payload['details'] = $details;
+
+        return $payload;
     }
 
     /**

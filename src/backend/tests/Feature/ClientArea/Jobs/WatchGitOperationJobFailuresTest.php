@@ -120,7 +120,7 @@ class WatchGitOperationJobFailuresTest extends TestCase
         $application = $this->bareApplication();
         $operation = $this->operation($application);
         // Engine: core/app/Http/Controllers/TaskController.php:180 -> TaskController::show (no details)
-        Http::fake(['engine.example.com/api/tasks/4242*' => Http::response(['data' => ['id' => 4242, 'status' => 'cancelled', 'details' => []]])]);
+        Http::fake(['engine.example.com/api/tasks/4242*' => Http::response(['data' => ['id' => 4242, 'status' => 'failed', 'details' => []]])]);
 
         $this->watch($application, $operation);
 
