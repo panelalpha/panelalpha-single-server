@@ -557,6 +557,7 @@ export const CLEAN_FILES: ReadonlyArray<CleanFile> = [
   // `!important` is not failed by the gate; the kept ones carry their reason in the file (PluginReadMoreModal.vue, PluginCardSkeleton.vue).
   { file: 'src/views/projects/project/plugins/NewPluginCard.vue', strict: true },
   { file: 'src/views/projects/project/plugins/NewPluginTable.vue', strict: true },
+  { file: 'src/views/projects/project/plugins/FailedPluginInstalls.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginCard.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginCardSkeleton.vue', strict: true },
   { file: 'src/views/projects/project/plugins/PluginIllustrationMain.vue', strict: true },
