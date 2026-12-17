@@ -270,6 +270,7 @@
     persistControlPanelUpgradeQuery,
     persistNewSiteQuery,
     resolveAutoCompleteEmail,
+    resolveRegisterPlanId,
   } from './login/register-quick'
   import { resolveRegistrationTerms } from './registration-terms'
 
@@ -381,10 +382,12 @@
     authLoading.value = true
     try {
       const token = readControlPanelUpgradeToken()
-      const url = await fetchSocialRedirectUrl(
-        provider,
-        token ? { token } : undefined,
-      )
+      // The plan of the trial link (`/register?plan_id=5`) goes along so a new social account starts on that plan.
+      const planId = resolveRegisterPlanId(route.query as Record<string, unknown>)
+      const url = await fetchSocialRedirectUrl(provider, {
+        ...(token ? { token } : {}),
+        ...(planId === undefined ? {} : { planId }),
+      })
       window.location.href = url
     } catch (error) {
       errors.value = [getErrorMessage(error)]
@@ -429,12 +432,18 @@
         'email': string
         'password'?: string | null
         'g-recaptcha-response'?: string
+        'plan_id'?: number
       } = {
         email: email.value,
         password: step.value === 'set_password' ? password.value : null,
       }
       if (captcha) {
         payload['g-recaptcha-response'] = captcha
+      }
+      // Sent on every step (the set-password step posts again): the panel starts the trial on this plan.
+      const planId = resolveRegisterPlanId(route.query as Record<string, unknown>)
+      if (planId !== undefined) {
+        payload.plan_id = planId
       }
 
       // Pass home default_language so resolveRegisterLanguage third fallback runs.

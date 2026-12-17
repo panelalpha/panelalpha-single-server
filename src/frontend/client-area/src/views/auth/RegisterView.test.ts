@@ -1,13 +1,20 @@
+import type * as SessionApi from '@/shared/session/session.api'
 import type { DOMWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '@/app/router'
+import { fetchSocialRedirectUrl } from '@/shared/session/session.api'
 import { useSessionStore } from '@/shared/session/session.store'
 import { fieldShape } from '@/test/field-shape'
 import { mountKit } from '@/test/mount-kit'
 import RegisterView from './RegisterView.vue'
+
+vi.mock('@/shared/session/session.api', async importOriginal => ({
+  ...await importOriginal<typeof SessionApi>(),
+  fetchSocialRedirectUrl: vi.fn(),
+}))
 
 vi.mock('./login/recaptcha', () => ({
   executeRecaptcha: vi.fn().mockResolvedValue(null),
@@ -80,6 +87,73 @@ describe('RegisterView fields (kit-form-fields)', () => {
     await focusThenBlur(wrapper.get('[data-testid="auth-field-password"]'))
     expect(wrapper.get('[data-testid="auth-field-password"]').findAll('.v-messages__message')).toHaveLength(1)
     expect(wrapper.get('[data-testid="auth-field-password-confirm"]').findAll('.v-messages__message')).toHaveLength(0)
+    wrapper.unmount()
+  })
+})
+
+describe('RegisterView trial registration link (plan_id)', () => {
+  it('sends the link\'s plan_id on the email step and again on the set-password step', async () => {
+    const { wrapper, register } = await mountRegister('/register?plan_id=4&new-site')
+    await wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(register.mock.calls[0]![0]).toEqual({ email: 'jane@example.com', password: null, plan_id: 4 })
+
+    register.mockResolvedValue({ verify_email: true } as never)
+    await wrapper.get('[data-testid="auth-field-password"] input').setValue('Str0ng!Passw0rd')
+    await wrapper.get('[data-testid="auth-field-password-confirm"] input').setValue('Str0ng!Passw0rd')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(register).toHaveBeenCalledTimes(2)
+    expect(register.mock.calls[1]![0]).toEqual({ email: 'jane@example.com', password: 'Str0ng!Passw0rd', plan_id: 4 })
+    wrapper.unmount()
+  })
+
+  it('sends no plan_id without one or with a malformed one', async () => {
+    for (const url of ['/register', '/register?plan_id=abc']) {
+      const { wrapper, register } = await mountRegister(url)
+      await wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(register.mock.calls[0]![0]).not.toHaveProperty('plan_id')
+      wrapper.unmount()
+    }
+  })
+})
+
+describe('RegisterView social buttons (plan_id)', () => {
+  async function clickGithub (url: string) {
+    const mounted = await mountRegister(url, { integrations: { auth: ['github'] } })
+    await mounted.wrapper.get('[data-testid="auth-social-github"]').trigger('click')
+    await flushPromises()
+    return mounted
+  }
+
+  it('sends the plan_id of the link', async () => {
+    vi.mocked(fetchSocialRedirectUrl).mockReset().mockResolvedValue('about:blank')
+    const { wrapper } = await clickGithub('/register?plan_id=5')
+
+    expect(fetchSocialRedirectUrl).toHaveBeenCalledWith('github', { planId: 5 })
+    wrapper.unmount()
+  })
+
+  it.each(['/register', '/register?plan_id=abc'])('sends no plan on %s', async url => {
+    vi.mocked(fetchSocialRedirectUrl).mockReset().mockResolvedValue('about:blank')
+    const { wrapper } = await clickGithub(url)
+
+    expect(fetchSocialRedirectUrl).toHaveBeenCalledWith('github', {})
+    wrapper.unmount()
+  })
+
+  it('shows the plan_id error of a 422 and does not leave the page', async () => {
+    const href = window.location.href
+    vi.mocked(fetchSocialRedirectUrl).mockReset().mockRejectedValue({
+      response: { status: 422, data: { message: 'The given data was invalid.', errors: { plan_id: ['Invalid value'] } } },
+    })
+    const { wrapper } = await clickGithub('/register?plan_id=5')
+
+    expect(wrapper.text()).toContain('Invalid value')
+    expect(window.location.href).toBe(href)
     wrapper.unmount()
   })
 })

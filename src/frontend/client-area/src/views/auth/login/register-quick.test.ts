@@ -6,6 +6,7 @@ import {
   persistNewSiteQuery,
   queryHasKey,
   resolveAutoCompleteEmail,
+  resolveRegisterPlanId,
 } from './register-quick'
 
 const ORIGIN = 'https://app.example.test'
@@ -53,6 +54,25 @@ describe('queryHasKey / firstQueryString / resolveAutoCompleteEmail', () => {
     expect(resolveAutoCompleteEmail('', 'query@ex.com')).toBe('query@ex.com')
     expect(resolveAutoCompleteEmail(undefined, ['auto@ex.com'])).toBe('auto@ex.com')
     expect(resolveAutoCompleteEmail(undefined, undefined)).toBe('')
+  })
+})
+
+describe('resolveRegisterPlanId (trial registration links)', () => {
+  it('reads a positive whole plan_id', () => {
+    expect(resolveRegisterPlanId({ plan_id: '4' })).toBe(4)
+    expect(resolveRegisterPlanId({ plan_id: ' 12 ' })).toBe(12)
+    expect(resolveRegisterPlanId({ plan_id: ['7', '8'] })).toBe(7)
+  })
+
+  it('leaves out a missing or malformed plan_id', () => {
+    expect(resolveRegisterPlanId({})).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: null })).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: '' })).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: '0' })).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: '-3' })).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: '4abc' })).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: '1.5' })).toBeUndefined()
+    expect(resolveRegisterPlanId({ plan_id: '99999999999999999999' })).toBeUndefined()
   })
 })
 

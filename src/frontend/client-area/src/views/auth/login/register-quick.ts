@@ -30,6 +30,19 @@ export function firstQueryString (value: unknown): string | undefined {
 }
 
 /**
+ * `plan_id` of the Admin Area's "Trial Registration Links" (`/register?plan_id=<id>`): the plan the trial starts on.
+ * Only a positive whole number is sent; anything else is left out, and the panel's own trial plan applies.
+ */
+export function resolveRegisterPlanId (query: Record<string, unknown>): number | undefined {
+  const raw = firstQueryString(query.plan_id)?.trim()
+  if (!raw || !/^[1-9]\d*$/.test(raw)) {
+    return undefined
+  }
+  const id = Number(raw)
+  return Number.isSafeInteger(id) ? id : undefined
+}
+
+/**
  * Resolve email for autofill: prop predefinedEmail wins, else query.email.
  */
 export function resolveAutoCompleteEmail (
