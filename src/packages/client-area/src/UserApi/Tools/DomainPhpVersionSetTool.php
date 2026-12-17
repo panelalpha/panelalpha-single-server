@@ -29,7 +29,7 @@ final class DomainPhpVersionSetTool extends RouteTool
                 'properties' => [
                     'name' => self::projectName(),
                     'domain' => ['type' => 'string', 'description' => 'The domain, for example `shop.example.com`, as domain_list answers it.'],
-                    'php_version' => ['type' => 'string', 'maxLength' => 16, 'description' => 'The version, for example `8.3`, as php_version_list answers it.'],
+                    'php_version' => ['type' => 'string', 'maxLength' => 64, 'description' => 'The version, for example `8.3`, as php_version_list answers it.'],
                 ],
                 'required' => ['name', 'domain', 'php_version'],
             ],

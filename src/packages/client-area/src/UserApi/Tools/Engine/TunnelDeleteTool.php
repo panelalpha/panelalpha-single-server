@@ -2,7 +2,11 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
+use PanelAlpha\ClientArea\Hosting\PreviewTunnelService;
+use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
+use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
 
 /**
  * `tunnel_delete`: remove a public tunnel hostname, the Engine's
@@ -26,6 +30,16 @@ final class TunnelDeleteTool extends EngineTool
         'domain' => 'domain',
         'hostname' => 'hostname',
     ];
+
+    protected function call(McpToolCall $call): NativeAnswer
+    {
+        $answer = parent::call($call);
+        if ($answer->status >= 200 && $answer->status < 300 && $call->project !== null) {
+            PreviewTunnelService::forget($call->project, Payload::string($call->arguments['hostname'] ?? null));
+        }
+
+        return $answer;
+    }
 
     public static function definition(): array
     {

@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools;
 
+use GuzzleHttp\Psr7\Utils;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use PanelAlpha\ClientArea\Http\Controllers\Project\AppHealthController;
 use PanelAlpha\ClientArea\Support\EngineErrors;
@@ -73,6 +75,14 @@ abstract class EngineTool extends McpTool
      */
     public const int ENGINE_TIMEOUT_SECONDS = 0;
 
+    /**
+     * The largest Engine answer read, for an operation whose output has no
+     * bound (a WP-CLI run); a larger one is refused. Zero reads any size.
+     *
+     * @var int
+     */
+    public const int MAX_ANSWER_BYTES = 0;
+
     public function __construct(private readonly EngineResolver $engines) {}
 
     protected function call(McpToolCall $call): NativeAnswer
@@ -98,7 +108,9 @@ abstract class EngineTool extends McpTool
             if (static::RETURNS_FILE) {
                 return new NativeAnswer(EngineFileWindow::read($engine, static::METHOD, $path, $options, $call->arguments), 200, $engineId, $username);
             }
-            $response = $engine->send(static::METHOD, $path, $options);
+            $response = static::MAX_ANSWER_BYTES > 0
+                ? $engine->stream(static::METHOD, $path, $options)
+                : $engine->send(static::METHOD, $path, $options);
             // A change made here (env vars, an app action) can change what the cached health probe found.
             if (static::METHOD !== 'GET' && $username !== null && $call->project !== null) {
                 Cache::forget(AppHealthController::cacheKey($call->project->id));
@@ -113,7 +125,32 @@ abstract class EngineTool extends McpTool
             throw $e;
         }
 
-        return new NativeAnswer(Payload::object($response->json()), $response->status(), $engineId, $username);
+        $data = static::MAX_ANSWER_BYTES > 0 ? self::boundedJson($response, static::MAX_ANSWER_BYTES) : $response->json();
+
+        return new NativeAnswer(Payload::object($data), $response->status(), $engineId, $username);
+    }
+
+    /**
+     * The streamed answer's JSON, read up to `$max` bytes: the panel holds the
+     * body and its decoded copy at once, so a bigger one would exhaust its
+     * memory and answer an opaque 500.
+     *
+     * @throws UserApiRefusal
+     */
+    private static function boundedJson(Response $response, int $max): mixed
+    {
+        $body = $response->toPsrResponse()->getBody();
+        $json = Utils::copyToString($body, $max + 1);
+        if (strlen($json) > $max) {
+            // Stops the rest of the download.
+            $body->close();
+            throw new UserApiRefusal(422, sprintf(
+                'The output is larger than %d MB, more than the panel can return. Write it to a file instead and download that file.',
+                intdiv($max, 1024 * 1024),
+            ));
+        }
+
+        return json_decode($json, true);
     }
 
     /** The project or server, and every path value, before the confirm gate answers. */

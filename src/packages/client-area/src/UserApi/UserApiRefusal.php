@@ -45,8 +45,9 @@ final class UserApiRefusal extends RuntimeException
         return new self($e->engineStatus, EngineErrors::message($e));
     }
 
+    /** The refusal as the caller reads it: a control panel's own words as the client can act on them. */
     public function toResponse(): Response
     {
-        return response()->json(['message' => $this->getMessage()], $this->status);
+        return response()->json(['message' => EngineText::forClient($this->getMessage())], $this->status);
     }
 }

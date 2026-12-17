@@ -28,8 +28,8 @@ final class AccountUpdateTool extends RouteTool
             'inputSchema' => [
                 'type' => 'object',
                 'properties' => [
-                    'first_name' => ['type' => 'string', 'maxLength' => 20, 'description' => 'Your first name.'],
-                    'last_name' => ['type' => 'string', 'maxLength' => 20, 'description' => 'Your last name.'],
+                    'first_name' => ['type' => 'string', 'maxLength' => 255, 'description' => 'Your first name.'],
+                    'last_name' => ['type' => 'string', 'maxLength' => 255, 'description' => 'Your last name.'],
                     'company_name' => ['type' => 'string', 'maxLength' => 255, 'description' => 'Your company.'],
                     'language' => ['type' => 'string', 'description' => 'The Client Area\'s language, for example `en`.'],
                     'new_device_detection' => ['type' => 'string', 'description' => 'How a sign-in from a new device is reported.'],

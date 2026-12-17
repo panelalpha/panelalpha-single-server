@@ -6,7 +6,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\UserApi\ProjectToolController;
 use PanelAlpha\ClientArea\Http\Controllers\UserApi\ServerToolController;
-use PanelAlpha\ClientArea\Http\Middleware\EnsureEnvFileConfirmed;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
@@ -68,16 +67,12 @@ final class ProjectToolRoutes
 
                 continue;
             }
-            $route = Route::match([Payload::string($class::METHOD)], $uri, ProjectToolController::class)
+            Route::match([Payload::string($class::METHOD)], $uri, ProjectToolController::class)
                 ->defaults(self::TOOL, $class)
                 ->defaults('activity', self::ACTIVITY)
                 // A project is a panel id: `/projects/onboarding/…` is never one.
                 ->where(self::PROJECT, '[0-9]+')
                 ->name(self::NAME_PREFIX.Payload::string($class::NAME));
-            if ($class::CHANGES_ENV_VALUES) {
-                // The browser confirms with its password first, as for the env file.
-                $route->middleware(EnsureEnvFileConfirmed::ALIAS);
-            }
         }
     }
 

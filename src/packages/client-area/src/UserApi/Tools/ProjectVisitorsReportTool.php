@@ -24,6 +24,7 @@ final class ProjectVisitorsReportTool extends RouteTool
                 'properties' => [
                     'name' => self::projectName(),
                     'period' => ['type' => 'string', 'enum' => ['last-week', 'last-month', 'last-year'], 'description' => 'The period the report covers.'],
+                    'domain' => ['type' => 'string', 'description' => 'One of the project\'s domains. Without it, the project\'s own domain.'],
                 ],
                 'required' => ['name', 'period'],
             ],

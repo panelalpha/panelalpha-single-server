@@ -251,4 +251,13 @@ final class UserApiDocumentTest extends TestCase
         $this->assertTrue($domain['required']);
         $this->assertSame('string', $domain['schema']['type']);
     }
+
+    public function test_the_profile_names_take_the_length_the_route_takes(): void
+    {
+        // The route's rule: App\Http\Requests\Account\ProfileUpdateRequest (`max:255`).
+        $body = $this->operation('account_update')['requestBody']['content']['application/json']['schema'];
+
+        $this->assertSame(255, $body['properties']['first_name']['maxLength']);
+        $this->assertSame(255, $body['properties']['last_name']['maxLength']);
+    }
 }

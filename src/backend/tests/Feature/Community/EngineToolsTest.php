@@ -200,6 +200,20 @@ final class EngineToolsTest extends TestCase
             && $request->header('Authorization') === ['Bearer 1|test-token']);
     }
 
+    /** A command can print far more than the panel can hold; that is a refusal with the reason, not a 500. */
+    public function test_a_command_whose_output_is_too_large_is_refused_with_the_reason(): void
+    {
+        // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run(), {exit_code, stdout, stderr}
+        Http::fake(['engine.example.com/api/projects/site1/wp/command' => Http::response(['exit_code' => 0, 'stdout' => str_repeat('q', 33 * 1024 * 1024), 'stderr' => ''])]);
+
+        // CA: src/frontend/client-area/src/entities/wordpress/wp-tools.api.ts:5 (new: the wp_cli_run tool's own route; no page calls it)
+        $response = $this->actingAs($this->owner)->postJson('/api/projects/1/wp/command', ['args' => ['eval', 'echo str_repeat("q", 33 * 1024 * 1024);']]);
+
+        $response->assertStatus(422);
+        $this->assertStringContainsString('larger than 32 MB', (string) $response->json('message'));
+        $this->assertStringNotContainsString('qqqq', (string) $response->getContent());
+    }
+
     public function test_a_refused_panel_token_is_the_unavailable_server_on_a_tools_route_not_a_401(): void
     {
         // Engine: core/app/Http/Middleware/Authenticate.php:15-23 -> a refused token, 401 {message: Unauthenticated.}

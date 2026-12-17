@@ -36,7 +36,7 @@ final class WpInstallTool extends RouteTool
                     'version' => ['type' => 'string', 'description' => 'The WordPress version, `latest` or one wp_version_list answers.'],
                     'name' => ['type' => 'string', 'maxLength' => 255, 'description' => 'The site\'s title.'],
                     'protocol' => ['type' => 'string', 'enum' => ['https://', 'http://']],
-                    'dir' => ['type' => 'string', 'maxLength' => 255, 'description' => 'A directory under the domain to install in.'],
+                    'dir' => ['type' => 'string', 'maxLength' => 255, 'pattern' => '^(?!\\.\\.?$)[A-Za-z0-9._-]+$', 'description' => 'One directory directly under the domain to install in.'],
                     'language' => ['type' => 'string', 'maxLength' => 32, 'description' => 'The site\'s language, for example `en_US`.'],
                     'db_name' => ['type' => 'string', 'description' => 'The database\'s name.'],
                     'db_prefix' => ['type' => 'string', 'maxLength' => 32, 'description' => 'The table prefix.'],

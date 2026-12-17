@@ -25,6 +25,9 @@ final class WpCliRunTool extends EngineTool
     /** A WP-CLI command (an import, a search-replace, a cron run) often takes longer than the connection's 30 s. */
     public const int ENGINE_TIMEOUT_SECONDS = 50;
 
+    /** A command (a plugin's own too) can print without limit; the panel holds the answer about three times over. */
+    public const int MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+
     public const array BODY = [
         'args' => 'args',
         'path' => 'path',

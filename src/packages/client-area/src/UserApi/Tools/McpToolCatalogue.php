@@ -108,6 +108,7 @@ final class McpToolCatalogue
         WebserverLogListTool::class,
         WebserverLogGetTool::class,
         ProjectBandwidthTool::class,
+        ProjectReportDomainsTool::class,
         ProjectVisitorsReportTool::class,
         ProjectVisitorsBreakdownTool::class,
         GitStatusTool::class,

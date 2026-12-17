@@ -26,6 +26,7 @@ final class ProjectVisitorsBreakdownTool extends RouteTool
                     'name' => self::projectName(),
                     'type' => ['type' => 'string', 'enum' => ['visits-by-page', 'visits-by-country', 'visits-by-continent', 'visits-by-region', 'visits-by-referrer', 'visits-by-device-os', 'visits-by-device-browser'], 'description' => 'What to break the visits down by.'],
                     'period' => ['type' => 'string', 'enum' => ['last-week', 'last-month', 'last-year'], 'description' => 'The period the report covers.'],
+                    'domain' => ['type' => 'string', 'description' => 'One of the project\'s domains. Without it, the project\'s own domain.'],
                 ],
                 'required' => ['name', 'type', 'period'],
             ],
