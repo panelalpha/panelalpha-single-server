@@ -943,9 +943,9 @@
 
   /**
    * A 422 is held under the fields it names and the dialog stays open, as in Add FTP/SFTP Account: the toast alone
-   * leaves the Add Database dialog looking untouched for a taken or invalid name. What no visible field can show, and any
-   * other failure, goes to the toast.
-   * A Delete dialog says it inside instead, where its checkbox is still ticked.
+   * leaves the Add Database dialog looking untouched for a taken or invalid name. What no visible field can show (the
+   * plan's database limit) is said inside the dialog too, as a toast that closed by itself left the button looking dead.
+   * Any other failure goes to the toast. A Delete dialog says every refusal inside, where its checkbox is still ticked.
    */
   function showModalRefusal (error: unknown): void {
     const active = modal.value
@@ -961,7 +961,7 @@
     }
     modal.value = { ...active, fields: placed.fields }
     if (placed.rest.length > 0) {
-      alerts.addAlert({ success: false, errorMessage: placed.rest.join(' ') })
+      modalError.value = placed.rest.join(' ')
     }
   }
 

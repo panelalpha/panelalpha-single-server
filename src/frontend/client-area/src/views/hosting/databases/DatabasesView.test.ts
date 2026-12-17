@@ -666,9 +666,10 @@ describe('DatabasesView', () => {
     wrapper.unmount()
   })
 
-  it('still sends a 422 that no field of the dialog shows to the toast', async () => {
-    vi.mocked(databasesApi.createDatabase).mockRejectedValue({ response: { status: 422, data: { message: 'Limit reached.', errors: { limit: ['Limit reached.'] } } } })
-    const { wrapper, alerts } = await mountDatabases(prefixedService())
+  it('says a 422 that no field of the dialog shows inside the Add Database dialog: the plan limit', async () => {
+    const refusal = 'MySQL databases limit of 1 reached.'
+    vi.mocked(databasesApi.createDatabase).mockRejectedValue({ response: { status: 422, data: { message: refusal, errors: { engine: [refusal] } } } })
+    const { wrapper } = await mountDatabases(prefixedService())
 
     wrapper.get('[data-testid="databases-add"]').trigger('click')
     await flushPromises()
@@ -677,7 +678,7 @@ describe('DatabasesView', () => {
     modalSubmit().click()
     await flushPromises()
 
-    expect(alerts.activeAlerts.map(alert => alert.errorMessage)).toEqual(['Limit reached.'])
+    expect(bodyQuery('[data-testid="databases-modal"] [data-testid="modal-error"]')?.textContent).toContain(refusal)
     expect(modalIsOpen()).toBe(true)
     wrapper.unmount()
   })
