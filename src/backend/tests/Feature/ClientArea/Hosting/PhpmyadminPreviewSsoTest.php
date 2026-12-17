@@ -319,6 +319,23 @@ final class PhpmyadminPreviewSsoTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_preview_sso_refuses_a_database_as_the_normal_link_does(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user);
+        Http::fake();
+
+        // The preview token opens all of the project's databases too.
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:22 (the CA sends a Plesk `database_id`; a `database` name comes from an API client)
+        $this->actingAs($user)
+            ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-preview-sso-url", ['database' => ['x']])
+            ->assertUnprocessable()
+// CA reads: src/frontend/client-area/src/entities/sso/use-phpmyadmin-sso.ts:52 (`getErrorMessage(error)` in the toast)
+            ->assertJsonValidationErrors(['database' => 'cannot be limited to one']);
+
+        Http::assertNothingSent();
+    }
+
     public function test_preview_sso_requires_the_phpmyadmin_privilege(): void
     {
         $user = User::factory()->create();

@@ -146,6 +146,22 @@ class EnvFileHiddenValuesTest extends TestCase
         $this->assertSame([['API_TOKEN' => 'fake-token-0009']], $saved);
     }
 
+    /** A user who may not change env values is refused, not asked for a password the confirmation would then refuse. */
+    public function test_the_env_vars_route_refuses_a_user_without_the_privilege_before_it_asks_for_the_password(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->containerApplication($user);
+        $saved = [];
+        $this->fakeEngineVars($saved);
+        $this->denyPrivilege('hosting.manage_env_file');
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/projects/project/advanced/env-file/env-file.api.ts:59 (new: the env_var_set tool's own route, the save's other door; no page calls it)
+            ->putJson("/api/projects/{$application->id}/env-vars", ['env_vars' => ['API_TOKEN' => 'fake-token-0011'], 'apply' => 'none'])
+            ->assertForbidden();
+        $this->assertSame([], $saved);
+    }
+
     public function test_an_api_key_without_a_session_stores_env_vars_with_the_route(): void
     {
         $user = User::factory()->create();

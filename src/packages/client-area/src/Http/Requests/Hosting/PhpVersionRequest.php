@@ -15,7 +15,7 @@ final class PhpVersionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'php_version' => ['required', 'string', 'max:16'],
+            'php_version' => ['required', 'string', 'max:64'],
         ];
     }
 }

@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Http\Middleware;
 
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use PanelAlpha\ClientArea\Hosting\EnvFileConfirmation;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -27,9 +28,17 @@ final class EnsureEnvFileConfirmed
      */
     public function handle(Request $request, Closure $next): Response
     {
+        return $this->refusal($request) ?? $next($request);
+    }
+
+    /**
+     * The 423 a request without the confirmation gets, or null when it may go on.
+     */
+    public function refusal(Request $request): ?JsonResponse
+    {
         $user = $request->user();
         if (! $user instanceof Authenticatable || ! $this->confirmation->required($user) || $this->confirmation->confirmed($request)) {
-            return $next($request);
+            return null;
         }
 
         return response()->json([

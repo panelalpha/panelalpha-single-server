@@ -2109,24 +2109,36 @@ class FileManagerTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/files/thumbnail'));
     }
 
-    public function test_preview_of_a_non_image_over_16_mb_answers_the_error_envelope_instead_of_exhausting_memory(): void
+    public function test_preview_of_a_non_image_over_256_kb_answers_the_error_envelope_instead_of_its_bytes(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // A 60 MB text file would exhaust the 128 MB memory limit here (file + base64 copy).
+        // Only images are previewed and file_contents reads at most 192 KiB, so a 12 MB binary is refused, not sent as base64.
         // Engine: core/app/Http/Controllers/User/FileController.php:709 -> files/download
-        Http::fake(['engine.example.com/api/projects/site1/files/download*' => Http::response(str_repeat('a', 16 * 1024 * 1024 + 1), 200)]);
+        Http::fake([
+            'engine.example.com/api/projects/site1/files/download*' => fn ($request) => Http::response(
+                str_contains(urldecode($request->url()), 'big.bin') ? str_repeat("\0", 12 * 1024 * 1024) : str_repeat('a', 256 * 1024),
+                200,
+            ),
+        ]);
 
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:105
-            ->getJson("/api/file-manager/preview/{$application->id}?path=".urlencode('public_html/big.txt'))
+            ->getJson("/api/file-manager/preview/{$application->id}?path=".urlencode('public_html/big.bin'))
             ->assertOk()
 // CA reads: src/frontend/client-area/src/views/hosting/file-manager/file-manager.store.ts:107
             ->assertJsonPath('result.status', 'error')
 // CA reads: src/frontend/client-area/src/views/hosting/file-manager/file-manager.store.ts:132
-            ->assertJsonPath('result.message', 'The file is too large to open here (more than 16 MB). Download it instead.')
+            ->assertJsonPath('result.message', 'The file is too large to open here (more than 256 KB). Download it instead.')
             ->assertJsonMissingPath('image');
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/file-manager/file-manager.api.ts:105
+            ->getJson("/api/file-manager/preview/{$application->id}?path=".urlencode('public_html/fits.txt'))
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/file-manager/fm-open.ts:51
+            ->assertJsonPath('image', 'data:application/octet-stream;base64,'.base64_encode(str_repeat('a', 256 * 1024)));
     }
 
     public function test_preview_of_an_empty_file_is_an_empty_file_not_an_error(): void

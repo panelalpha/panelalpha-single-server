@@ -434,9 +434,9 @@ final class ServerAccountService
     /**
      * @return array{data: array<string, mixed>}
      */
-    public function phpmyadminSso(Application $application): array
+    public function phpmyadminSso(Application $application, ?int $databaseId = null): array
     {
-        return ['data' => (new MysqlApi($application->engine()))->phpmyadminSsoToken($application->engineProject())];
+        return ['data' => (new MysqlApi($application->engine()))->phpmyadminSsoToken($application->engineProject(), $databaseId)];
     }
 
     /**
@@ -557,6 +557,12 @@ final class ServerAccountService
     public const int ACCOUNT_LOOKUP_PAUSE_SECONDS = 2;
 
     public const string ACCOUNT_CREATE_PENDING = 'The server is still creating the account. It will appear in the list in a moment; if it does not, create it again.';
+
+    /** The Engine's refusal of a new domain's name or alias that another domain holds. */
+    public const string ENGINE_DOMAIN_EXISTS = 'Domain already exists.';
+
+    /** The Engine's refusal of a taken alias on a domain update. */
+    public const string ALIAS_NOT_AVAILABLE = 'Domain alias %s is not available';
 
     public const string DOMAIN_CREATE_PENDING = 'The server is still adding the domain. Reload the list in a minute: if the domain is not there, add it again.';
 
@@ -763,14 +769,15 @@ final class ServerAccountService
     }
 
     /**
-     * SFTP host/port: the server's IPv4 ({@see accountHost()}) and port 2222,
-     * which the Engine serves but does not report.
+     * SFTP host/port: the host and port the server reports, else its IPv4
+     * ({@see accountHost()}) and port 2222, which the Engine serves but does
+     * not report ({@see ServerAddress::sftp()}).
      *
      * @return array{data: array{host: string, port: int}}
      */
     public function sftpServerInfo(Application $application): array
     {
-        return ['data' => ['host' => $this->accountHost($application), 'port' => 2222]];
+        return ['data' => $this->serverAddress->sftp($application)];
     }
 
 
@@ -1075,6 +1082,8 @@ final class ServerAccountService
                 static fn (array $listed): bool => self::listedDomain($listed, $name) !== null,
                 listingConfirms: false,
             );
+        } catch (EngineValidationException $e) {
+            throw $this->takenAliasRefusal($e, $params) ?? $e;
         } finally {
             if ($held) {
                 $lock->release();
@@ -1085,6 +1094,31 @@ final class ServerAccountService
         }
 
         return $confirmed;
+    }
+
+    /**
+     * The Engine refuses a new domain's taken alias with "Domain already
+     * exists." under `aliases`, which reads as if the new domain were taken.
+     * The refusal names the alias instead, in the words a domain update uses.
+     * Null when none of the aliases is known to be in use.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function takenAliasRefusal(EngineValidationException $e, array $params): ?ValidationException
+    {
+        if (! in_array(self::ENGINE_DOMAIN_EXISTS, $e->errors['aliases'] ?? [], true)) {
+            return null;
+        }
+
+        $inUse = array_flip(array_map(static fn (string $known): string => strtolower(trim($known)), $this->applications->domainsInUse()));
+        foreach (Payload::strings(AddonDomain::withWwwAlias($params)['aliases'] ?? null) as $alias) {
+            $alias = strtolower(trim($alias));
+            if (isset($inUse[$alias])) {
+                return ValidationException::withMessages(['aliases' => [sprintf(self::ALIAS_NOT_AVAILABLE, $alias)]]);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1709,7 +1743,7 @@ final class ServerAccountService
         }
 
         $reason = Payload::nullableString($plan['ineligible_reason'] ?? null);
-        $reason = $reason === null || trim($reason) === '' ? null : (EngineText::friendly($reason) ?? $reason);
+        $reason = $reason === null || trim($reason) === '' ? null : EngineText::forClient(EngineText::friendly($reason) ?? $reason);
         $issuable = $plan['issuable'] ?? null;
 
         return [

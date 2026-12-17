@@ -252,6 +252,54 @@ final class ProjectPreviewTest extends TestCase
             && $request->data() === ['provider' => 'panelalpha', 'purpose' => 'preview', 'ttl_minutes' => 15]);
     }
 
+    /** A longer-lived preview tunnel was not created by the preview button, so it is not handed out as the preview. */
+    public function test_a_preview_tunnel_that_outlives_the_preview_ttl_is_not_reused(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->customProject($user);
+        $this->fakeTunnels([$this->engineTunnel([
+            'hostname' => 'site1.panelalpha.online',
+            'valid_until' => '2030-01-31T00:00:00+00:00',
+        ])]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-preview.api.ts:20
+        $this->actingAs($user)->postJson("/api/projects/{$application->id}/preview")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/ui/PreviewSiteModal.vue:151,110
+            ->assertJsonPath('data.preview_site.url', 'https://preview-a1b2c3d4.panelalpha.online');
+
+        Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/domains/site1.example.com/tunnels')
+            && $request->data() === ['provider' => 'panelalpha', 'purpose' => 'preview', 'ttl_minutes' => 15]);
+    }
+
+    /** Deleting the preview's tunnel takes the preview off the project page. */
+    public function test_a_deleted_preview_tunnel_is_no_longer_the_projects_preview(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->customProject($user);
+        $this->fakeTunnels();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/TunnelController.php:236 -> TunnelController::destroy
+            self::TUNNELS.'/preview-a1b2c3d4.panelalpha.online' => Http::response(['success' => true]),
+            // Engine: core/app/Http/Controllers/UserController.php:1155 -> show (any other read of the project page)
+            'engine.example.com/*' => Http::response(['data' => []]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-preview.api.ts:20
+        $this->actingAs($user)->postJson("/api/projects/{$application->id}/preview")->assertOk();
+
+        // CA: src/frontend/client-area/src/views/hosting/domains/tunnels.api.ts:45
+        $this->actingAs($user)->deleteJson("/api/projects/{$application->id}/domains/site1.example.com/tunnels/preview-a1b2c3d4.panelalpha.online")
+            ->assertOk();
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/ui/PreviewSiteModal.vue:151
+            ->assertJsonPath('data.preview_site', null);
+    }
+
     /**
      * The Engine writes the target lower-cased
      * (`PanelAlphaConnect.php:296`) while the project's domain keeps the case

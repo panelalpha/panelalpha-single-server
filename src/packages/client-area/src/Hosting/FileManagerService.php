@@ -122,10 +122,11 @@ final class FileManagerService
     private const PREVIEW_BOX = 1024;
 
     /**
-     * A non-image preview holds the whole file and its base64 copy in one www
-     * worker, so past this size the read stops and the error envelope says why.
+     * A non-image preview is read whole into one JSON body; the file manager
+     * previews only images and `file_contents` answers at most 192 KiB, so a
+     * larger read only costs the panel memory. Past this size the read stops.
      */
-    private const PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+    private const PREVIEW_MAX_BYTES = 256 * 1024;
 
     /**
      * How long a bulk delete or zip keeps calling the Engine, one item at a time. nginx answers 504 after 60 s while
@@ -133,7 +134,7 @@ final class FileManagerService
      */
     private const BULK_SECONDS = 45;
 
-    private const TEXT_PREVIEW_TOO_LARGE = 'The file is too large to open here (more than 16 MB). Download it instead.';
+    private const TEXT_PREVIEW_TOO_LARGE = 'The file is too large to open here (more than 256 KB). Download it instead.';
 
     /**
      * Configuration the fm SPA reads on boot (upload limit in bytes, locale).

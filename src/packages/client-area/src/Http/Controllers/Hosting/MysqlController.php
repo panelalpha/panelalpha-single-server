@@ -103,6 +103,6 @@ final class MysqlController extends Controller
 
     public function phpmyadminSso(PhpmyadminSsoRequest $request, Application $application): JsonResponse
     {
-        return response()->json($this->service->phpmyadminSso($application));
+        return response()->json($this->service->phpmyadminSso($application, $request->databaseId()));
     }
 }

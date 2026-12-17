@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
+use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
 use PanelAlpha\ClientArea\Hosting\ServerAddress;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\SshPublicKey;
@@ -1241,6 +1242,78 @@ class AccountsTest extends TestCase
 // CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
             ->assertJsonPath('data.host', TestNetwork::PRIVATE_10)
             ->assertJsonPath('data.port', $port);
+    }
+
+    public function test_sftp_server_info_is_the_host_and_port_a_server_reports_and_ftp_keeps_its_address(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Defensive (not an Engine shape): a server whose accounts sign in to SFTP elsewhere (a WP Cloud server of the Multi edition) adds `sftp: {host, port}` to system/info.
+        Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => [
+            'default_ipv4' => TestNetwork::public(9),
+            'sftp' => ['host' => 'sftp.example.net', 'port' => 22],
+        ]])]);
+
+        $this->serverInfo($user, $application, 'sftp-accounts')
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.host', 'sftp.example.net')
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.port', 22);
+        $this->serverInfo($user, $application, 'ftp-accounts')
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.host', TestNetwork::public(9))
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.port', 21);
+
+        // Both read the one cached answer.
+        $this->assertSame(1, $this->systemInfoRequests());
+    }
+
+    public function test_sftp_server_info_of_a_site_with_its_own_address_on_another_server_type_is_what_the_server_reports(): void
+    {
+        $user = User::factory()->create();
+        // A WP Cloud site carries its own address, yet its accounts sign in at the host the server reports.
+        $application = $this->application($user, [
+            'config' => ['ip_addresses' => ['ipv4' => [TestNetwork::public(7)]]],
+        ]);
+        $this->configureEngine();
+        $this->app->instance(ServerTypes::class, new class implements ServerTypes
+        {
+            public function ofServer(?int $serverId): string
+            {
+                return self::WP_CLOUD;
+            }
+
+            public function offersControlPanelSso(?int $serverId): bool
+            {
+                return false;
+            }
+
+            public function controlPanelSsoUrl(Application $application): string
+            {
+                return '';
+            }
+        });
+        // Defensive (not an Engine shape): see test_sftp_server_info_is_the_host_and_port_a_server_reports_and_ftp_keeps_its_address.
+        Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => [
+            'default_ipv4' => TestNetwork::public(9),
+            'sftp' => ['host' => 'sftp.example.net', 'port' => 22],
+        ]])]);
+
+        $this->serverInfo($user, $application, 'sftp-accounts')
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.host', 'sftp.example.net')
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.port', 22);
+        $this->serverInfo($user, $application, 'ftp-accounts')
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.host', TestNetwork::public(7))
+// CA reads: src/frontend/client-area/src/views/hosting/hosting.types.ts:157
+            ->assertJsonPath('data.port', 21);
     }
 
     #[DataProvider('serverInfoRoutes')]

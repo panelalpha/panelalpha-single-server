@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\ClientArea\Http\Presenters;
 
+use PanelAlpha\ClientArea\Support\Payload;
+
 /**
  * Shapes Engine MySQL payloads the way the Client Area reads them (old
  * User\ServerAccount\Mysql resources).
@@ -16,12 +18,20 @@ final class MysqlPresenter
      */
     public function database(array $database): array
     {
-        return [
+        $row = [
             'database' => $database['database'] ?? '',
             'disk_usage' => $database['size_bytes'] ?? null,
             'created_at' => $database['created_at'] ?? null,
             'updated_at' => $database['updated_at'] ?? null,
         ];
+        // A server whose phpMyAdmin opens one database (Plesk) gives each its
+        // id; the CA sends it back as the phpMyAdmin `database_id`.
+        $id = Payload::int($database['id'] ?? null);
+        if ($id !== null) {
+            $row['id'] = $id;
+        }
+
+        return $row;
     }
 
     /**

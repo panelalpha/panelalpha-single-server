@@ -1022,6 +1022,75 @@ class MysqlTest extends TestCase
             ->assertJsonPath('data.url', 'https://pma.example.com/t/abc');
     }
 
+    public function test_phpmyadmin_sso_passes_the_chosen_database_on(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Defensive (not an Engine shape): a server whose phpMyAdmin opens one database (Plesk) answers the database the user chose
+        Http::fake(['engine.example.com/api/projects/site1/mysql/phpmyadmin-sso-token' => Http::response(['data' => ['url' => 'https://panel.example.net/phpmyadmin/db/9']])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:22
+            ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-sso-url", ['database_id' => 9])
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:23
+            ->assertJsonPath('data.url', 'https://panel.example.net/phpmyadmin/db/9');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/mysql/phpmyadmin-sso-token') && $request->data() === ['database_id' => 9]);
+    }
+
+    public function test_phpmyadmin_sso_without_a_choice_sends_no_database(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/MysqlController.php:64 -> createPhpmyadminSsoToken()
+        Http::fake(['engine.example.com/api/projects/site1/mysql/phpmyadmin-sso-token' => Http::response(['data' => ['url' => 'https://pma.example.com/t/abc']])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:21
+            ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-sso-url")
+            ->assertOk();
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/mysql/phpmyadmin-sso-token') && ! array_key_exists('database_id', $request->data()));
+    }
+
+    public function test_phpmyadmin_sso_refuses_a_database_id_that_is_not_one(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // No Engine stub: the refusal comes before the token is asked for.
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:22 (the CA sends the id the database list gave; another value comes from an API client)
+            ->postJson("/api/server-accounts/{$application->id}/mysql/phpmyadmin-sso-url", ['database_id' => 'shop'])
+            ->assertUnprocessable()
+// CA reads: src/frontend/client-area/src/entities/sso/use-phpmyadmin-sso.ts:52 (`getErrorMessage(error)` in the toast)
+            ->assertJsonValidationErrors(['database_id']);
+    }
+
+    public function test_the_database_list_gives_the_id_a_server_has_for_the_phpmyadmin_choice(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Defensive (not an Engine shape): a server whose phpMyAdmin opens one database (Plesk) lists each database with its own id
+        Http::fake(['engine.example.com/api/projects/site1/mysql/databases' => Http::response(['data' => [
+            ['database' => 'site1_wp', 'id' => 7],
+            ['database' => 'site1_shop', 'id' => 9],
+        ]])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:13
+            ->getJson("/api/server-accounts/{$application->id}/mysql/databases")
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:14 (`value: db.id`, sent back as `database_id`)
+            ->assertJsonPath('data.1.id', 9)
+// CA reads: src/frontend/client-area/src/entities/sso/phpmyadmin-sso.api.ts:14 (`label: db.database`)
+            ->assertJsonPath('data.1.database', 'site1_shop');
+    }
+
     public function test_phpmyadmin_sso_refuses_a_database_it_cannot_limit_the_link_to(): void
     {
         $user = User::factory()->create();

@@ -10,8 +10,9 @@ use PanelAlpha\ClientArea\Support\Payload;
  * The project's document root as a home-relative path.
  *
  * On the Engine the document root is a **domain** detail, not a project one, so
- * it comes from the main domain; a classic project falls back to
- * `{domain}/public_html`, the Engine's layout for a site created from a domain.
+ * it comes from the main domain (`/` is the home itself); a classic project
+ * without one falls back to `{domain}/public_html`, the Engine's layout for a
+ * site created from a domain.
  */
 final class DocumentRootResolver
 {
@@ -33,8 +34,9 @@ final class DocumentRootResolver
 
         $details = $main === null ? [] : Payload::object($main['details'] ?? null);
         $docroot = Payload::nullableString($details['document_root'] ?? null);
-        if ($docroot !== null && $docroot !== '' && $docroot !== '/') {
-            return ltrim($docroot, '/');
+        if ($docroot !== null && $docroot !== '') {
+            // `/` is the home itself: a server whose site is served from the home.
+            return trim($docroot, '/');
         }
 
         $domain = (string) ($application->domain ?? '');
