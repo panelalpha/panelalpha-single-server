@@ -930,7 +930,8 @@
       "title": "My Billing",
       "noData": {
         "title": "No Information To Display",
-        "text": "You are using a trial account. This section is available after you upgrade to a paid plan."
+        "text": "You are using a trial account. This section is available after you upgrade to a paid plan.",
+        "paidText": "No billing information is available for your account."
       },
       "details": {
         "title": "Billing Details",
@@ -3014,6 +3015,15 @@
         "apiKey": "API Key",
         "apiKeyStored": "A key is saved. Leave empty to keep it.",
         "apiKeyOptional": "Optional. {{provider}} runs without a key.",
+        "removeKey": {
+          "action": "Remove key",
+          "keptForSwitch": "The API key of your own provider is still saved for a switch back.",
+          "title": "Remove the API key?",
+          "text": "The saved API key is deleted from this panel. To use your own provider again, enter a key and save.",
+          "confirm": "Remove key",
+          "removing": "Removing…",
+          "removed": "The API key is removed."
+        },
         "url": "Base URL",
         "urlHint": "Where the provider's API answers, for example https://llm.example.com/v1.",
         "urlInvalid": "Enter an address that starts with http:// or https://.",

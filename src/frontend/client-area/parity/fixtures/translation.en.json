@@ -280,7 +280,8 @@
       "title": "My Billing",
       "noData": {
         "title": "No Information To Display",
-        "text": "You are using a trial account. This section is available after you upgrade to a paid plan."
+        "text": "You are using a trial account. This section is available after you upgrade to a paid plan.",
+        "paidText": "No billing information is available for your account."
       },
       "details": {
         "title": "Billing Details",
