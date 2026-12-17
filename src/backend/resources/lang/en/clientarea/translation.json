@@ -2497,6 +2497,7 @@
             "advanced.git.logs.status.success": "Completed",
             "advanced.git.logs.status.failed": "Failed",
             "advanced.git.logs.status.skipped": "Skipped",
+            "advanced.git.logs.status.cancelled": "Cancelled",
             "advanced.git.autoDeploy.title": "Auto-Deploy",
             "advanced.git.autoDeploy.subtitle": "Automatically pull and update this site when new commits are pushed to branch {{branch}} in the repository.",
             "advanced.git.autoDeploy.toggle": "Auto-Deploy on Push",
@@ -4371,6 +4372,10 @@
             "import.success": "Import completed"
         },
         "copied": "Copied to clipboard",
+        "fileManager.clipboard.copied_one": "Copied: {{count}} item",
+        "fileManager.clipboard.copied_other": "Copied: {{count}} items",
+        "fileManager.clipboard.cut_one": "Cut: {{count}} item",
+        "fileManager.clipboard.cut_other": "Cut: {{count}} items",
         "fileManager.clipboard.none": "Nothing selected",
         "fileManager.copied": "Copied successfully.",
         "fileManager.cropper.deg": "deg",

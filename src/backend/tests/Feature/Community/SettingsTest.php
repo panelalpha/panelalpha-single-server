@@ -154,6 +154,19 @@ class SettingsTest extends TestCase
         $this->assertNull(app(PanelSettings::class)->get('userapp.name'));
     }
 
+    public function test_a_server_name_with_control_or_text_direction_characters_is_refused(): void
+    {
+        foreach (["hunt\u{0}evil", "hunt\u{202E}evil", "hunt\u{2066}evil"] as $name) {
+            // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:28
+            $this->signedIn()->putJson('/api/community/settings', $this->body(['name' => $name]))
+                ->assertStatus(422)
+                // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (`fail` maps the 422 `errors` to the fields by request key)
+                ->assertJsonValidationErrors('name');
+        }
+
+        $this->assertNull(app(PanelSettings::class)->get('userapp.name'));
+    }
+
     public function test_a_guest_gets_401(): void
     {
         // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:22
