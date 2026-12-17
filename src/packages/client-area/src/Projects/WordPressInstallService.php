@@ -145,6 +145,7 @@ final class WordPressInstallService
         if ($email === null || $email === '') {
             throw ValidationException::withMessages(['admin_email' => [self::NO_ADMIN_EMAIL]]);
         }
+        $email = self::wordpressEmail($email);
 
         $domain = (string) $application->domain;
         $dir = trim(Payload::string($params['dir'] ?? ''), '/');
@@ -216,12 +217,37 @@ final class WordPressInstallService
             ['application_id' => $application->id],
             ['status' => WordPressInstall::IN_PROGRESS, 'params' => $install, 'error' => null],
         );
-        $application->forceFill(['site_name' => $title])->save();
+        // Not active before WordPress answers: the account serves a
+        // placeholder until the install ends, which settles the status again
+        // (ApplicationSynchronizer::settleInstalled(); a failed one leaves it to the next sync).
+        $application->forceFill(['site_name' => $title] + ($application->status === 'active' ? ['status' => 'pending'] : []))->save();
         $application->unsetRelation('wordpressInstall');
 
         InstallWordPressJob::dispatch($application->id);
 
         return $application;
+    }
+
+    /**
+     * The address as WordPress takes it: `is_email()` accepts ASCII only, so
+     * an IDN domain goes as punycode. A non-ASCII local part has no ASCII
+     * form and would fail the install, so it is refused here.
+     *
+     * @throws ValidationException
+     */
+    private static function wordpressEmail(string $email): string
+    {
+        if (preg_match('/[^\x00-\x7F]/', $email) !== 1) {
+            return $email;
+        }
+        $local = Str::beforeLast($email, '@');
+        $domain = Str::afterLast($email, '@');
+        $ascii = preg_match('/[^\x00-\x7F]/', $local) === 1 ? false : idn_to_ascii($domain, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+        if ($ascii === false) {
+            throw ValidationException::withMessages(['admin_email' => [Payload::string(__('validation.email', ['attribute' => 'admin email']))]]);
+        }
+
+        return $local.'@'.$ascii;
     }
 
     /**
@@ -254,7 +280,10 @@ final class WordPressInstallService
             return false;
         }
 
-        $install->update(['status' => WordPressInstall::IN_PROGRESS, 'error' => null]);
+        // A retry asked for gets every run queued after a server that did not answer again.
+        $params = $install->params;
+        unset($params[InstallWordPressJob::SERVER_RETRIES]);
+        $install->update(['status' => WordPressInstall::IN_PROGRESS, 'error' => null, 'params' => $params]);
         // A failed copy left the project empty, so it is filled again.
         if (Payload::nullableString($install->params['template'] ?? null) !== null) {
             InstallFromTemplateJob::dispatch($application->id);

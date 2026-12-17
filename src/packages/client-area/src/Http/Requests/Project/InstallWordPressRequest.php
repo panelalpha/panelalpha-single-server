@@ -80,7 +80,9 @@ final class InstallWordPressRequest extends FormRequest
             ],
             'name' => ['nullable', 'string', 'max:255'],
             'protocol' => ['nullable', 'string', 'in:https://,http://'],
-            'dir' => ['nullable', 'string', 'max:255', 'regex:/^(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/'],
+            // One folder under the document root: WP-CLI does not create
+            // missing parent folders, so a deeper path fails at the Engine.
+            'dir' => ['nullable', 'string', 'max:255', 'regex:/^(?!\.\.?$)[A-Za-z0-9._-]+$/'],
             'language' => ['nullable', 'string', 'max:32', function (string $attribute, mixed $value, Closure $fail): void {
                 if (is_string($value) && $value !== '' && ! in_array($value, self::OFFERED_LANGUAGES, true)) {
                     $fail(self::LANGUAGE_NOT_OFFERED);

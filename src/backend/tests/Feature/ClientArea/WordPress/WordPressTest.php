@@ -133,6 +133,23 @@ class WordPressTest extends TestCase
         $this->assertCount(3, Http::recorded(fn ($r) => str_contains($r->url(), 'files/download')));
     }
 
+    /**
+     * A server that serves the site from the home itself names the document
+     * root `/`: the theme is read from the home, not from `{domain}/public_html`.
+     */
+    public function test_theme_screenshot_of_a_site_served_from_the_home_is_read_there(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeScreenshotEngine(['wp-content/themes/twentytwentyfour/screenshot.png' => 'png-bytes'], ['document_root' => '/']);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:93 (the CA builds the theme `<img>` src by hand)
+        $this->actingAs($user)
+            ->get("/api/projects/{$application->id}/wordpress/themes/twentytwentyfour/screenshot")
+            ->assertOk()
+            ->assertContent('png-bytes');
+    }
+
     public function test_theme_screenshot_falls_back_to_the_jpg(): void
     {
         $user = User::factory()->create();

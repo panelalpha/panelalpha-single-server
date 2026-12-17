@@ -1060,7 +1060,7 @@ final class WordPressService
 
         WordPressAsyncStatus::query()->updateOrCreate(
             ['application_id' => $application->id, 'type' => $type, 'name' => $name],
-            ['action' => $action, 'status' => WordPressAsyncStatus::PENDING],
+            ['action' => $action, 'status' => WordPressAsyncStatus::PENDING, 'message' => null],
         );
     }
 

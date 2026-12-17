@@ -21,6 +21,8 @@ use PanelAlpha\ClientArea\Http\Requests\Project\InstallWordPressRequest;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
+use PanelAlpha\ClientArea\Projects\RunState;
 use PanelAlpha\ClientArea\Projects\WordPressInstallService;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -68,6 +70,9 @@ final class InstallWordPressTest extends TestCase
     /** The project's row status when the install's sync listed the Engine's projects (`$taskAfterInstall` runs). */
     private ?string $statusAtSync = null;
 
+    /** @var list<array{?string, ?string}> the row status and the install status at each read of the WordPress core */
+    private array $atCoreRead = [];
+
     /**
      * The Engine of a classic project `site1` that answers the whole install
      * chain; `$fail` makes one step answer `[status, body]`, `$activeTasks` is
@@ -104,6 +109,13 @@ final class InstallWordPressTest extends TestCase
 
                     // Engine: core/app/Http/Controllers/TaskController.php:91 -> index (status=active, the project's create task)
                     return Http::response(['data' => $running ? [['id' => 41, 'status' => 'running', 'username' => 'site1']] : [], 'meta' => ['last_page' => 1, 'total' => $running ? 1 : 0]]);
+                }
+                if ($request->method() === 'GET' && str_ends_with($path, '/wp/core')) {
+                    $row = Application::query()->where('engine_username', 'site1')->first();
+                    $this->atCoreRead[] = [$row?->status, $row?->wordpressInstall()->value('status')];
+
+                    // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:85 -> status (`state`, `version`)
+                    return Http::response(['data' => $installed ? ['installed' => true, 'state' => 'installed', 'version' => '6.8.1'] : ['installed' => false, 'state' => 'not_installed', 'version' => null]]);
                 }
                 if (str_ends_with($path, '/wp/core/download')) {
                     // Engine: core/app/System/Project/PhpHosting/WordPress/Core.php:173-177 -> download (WpCoreController.php:187)
@@ -355,12 +367,13 @@ final class InstallWordPressTest extends TestCase
 
     /**
      * The server stops answering right after the domain step. The Engine's breaker knows the server is down, so the
-     * install fails at once with that reason and runs no installation step.
+     * run ends at once without an installation step and the install is queued again a minute later.
      */
-    public function test_a_server_that_stops_answering_fails_the_install_with_its_reason(): void
+    public function test_a_server_that_stops_answering_queues_the_install_again(): void
     {
         Sleep::fake(syncWithCarbon: true);
         Event::fake([ClientAreaNotificationRequested::class]);
+        Queue::fake();
         $user = User::factory()->create();
         $application = $this->application($user);
         // Engine: core/app/Http/Controllers/TaskController.php:91 -> index. The server stops answering: the call
@@ -378,6 +391,42 @@ final class InstallWordPressTest extends TestCase
 
         $this->runJob($application);
 
+        $install = $application->fresh()?->wordpressInstall;
+        $this->assertSame(WordPressInstall::IN_PROGRESS, $install?->status);
+        $this->assertNull($install?->error);
+        Queue::assertPushed(InstallWordPressJob::class, fn (InstallWordPressJob $job): bool => $job->delay === InstallWordPressJob::SERVER_RETRY_DELAYS[0]);
+        Event::assertNotDispatched(ClientAreaNotificationRequested::class);
+        $this->assertSame([], array_values(array_filter($this->calls, fn (string $c): bool => $c !== 'GET /api/tasks' && ! str_contains($c, '/projects/all'))), implode(', ', $this->calls));
+        Carbon::setTestNow();
+    }
+
+    /**
+     * The runs queued again found the server down as well: the install fails with that reason and runs no
+     * installation step.
+     */
+    public function test_a_server_that_stops_answering_fails_the_install_with_its_reason(): void
+    {
+        Sleep::fake(syncWithCarbon: true);
+        Event::fake([ClientAreaNotificationRequested::class]);
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> index. The server stops answering: the call
+        // never connects (cURL 7), which is what opens the Engine's breaker.
+        Http::fake([
+            'engine.example.com/api/tasks*' => static fn ($request) => throw new ConnectException(
+                'cURL error 7: Failed to connect',
+                $request->toPsrRequest(),
+                null,
+                ['errno' => 7, 'connect_time' => 0],
+            ),
+            '*' => Http::response(['data' => []]),
+        ]);
+        $this->startInstall($application, [InstallWordPressJob::SERVER_RETRIES => count(InstallWordPressJob::SERVER_RETRY_DELAYS)]);
+
+        $this->runJob($application);
+
+        Queue::assertNothingPushed();
         $install = $application->fresh()?->wordpressInstall;
         $this->assertSame(WordPressInstall::FAILED, $install?->status);
         $this->assertSame(InstallWordPressJob::SERVER_NOT_ANSWERING, $install?->error);
@@ -462,7 +511,88 @@ final class InstallWordPressTest extends TestCase
         $this->assertSame(1, count(array_filter($this->calls, fn (string $c): bool => $c === 'GET /api/tasks')), implode(', ', $this->calls));
     }
 
-    public function test_an_install_that_failed_leaves_the_row_pending_to_the_sync(): void
+    /**
+     * The project leaves `pending` with its WordPress version already known,
+     * never `active` with `version: null` while the version is still read; the
+     * project list carries the version the panel read.
+     */
+    public function test_the_project_leaves_pending_with_its_wordpress_version_known(): void
+    {
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
+        $user = User::factory()->create();
+        $this->fakeEngine();
+        $application = $this->application($user);
+        $application->forceFill(['status' => 'pending'])->save();
+        $this->startInstall($application);
+
+        $this->runJob($application);
+
+        $this->assertNotSame([], $this->atCoreRead);
+        $this->assertSame(['pending', WordPressInstall::IN_PROGRESS], end($this->atCoreRead));
+        $this->assertSame('active', $application->fresh()?->status);
+        $this->assertSame('6.8.1', ProjectWordPressDetails::knownVersion($application));
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $listed = collect($this->actingAs($user)->getJson('/api/projects')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame('6.8.1', $listed[$application->id]['version'] ?? null);
+    }
+
+    /**
+     * An install posted once the domain step's account is up (a control
+     * panel made it before the client chose WordPress, a fast Engine create):
+     * the project reads `pending`, not `active`, until WordPress answers, and
+     * a sync while the panel installs keeps it so although the Engine lists
+     * the project active.
+     */
+    public function test_an_install_keeps_an_active_project_pending_until_wordpress_answers(): void
+    {
+        Queue::fake();
+        Event::fake([ClientAreaNotificationRequested::class]);
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        $application = $this->domainStepProject($user);
+        $this->assertSame('active', $application->status);
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> index (status=active: none for the project)
+        Http::fake(['engine.example.com/api/tasks*' => Http::response(['data' => [], 'meta' => ['last_page' => 1, 'total' => 0]])]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730)
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'install_method' => 'advanced',
+            'install_type' => 'clean',
+            'name' => 'My blog',
+            'protocol' => 'https://',
+            'dir' => '',
+            'version' => 'latest',
+            'admin_username' => 'admin',
+            'admin_password' => 'Secret-pass-1',
+            'admin_email' => 'owner@example.com',
+            'db_prefix' => 'wp_',
+            'shared_access' => [],
+        ])
+            ->assertCreated()
+            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153 (response.data.data)
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.async_status.installation', 'in_progress');
+
+        app(ApplicationSynchronizer::class)->sync((int) $application->engine_id);
+
+        $this->assertSame('pending', $application->fresh()?->status);
+
+        // Once the install ended, the Engine's status counts again.
+        WordPressInstall::query()->where('application_id', $application->id)->update(['status' => WordPressInstall::FAILED]);
+        app(ApplicationSynchronizer::class)->sync((int) $application->engine_id);
+
+        $this->assertSame('active', $application->fresh()?->status);
+    }
+
+    /**
+     * A failed install no longer holds the row `pending`: it takes the
+     * Engine's status at once (here `active`, shown running with errors),
+     * not with the next scheduled sync.
+     */
+    public function test_an_install_that_failed_takes_the_engine_status_at_once(): void
     {
         Sleep::fake();
         Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
@@ -475,7 +605,8 @@ final class InstallWordPressTest extends TestCase
         $this->runJob($application);
 
         $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
-        $this->assertSame('pending', $application->fresh()?->status);
+        $this->assertSame('active', $application->fresh()?->status);
+        $this->assertSame(RunState::RUNNING_WITH_ERRORS, RunState::displayStatus($application->fresh()));
     }
 
     /**
@@ -773,6 +904,21 @@ final class InstallWordPressTest extends TestCase
         $invalid = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $application->id, 'dir' => '../etc', 'admin_password' => 'short']);
         // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
         $invalid->assertStatus(422)->assertJsonValidationErrors(['dir', 'admin_password']);
+
+        Queue::assertNotPushed(InstallWordPressJob::class);
+    }
+
+    public function test_install_refuses_a_folder_below_a_folder(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user);
+
+        // WP-CLI makes no missing parent folder, so the Engine would refuse it after the 201.
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $nested = $this->actingAs($user)->postJson('/api/projects/install', ['service_id' => VirtualService::ID, 'domain_id' => $application->id, 'dir' => 'a/b/c/d']);
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
+        $nested->assertStatus(422)->assertJsonValidationErrors(['dir']);
 
         Queue::assertNotPushed(InstallWordPressJob::class);
     }

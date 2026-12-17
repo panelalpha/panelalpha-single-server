@@ -143,10 +143,10 @@ final class RunWordPressActionJob implements ShouldBeUniqueUntilProcessing, Shou
             // An Engine 422 and a protected-project refusal are not
             // EngineExceptions – catch them too.
             report($e);
-            $this->mark(WordPressAsyncStatus::FAILED);
+            $message = $this->engineMessage($e);
+            $this->mark(WordPressAsyncStatus::FAILED, $message);
 
             $payload = $this->payload($api, $application, WordPressAsyncStatus::FAILED, $plugins, $themes);
-            $message = $this->engineMessage($e);
             if ($message !== null) {
                 $payload['message'] = $message;
             }
@@ -174,7 +174,7 @@ final class RunWordPressActionJob implements ShouldBeUniqueUntilProcessing, Shou
             return;
         }
 
-        $this->mark(WordPressAsyncStatus::FAILED);
+        $this->mark(WordPressAsyncStatus::FAILED, self::GENERIC_FAILURE);
 
         $payload = $this->presenterRow($application, WordPressAsyncStatus::FAILED);
 
@@ -311,7 +311,12 @@ final class RunWordPressActionJob implements ShouldBeUniqueUntilProcessing, Shou
         ], static fn ($v) => $v !== null && $v !== '');
     }
 
-    private function mark(string $status): void
+    /**
+     * The item's async status; a failure keeps the reason its notification
+     * gives, which the plugin/theme list shows on the failed row
+     * (`async_message`), and any other status clears it.
+     */
+    private function mark(string $status, ?string $message = null): void
     {
         if ($this->itemType === null || $this->itemName === null || $this->itemAction === null) {
             return;
@@ -319,7 +324,7 @@ final class RunWordPressActionJob implements ShouldBeUniqueUntilProcessing, Shou
 
         WordPressAsyncStatus::query()->updateOrCreate(
             ['application_id' => $this->applicationId, 'type' => $this->itemType, 'name' => $this->itemName],
-            ['action' => $this->itemAction, 'status' => $status],
+            ['action' => $this->itemAction, 'status' => $status, 'message' => $status === WordPressAsyncStatus::FAILED ? $message : null],
         );
     }
 

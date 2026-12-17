@@ -18,6 +18,7 @@ use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -244,18 +245,98 @@ class InstallWordPressJobFailuresTest extends TestCase
 
     public function test_a_core_download_cut_off_by_a_restart_is_not_told_as_a_five_minute_stall(): void
     {
-        // A reboot 33 s into the download.
+        // A reboot 33 s into the download, in a run with no queue to hand it
+        // back to: a dropped connection is the restart retry's, not a later run's.
         $application = $this->application();
         $this->fakeEngine(['POST /wp/core/download' => function () {
             // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:187 -> download (the host restarted: the connection is dropped without an answer)
             throw new ConnectionException('cURL error 52: Empty reply from server');
         }]);
+        Queue::fake();
 
         $this->runJob($application);
 
+        Queue::assertNothingPushed();
         $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
         $this->assertSame(InstallWordPressJob::SERVER_NOT_ANSWERING, $this->install($application)->error);
         $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, InstallWordPressJob::SERVER_NOT_ANSWERING);
+    }
+
+    /**
+     * The server answered 503 in the middle of the install (a control panel
+     * busy creating the account answers so once its API times out): what the
+     * run created is dropped and the install runs again a few minutes later,
+     * staying `in_progress`, instead of failing at once.
+     */
+    public function test_a_server_that_does_not_answer_in_time_queues_the_install_again_after_a_rollback(): void
+    {
+        $application = $this->application();
+        $this->fakeEngine([
+            // Engine: core/app/Exceptions/Handler.php:114 (-> 503 {message}: the server did not answer in time)
+            'POST /wp/config' => Http::response(['message' => EngineText::SAFE_UNAVAILABLE], 503),
+        ]);
+        Queue::fake();
+
+        $this->runJob($application);
+
+        $install = $this->install($application);
+        $this->assertSame(WordPressInstall::IN_PROGRESS, $install->status);
+        $this->assertNull($install->error);
+        $this->assertSame(1, $install->params[InstallWordPressJob::SERVER_RETRIES] ?? null);
+        $this->assertQueuedAgainAfter(InstallWordPressJob::SERVER_RETRY_DELAYS[0]);
+        $this->assertCount(2, $this->callsMatching('#^DELETE /api/projects/site1/mysql/(users|databases)/site1_wp#'), 'the run is rolled back');
+        $this->assertNotNotified();
+    }
+
+    public function test_the_second_run_without_an_answer_waits_longer(): void
+    {
+        $application = $this->application([InstallWordPressJob::SERVER_RETRIES => 1]);
+        $this->fakeEngine([
+            // Engine: core/app/Exceptions/Handler.php:114 (-> 503 {message}: the server did not answer in time)
+            'POST /wp/core/install' => Http::response(['message' => EngineText::SAFE_UNAVAILABLE], 503),
+        ]);
+        Queue::fake();
+
+        $this->runJob($application);
+
+        $this->assertSame(2, $this->install($application)->params[InstallWordPressJob::SERVER_RETRIES] ?? null);
+        $this->assertQueuedAgainAfter(InstallWordPressJob::SERVER_RETRY_DELAYS[1]);
+        $this->assertNotNotified();
+    }
+
+    public function test_an_install_whose_every_run_found_no_answer_fails_with_the_reason(): void
+    {
+        $application = $this->application([InstallWordPressJob::SERVER_RETRIES => count(InstallWordPressJob::SERVER_RETRY_DELAYS)]);
+        $this->fakeEngine([
+            // Engine: core/app/Exceptions/Handler.php:114 (-> 503 {message}: the server did not answer in time)
+            'POST /wp/config' => Http::response(['message' => EngineText::SAFE_UNAVAILABLE], 503),
+        ]);
+        Queue::fake();
+
+        $this->runJob($application);
+
+        Queue::assertNothingPushed();
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame(EngineText::SAFE_UNAVAILABLE, $this->install($application)->error);
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, EngineText::SAFE_UNAVAILABLE);
+    }
+
+    public function test_an_install_that_finishes_on_a_later_run_keeps_no_retry_count(): void
+    {
+        $application = $this->application([InstallWordPressJob::SERVER_RETRIES => 1]);
+        $this->fakeEngine();
+
+        $this->runJob($application);
+
+        $install = $this->install($application);
+        $this->assertSame(WordPressInstall::FINISHED, $install->status);
+        $this->assertArrayNotHasKey(InstallWordPressJob::SERVER_RETRIES, $install->params);
+    }
+
+    private function assertQueuedAgainAfter(int $seconds): void
+    {
+        Queue::assertPushed(InstallWordPressJob::class, 1);
+        Queue::assertPushed(InstallWordPressJob::class, fn (InstallWordPressJob $job): bool => $job->delay === $seconds && ! $job->finishing);
     }
 
     public function test_the_engine_answering_the_database_and_user_without_names_falls_back_to_the_prefixed_names(): void

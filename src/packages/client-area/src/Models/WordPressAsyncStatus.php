@@ -19,6 +19,7 @@ use PanelAlpha\ClientArea\Support\Payload;
  * @property string $name
  * @property string $action install | update
  * @property string $status pending | in_progress | finished | failed
+ * @property string|null $message why it failed (the notification's text); null unless failed
  */
 class WordPressAsyncStatus extends Model
 {
@@ -47,6 +48,7 @@ class WordPressAsyncStatus extends Model
         'name',
         'action',
         'status',
+        'message',
     ];
 
     /**

@@ -351,25 +351,33 @@ final class InstallFromTemplateJob implements ShouldQueue, ChangesOutsideThePane
 
     private function finish(Application $application, WordPressInstall $install, ApplicationSynchronizer $synchronizer): void
     {
+        // The version is read while the install still runs, so the project
+        // never reads `active` with no WordPress version ({@see afterFinish()}).
+        $type = Payload::nullableString($install->params['type'] ?? null) ?? Application::TYPE_WORDPRESS;
+        if ($type === Application::TYPE_WORDPRESS) {
+            $application->forceFill(['type' => $type])->save();
+            app(ProjectWordPressDetails::class)->refresh($application);
+        }
         $install->fill(['status' => WordPressInstall::FINISHED, 'error' => null])->save();
-        $this->afterFinish($application, $install, $synchronizer);
+        $this->afterFinish($application, $install, $synchronizer, factsRead: true);
     }
 
     /**
      * Everything after the install itself; each step may run again, so a job
      * a worker stop cut off here is queued once more ({@see failed()}).
      */
-    private function afterFinish(Application $application, WordPressInstall $install, ApplicationSynchronizer $synchronizer): void
+    private function afterFinish(Application $application, WordPressInstall $install, ApplicationSynchronizer $synchronizer, bool $factsRead = false): void
     {
         $type = Payload::nullableString($install->params['type'] ?? null) ?? Application::TYPE_WORDPRESS;
         $application->forceFill(['type' => $type])->save();
-        // With `installation: finished`, not after the Engine calls below.
-        $synchronizer->settleInstalled($application);
-
-        if ($type === Application::TYPE_WORDPRESS) {
-            // The Installation card reads the version from this cache.
+        if ($type === Application::TYPE_WORDPRESS && ! $factsRead) {
+            // The Installation card reads the version from this cache: read
+            // before the project leaves `pending`, so it never reads `active`
+            // without one.
             app(ProjectWordPressDetails::class)->refresh($application);
         }
+        // With `installation: finished`, not after the Engine calls below.
+        $synchronizer->settleInstalled($application);
 
         try {
             $synchronizer->sync($application->engine_id);
@@ -391,6 +399,7 @@ final class InstallFromTemplateJob implements ShouldQueue, ChangesOutsideThePane
     private function fail(Application $application, WordPressInstall $install, string $message): void
     {
         $install->update(['status' => WordPressInstall::FAILED, 'error' => $message]);
+        InstallWordPressJob::syncAfterFailure($application);
         ClientAreaNotificationRequested::dispatch($application->refresh(), InstallWordPressJob::FAILED_TYPE, message: $message, isError: true, includeInstance: true);
     }
 

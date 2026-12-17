@@ -15,7 +15,8 @@ use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
  * list from the Engine into the cache the project answer reads
  * ({@see ProjectWordPressDetails}). The project page dispatches it when the
  * cache is empty or stale, so the request itself never calls the Engine.
- * Carries the id only; one per project at a time.
+ * Carries the id only; one per project at a time. A staging whose copy
+ * still runs or failed is skipped ({@see nothingToRead()}).
  */
 final class RefreshProjectWordPressJob implements ShouldQueue, ShouldBeUnique
 {
@@ -45,10 +46,22 @@ final class RefreshProjectWordPressJob implements ShouldQueue, ShouldBeUnique
         return 'client-area:project-wordpress:'.$this->applicationId;
     }
 
+    /**
+     * A staging whose copy still runs or failed has no WordPress to read yet
+     * (a control panel answers its WP-CLI with an error, which the admins
+     * would get as a connection error), as its health check skips it. Its
+     * watcher reads the facts once the copy is done ({@see WatchStagingJob}).
+     */
+    public static function nothingToRead(Application $application): bool
+    {
+        return $application->isStaging()
+            && ($application->status === 'failed' || $application->stagingCreationPending());
+    }
+
     public function handle(ProjectWordPressDetails $details): void
     {
         $application = Application::query()->find($this->applicationId);
-        if ($application === null) {
+        if ($application === null || self::nothingToRead($application)) {
             return;
         }
 

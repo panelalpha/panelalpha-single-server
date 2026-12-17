@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Http\Presenters\WordPress\PluginPresenter;
 use PanelAlpha\ClientArea\Http\Presenters\WordPress\ThemePresenter;
 use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
@@ -87,8 +88,53 @@ class FailedInstallListedTest extends TestCase
                 // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
                 ->assertJsonPath('data.1.status', null)
                 // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
-                ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED]);
+                ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED])
+                // The reason the notification gave, for a caller that polls the list.
+                ->assertJsonPath('data.1.async_message', "Warning: Couldn't find 'no-such-plugin' in the WordPress.org plugin directory.\nError: No plugins installed.")
+                // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+                ->assertJsonPath('data.0.async_message', null);
         }
+    }
+
+    /**
+     * WordPress bundles Hello Dolly as `hello`, so the catalogue's `hello-dolly` is refused before WP-CLI runs; the
+     * failed row says why.
+     */
+    public function test_a_refused_install_is_listed_with_its_reason(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Notification::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74 (fields incl. title)
+            'engine.example.com/api/projects/wpsite/wp/plugins*' => Http::response(['data' => [
+                ['name' => 'hello', 'title' => 'Hello Dolly', 'status' => 'inactive', 'update' => 'none', 'version' => '1.7.2'],
+            ]]),
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        $this->runFailedInstall($application, WordPressAsyncStatus::PLUGIN, 'hello-dolly');
+
+        $this->actingAs($user)
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+            ->getJson("/api/projects/{$application->id}/wordpress/plugins")
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+            ->assertJsonPath('data.1.name', 'hello-dolly')
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+            ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED])
+            // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
+            ->assertJsonPath('data.1.async_message', sprintf(RunWordPressActionJob::ALREADY_INSTALLED, 'Hello Dolly', 'hello'));
+
+        // A new try starts without the old reason.
+        Queue::fake();
+        $this->actingAs($user)
+            // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:71
+            ->postJson("/api/projects/{$application->id}/wordpress/plugins/new/hello-dolly/install")
+            ->assertStatus(202);
+        $row = WordPressAsyncStatus::query()->where('application_id', $application->id)->where('name', 'hello-dolly')->firstOrFail();
+        $this->assertSame(WordPressAsyncStatus::PENDING, $row->status);
+        $this->assertNull($row->message);
     }
 
     public function test_a_failed_theme_install_stays_listed_as_failed(): void
@@ -117,7 +163,9 @@ class FailedInstallListedTest extends TestCase
             // CA reads: src/frontend/client-area/src/entities/project/instance-themes.api.ts:43
             ->assertJsonPath('data.1.name', 'no-such-theme')
             // CA reads: src/frontend/client-area/src/entities/project/instance-themes.api.ts:43
-            ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED]);
+            ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED])
+            // CA reads: src/frontend/client-area/src/entities/project/instance-themes.api.ts:43
+            ->assertJsonPath('data.1.async_message', "Warning: Couldn't find 'no-such-theme' in the WordPress.org theme directory.\nError: No themes installed.");
     }
 
     public function test_a_failed_install_leaves_the_list_once_it_is_old(): void

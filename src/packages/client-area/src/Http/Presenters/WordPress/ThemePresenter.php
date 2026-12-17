@@ -4,12 +4,14 @@ namespace PanelAlpha\ClientArea\Http\Presenters\WordPress;
 
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * Shapes a WordPress theme row the way the CA reads it (old
  * `packages/api/app/Http/Resources/ThemeResource.php:79-91`): the Engine
- * `wp/themes` list plus the panel-owned `async_status`.
+ * `wp/themes` list plus the panel-owned `async_status`, and `async_message`:
+ * why the row's last install or update failed, null unless it failed.
  */
 final class ThemePresenter
 {
@@ -20,9 +22,13 @@ final class ThemePresenter
      */
     public function presentList(Application $application, array $themes, bool $withFailedInstalls = false): array
     {
-        $statuses = $this->asyncStatus($application, WordPressAsyncStatus::THEME);
+        [$statuses, $messages] = PluginPresenter::asyncStatus($application, WordPressAsyncStatus::THEME);
 
-        $rows = array_map(fn (array $theme) => $this->present($application, $theme, $statuses[Payload::string($theme['name'] ?? '')] ?? []), $themes);
+        $rows = array_map(function (array $theme) use ($application, $statuses, $messages): array {
+            $name = Payload::string($theme['name'] ?? '');
+
+            return $this->present($application, $theme, $statuses[$name] ?? [], $messages[$name] ?? null);
+        }, $themes);
         if (! $withFailedInstalls || $statuses === []) {
             return $rows;
         }
@@ -30,7 +36,7 @@ final class ThemePresenter
         $listed = array_flip(array_map(static fn (array $theme): string => Payload::string($theme['name'] ?? ''), $themes));
         foreach (array_keys(WordPressAsyncStatus::recentFailedInstalls($application->id, WordPressAsyncStatus::THEME)) as $name) {
             if (! isset($listed[$name])) {
-                $rows[] = $this->present($application, ['name' => $name], $statuses[$name] ?? []);
+                $rows[] = $this->present($application, ['name' => $name], $statuses[$name] ?? [], $messages[$name] ?? null);
             }
         }
 
@@ -40,9 +46,10 @@ final class ThemePresenter
     /**
      * @param  array<string, mixed>  $theme
      * @param  array<string, string>  $asyncStatus
+     * @param  string|null  $asyncMessage  why the last install or update failed
      * @return array<string, mixed>
      */
-    public function present(Application $application, array $theme, array $asyncStatus = []): array
+    public function present(Application $application, array $theme, array $asyncStatus = [], ?string $asyncMessage = null): array
     {
         return [
             'type' => 'marketplace',
@@ -56,6 +63,7 @@ final class ThemePresenter
             'zip_path' => null,
             'application_id' => $application->id,
             'async_status' => $asyncStatus,
+            'async_message' => in_array(WordPressAsyncStatus::FAILED, $asyncStatus, true) && $asyncMessage !== null ? EngineText::forClient($asyncMessage) : null,
         ];
     }
 
@@ -100,18 +108,5 @@ final class ThemePresenter
             'preview_url' => $theme['preview_url'] ?? null,
             'id' => $theme['id'] ?? null,
         ], $theme);
-    }
-
-    /**
-     * @return array<string, array<string, string>>
-     */
-    private function asyncStatus(Application $application, string $type): array
-    {
-        $map = [];
-        foreach (WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', $type)->get() as $row) {
-            $map[$row->name][$row->action] = $row->status;
-        }
-
-        return $map;
     }
 }

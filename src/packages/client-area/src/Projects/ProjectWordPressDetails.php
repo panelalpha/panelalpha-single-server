@@ -18,7 +18,8 @@ use Throwable;
  * `status.woocommerce` from those three keys (`instanceResource`).
  *
  * Like {@see ProjectSourceDetails}: only the single project answer carries
- * it, it never calls the Engine, and stale facts queue
+ * it (the list and the notifications carry the version, {@see knownVersion()}),
+ * it never calls the Engine, and stale facts queue
  * {@see RefreshProjectWordPressJob}. WordPress installs and actions, backup
  * restores and plugin removals refresh the cache themselves.
  */
@@ -47,7 +48,7 @@ final class ProjectWordPressDetails
 
         $cached = $this->cached($application);
         $refreshedAt = Payload::int($cached['refreshed_at'] ?? null);
-        if ($refreshedAt === null || $refreshedAt < now()->getTimestamp() - self::FRESH_SECONDS) {
+        if (($refreshedAt === null || $refreshedAt < now()->getTimestamp() - self::FRESH_SECONDS) && ! RefreshProjectWordPressJob::nothingToRead($application)) {
             RefreshProjectWordPressJob::dispatch($application->id)->onConnection('database');
         }
 
@@ -158,6 +159,18 @@ final class ProjectWordPressDetails
     {
         $facts = Payload::object($this->cached($application)['facts'] ?? null);
         return Payload::bool($facts['updates_checked'] ?? null);
+    }
+
+    /**
+     * The core version last read for the project, null before the first
+     * read: what the project list and the notifications carry. Queues no
+     * refresh; only the single project answer does ({@see apply()}).
+     */
+    public static function knownVersion(Application $application): ?string
+    {
+        $facts = Payload::object(Payload::object(Cache::get(self::cacheKey($application)))['facts'] ?? null);
+
+        return Payload::nullableString($facts['version'] ?? null);
     }
 
     public function hasEntry(Application $application): bool

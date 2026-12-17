@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Presenters\WordPress;
 use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\WordPressSlugs;
 
@@ -12,7 +13,9 @@ use PanelAlpha\ClientArea\Support\WordPressSlugs;
  * Shapes a WordPress plugin row the way the CA reads it (old
  * `packages/api/app/Http/Resources/PluginResource.php:168-183`): the Engine
  * `wp/plugins` list (WP-CLI `plugin list --format=json`) plus the panel-owned
- * `async_status` and the CA-gated placeholders.
+ * `async_status` and the CA-gated placeholders. `async_message` is why the
+ * row's last install or update failed (the text its notification gave), null
+ * unless it failed.
  */
 final class PluginPresenter
 {
@@ -32,10 +35,14 @@ final class PluginPresenter
      */
     public function presentList(Application $application, array $plugins, bool $withFailedInstalls = false): array
     {
-        $statuses = $this->asyncStatus($application, WordPressAsyncStatus::PLUGIN);
+        [$statuses, $messages] = self::asyncStatus($application, WordPressAsyncStatus::PLUGIN);
         $notToActivate = $this->blacklist->pluginsNotToActivate($application);
 
-        $rows = array_map(fn (array $plugin) => $this->present($application, $plugin, $statuses[Payload::string($plugin['name'] ?? '')] ?? [], $notToActivate), $plugins);
+        $rows = array_map(function (array $plugin) use ($application, $statuses, $messages, $notToActivate): array {
+            $name = Payload::string($plugin['name'] ?? '');
+
+            return $this->present($application, $plugin, $statuses[$name] ?? [], $notToActivate, $messages[$name] ?? null);
+        }, $plugins);
 
         // Old `PluginCollection::fromRemoteApp:56-64`: a pending
         // or running operation on a plugin WordPress does not list yet (an
@@ -52,7 +59,7 @@ final class PluginPresenter
                 continue;
             }
 
-            $rows[] = $this->present($application, ['name' => $name], $status, $notToActivate);
+            $rows[] = $this->present($application, ['name' => $name], $status, $notToActivate, $messages[$name] ?? null);
         }
 
         return $rows;
@@ -67,9 +74,10 @@ final class PluginPresenter
      * @param  array<string, mixed>  $plugin
      * @param  array<string, string>  $asyncStatus
      * @param  list<string>|null  $notToActivate  the plan's list, read once per list (null: read it here)
+     * @param  string|null  $asyncMessage  why the last install or update failed
      * @return array<string, mixed>
      */
-    public function present(Application $application, array $plugin, array $asyncStatus = [], ?array $notToActivate = null): array
+    public function present(Application $application, array $plugin, array $asyncStatus = [], ?array $notToActivate = null, ?string $asyncMessage = null): array
     {
         $notToActivate ??= $this->blacklist->pluginsNotToActivate($application);
 
@@ -84,6 +92,7 @@ final class PluginPresenter
             'update_version' => $plugin['update_version'] ?? null,
             'application_id' => $application->id,
             'async_status' => $asyncStatus,
+            'async_message' => in_array(WordPressAsyncStatus::FAILED, $asyncStatus, true) && $asyncMessage !== null ? EngineText::forClient($asyncMessage) : null,
             'featured' => false,
             'activation_disabled' => WordPressSlugs::pluginListed(Payload::string($plugin['name'] ?? null), $notToActivate),
         ];
@@ -142,15 +151,22 @@ final class PluginPresenter
     }
 
     /**
-     * @return array<string, array<string, string>>  name => {action: status}
+     * The async statuses of the project's plugins or themes, and the reasons
+     * of the failed ones.
+     *
+     * @return array{0: array<string, array<string, string>>, 1: array<string, string>}  [name => {action: status}, name => message]
      */
-    private function asyncStatus(Application $application, string $type): array
+    public static function asyncStatus(Application $application, string $type): array
     {
         $map = [];
+        $messages = [];
         foreach (WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', $type)->get() as $row) {
             $map[$row->name][$row->action] = $row->status;
+            if ($row->status === WordPressAsyncStatus::FAILED && $row->message !== null && $row->message !== '') {
+                $messages[$row->name] = $row->message;
+            }
         }
 
-        return $map;
+        return [$map, $messages];
     }
 }

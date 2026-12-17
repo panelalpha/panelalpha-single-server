@@ -155,7 +155,12 @@ final class ProjectWordPressDetailsTest extends TestCase
         $this->assertFalse(Cache::has(ProjectWordPressDetails::cacheKey($application)));
     }
 
-    public function test_the_list_never_carries_the_facts_nor_queues_the_refresh(): void
+    /**
+     * The list carries the version the panel already read (it answered
+     * `version: null` for every project), but none of the other facts, and
+     * it queues no refresh: only the single project answer does.
+     */
+    public function test_the_list_carries_the_known_version_only_and_queues_no_refresh(): void
     {
         $user = User::factory()->create();
         $application = $this->wordpressApplication($user);
@@ -166,7 +171,9 @@ final class ProjectWordPressDetailsTest extends TestCase
         $list = $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         // CA reads: src/frontend/client-area/src/entities/project/instance-resource.ts:768 (app.version of a listed project)
-        $list->assertJsonPath('data.0.version', null);
+        $list->assertJsonPath('data.0.version', '6.5');
+        $this->assertSame([], $list->json('data.0.plugin_details'));
+        $this->assertNull($list->json('data.0.update_details'));
         $this->assertSame(0, $this->queuedRefreshes());
     }
 
@@ -350,5 +357,47 @@ final class ProjectWordPressDetailsTest extends TestCase
         ], ProjectWordPressDetails::KEEP_SECONDS);
 
         $this->assertNull($details->updatesChecked($application));
+    }
+
+    /**
+     * A staging still being copied, or whose copy failed, has no WordPress to
+     * read: a control panel answers its WP-CLI with a 500 ("WP-CLI returned
+     * invalid JSON"), which mailed the admins a connection error. Neither the
+     * project page nor a queued refresh reads it; its watcher does once the
+     * copy is done.
+     */
+    public function test_a_staging_being_copied_or_failed_is_not_read(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->wordpressApplication($user);
+        $staging = Application::query()->create([
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'wpsite-staging',
+            'domain' => 'staging.wpsite.example.com',
+            'status' => 'pending',
+            'type' => Application::TYPE_WORDPRESS,
+            'staging_of_id' => $parent->id,
+            'staging_creating_at' => now(),
+        ]);
+        Http::fake();
+
+        RefreshProjectWordPressJob::dispatchSync($staging->id);
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson('/api/projects/'.$staging->id)->assertOk();
+        $this->assertSame(0, $this->queuedRefreshes());
+
+        $staging->forceFill(['status' => 'failed', 'staging_creating_at' => null, 'staging_create_failed_at' => now()])->save();
+        RefreshProjectWordPressJob::dispatchSync($staging->id);
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson('/api/projects/'.$staging->id)->assertOk();
+        $this->assertSame(0, $this->queuedRefreshes());
+
+        Http::assertNotSent(static fn ($request): bool => str_contains($request->url(), '/wpsite-staging/wp/'));
+
+        // A finished copy is read like any other site.
+        $staging->forceFill(['status' => 'active', 'staging_create_failed_at' => null])->save();
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $this->actingAs($user)->getJson('/api/projects/'.$staging->id)->assertOk();
+        $this->assertSame(1, $this->queuedRefreshes());
     }
 }
