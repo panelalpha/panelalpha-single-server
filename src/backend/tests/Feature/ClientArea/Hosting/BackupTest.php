@@ -337,6 +337,68 @@ class BackupTest extends TestCase
     }
 
     /**
+     * A control-panel server's backups can be incremental (1.x `mode`): the
+     * list answers each backup's mode and the backup a full one was converted
+     * from, and a convert asks the server for a full backup made of the
+     * incremental one. An Engine's backups are all full: a convert there
+     * makes a new backup, as before, without the field the Engine refuses.
+     */
+    public function test_a_control_panel_servers_incremental_backup_lists_its_mode_and_converts_to_a_full_one(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Queue::fake();
+        // Defensive (not an Engine shape): a control-panel server's backups answer `mode` and `convert_from_id`.
+        $incremental = $this->engineBackup(6, ['kind' => 'scheduled', 'mode' => 'incremental', 'convert_from_id' => null]);
+        $converted = $this->engineBackup(7, ['mode' => 'full', 'convert_from_id' => 6, 'async_status' => ['backup' => 'pending', 'task_id' => 8]]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index
+            'engine.example.com/api/projects/site1/backups' => Http::sequence()
+                ->push(['data' => [$converted, $incremental, $this->engineBackup(5)]])
+                // Engine: core/app/Http/Controllers/User/BackupController.php:105 -> BackupController::store (202 + BackupResource)
+                ->push(['data' => $converted], 202)
+                // Engine: core/app/Http/Controllers/User/BackupController.php:105 -> BackupController::store (202 + BackupResource)
+                ->push(['data' => $this->engineBackup(9)], 202),
+            // Engine: core/app/Http/Controllers/BackupContainerController.php:35 -> BackupContainerController::index
+            'engine.example.com/api/backup-containers' => Http::response(['data' => [
+                ['id' => 3, 'name' => 'local', 'driver' => 'local', 'location' => '/var/backups', 'has_credentials' => false, 'created_at' => '2026-10-01T00:00:00.000000Z', 'updated_at' => '2026-10-01T00:00:00.000000Z'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:147 -> BackupController::show
+            'engine.example.com/api/projects/site1/backups/6' => Http::response(['data' => $incremental]),
+            'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5)]),
+            // Engine: core/app/Http/Controllers/User/Mysql/DatabaseController.php:56 -> index (the project has a database)
+            'engine.example.com/api/projects/site1/mysql/databases' => Http::response(['data' => [['database' => 'site1_wp', 'size_bytes' => 0]]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:58
+        // CA reads: src/frontend/client-area/src/views/projects/project/backups/BackupsTable.vue:119 (the convert button of an incremental row)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/backups")
+            ->assertOk()
+            ->assertJsonPath('data.0.mode', 'full')
+            ->assertJsonPath('data.0.convert_from_id', 6)
+            ->assertJsonPath('data.1.mode', 'incremental')
+            ->assertJsonPath('data.1.convert_from_id', null)
+            ->assertJsonPath('data.2.mode', 'full');
+
+        // CA: src/frontend/client-area/src/entities/project/ui/backups/CreateBackupModal.vue:227 (`convert_from_id`)
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/wordpress/backups", ['backupDirectory' => true, 'backupDatabase' => true, 'convert_from_id' => 6])
+            ->assertOk();
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/api/projects/site1/backups') && ($r->data()['convert_from'] ?? null) === 6);
+
+        // A full backup's convert is a plain new backup.
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:131
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/wordpress/backups", ['backupDirectory' => true, 'backupDatabase' => true, 'convert_from_id' => 5])
+            ->assertOk();
+        $creates = Http::recorded(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/api/projects/site1/backups'))->values();
+        $this->assertCount(2, $creates);
+        $this->assertArrayNotHasKey('convert_from', $creates[1][0]->data());
+    }
+
+    /**
      * The Engine's new row repeats the parts it was asked for, even a database
      * the project does not have.
      */

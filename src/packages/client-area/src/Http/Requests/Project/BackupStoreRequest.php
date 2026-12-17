@@ -8,9 +8,11 @@ use PanelAlpha\ClientArea\Support\Payload;
 /**
  * POST /projects/{application}/wordpress/backups – the old
  * `Requests/User/Instance/Wordpress/BackupRequest` rules. `backupType`
- * is the wp-cloud select the CA maps onto the two booleans; `retry_id` /
- * `convert_from_id` are accepted for CA compatibility but the Engine has no
- * retry/convert endpoint (the create always makes a new backup).
+ * is the wp-cloud select the CA maps onto the two booleans; `retry_id` is
+ * accepted for CA compatibility but the Engine has no retry endpoint (the
+ * create always makes a new backup). `convert_from_id` converts an
+ * incremental backup of a control-panel server to a full one; an Engine's
+ * backups are all full, so there it makes a new backup.
  *
  * `note` is taken as `backupNote`: the backups the API answers name the field
  * `note`, so a client that sends back what it read would lose it otherwise.

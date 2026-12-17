@@ -268,7 +268,7 @@ final class BackupService
             ]);
         }
 
-        $backup = $this->start($application, $files, $databases, Payload::nullableString($params['backupNote'] ?? null));
+        $backup = $this->start($application, $files, $databases, Payload::nullableString($params['backupNote'] ?? null), $this->convertFrom($application, Payload::int($params['convert_from_id'] ?? null)));
         $this->watch($application, $backup, 'create');
 
         // The Engine's new row repeats the parts it was asked for, but a
@@ -280,6 +280,26 @@ final class BackupService
         }
 
         return ['success' => true, 'data' => $row];
+    }
+
+    /**
+     * The incremental backup a convert to a full backup is made of (1.x
+     * `convert_from_id`). Only a control-panel server's backups can be
+     * incremental, and only it takes `convert_from`; an Engine's backups are
+     * all full, so there a convert makes a new full backup, as before.
+     */
+    private function convertFrom(Application $application, ?int $id): ?int
+    {
+        if ($id === null) {
+            return null;
+        }
+        try {
+            $backup = (new BackupsApi($application->engine()))->show($application->engineProject(), $id);
+        } catch (EngineException) {
+            return null;
+        }
+
+        return Payload::nullableString($backup['mode'] ?? null) === 'incremental' ? $id : null;
     }
 
     /** Whether the project has a database; true when the Engine cannot say, so the asked-for flag stays. */
@@ -299,7 +319,7 @@ final class BackupService
      *
      * @return array<string, mixed> the Engine `BackupResource`
      */
-    public function start(Application $application, bool $files, bool $databases, ?string $note = null): array
+    public function start(Application $application, bool $files, bool $databases, ?string $note = null, ?int $convertFrom = null): array
     {
         if (in_array($application->status, ['pending', 'failed'], true)) {
             throw ValidationException::withMessages([self::INVALID_ACTION]);
@@ -310,15 +330,20 @@ final class BackupService
         // once the Engine has its row: the project's starts take turns, so
         // parallel starts never all pass the limit.
         try {
-            return Cache::lock(self::START_LOCK.$application->id, 120)->block(30, function () use ($application, $files, $databases, $note): array {
+            return Cache::lock(self::START_LOCK.$application->id, 120)->block(30, function () use ($application, $files, $databases, $note, $convertFrom): array {
                 $this->assertCanCreateManual($application, $files, $databases);
 
-                return (new BackupsApi($application->engine()))->create($application->engineProject(), [
+                $params = [
                     'container' => $this->container($application),
                     'files' => $files,
                     'databases' => $databases,
                     'note' => $note,
-                ]);
+                ];
+                if ($convertFrom !== null) {
+                    $params['convert_from'] = $convertFrom;
+                }
+
+                return (new BackupsApi($application->engine()))->create($application->engineProject(), $params);
             });
         } catch (LockTimeoutException) {
             throw ValidationException::withMessages([self::START_BUSY]);
@@ -803,16 +828,18 @@ final class BackupService
         return [
             'id' => Payload::int($backup['id'] ?? null),
             'type' => Payload::nullableString($backup['kind'] ?? null) === 'scheduled' ? 'automatic' : 'manual',
-            'mode' => 'full',
-            'convert_from_id' => null,
+            // An Engine's backups are all full; a control-panel server's say which they are.
+            'mode' => Payload::nullableString($backup['mode'] ?? null) === 'incremental' ? 'incremental' : 'full',
+            'convert_from_id' => Payload::int($backup['convert_from_id'] ?? null),
             'name' => null,
             'size' => Payload::int($backup['size_bytes'] ?? null) ?? 0,
             'version' => null,
             'date' => $this->timestamp($backup['created_at'] ?? null),
             'note' => Payload::nullableString($backup['note'] ?? null),
             // Why a backup failed; a failed row otherwise answers only
-            // `async_status.create: failed`.
-            'error' => Payload::nullableString($backup['error'] ?? null),
+            // `async_status.create: failed`. A control panel's own words read as
+            // the client can act on them; the Admin API keeps them.
+            'error' => self::reason(Payload::nullableString($backup['error'] ?? null)),
             'directory' => $directory,
             'database' => $database,
             'parts' => $parts,
@@ -861,6 +888,12 @@ final class BackupService
         $presented['cron_frequency'] = null;
 
         return $presented;
+    }
+
+    /** Why a backup failed, as the client reads it ({@see EngineText::forClient()}). */
+    private static function reason(?string $error): ?string
+    {
+        return $error === null || $error === '' ? $error : EngineText::forClient($error);
     }
 
     /**
