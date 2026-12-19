@@ -192,12 +192,30 @@ describe('createDomain', () => {
     })
   })
 
-  it('keeps the plain domain step for WordPress and git', async () => {
+  it('names the git source so the panel creates the container project a key deploy can use', async () => {
     vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
     const store = useOnboardingStore()
     store.selectedService = { id: 7 } as never
     store.selectedDomainName = 'shop.pl'
     store.selectedInstallationType = 'git'
+
+    await expect(store.createDomain()).resolves.toBe(true)
+
+    expect(createServiceDomain).toHaveBeenCalledWith(7, {
+      domain: 'shop.pl',
+      name: null,
+      delegated_user_email: null,
+      user_configurable_options: {},
+      source_type: 'git',
+    })
+  })
+
+  it.each(['wordpress', 'backup'] as const)('keeps the plain domain step for %s', async type => {
+    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
+    const store = useOnboardingStore()
+    store.selectedService = { id: 7 } as never
+    store.selectedDomainName = 'shop.pl'
+    store.selectedInstallationType = type
 
     await expect(store.createDomain()).resolves.toBe(true)
 

@@ -319,11 +319,11 @@ export const useOnboardingStore = defineStore('onboarding', () => {
         delegated_user_email: delegatedUserEmail.value,
         user_configurable_options: selectedUserConfigurableOptions.value,
       }
-      // The files source's domain step creates the container project the
-      // uploads land in, marked in files onboarding; every other path keeps the
-      // plain domain step (a classic project a git deploy replaces).
-      if (selectedInstallationType.value === 'files') {
-        body.source_type = 'files'
+      // The files and git sources deploy into a container project, so their
+      // domain step creates one; every other path keeps the plain domain step.
+      const sourceType = selectedInstallationType.value
+      if (sourceType === 'files' || sourceType === 'git') {
+        body.source_type = sourceType
       }
       newDomain.value = await createServiceDomain(serviceId, body)
       domainCreateRefusal.value = null

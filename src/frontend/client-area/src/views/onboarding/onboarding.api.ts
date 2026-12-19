@@ -137,12 +137,11 @@ export interface CreateServiceDomainBody {
   delegated_user_email: string | null
   user_configurable_options: Record<string, unknown>
   /**
-   * The files source's domain step: the panel creates the container project the
-   * uploads land in and marks it in files onboarding (without it the step left
-   * a classic project and `upload-files` answered 422 "This project is not in
-   * files onboarding").
+   * The files or git source's domain step: the panel creates the container
+   * project the uploads or the repository land in. Without it the step left a
+   * classic project, which neither `upload-files` nor a git deploy accepts.
    */
-  source_type?: 'files'
+  source_type?: 'files' | 'git'
 }
 
 /** `POST /services/{id}/domains`: the created domain, which the install request then names by its id. */
