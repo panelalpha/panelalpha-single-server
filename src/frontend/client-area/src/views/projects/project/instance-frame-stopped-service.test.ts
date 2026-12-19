@@ -21,4 +21,13 @@ describe('resolveFrameRedirect for a project of a stopped service', () => {
   it('still leaves an inactive project of a running service without an alert', () => {
     expect(resolveFrameRedirect({ isActive: false, service_status: 'active', diagnostic_mode: null }, '/projects')).toEqual({ path: '/projects' })
   })
+
+  // A staging copy that failed is not active either, but its page says why and offers its Try again.
+  it('lets the page of a failed staging copy render', () => {
+    expect(resolveFrameRedirect({ isActive: false, failed: true, staging: true, service_status: 'active', diagnostic_mode: null }, '/projects')).toBeNull()
+  })
+
+  it('still leaves a failed live project', () => {
+    expect(resolveFrameRedirect({ isActive: false, failed: true, staging: false, service_status: 'active', diagnostic_mode: null }, '/projects')).toEqual({ path: '/projects' })
+  })
 })

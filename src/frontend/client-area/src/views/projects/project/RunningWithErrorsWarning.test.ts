@@ -46,4 +46,14 @@ describe('RunningWithErrorsWarning', () => {
     expect(staging.find('[data-testid="failed-project-warning"]').text()).toContain('message.status.staging.failed')
     expect(staging.findAll('[data-testid="failed-project-warning-item"]')).toHaveLength(0)
   })
+  it('offers Try again on a failed staging copy only', async () => {
+    const staging = await mountKit(RunningWithErrorsWarning, { props: { instance: { runningWithErrors: false, failed: true, staging: true, statusWarnings: [] } } })
+    const retry = staging.find('[data-testid="failed-staging-retry"]')
+    expect(retry.text()).toContain('button.try')
+    await retry.trigger('click')
+    expect(staging.emitted('retry-staging')).toEqual([[]])
+
+    const live = await mountKit(RunningWithErrorsWarning, { props: { instance: { runningWithErrors: false, failed: true, staging: false, statusWarnings: [] } } })
+    expect(live.find('[data-testid="failed-staging-retry"]').exists()).toBe(false)
+  })
 })

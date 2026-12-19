@@ -3,6 +3,7 @@ import type { SharedAccessEntry } from '@/entities/project/instance-resource'
 import type {
   InvitationSuggestion,
   SharedAccessInviteRequest,
+  SharedAccessRemoveUser,
   SharedAccessUpdateUser,
   WordpressUser,
 } from '@/entities/project/share-instance.api'
@@ -86,6 +87,8 @@ export interface ShareInstanceLike {
   type?: string
   sharedAccess?: SharedAccessEntry[]
   subInstances?: unknown[]
+  /** Set on a staging copy (the payload sends its live project's id): its dialog manages the live project's shares that reach it. */
+  staging?: boolean | number | null
   privileges?: readonly string[]
   owner?: { name?: string, email?: string } | null
 }
@@ -235,12 +238,23 @@ export function buildInviteRequest (input: {
   return request
 }
 
-function updateUserOf (user: ShareUser, applyToStagings: boolean): SharedAccessUpdateUser {
+/** The staging checkbox: its value (what an invite gets) and whether the user toggled it. */
+export interface StagingsChoice {
+  apply: boolean
+  chosen: boolean
+}
+
+/** A change sends the box only once the user toggled it: untouched, each share keeps the stagings it reaches. */
+function stagingsField (stagings: StagingsChoice): { apply_to_stagings?: boolean } {
+  return stagings.chosen ? { apply_to_stagings: stagings.apply } : {}
+}
+
+function updateUserOf (user: ShareUser, stagings: StagingsChoice): SharedAccessUpdateUser {
   const updateUser: SharedAccessUpdateUser = {
     email: user.email,
     role: user.role,
     custom_privileges: user.customPrivileges,
-    apply_to_stagings: applyToStagings,
+    ...stagingsField(stagings),
   }
   if (roleHasSso(user.role, user.customPrivileges)) {
     updateUser.wordpress_user_id = user.wordpress_user_id ?? null
@@ -252,18 +266,18 @@ function updateUserOf (user: ShareUser, applyToStagings: boolean): SharedAccessU
 export function buildSingleSaveRequests (
   pendingChanges: Record<string, ShareUser>,
   pendingRemove: Record<string, ShareUser>,
-  applyToStagings: boolean,
-): { update: SharedAccessUpdateUser[], remove: Array<{ email: string, apply_to_stagings: boolean }> } {
+  stagings: StagingsChoice,
+): { update: SharedAccessUpdateUser[], remove: SharedAccessRemoveUser[] } {
   return {
-    update: Object.values(pendingChanges).map(user => updateUserOf(user, applyToStagings)),
-    remove: Object.values(pendingRemove).map(user => ({ email: user.email, apply_to_stagings: applyToStagings })),
+    update: Object.values(pendingChanges).map(user => updateUserOf(user, stagings)),
+    remove: Object.values(pendingRemove).map(user => ({ email: user.email, ...stagingsField(stagings) })),
   }
 }
 
 export type MultiSaveOperation
   = | { kind: 'invite', instanceId: number, request: SharedAccessInviteRequest }
     | { kind: 'update', instanceId: number, users: SharedAccessUpdateUser[] }
-    | { kind: 'remove', instanceId: number, users: Array<{ email: string, apply_to_stagings: boolean }> }
+    | { kind: 'remove', instanceId: number, users: SharedAccessRemoveUser[] }
 
 /**
  * Per instance, a changed user missing there is invited and the others are updated in one
@@ -273,7 +287,7 @@ export function buildMultiSavePlan (
   instances: ReadonlyArray<{ id: number }>,
   pendingChanges: Record<string, ShareUser>,
   pendingRemove: Record<string, ShareUser>,
-  applyToStagings: boolean,
+  stagings: StagingsChoice,
 ): MultiSaveOperation[] {
   const operations: MultiSaveOperation[] = []
 
@@ -286,7 +300,7 @@ export function buildMultiSavePlan (
             emails: [user.email],
             role: user.role,
             custom_privileges: user.customPrivileges,
-            apply_to_stagings: applyToStagings,
+            apply_to_stagings: stagings.apply,
           }
           if (roleHasSso(user.role, user.customPrivileges)) {
             request.wordpress_user_id = user.wordpress_user_id ?? null
@@ -294,7 +308,7 @@ export function buildMultiSavePlan (
           operations.push({ kind: 'invite', instanceId: instance.id, request })
           continue
         }
-        users.push(updateUserOf(user, applyToStagings))
+        users.push(updateUserOf(user, stagings))
       }
       if (users.length > 0) {
         operations.push({ kind: 'update', instanceId: instance.id, users })
@@ -306,7 +320,7 @@ export function buildMultiSavePlan (
     for (const instance of instances) {
       const users = Object.values(pendingRemove)
         .filter(user => user.instancesIds!.includes(instance.id))
-        .map(user => ({ email: user.email, apply_to_stagings: applyToStagings }))
+        .map(user => ({ email: user.email, ...stagingsField(stagings) }))
       if (users.length > 0) {
         operations.push({ kind: 'remove', instanceId: instance.id, users })
       }
@@ -317,9 +331,9 @@ export function buildMultiSavePlan (
 }
 
 /**
- * Where the staging checkbox starts: ticked when every share the dialog lists already reaches the stagings. Every save sends the
- * box's value, and the panel takes `false` as a revoke, so an unticked default turned a plain role change into a silent loss of
- * staging access. No share, or a panel that does not send the field, keeps the box unticked.
+ * Where the staging checkbox starts: ticked when every share the dialog lists already reaches the stagings. A save sends the box's
+ * value only once it was toggled, so a role change never changes what reaches the stagings on its own. No share, or a panel that
+ * does not send the field, keeps the box unticked.
  */
 export function sharesApplyToStagings (instances: ReadonlyArray<Pick<ShareInstanceLike, 'sharedAccess'>>): boolean {
   const shares = instances.flatMap(instance => instance.sharedAccess ?? [])

@@ -136,7 +136,7 @@ describe('InstancesView card, failed staging copy', () => {
   })
 
   it('Try again opens the staging dialog for the live project with the copy\'s id and retries only the copy', async () => {
-    const wrapper = await mountGrid([raw(1, { staging_apps: [raw(8, { staging: true, ...failed })] })])
+    const wrapper = await mountGrid([raw(1, { staging_apps: [raw(8, { staging: true, domain: 'stg2.site-1.example.com', ...failed })] })])
 
     await indicator(wrapper, 8).get('[data-testid="subinstance-indicator-retry"]').trigger('click')
     await flushPromises()
@@ -147,6 +147,8 @@ describe('InstancesView card, failed staging copy', () => {
 
     // `PUT /projects/1/retry-staging/8`: the copy is sent again for its live project.
     expect(vi.mocked(actionsApi.retryStaging).mock.calls.map(call => [call[0], call[1]])).toEqual([[1, 8]])
+    // The copy's own domain, not `staging.<live domain>`.
+    expect(vi.mocked(actionsApi.retryStaging).mock.calls[0]![2]).toEqual({ domain: 'stg2.site-1.example.com' })
     // The live project's install is not retried, and nothing is deleted.
     expect(retried).toEqual([])
     expect(actionsApi.retryInstall).not.toHaveBeenCalled()

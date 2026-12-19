@@ -31,7 +31,10 @@
     >
       <DiskLimitWarning :warning="resource?.diskLimit ?? null" />
 
-      <RunningWithErrorsWarning :instance="resource ?? null" />
+      <RunningWithErrorsWarning
+        :instance="resource ?? null"
+        @retry-staging="retryFailedStaging"
+      />
 
       <router-view
         v-if="instance.pageMounted && resource && resource.isActive"
@@ -650,7 +653,7 @@
   }
 
   // Create staging: the dialog runs its own requests; the new copy joins the sub-instances. Try again of a failed copy is the same
-  // dialog for its live instance with the copy's id (legacy `showRetryStagingModal`).
+  // dialog for its live instance with the copy, its own domain filled in (legacy `showRetryStagingModal`).
   const stagingModal = useTemplateRef<InstanceType<typeof CreateStagingModal>>('stagingModal')
 
   function showStagingModal (target: InstanceResource): void {
@@ -660,7 +663,13 @@
   function showRetryStagingModal (staging: InstanceResource): void {
     const live = liveOf(staging)
     if (live) {
-      void stagingModal.value?.open(live, staging.id)
+      void stagingModal.value?.open(live, staging)
+    }
+  }
+
+  function retryFailedStaging (): void {
+    if (resource.value) {
+      showRetryStagingModal(resource.value)
     }
   }
 

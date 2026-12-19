@@ -172,9 +172,9 @@
 
 <script lang="ts" setup>
   // Runs its own requests (`ShareInstanceModal` precedent): the host calls `open(instance)` and reacts to `created`. The sub-instance
-  // bar's Try again of a failed copy opens it for the live instance with the copy's id (`open(live, retryId)`): the same form is sent
-  // to `retry-staging` and the answer comes back as `retried`, with the id of the copy it replaces. The list has no retry. Submit
-  // does not validate the form, as legacy.
+  // bar's Try again of a failed copy opens it for the live instance with the copy (`open(live, copy)`): the form starts with the
+  // copy's own domain, is sent to `retry-staging` and the answer comes back as `retried`, with the id of the copy it replaces.
+  // Submit does not validate the form, as legacy.
   import type { CreateStagingBody, StagingDiskUsage } from '@/entities/project/instance-actions.api'
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
@@ -187,6 +187,7 @@
     isValidDomain,
     loadDomainParser,
     needsDomainParser,
+    retryDomainParts,
     stagingDomainParts,
     uploadsDirUsage,
     wpDiskUsage,
@@ -287,7 +288,13 @@
     openSeq += 1
   })
 
-  async function open (target: InstanceResource, retry: number | null = null): Promise<void> {
+  /** The failed copy a Try again re-creates: its id, and its domain the form starts with. */
+  interface FailedCopy {
+    id: number
+    domain?: string | null
+  }
+
+  async function open (target: InstanceResource, retry: FailedCopy | null = null): Promise<void> {
     const seq = ++openSeq
     if (needsDomainParser(target as never)) {
       try {
@@ -303,8 +310,8 @@
       }
     }
     instance.value = target
-    retryId.value = retry
-    const resolved = stagingDomainParts(target as never)
+    retryId.value = retry?.id ?? null
+    const resolved = retryDomainParts(stagingDomainParts(target as never), retry?.domain)
     domainError.value = ''
     subdomain.value = resolved.subdomain
     domain.value = resolved.domain

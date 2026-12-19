@@ -103,6 +103,27 @@ export function stagingDomainParts (instance: StagingInstanceSettings): StagingD
   return { allowAnyDomain, subdomain, parentDomain, suffix, domain: subdomain + suffix + parentDomain, assignedByEngine: false }
 }
 
+/**
+ * The field of a Try again of a failed copy: the copy's own domain, so the retry reuses it instead of taking another
+ * name (on a server with a domain limit, another domain). A subdomain field keeps the copy's label when the copy sits under the
+ * same parent; any other domain, or none, leaves the default parts.
+ */
+export function retryDomainParts (parts: StagingDomainParts, copyDomain: string | null | undefined): StagingDomainParts {
+  const domain = String(copyDomain ?? '').trim().toLowerCase()
+  if (!domain || parts.assignedByEngine) {
+    return parts
+  }
+  if (parts.allowAnyDomain) {
+    return { ...parts, domain }
+  }
+  const tail = `${parts.suffix}${parts.parentDomain}`.toLowerCase()
+  const label = domain.endsWith(tail) ? domain.slice(0, -tail.length) : ''
+  if (!label || label.includes('.')) {
+    return parts
+  }
+  return { ...parts, subdomain: label, domain }
+}
+
 export function stagingOnSeparateAccount (instance: StagingInstanceSettings): boolean {
   return Boolean(instance.server_settings?.force_separate_accounts)
 }

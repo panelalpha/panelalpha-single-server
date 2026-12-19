@@ -299,6 +299,30 @@ export function buildPullDirtyModal (status: Pick<GitStatus, 'commits_behind'>, 
   }
 }
 
+/**
+ * The confirmation before the drift banner's Discard Local Changes: the changes cannot be recovered, so it carries the
+ * Local Changes dialog's warning and a red confirm button.
+ */
+export function buildDiscardModal (t: Translate): ActionModal {
+  const discard = t('heading.instance.advanced.git.drift.revert')
+
+  return {
+    type: 'git-discard',
+    props: {
+      title: discard,
+      message: t('heading.instance.advanced.git.drift.banner'),
+      alert: t('heading.instance.advanced.git.pullDirtyTree.warning'),
+      icon: '$alertwarning',
+      color: 'error',
+      buttons: [{ id: 'submit', label: discard, color: 'error' }, cancelButton(t)],
+      confirmRequired: false,
+    },
+    fields: [],
+    width: MODAL_WIDTH,
+    persistent: false,
+  }
+}
+
 /** The warning that the remote has commits the site does not, confirm pushes. */
 export function buildPushFirstModal (t: Translate): ActionModal {
   return {

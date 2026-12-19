@@ -212,7 +212,7 @@ describe('buildSingleSaveRequests', () => {
         'b@example.com': user('b@example.com', 'view_only', { wordpress_user_id: 7 }),
       },
       { 'c@example.com': user('c@example.com', 'view_only') },
-      true,
+      { apply: true, chosen: true },
     )
 
     expect(update).toEqual([
@@ -222,8 +222,19 @@ describe('buildSingleSaveRequests', () => {
     expect(remove).toEqual([{ email: 'c@example.com', apply_to_stagings: true }])
   })
 
+  it('leaves the staging choice out until the user toggled the box, so each share keeps its stagings', () => {
+    const { update, remove } = buildSingleSaveRequests(
+      { 'a@example.com': user('a@example.com', 'view_only') },
+      { 'c@example.com': user('c@example.com', 'view_only') },
+      { apply: false, chosen: false },
+    )
+
+    expect(update).toEqual([{ email: 'a@example.com', role: 'view_only', custom_privileges: [] }])
+    expect(remove).toEqual([{ email: 'c@example.com' }])
+  })
+
   it('returns empty lists when nothing is pending', () => {
-    expect(buildSingleSaveRequests({}, {}, false)).toEqual({ update: [], remove: [] })
+    expect(buildSingleSaveRequests({}, {}, { apply: false, chosen: false })).toEqual({ update: [], remove: [] })
   })
 })
 
@@ -235,11 +246,12 @@ describe('buildMultiSavePlan', () => {
       instances,
       { 'a@example.com': user('a@example.com', 'developer', { instancesIds: [1], wordpress_user_id: 3 }) },
       {},
-      false,
+      { apply: false, chosen: false },
     )
 
+    // The invite takes the box as a new share does; the update leaves the stagings of the existing share alone.
     expect(plan).toEqual([
-      { kind: 'update', instanceId: 1, users: [{ email: 'a@example.com', role: 'developer', custom_privileges: [], apply_to_stagings: false, wordpress_user_id: 3 }] },
+      { kind: 'update', instanceId: 1, users: [{ email: 'a@example.com', role: 'developer', custom_privileges: [], wordpress_user_id: 3 }] },
       { kind: 'invite', instanceId: 2, request: { emails: ['a@example.com'], role: 'developer', custom_privileges: [], apply_to_stagings: false, wordpress_user_id: 3 } },
     ])
   })
@@ -252,7 +264,7 @@ describe('buildMultiSavePlan', () => {
         'b@example.com': user('b@example.com', 'view_only', { instancesIds: [1, 2] }),
       },
       { 'c@example.com': user('c@example.com', 'view_only', { instancesIds: [2] }) },
-      true,
+      { apply: true, chosen: true },
     )
 
     expect(plan.map(operation => [operation.kind, operation.instanceId])).toEqual([
@@ -265,7 +277,7 @@ describe('buildMultiSavePlan', () => {
   })
 
   it('is empty when nothing is pending', () => {
-    expect(buildMultiSavePlan(instances, {}, {}, false)).toEqual([])
+    expect(buildMultiSavePlan(instances, {}, {}, { apply: false, chosen: false })).toEqual([])
   })
 })
 

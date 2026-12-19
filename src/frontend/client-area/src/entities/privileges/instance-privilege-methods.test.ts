@@ -37,12 +37,9 @@ describe('createInstancePrivilegeMethods', () => {
     expect(resource('custom', []).hasInstallationDetails()).toBe(false)
   })
 
-  it('offers no maintenance mode on WP Cloud', () => {
-    const privileges = [PRIVILEGES.MANAGE_MAINTENANCE_MODE]
-    const onServer = (serverType: string) => ({ type: 'wordpress', privileges, ...createInstancePrivilegeMethods('wordpress', serverType) })
-    expect(onServer('wp-cloud').hasManageMaintenanceModePrivilege()).toBe(false)
-    expect(onServer('cpanel').hasManageMaintenanceModePrivilege()).toBe(true)
-    expect(resource('wordpress', privileges).hasManageMaintenanceModePrivilege()).toBe(true)
+  it('offers maintenance mode by its privilege on every server', () => {
+    expect(resource('wordpress', [PRIVILEGES.MANAGE_MAINTENANCE_MODE]).hasManageMaintenanceModePrivilege()).toBe(true)
+    expect(resource('wordpress', []).hasManageMaintenanceModePrivilege()).toBe(false)
   })
 
   it('keeps the app and lite user privileges apart', () => {

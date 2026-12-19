@@ -152,7 +152,7 @@ describe('ShareInstanceModal', () => {
     await flushPromises()
 
     expect(api.updateSharedAccess).toHaveBeenCalledWith(7, {
-      users: [{ email: 'ann@example.com', role: 'full_access', custom_privileges: [], apply_to_stagings: false, wordpress_user_id: null }],
+      users: [{ email: 'ann@example.com', role: 'full_access', custom_privileges: [], wordpress_user_id: null }],
     })
     expect(instance.sharedAccess).toEqual([entry('ann@example.com', 'full_access')])
     expect(events).toEqual(['updated:7', 'reload'])
@@ -161,24 +161,53 @@ describe('ShareInstanceModal', () => {
     wrapper.unmount()
   })
 
-  it('starts the staging box ticked when every share reaches the stagings, so a role change keeps that access', async () => {
+  it('starts the staging box ticked when every share reaches the stagings', async () => {
     const instance = makeInstance(7, [
       entry('ann@example.com', 'view_only', { apply_to_stagings: true }),
       entry('bob@example.com', 'developer', { apply_to_stagings: true }),
     ], { subInstances: [{ id: 8 }] })
-    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
     const wrapper = await mountModal({ instance })
 
     expect(wrapper.findComponent(Checkbox).props('modelValue')).toBe(true)
+    wrapper.unmount()
+  })
 
-    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'full_access')
+  it('changes a role without touching the stagings of the share while another share is live-only', async () => {
+    const instance = makeInstance(7, [
+      entry('ann@example.com', 'full_access', { apply_to_stagings: true }),
+      entry('bob@example.com', 'developer', { apply_to_stagings: false }),
+    ], { subInstances: [{ id: 8 }] })
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
+    const wrapper = await mountModal({ instance })
+
+    expect(wrapper.findComponent(Checkbox).props('modelValue')).toBe(false)
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'view_only')
     await flushPromises()
-    expect(wrapper.findComponent(Checkbox).props('modelValue')).toBe(true)
     bodyQuery('[data-testid="share-save"]')!.click()
     await flushPromises()
 
     expect(api.updateSharedAccess).toHaveBeenCalledWith(7, {
-      users: [expect.objectContaining({ email: 'ann@example.com', role: 'full_access', apply_to_stagings: true })],
+      users: [{ email: 'ann@example.com', role: 'view_only', custom_privileges: [] }],
+    })
+    wrapper.unmount()
+  })
+
+  it('sends the staging choice with a change once the user toggled the box', async () => {
+    const instance = makeInstance(7, [
+      entry('ann@example.com', 'full_access', { apply_to_stagings: true }),
+      entry('bob@example.com', 'developer', { apply_to_stagings: false }),
+    ], { subInstances: [{ id: 8 }] })
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([] as never)
+    const wrapper = await mountModal({ instance })
+
+    wrapper.findComponent(Checkbox).vm.$emit('update:modelValue', true)
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[1], 'view_only')
+    await flushPromises()
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    expect(api.updateSharedAccess).toHaveBeenCalledWith(7, {
+      users: [{ email: 'bob@example.com', role: 'view_only', custom_privileges: [], apply_to_stagings: true }],
     })
     wrapper.unmount()
   })
@@ -211,6 +240,16 @@ describe('ShareInstanceModal', () => {
     wrapper.unmount()
   })
 
+  it('says on a staging copy that its shares are the live project\'s', async () => {
+    const staging = await mountModal({ instance: makeInstance(8, [], { staging: 7 }) })
+    expect(bodyQuery('[data-testid="share-staging-note"]')!.textContent).toContain('People you invite here also get access to the live project')
+    staging.unmount()
+
+    const live = await mountModal({ instance: makeInstance(7, [], { subInstances: [{ id: 8 }] }) })
+    expect(bodyQuery('[data-testid="share-staging-note"]')).toBeNull()
+    live.unmount()
+  })
+
   it('removes a user: the row hides, and Save sends one delete request', async () => {
     const instance = makeInstance(7, [entry('ann@example.com', 'view_only'), entry('bob@example.com', 'view_only')])
     vi.mocked(api.deleteSharedAccess).mockResolvedValue([entry('bob@example.com', 'view_only')] as never)
@@ -225,7 +264,7 @@ describe('ShareInstanceModal', () => {
     bodyQuery('[data-testid="share-save"]')!.click()
     await flushPromises()
 
-    expect(api.deleteSharedAccess).toHaveBeenCalledWith(7, { users: [{ email: 'ann@example.com', apply_to_stagings: false }] })
+    expect(api.deleteSharedAccess).toHaveBeenCalledWith(7, { users: [{ email: 'ann@example.com' }] })
     expect(api.updateSharedAccess).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -331,6 +370,121 @@ describe('ShareInstanceModal', () => {
 
     expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toEqual(['Already invited.'])
     expect(wrapper.emitted('update:model-value')?.at(-1)).not.toEqual([false])
+    wrapper.unmount()
+  })
+
+  it('Save still saves a staged role change after a refused invite, and keeps the refused address and the dialog', async () => {
+    const instance = makeInstance(7, [entry('ann@example.com', 'view_only')])
+    vi.mocked(api.inviteSharedAccess).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 422, data: { message: 'Invalid address.' } } }))
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([entry('ann@example.com', 'developer')] as never)
+    const wrapper = await mountModal({ instance })
+
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'developer')
+    wrapper.findComponent({ name: 'VCombobox' }).vm.$emit('update:modelValue', ['bad@example.test'])
+    await flushPromises()
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    expect(api.updateSharedAccess).toHaveBeenCalledWith(7, { users: [expect.objectContaining({ email: 'ann@example.com', role: 'developer' })] })
+    expect(instance.sharedAccess).toEqual([entry('ann@example.com', 'developer')])
+    expect(useAlertsStore().activeAlerts.map(alert => alert.errorMessage)).toContain('Invalid address.')
+    expect(wrapper.findComponent(ShareInviteForm).props('users')).toEqual(['bad@example.test'])
+    expect(wrapper.findComponent(ShareAccessTable).props('pendingEmails')).toEqual([])
+    expect(wrapper.emitted('update:model-value')?.at(-1)).not.toEqual([false])
+    wrapper.unmount()
+  })
+
+  it('shows the invite field\'s own chips: red for an address that is no e-mail, and removed by their remove button', async () => {
+    const wrapper = await mountModal({ instance: makeInstance(7, []) })
+
+    wrapper.findComponent({ name: 'VCombobox' }).vm.$emit('update:modelValue', ['good@example.com', 'not-an-address'])
+    await flushPromises()
+    const chips = [...document.body.querySelectorAll<HTMLElement>('.share-invite__chip')]
+
+    expect(chips.map(chip => chip.classList.contains('share-invite__chip--error'))).toEqual([false, true])
+    chips[1]!.querySelector<HTMLElement>('.share-invite__chip-remove')!.click()
+    await flushPromises()
+    expect(wrapper.findComponent(ShareInviteForm).emitted('update:users')?.at(-1)).toEqual([['good@example.com']])
+    wrapper.unmount()
+  })
+
+  it('marks a refused address with its reason and never sends it again: a later Save saves the role change and closes', async () => {
+    const instance = makeInstance(7, [entry('ann@example.com', 'view_only')])
+    vi.mocked(api.inviteSharedAccess).mockRejectedValue(Object.assign(new Error('x'), {
+      response: { status: 422, data: { message: 'The emails.0 field must be a valid email address.', errors: { 'emails.0': ['The emails.0 field must be a valid email address.'] } } },
+    }))
+    vi.mocked(api.updateSharedAccess).mockResolvedValue([entry('ann@example.com', 'developer')] as never)
+    const wrapper = await mountModal({ instance })
+
+    wrapper.findComponent({ name: 'VCombobox' }).vm.$emit('update:modelValue', ['<script>@example.test'])
+    await flushPromises()
+    bodyQuery('[data-testid="share-invite"]')!.click()
+    await flushPromises()
+
+    expect(wrapper.findComponent(ShareInviteForm).props('refusals')).toEqual({ '<script>@example.test': 'The emails.0 field must be a valid email address.' })
+    expect(document.body.querySelectorAll('[data-testid="share-invite-refusal"]')).toHaveLength(1)
+    expect(bodyQuery('.share-invite__chip')!.classList).toContain('share-invite__chip--error')
+    expect(bodyQuery('[data-testid="share-save"]')!.textContent).toContain('button.save')
+
+    bodyQuery('[data-testid="share-invite"]')!.click()
+    await flushPromises()
+    emitFromTable(wrapper, 'role-changed', tableUsers(wrapper)[0], 'developer')
+    await flushPromises()
+    bodyQuery('[data-testid="share-save"]')!.click()
+    await flushPromises()
+
+    expect(api.inviteSharedAccess).toHaveBeenCalledTimes(1)
+    expect(api.updateSharedAccess).toHaveBeenCalledWith(7, { users: [expect.objectContaining({ email: 'ann@example.com', role: 'developer' })] })
+    expect(wrapper.emitted('update:model-value')?.at(-1)).toEqual([false])
+    wrapper.unmount()
+  })
+
+  it('sends the addresses a refusal does not name again, and a refused address once it is removed and entered anew', async () => {
+    const instance = makeInstance(7, [])
+    vi.mocked(api.inviteSharedAccess)
+      .mockRejectedValueOnce(Object.assign(new Error('x'), {
+        response: { status: 422, data: { errors: { 'emails.1': ['The emails.1 field must be a valid email address.'] } } },
+      }))
+      .mockResolvedValue([entry('ok@example.com', 'view_only')] as never)
+    const wrapper = await mountModal({ instance })
+    const combobox = wrapper.findComponent({ name: 'VCombobox' })
+
+    combobox.vm.$emit('update:modelValue', ['ok@example.com', 'bad@example'])
+    await flushPromises()
+    bodyQuery('[data-testid="share-invite"]')!.click()
+    await flushPromises()
+    bodyQuery('[data-testid="share-invite"]')!.click()
+    await flushPromises()
+
+    expect(vi.mocked(api.inviteSharedAccess).mock.calls.map(([, request]) => request.emails)).toEqual([
+      ['ok@example.com', 'bad@example'],
+      ['ok@example.com'],
+    ])
+    expect(wrapper.findComponent(ShareInviteForm).props('users')).toEqual(['bad@example'])
+
+    combobox.vm.$emit('update:modelValue', [])
+    await flushPromises()
+    combobox.vm.$emit('update:modelValue', ['bad@example'])
+    await flushPromises()
+    bodyQuery('[data-testid="share-invite"]')!.click()
+    await flushPromises()
+
+    expect(vi.mocked(api.inviteSharedAccess).mock.calls.at(-1)?.[1].emails).toEqual(['bad@example'])
+    wrapper.unmount()
+  })
+
+  it('keeps an address whose invite failed without a refusal ready to be sent again', async () => {
+    const instance = makeInstance(7, [])
+    vi.mocked(api.inviteSharedAccess).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 500, data: { message: 'Server Error' } } }))
+    const wrapper = await mountModal({ instance })
+
+    wrapper.findComponent({ name: 'VCombobox' }).vm.$emit('update:modelValue', ['a@example.com'])
+    await flushPromises()
+    bodyQuery('[data-testid="share-invite"]')!.click()
+    await flushPromises()
+
+    expect(wrapper.findComponent(ShareInviteForm).props('refusals')).toEqual({})
+    expect(bodyQuery('[data-testid="share-save"]')!.textContent).toContain('button.sharedAccess.pending')
     wrapper.unmount()
   })
 

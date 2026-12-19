@@ -40,7 +40,7 @@
               #action
             >
               <AppButton
-                v-if="!remoteAhead"
+                v-if="driftPushable"
                 :disabled="syncActionsDisabled"
                 kind="primary"
                 :loading="submitting.push"
@@ -51,7 +51,7 @@
               </AppButton>
 
               <AppButton
-                v-else
+                v-else-if="remoteAhead"
                 :disabled="syncActionsDisabled"
                 kind="primary"
                 :loading="submitting.pull"
@@ -845,10 +845,11 @@
   import AppSwitch from '@/shared/ui/buttons/AppSwitch.vue'
   import FormFieldDocHint from '@/shared/ui/form/FormFieldDocHint.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
-  import { useActionModal } from '@/shared/ui/modal/use-action-modal'
+  import { type ActionContext, useActionModal } from '@/shared/ui/modal/use-action-modal'
   import SettingCard from '@/shared/ui/setting-card/SettingCard.vue'
   import {
     buildBranchModal,
+    buildDiscardModal,
     buildDisconnectModal,
     buildPullDirtyModal,
     buildPushFirstModal,
@@ -964,6 +965,17 @@
     t: translate,
   }
 
+  /** The page's deps, with a refusal also shown inside the open dialog: the toast alone is hidden behind its overlay. */
+  function keepingRefusalIn (ctx: Pick<ActionContext<null>, 'setError'>): GitActionDeps {
+    return {
+      ...actionDeps,
+      addErrorAlert: message => {
+        ctx.setError(message)
+        actionDeps.addErrorAlert(message)
+      },
+    }
+  }
+
   // The one dialog of the page hosted by `ActionModalHost` as on the backups screen.
   const {
     modal,
@@ -989,13 +1001,7 @@
       // The dialog closes inside the runner, after the request succeeds; a dirty tree opens the pull dialog.
       // A refusal is also kept in the dialog: the toast alone is hidden behind its overlay.
       async run (values, ctx) {
-        const dialogDeps: GitActionDeps = {
-          ...actionDeps,
-          addErrorAlert: message => {
-            ctx.setError(message)
-            actionDeps.addErrorAlert(message)
-          },
-        }
+        const dialogDeps = keepingRefusalIn(ctx)
         if (await runChangeBranch(props.instance.id, values, dialogDeps) === 'dirty') {
           ctx.open(buildPullDirtyModal(gitStatus.value, translate))
         }
@@ -1021,13 +1027,7 @@
       // remote branch replaces the dialog with the push-first one, as legacy did.
       // A refusal is also kept in the dialog, which stays open on it: the toast alone is lost behind the dialog's overlay.
       async run (_values, ctx) {
-        const dialogDeps: GitActionDeps = {
-          ...actionDeps,
-          addErrorAlert: message => {
-            ctx.setError(message)
-            actionDeps.addErrorAlert(message)
-          },
-        }
+        const dialogDeps = keepingRefusalIn(ctx)
         if (ctx.button === 'revert') {
           if (await runRevert(props.instance.id, dialogDeps)) {
             ctx.close()
@@ -1037,6 +1037,14 @@
         const strategy = ctx.button === 'force' ? 'force' : 'push_first'
         if (await runPull(props.instance.id, strategy, dialogDeps) === 'push-first') {
           ctx.open(buildPushFirstModal(translate))
+        }
+      },
+    },
+    'git-discard': {
+      // Confirm discards; a refusal stays in the dialog, which stays open on it.
+      async run (_values, ctx) {
+        if (await runRevert(props.instance.id, keepingRefusalIn(ctx))) {
+          ctx.close()
         }
       },
     },
@@ -1124,6 +1132,8 @@
 
   // Banners. The pure rules live in `git-status.ts`; the busy flags are the page's (`submitting`).
   const showDrift = computed(() => showDriftBanner(gitStatus.value))
+  // The Engine refuses a push from a checkout its deploy manages, so its drift banner offers only Discard and Dismiss.
+  const driftPushable = computed(() => !remoteAhead.value && !deployManaged.value)
   const showLocalRepoMissing = computed(() => showLocalRepoMissingBanner(gitStatus.value))
   const showSetup = computed(() => showSetupBanner(gitStatus.value))
   const setupAction = computed(() => setupBannerAction(gitStatus.value))
@@ -1153,11 +1163,11 @@
       : t('heading.instance.advanced.git.setupBanner.sameBranchLive', { branch })
   })
 
-  async function revertFromDrift (): Promise<void> {
+  function revertFromDrift (): void {
     if (submitting.revert) {
       return
     }
-    await runRevert(props.instance.id, actionDeps)
+    openModal(buildDiscardModal(translate))
   }
 
   async function ignoreDrift (): Promise<void> {

@@ -81,9 +81,10 @@ async function mountModal () {
 
 type Wrapper = Awaited<ReturnType<typeof mountModal>>
 
-async function openModal (wrapper: Wrapper, overrides: Partial<RawInstance> = {}, retryId?: number) {
+async function openModal (wrapper: Wrapper, overrides: Partial<RawInstance> = {}, retryId?: number, retryDomain?: string) {
   const instance = toInstanceResource(raw(overrides))
-  ;(wrapper.vm as unknown as { open: (i: typeof instance, retry?: number) => void }).open(instance, retryId)
+  const retry = retryId === undefined ? null : { id: retryId, domain: retryDomain }
+  ;(wrapper.vm as unknown as { open: (i: typeof instance, retry: { id: number, domain?: string } | null) => void }).open(instance, retry)
   await flushPromises()
   return instance
 }
@@ -256,6 +257,27 @@ describe('CreateStagingModal', () => {
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ success: true, successMessage: 'notification.instance.modal.staging.create.success' }))
     expect(wrapper.emitted('retried')).toEqual([[{ id: 80 }, 41]])
     expect(wrapper.emitted('created')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('fills in the failed copy\'s own domain on Try again and sends it to retry-staging', async () => {
+    vi.mocked(api.retryStaging).mockResolvedValue({ id: 82 })
+    const wrapper = await mountModal()
+    await openModal(wrapper, {}, 41, 'stg2.acme.example.com')
+
+    expect(subdomainInput().value).toBe('stg2')
+    bodyQuery('[data-testid="staging-submit"]')!.click()
+    await flushPromises()
+
+    expect(api.retryStaging).toHaveBeenCalledExactlyOnceWith(7, 41, { domain: 'stg2.acme.example.com' })
+    wrapper.unmount()
+  })
+
+  it('fills in the failed copy\'s whole domain on an any-domain plan', async () => {
+    const wrapper = await mountModal()
+    await openModal(wrapper, { plan_settings: { domain_for_staging: { type: 'any_domain' } } }, 41, 'copy.other.example.org')
+
+    expect(subdomainInput().value).toBe('copy.other.example.org')
     wrapper.unmount()
   })
 

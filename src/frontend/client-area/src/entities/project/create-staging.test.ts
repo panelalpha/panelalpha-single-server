@@ -7,6 +7,7 @@ import {
   isValidDomain,
   loadDomainParser,
   needsDomainParser,
+  retryDomainParts,
   stagingDomainParts,
   stagingOnSeparateAccount,
   uploadsDirUsage,
@@ -145,5 +146,29 @@ describe('inPanelAlphaOnlineZone', () => {
     expect(inPanelAlphaOnlineZone('shop.panelalpha.direct')).toBe(false)
     expect(inPanelAlphaOnlineZone('notpanelalpha.online')).toBe(false)
     expect(inPanelAlphaOnlineZone(null)).toBe(false)
+  })
+})
+
+describe('retryDomainParts', () => {
+  const sameDomain = stagingDomainParts({ domain: 'acme.com', plan_settings: { domain_for_staging: { type: 'same_domain' } } })
+
+  it('starts the subdomain field with the failed copy\'s own label', () => {
+    expect(retryDomainParts(sameDomain, 'stg2.acme.com')).toEqual({ ...sameDomain, subdomain: 'stg2', domain: 'stg2.acme.com' })
+  })
+
+  it('keeps the default when the copy is not under the live domain or has no domain', () => {
+    expect(retryDomainParts(sameDomain, 'stg2.other.com')).toBe(sameDomain)
+    expect(retryDomainParts(sameDomain, 'a.b.acme.com')).toBe(sameDomain)
+    expect(retryDomainParts(sameDomain, null)).toBe(sameDomain)
+  })
+
+  it('takes the whole domain on an any-domain plan', () => {
+    const anyDomain = stagingDomainParts({ domain: 'acme.com', plan_settings: { domain_for_staging: { type: 'any_domain' } } })
+    expect(retryDomainParts(anyDomain, 'copy.example.org').domain).toBe('copy.example.org')
+  })
+
+  it('leaves a copy whose name the Engine assigns alone', () => {
+    const assigned = stagingDomainParts({ domain: 'shop.panelalpha.online', plan_settings: { domain_for_staging: { type: 'same_domain' } } })
+    expect(retryDomainParts(assigned, 'abc.panelalpha.online')).toBe(assigned)
   })
 })

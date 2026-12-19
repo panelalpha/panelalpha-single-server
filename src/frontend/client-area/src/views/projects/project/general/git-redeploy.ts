@@ -168,11 +168,18 @@ export function redeployTargetId (instance: InstanceForRedeploy, deployStaging: 
   return redeployTarget(instance, deployStaging).id
 }
 
-/** Another target starts with its own branch, lists and categories. */
+/** The user picked a branch other than the one the current target is bound to. */
+function branchPicked (form: RedeployForm, instance: InstanceForRedeploy): boolean {
+  return Boolean(form.selectedBranch) && form.selectedBranch !== targetBoundBranch(instance, form.deployStaging)
+}
+
+/** Another target starts with its own lists and categories; a picked branch stays, otherwise the target's bound branch. */
 export function changeRedeployTarget (form: RedeployForm, instance: InstanceForRedeploy, deployStaging: boolean): void {
+  if (!branchPicked(form, instance)) {
+    form.selectedBranch = targetBoundBranch(instance, deployStaging)
+  }
   form.deployStaging = deployStaging
   form.conflictStrategy = null
-  form.selectedBranch = targetBoundBranch(instance, deployStaging)
   form.branches = []
   form.commits = []
   form.commitFrom = null

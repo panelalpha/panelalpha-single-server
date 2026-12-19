@@ -13,14 +13,14 @@ import { cancelButton, MODAL_WIDTH } from '@/shared/ui/modal/action-modal'
 // `cancel-staging` is the same staging delete dialog for the failed copy in the instance page's sub-instance bar.
 // `install-woocommerce` is the General screen's WooCommerce install (`@/entities/project/instance-woocommerce`).
 // `backup-restore` and `backup-delete` are the Backups screen's row actions (`@/views/projects/project/backups/backup-actions`).
-// `git-disconnect`, `git-branch`, `git-token`, `git-pull-dirty` and `git-push-first` are the Git page's dialogs (`@/views/projects/project/advanced/git/git-actions`).
+// `git-disconnect`, `git-branch`, `git-token`, `git-pull-dirty`, `git-push-first` and `git-discard` are the Git page's dialogs (`@/views/projects/project/advanced/git/git-actions`).
 // `theme-*` are the Themes page's dialogs (`@/views/projects/project/advanced/themes/theme-actions`).
 export type ProjectModalType
   = 'mass-clear-cache' | 'mass-delete' | 'cancel-staging' | 'suspend' | 'clear-cache' | 'update' | 'copy' | 'copy-options' | 'push-loading' | 'push' | 'push-staging' | 'install-woocommerce'
     | 'plugin-activate' | 'plugin-deactivate' | 'plugin-update' | 'plugin-delete' | 'plugin-install' | 'plugin-mass-activate' | 'plugin-mass-deactivate' | 'plugin-mass-update' | 'plugin-mass-delete'
     | 'theme-install' | 'theme-activate' | 'theme-update' | 'theme-delete' | 'theme-mass-update' | 'theme-mass-delete'
     | 'backup-restore' | 'backup-delete' | 'backup-mass-delete' | 'backup-download' | 'git-disconnect' | 'git-branch' | 'git-token' | 'git-pull-dirty' | 'git-push-first'
-    | 'git-deploy-key-delete' | 'git-deploy-key-rotate'
+    | 'git-discard' | 'git-deploy-key-delete' | 'git-deploy-key-rotate'
   // `wordpress-mcp-disable` is the WordPress MCP page's disable confirmation (`@/views/projects/project/advanced/wordpress-mcp/wordpress-mcp-modal`).
     | 'wordpress-mcp-disable'
 

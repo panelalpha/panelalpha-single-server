@@ -1529,6 +1529,18 @@ describe('GitView banners', () => {
     behind.wrapper.unmount()
   })
 
+  it('offers no Push on the drift banner of a checkout the deploy manages, only Discard and Dismiss', async () => {
+    vi.mocked(gitApi.getGitStatus).mockResolvedValue(bannerStatus({ show_drift_banner: true, managed_by: 'deploy' }) as never)
+    const { wrapper } = await mountView(makeInstance(true))
+
+    expect(wrapper.text()).toContain(driftBanner)
+    expect(buttonLabels(wrapper)).not.toContain(driftPush)
+    expect(buttonLabels(wrapper)).not.toContain(driftPullFirst)
+    expect(buttonLabels(wrapper)).toContain(driftRevert)
+    expect(buttonLabels(wrapper)).toContain(driftIgnore)
+    wrapper.unmount()
+  })
+
   it('sends the ignore request for the drift banner and reads the status silently', async () => {
     vi.mocked(gitApi.getGitStatus).mockResolvedValue(bannerStatus({ show_drift_banner: true }) as never)
     const { wrapper } = await mountView(makeInstance(true))
@@ -1542,6 +1554,44 @@ describe('GitView banners', () => {
     expect(useAlertsStore().activeAlerts).toEqual([
       expect.objectContaining({ success: true, successMessage: 'notification.instance.git.drift.ignore.success' }),
     ])
+    wrapper.unmount()
+  })
+
+  it('asks before the drift banner discards local changes, and discards only on confirm', async () => {
+    vi.mocked(gitApi.getGitStatus).mockResolvedValue(bannerStatus({ show_drift_banner: true }) as never)
+    vi.mocked(gitApi.revertGit).mockReset().mockResolvedValue(undefined)
+    const { wrapper } = await mountView(makeInstance(true))
+
+    await findButton(wrapper, driftRevert).trigger('click')
+    await flushPromises()
+    const host = wrapper.findComponent(ActionModalHost)
+
+    expect(gitApi.revertGit).not.toHaveBeenCalled()
+    expect(host.props('open')).toBe(true)
+    expect(host.props('modal')?.type).toBe('git-discard')
+    expect(host.props('modal')?.props.alert).toBe('heading.instance.advanced.git.pullDirtyTree.warning')
+
+    host.vm.$emit('button', 'submit')
+    await flushPromises()
+
+    expect(gitApi.revertGit).toHaveBeenCalledWith(9)
+    expect(host.props('open')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the discard dialog open with the refusal when the discard fails', async () => {
+    vi.mocked(gitApi.getGitStatus).mockResolvedValue(bannerStatus({ show_drift_banner: true }) as never)
+    vi.mocked(gitApi.revertGit).mockReset().mockRejectedValueOnce({ response: { status: 422, data: { message: 'No commit to revert to.' } } })
+    const { wrapper } = await mountView(makeInstance(true))
+
+    await findButton(wrapper, driftRevert).trigger('click')
+    await flushPromises()
+    const host = wrapper.findComponent(ActionModalHost)
+    host.vm.$emit('button', 'submit')
+    await flushPromises()
+
+    expect(host.props('open')).toBe(true)
+    expect(host.props('error')).toBe('No commit to revert to.')
     wrapper.unmount()
   })
 

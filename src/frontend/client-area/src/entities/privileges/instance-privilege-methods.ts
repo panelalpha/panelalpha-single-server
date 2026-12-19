@@ -103,7 +103,7 @@ export interface InstancePrivilegeMethods extends SimpleMethods {
 }
 
 /** `type` is the API `type` the resource was built from (legacy closes over `app.type`, not the lite `app_type`). */
-export function createInstancePrivilegeMethods (type: string | null | undefined, serverType?: string): InstancePrivilegeMethods {
+export function createInstancePrivilegeMethods (type: string | null | undefined): InstancePrivilegeMethods {
   const methods: Record<string, (this: PrivilegeCarrier, ...args: string[]) => boolean> = {}
 
   for (const [name, permission] of Object.entries(SIMPLE_METHODS)) {
@@ -124,10 +124,6 @@ export function createInstancePrivilegeMethods (type: string | null | undefined,
   }
   methods.isOwner = function (this: PrivilegeCarrier) {
     return this.owned === true
-  }
-  // WP Cloud's read-only WordPress root takes no `.maintenance` file, so the mode cannot be switched on there.
-  methods.hasManageMaintenanceModePrivilege = function (this: PrivilegeCarrier) {
-    return serverType !== 'wp-cloud' && checkPrivilege(this.privileges, PRIVILEGES.MANAGE_MAINTENANCE_MODE)
   }
   methods.hasInstallationDetails = function () {
     return type === 'wordpress'

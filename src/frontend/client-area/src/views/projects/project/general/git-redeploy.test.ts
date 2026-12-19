@@ -248,6 +248,22 @@ describe('git-redeploy form', () => {
     expect(form.targetSource).toEqual({ available: true })
   })
 
+  it('a staging switch keeps a branch the user picked and follows the bound one otherwise', () => {
+    const inst = instance({ subInstances: [staging(8)] })
+    const form = createRedeployForm(inst)
+    form.selectedBranch = 'workflow-permissions'
+    changeRedeployTarget(form, inst, true)
+    expect(form.selectedBranch).toBe('workflow-permissions')
+    changeRedeployTarget(form, inst, false)
+    expect(form.selectedBranch).toBe('workflow-permissions')
+
+    const untouched = createRedeployForm(inst)
+    changeRedeployTarget(untouched, inst, true)
+    expect(untouched.selectedBranch).toBe('stage')
+    changeRedeployTarget(untouched, inst, false)
+    expect(untouched.selectedBranch).toBe('main')
+  })
+
   it('a stale git status does not reset the strategy or the tree state of the current target', () => {
     const form = createRedeployForm(instance())
     const first = beginCommitsLoad(form)

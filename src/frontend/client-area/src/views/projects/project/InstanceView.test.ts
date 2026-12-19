@@ -379,14 +379,14 @@ describe('InstanceView failed staging copy', () => {
     vi.mocked(instanceActionsApi.getWordpressUpdates).mockResolvedValue({ wp_version: '6.9', available_updates: [] })
   })
 
-  it('opens the create staging dialog for the live project with the failed copy\'s id on Try again', async () => {
+  it('opens the create staging dialog for the live project with the failed copy on Try again', async () => {
     const { wrapper, resource } = await mountFrame({ staging_apps: [failedStaging()] })
     const staging = resource.subInstances[0]!
 
     wrapper.findComponent({ name: 'InstanceTopBar' }).vm.$emit('action-button-retry-staging', staging)
     await flushPromises()
 
-    expect(openStagingModal).toHaveBeenCalledExactlyOnceWith(resource, 8)
+    expect(openStagingModal).toHaveBeenCalledExactlyOnceWith(resource, staging)
   })
 
   it('puts the retried copy in place of the failed one in the bar', async () => {
@@ -458,7 +458,25 @@ describe('InstanceView failed staging copy', () => {
     expect(seen).not.toHaveBeenCalled()
     expect(openStagingModal).toHaveBeenCalledOnce()
     expect(openStagingModal.mock.calls[0]![0]).toMatchObject({ id: 3 })
-    expect(openStagingModal.mock.calls[0]![1]).toBe(7)
+    expect(openStagingModal.mock.calls[0]![1]).toMatchObject({ id: 7 })
+  })
+
+  it('retries a failed copy from the failed box of its own page, which shows also when the page has no Installation card', async () => {
+    const { wrapper } = await mountFrame(failedStaging({ id: 7, type: 'custom', status: 'failed', display_status: 'failed', parent_app: raw({ id: 3 }) } as Partial<RawInstance>))
+
+    wrapper.findComponent({ name: 'RunningWithErrorsWarning' }).vm.$emit('retry-staging')
+    await flushPromises()
+
+    expect(openStagingModal).toHaveBeenCalledOnce()
+    expect(openStagingModal.mock.calls[0]![0]).toMatchObject({ id: 3 })
+    expect(openStagingModal.mock.calls[0]![1]).toMatchObject({ id: 7 })
+  })
+
+  // The failed copy is not active, but its page stays, so its Installation card's Try again can be reached.
+  it('stays on the page of a failed copy instead of leaving for the list', async () => {
+    await mountFrame(failedStaging({ id: 7, status: 'failed', display_status: 'failed', parent_app: raw({ id: 3 }) } as Partial<RawInstance>))
+
+    expect(push).not.toHaveBeenCalled()
   })
 
   it('keeps the copy and the dialog and shows the error when the delete fails', async () => {

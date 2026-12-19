@@ -104,6 +104,17 @@ describe('InstanceTopBar', () => {
     wrapper.unmount()
   })
 
+  it('offers Preview, Staging and Copy on every server type, WP Cloud and cPanel included, as 1.x did', async () => {
+    const privileges = [...ALL, 'general.create_staging', 'general.preview_instance']
+    for (const type of ['panelalpha', 'wp-cloud', 'cpanel']) {
+      const { wrapper } = await mountTopBar(false, { privileges, hosting_server_type: type }, 'multi-server-business')
+      for (const id of ['top-bar-preview', 'top-bar-staging', 'top-bar-copy']) {
+        expect(wrapper.find(`[data-testid="${id}"]`).exists(), `${type} ${id}`).toBe(true)
+      }
+      wrapper.unmount()
+    }
+  })
+
   it('shows Collaborate and Clear cache in the row and moves the rest into the "more" menu while Atarim is on (layout A)', async () => {
     const { wrapper } = await mountTopBar(true)
 

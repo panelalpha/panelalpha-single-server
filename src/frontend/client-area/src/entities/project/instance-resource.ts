@@ -767,7 +767,7 @@ export function toInstanceResource (
     setDnsResolveStatus (value) {
       this.dns_resolved_correctly = value
     },
-    ...createInstancePrivilegeMethods(app.type, app.hosting_server_type as string | undefined),
+    ...createInstancePrivilegeMethods(app.type),
   }
 
   let wordpressAvailable = app.version

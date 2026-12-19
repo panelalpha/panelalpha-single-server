@@ -12,7 +12,6 @@
         <v-combobox
           ref="combobox"
           :aria-label="t('form.label.user.choose')"
-          chips
           class="share-invite__combobox"
           :custom-filter="(_value, query, item) => suggestionMatches(item?.raw as InvitationSuggestion, query)"
           hide-details
@@ -37,8 +36,9 @@
           <template #selection="{ item }">
             <v-chip
               class="share-invite__chip"
-              :class="{ 'share-invite__chip--error': !isEmailCorrect(item) }"
+              :class="{ 'share-invite__chip--error': !isEmailCorrect(item) || refusalOf(item) !== undefined }"
               size="small"
+              :title="refusalOf(item)"
             >
               <span class="text-truncate">{{ chipLabel(item) }}</span>
 
@@ -87,6 +87,15 @@
             </v-list-item>
           </template>
         </v-combobox>
+
+        <p
+          v-for="(reason, email) in refusals"
+          :key="email"
+          class="share-invite__refusal p-3 mb-0 mt-1"
+          data-testid="share-invite-refusal"
+        >
+          {{ t('heading.instance.modal.sharedAccess.inviteRefused', { email, reason, defaultValue: INVITE_REFUSED }) }}
+        </p>
       </LabeledField>
 
       <LabeledField
@@ -155,6 +164,7 @@
   import { avatarUrl } from '@/shared/ui/user-avatar/avatar-url'
   import { isEmailCorrect, suggestionMatches } from './share-instance'
   import ShareLoginAsSelect from './ShareLoginAsSelect.vue'
+  import { inviteAddressEmail } from './use-invite-addresses'
 
   type InviteEntry = InvitationSuggestion | string
 
@@ -171,6 +181,7 @@
     wordpressUserDropdownItems?: WordpressUserDropdownItem[]
     wordpressUserId?: number | null
     wordpressUsersLoading?: boolean
+    refusals?: Record<string, string>
   }>(), {
     suggestionsLoading: false,
     search: '',
@@ -179,6 +190,7 @@
     wordpressUserDropdownItems: () => [],
     wordpressUserId: null,
     wordpressUsersLoading: false,
+    refusals: () => ({}),
   })
 
   const emit = defineEmits<{
@@ -199,6 +211,12 @@
       combobox.value.search = ''
     }
   })
+
+  const INVITE_REFUSED = '{{email}} was not invited: {{reason}}'
+
+  function refusalOf (entry: InviteEntry): string | undefined {
+    return props.refusals[inviteAddressEmail(entry)]
+  }
 
   function chipLabel (entry: InviteEntry): string {
     return typeof entry === 'object' ? entry.name ?? entry.email : entry
@@ -299,7 +317,11 @@
   }
 }
 
-// Chips of the addresses: outlined, red for an address that is not an e-mail.
+.share-invite__refusal {
+  color: var(--v-error-base);
+}
+
+// Chips of the addresses: outlined, red for an address that is not an e-mail or that an invite refused.
 .share-invite__chip.v-chip {
   height: 28px;
   padding: 4px;

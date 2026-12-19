@@ -616,10 +616,10 @@
     void stagingModal.value?.open(instance)
   }
 
-  // Try again of a failed staging copy (the card's staging indicator, the table's Status column and sub-row menu): the same dialog for its live project with the copy's id
+  // Try again of a failed staging copy (the card's staging indicator, the table's Status column and sub-row menu): the same dialog for its live project with the copy, its own domain filled in,
   // sends it to `retry-staging`, as the project page's staging tab does.
   function showRetryStagingModal (live: InstanceResource, staging: InstanceResource): void {
-    void stagingModal.value?.open(live, staging.id)
+    void stagingModal.value?.open(live, staging)
   }
 
   function onStagingCreated (): void {

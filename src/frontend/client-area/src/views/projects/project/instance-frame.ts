@@ -13,23 +13,28 @@ export interface FrameRedirect {
 
 /**
  * The checks after the GET, in their order: suspended or cancelled service → list with its alert (its projects
- * are suspended with it, so they are inactive too); inactive → list; diagnostic mode → list with an alert.
+ * are suspended with it, so they are inactive too); inactive → list, except a staging copy that failed, whose page
+ * shows why and its Try again; diagnostic mode → list with an alert.
  * Returns `null` when the page may render.
  */
 export function resolveFrameRedirect (
-  instance: Pick<InstanceResource, 'isActive' | 'service_status' | 'diagnostic_mode'>,
+  instance: Pick<InstanceResource, 'isActive' | 'service_status' | 'diagnostic_mode'> & Partial<Pick<InstanceResource, 'failed' | 'staging'>>,
   preferredBase: '/projects' | '/instances',
 ): FrameRedirect | null {
   if (instance.service_status === 'suspended' || instance.service_status === 'cancelled') {
     return { path: preferredBase, alertKey: inactiveServiceMessageKey(instance.service_status) }
   }
-  if (!instance.isActive) {
+  if (!instance.isActive && !isFailedCopy(instance)) {
     return { path: preferredBase }
   }
   if (instance.diagnostic_mode) {
     return { path: preferredBase, alertKey: 'message.instanceInDiagnosticMode' }
   }
   return null
+}
+
+function isFailedCopy (instance: Partial<Pick<InstanceResource, 'failed' | 'staging'>>): boolean {
+  return Boolean(instance.failed) && Boolean(instance.staging)
 }
 
 /**

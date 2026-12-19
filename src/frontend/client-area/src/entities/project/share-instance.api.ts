@@ -24,8 +24,13 @@ export interface SharedAccessUpdateRequest {
   users: SharedAccessUpdateUser[]
 }
 
+export interface SharedAccessRemoveUser {
+  email: string
+  apply_to_stagings?: boolean
+}
+
 export interface SharedAccessDeleteRequest {
-  users: Array<{ email: string, apply_to_stagings?: boolean }>
+  users: SharedAccessRemoveUser[]
 }
 
 export interface SharedAccessResendRequest {

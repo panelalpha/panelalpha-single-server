@@ -22,11 +22,12 @@
     >
       <template #custom>
         <ShareInviteForm
-          v-model:search="userSuggestionsSearch"
-          v-model:users="userList"
+          v-model:search="addresses.typing"
+          v-model:users="addresses.chips"
           v-model:wordpress-user-id="inviteWordpressUserId"
           :invite-label="t('button.sharedAccess.invite')"
           :invite-loading="sendInviteButtonLoading"
+          :refusals="addresses.refusals"
           :role="role"
           :roles="roles"
           :show-sso="inviteRoleHasSso"
@@ -43,7 +44,17 @@
           v-model="applyChangesToStagings"
           class="share-instance-modal__stagings"
           :label="t('heading.instance.modal.sharedAccess.stagingQuestion')"
+          @update:model-value="stagingsChosen = true"
         />
+
+        <AppMessage
+          v-if="isStaging"
+          class="share-instance-modal__stagings"
+          data-testid="share-staging-note"
+          variant="info"
+        >
+          {{ t('heading.instance.modal.sharedAccess.stagingNote', { defaultValue: STAGING_NOTE }) }}
+        </AppMessage>
 
         <h6 class="share-instance-modal__section-title heading--text">
           {{ t('heading.instance.modal.sharedAccess.table.title') }}
@@ -81,7 +92,7 @@
   // (`instance`, from the share chip of a card or the kebab) or a selection (`multiInstances`, the mass Share action). The
   // dialog is `v-model`ed by the screen: legacy opened it through `$refs.shareInstanceModal.isOpen` and an activator slot.
   // The pure parts (merging users, the SSO rules, the requests) live in `share-instance.ts`.
-  import type { ShareInstanceLike, ShareRole, ShareUser } from './share-instance'
+  import type { ShareInstanceLike, ShareRole, ShareUser, StagingsChoice } from './share-instance'
   import type { ModalButton } from '@/shared/ui/modal/basic-modal-buttons'
   import type { SharedAccessEntry } from '@/entities/project/instance-resource'
   import type { InvitationSuggestion, WordpressUser } from '@/entities/project/share-instance.api'
@@ -101,6 +112,7 @@
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import { escapeHtml } from '@/shared/format/escape-html'
   import Checkbox from '@/shared/ui/form/Checkbox.vue'
+  import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import { cancelButton } from '@/shared/ui/modal/action-modal'
   import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
@@ -124,8 +136,7 @@
   import ShareAccessTable from './ShareAccessTable.vue'
   import ShareCustomPrivileges from './ShareCustomPrivileges.vue'
   import ShareInviteForm from './ShareInviteForm.vue'
-
-  type SuggestionItem = InvitationSuggestion
+  import { invitationRefusals, useInviteAddresses } from './use-invite-addresses'
 
   const props = withDefaults(defineProps<{
     modelValue?: boolean
@@ -153,11 +164,10 @@
   const roles: ShareRole[] = buildRoles((key, options) => t(key, options))
 
   const isCustomPrivilegesMenuOpen = ref(false)
-  const userList = ref<Array<SuggestionItem | string>>([])
+  const addresses = reactive(useInviteAddresses())
   const userSuggestions = ref<InvitationSuggestion[]>([])
   let userSuggestionsFetched = false
   const userSuggestionsLoading = ref(false)
-  const userSuggestionsSearch = ref('')
   const sendInviteButtonLoading = ref(false)
   const saveChangesButtonLoading = ref(false)
   const role = ref('view_only')
@@ -168,6 +178,8 @@
   let lastResponse: SharedAccessEntry[] = []
   const resending = ref<string[]>([])
   const applyChangesToStagings = ref(false)
+  const stagingsChosen = ref(false)
+  const stagings = computed<StagingsChoice>(() => ({ apply: applyChangesToStagings.value, chosen: stagingsChosen.value }))
   const wordpressUsers = ref<WordpressUser[]>([])
   const loadingWordpressUsers = ref(false)
   const inviteWordpressUserId = ref<number | null>(null)
@@ -182,26 +194,25 @@
 
   const hasStagingsAny = computed(() => hasStagings(props.instance, props.multiInstances))
 
+  // Every share is one of the live project's: on a staging copy the dialog lists the people who reach it, and says what its
+  // actions do to the live project.
+  const isStaging = computed(() => props.multiInstances.length === 0 && Boolean(props.instance.staging))
+  const STAGING_NOTE = 'This is a staging copy. People you invite here also get access to the live project, and a role you change here '
+    + 'changes there too. Removing someone here takes away only this staging copy.'
+
   // The share lists the dialog works on. A new list (the dialog opens, or a request answered) sets the staging checkbox from the
-  // shares again; a toggle of the box changes no list, so the user's choice stands until then.
+  // shares again and forgets the user's choice; a toggle of the box changes no list, so the choice stands until then.
   const loadedShareLists = computed(() => (props.multiInstances.length > 0 ? props.multiInstances : [props.instance])
     .map(instance => instance.sharedAccess))
 
   watch([() => props.modelValue, loadedShareLists], ([open]) => {
     if (open) {
       applyChangesToStagings.value = sharesApplyToStagings(props.multiInstances.length > 0 ? props.multiInstances : [props.instance])
+      stagingsChosen.value = false
     }
   }, { immediate: true })
 
-  // The addresses in the invite field that Invite User has not sent yet: the chosen ones and an address still being typed.
-  // Save sends them too, so a typed address is never dropped without a word.
-  const stagedInvites = computed<Array<SuggestionItem | string>>(() => {
-    const typed = userSuggestionsSearch.value.trim()
-    const emails = userList.value.map(item => typeof item === 'object' ? item.email : item)
-    return typed.includes('@') && !emails.includes(typed) ? [...userList.value, typed] : userList.value
-  })
-
-  const hasPendingChanges = computed(() => Object.keys(pendingChanges).length > 0 || Object.keys(pendingRemove).length > 0 || stagedInvites.value.length > 0)
+  const hasPendingChanges = computed(() => hasPendingShareChanges() || addresses.sendable.length > 0)
 
   const showsWordpress = computed(() => shareShowsWordpress(props.instance, props.multiInstances))
 
@@ -293,7 +304,7 @@
     }
   })
 
-  watch(userSuggestionsSearch, loadSuggestions)
+  watch(() => addresses.typing, loadSuggestions)
 
   function roleHasSsoForUser (item: ShareUser): boolean {
     const pending = pendingChanges[item.email]
@@ -327,18 +338,16 @@
     pendingChanges[item.email] = { ...item }
   }
 
-  async function sendInvite (): Promise<void> {
-    // The address still being typed is invited too, as Save does: the button keeps the focus in the combobox
-    // (mousedown.prevent), so the combobox does not turn it into a chip first. That chip would grow the field and move
-    // the button away under a first tap at 375 px, so the tap would do nothing.
-    if (stagedInvites.value.length > userList.value.length) {
-      userList.value = stagedInvites.value
-      userSuggestionsSearch.value = ''
+  /** False when the invite failed: the field keeps its addresses, a refused one with its reason. */
+  async function sendInvite (): Promise<boolean> {
+    addresses.takeTypedAddress()
+    if (addresses.sendable.length === 0 && addresses.chips.length > 0) {
+      return true
     }
     const request = buildInviteRequest({
       role: role.value,
       customPrivileges: customPrivileges.value,
-      users: userList.value,
+      users: addresses.sendable,
       applyToStagings: applyChangesToStagings.value,
       wordpressUserId: inviteWordpressUserId.value,
     })
@@ -349,14 +358,17 @@
     sendInviteButtonLoading.value = true
     try {
       await Promise.all(promises)
-      userList.value = []
+      addresses.keepRefused()
       role.value = 'view_only'
       inviteWordpressUserId.value = null
       void nextTick(() => {
         emitAppEvent('instances-list-reload')
       })
+      return true
     } catch (error) {
+      addresses.refuse(invitationRefusals(error, request.emails))
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return false
     } finally {
       sendInviteButtonLoading.value = false
     }
@@ -479,7 +491,7 @@
   function cancelChanges (): void {
     clearPending()
     role.value = 'view_only'
-    userList.value = []
+    addresses.clear()
     emit('update:model-value', false)
   }
 
@@ -501,6 +513,7 @@
 
   function finalizeSharedAccessSave (): void {
     clearPending()
+    addresses.clear()
     emit('update:model-value', false)
     void nextTick(() => {
       emitAppEvent('instances-list-reload')
@@ -512,53 +525,49 @@
       cancelChanges()
       return
     }
-    if (stagedInvites.value.length > 0) {
-      userList.value = stagedInvites.value
-      userSuggestionsSearch.value = ''
-      await sendInvite()
-      // A refused invite keeps the dialog open with its addresses and the error.
-      if (userList.value.length > 0) {
-        return
-      }
-      if (Object.keys(pendingChanges).length === 0 && Object.keys(pendingRemove).length === 0) {
-        finalizeSharedAccessSave()
-        return
-      }
+    const invited = addresses.sendable.length === 0 || await sendInvite()
+    const saved = !hasPendingShareChanges() || await saveShareChanges()
+    if (invited && saved) {
+      finalizeSharedAccessSave()
     }
-    if (props.multiInstances.length > 0) {
-      await multiInstancesSaveChanges()
-      return
-    }
+  }
 
-    const { update, remove } = buildSingleSaveRequests(pendingChanges, pendingRemove, applyChangesToStagings.value)
-    if (update.length === 0 && remove.length === 0) {
-      return
-    }
+  function hasPendingShareChanges (): boolean {
+    return Object.keys(pendingChanges).length > 0 || Object.keys(pendingRemove).length > 0
+  }
 
+  /**
+   * The staged role changes and removals, also after a refused invite: the dialog then stays open with the refused addresses, and
+   * the saved changes are no longer pending. False when a request failed, which the alert says.
+   */
+  async function saveShareChanges (): Promise<boolean> {
     saveChangesButtonLoading.value = true
     try {
-      if (update.length > 0) {
-        await updateRequest(props.instance, { users: update }, true)
-      }
-      if (remove.length > 0) {
-        await deleteRequest(props.instance, { users: remove }, true)
-      }
-      applySharedAccessResponseToInstance(props.instance)
-      finalizeSharedAccessSave()
+      await (props.multiInstances.length > 0 ? multiInstancesSaveChanges() : singleInstanceSaveChanges())
+      clearPending()
+      return true
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return false
     } finally {
       saveChangesButtonLoading.value = false
     }
   }
 
-  async function multiInstancesSaveChanges (): Promise<void> {
-    const plan = buildMultiSavePlan(props.multiInstances, pendingChanges, pendingRemove, applyChangesToStagings.value)
-    if (plan.length === 0) {
-      return
+  async function singleInstanceSaveChanges (): Promise<void> {
+    const { update, remove } = buildSingleSaveRequests(pendingChanges, pendingRemove, stagings.value)
+    if (update.length > 0) {
+      await updateRequest(props.instance, { users: update }, true)
     }
+    if (remove.length > 0) {
+      await deleteRequest(props.instance, { users: remove }, true)
+    }
+    applySharedAccessResponseToInstance(props.instance)
+  }
 
-    const promises = plan.map(async operation => {
+  async function multiInstancesSaveChanges (): Promise<void> {
+    const plan = buildMultiSavePlan(props.multiInstances, pendingChanges, pendingRemove, stagings.value)
+    await Promise.all(plan.map(async operation => {
       const instance = props.multiInstances.find(item => item.id === operation.instanceId)!
       let data: SharedAccessEntry[]
       if (operation.kind === 'invite') {
@@ -570,17 +579,7 @@
       }
       applySharedAccessResponseToInstance(instance, data)
       return data
-    })
-
-    saveChangesButtonLoading.value = true
-    try {
-      await Promise.all(promises)
-      finalizeSharedAccessSave()
-    } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
-    } finally {
-      saveChangesButtonLoading.value = false
-    }
+    }))
   }
 
   async function updateRequest (

@@ -43,6 +43,20 @@
         {{ warning }}
       </li>
     </ul>
+
+    <template
+      v-if="instance.staging"
+      #action
+    >
+      <AppButton
+        data-testid="failed-staging-retry"
+        kind="primary"
+        size="small"
+        @click="emit('retry-staging')"
+      >
+        {{ t('button.try') }}
+      </AppButton>
+    </template>
   </AppMessage>
 </template>
 
@@ -51,13 +65,19 @@
   // the page itself, on every project tab, so they are read without hovering the label. Certificate warnings never reach
   // `status_warnings` (the panel keeps them in the `ssl` block), and a suspended project is never running with errors.
   // A project that failed to be made (`display_status` is `failed`: its hosting account was refused, its install or its
-  // staging copy failed) shows why the same way, so the client does not have to wait for a project that will not come.
+  // staging copy failed) shows why the same way, so the client does not have to wait for a project that will not come; a failed
+  // staging copy offers its Try again there, as the staging menu of its live project does.
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
+  import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
 
   defineProps<{
     instance: (Pick<InstanceResource, 'runningWithErrors' | 'statusWarnings'> & Partial<Pick<InstanceResource, 'failed' | 'staging'>>) | null
+  }>()
+
+  const emit = defineEmits<{
+    'retry-staging': []
   }>()
 
   const { t } = useTranslation()
