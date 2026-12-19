@@ -229,8 +229,6 @@ export function useDomainActions (deps: DomainActionsDeps) {
   }
 
   function openSetPrimary (row: HostingDomain): void {
-    // The switch keeps a PanelAlpha Online address served as an addon domain, but the Engine never makes such a name the
-    // project's main domain again, so the dialog says so before the user confirms.
     const mainDomain = deps.rows().find(candidate => candidate.type === 'main')?.domain ?? null
     openRow(row, {
       mode: 'set-primary',

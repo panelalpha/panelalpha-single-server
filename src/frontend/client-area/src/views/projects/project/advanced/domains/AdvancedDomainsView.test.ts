@@ -12,7 +12,7 @@ import AdvancedDomainsView from './AdvancedDomainsView.vue'
 vi.mock('@/views/hosting/domains/DomainsView.vue', () => ({
   default: {
     name: 'DomainsView',
-    props: ['service', 'variant', 'instanceId', 'isContainer'],
+    props: ['service', 'variant', 'instanceId', 'isContainer', 'mainDomain'],
     emits: ['primary-domain-set'],
     template: '<div class="domains-view-stub" />',
   },
@@ -47,6 +47,7 @@ describe('AdvancedDomainsView', () => {
     expect(domains.exists()).toBe(true)
     expect(domains.props('variant')).toBe('project')
     expect(domains.props('instanceId')).toBe(9)
+    expect(domains.props('mainDomain')).toBe('a.test')
     expect(domains.props('service').server_accounts[0]!.id).toBe(77)
     wrapper.unmount()
   })

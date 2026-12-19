@@ -30,6 +30,8 @@ export function useDomainsList (
     reloadOnIdOnly?: boolean
     /** `project`: the `ssl-certificate-installed` event of another application is ignored. */
     instanceId?: MaybeRefOrGetter<number | undefined>
+    /** `project`: the project's main domain; a new one the list does not show as main (Change Domain) reloads it. */
+    mainDomain?: MaybeRefOrGetter<string | undefined>
   } = {},
 ) {
   const { t } = useTranslation()
@@ -189,6 +191,12 @@ export function useDomainsList (
       return
     }
     void reload()
+  })
+
+  watch(() => toValue(options.mainDomain), mainDomain => {
+    if (mainDomain && !items.value.some(row => row.type === 'main' && row.domain === mainDomain)) {
+      void reload()
+    }
   })
 
   return {

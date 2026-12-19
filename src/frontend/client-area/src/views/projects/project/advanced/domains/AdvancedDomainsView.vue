@@ -2,6 +2,7 @@
   <DomainsView
     :instance-id="instance.id"
     :is-container="isContainerProject(instance)"
+    :main-domain="instance.domain"
     :service="service"
     variant="project"
     @primary-domain-set="refreshInstance"

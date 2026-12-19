@@ -180,10 +180,13 @@
     instanceId?: number
     /** `project` only: a container project can use Cloudflare for a public address. */
     isContainer?: boolean
+    /** `project` only: the project's main domain, which Change Domain in the top bar changes. */
+    mainDomain?: string
   }>(), {
     variant: 'hosting',
     instanceId: undefined,
     isContainer: false,
+    mainDomain: undefined,
   })
 
   const isProject = computed(() => props.variant === 'project')
@@ -210,6 +213,7 @@
   const { items, loading, loadError, itemClass, supportedDomainTypes, reload, highlight, onSslCertificateInstalled, onSslCertificateOrdered } = useDomainsList(() => props.service, selectedAccount, {
     reloadOnIdOnly: isProject.value,
     instanceId: () => (isProject.value ? props.instanceId : undefined),
+    mainDomain: () => (isProject.value ? props.mainDomain : undefined),
   })
 
   const sslModal = useTemplateRef<{ open: (payload: SslEditPayload<HostingDomain>) => Promise<void> }>('sslModal')

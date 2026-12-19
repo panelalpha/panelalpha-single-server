@@ -75,6 +75,16 @@ describe('HostingFtpTable', () => {
     wrapper.unmount()
   })
 
+  it('draws the usage bar of an unlimited account empty and of a limited one by its quota', async () => {
+    window.innerWidth = 1600
+    const wrapper = await mountKit(HostingFtpTable, { props: base, slots })
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[0]!.get('.v-progress-linear').attributes('aria-valuenow')).toBe('12')
+    expect(rows[1]!.get('.v-progress-linear').attributes('aria-valuenow')).toBe('0')
+    wrapper.unmount()
+  })
+
   it('shows the not-supported icon instead of the usage bar when usage is not supported', async () => {
     window.innerWidth = 1600
     const wrapper = await mountKit(HostingFtpTable, { props: { ...base, usageSupported: false }, slots })

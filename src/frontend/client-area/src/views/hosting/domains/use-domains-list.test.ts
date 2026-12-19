@@ -28,7 +28,7 @@ function domain (name: string, overrides: Record<string, unknown> = {}) {
   return { domain: name, type: 'addon', has_dns_zone: false, capabilities: {}, updated_at: null, ...overrides }
 }
 
-function setup (accountValue: unknown = account, serviceOverrides = {}, options: { reloadOnIdOnly?: boolean, instanceId?: number } = {}) {
+function setup (accountValue: unknown = account, serviceOverrides = {}, options: { reloadOnIdOnly?: boolean, instanceId?: number, mainDomain?: () => string | undefined } = {}) {
   const selected = ref<never>(accountValue as never)
   const service = makeService({ dns_settings: { verification_methods: [] }, dns_server_enabled: false, ...serviceOverrides })
   const scope = effectScope()
@@ -346,6 +346,31 @@ describe('useDomainsList', () => {
       await flushPromises()
 
       expect(list.loading.value).toBe(true)
+    })
+
+    it('reloads when the main domain changes to one the list does not show as main', async () => {
+      const main = ref('old.test')
+      vi.mocked(listDomains).mockResolvedValue({ data: [domain('old.test', { type: 'main' })], meta: { domain_types: [] } })
+      const { list } = setup(account, {}, { mainDomain: () => main.value })
+      await list.reload()
+
+      vi.mocked(listDomains).mockResolvedValue({ data: [domain('new.test', { type: 'main' }), domain('old.test')], meta: { domain_types: [] } })
+      main.value = 'new.test'
+      await flushPromises()
+      expect(listDomains).toHaveBeenCalledTimes(2)
+      expect(list.items.value.find(item => item.type === 'main')?.domain).toBe('new.test')
+    })
+
+    it('does not reload when the list already shows the new main domain', async () => {
+      const main = ref('old.test')
+      vi.mocked(listDomains).mockResolvedValue({ data: [domain('new.test', { type: 'main' })], meta: { domain_types: [] } })
+      const { list } = setup(account, {}, { mainDomain: () => main.value })
+      await list.reload()
+
+      main.value = 'new.test'
+      await flushPromises()
+
+      expect(listDomains).toHaveBeenCalledTimes(1)
     })
 
     it('ignores the Echo event of another application', async () => {

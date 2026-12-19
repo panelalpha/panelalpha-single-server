@@ -1401,10 +1401,23 @@ describe('DatabasesView', () => {
       wrapper.unmount()
     })
 
-    it('shows no title button for a user with both privileges and none for a diagnostic account', async () => {
-      const { wrapper } = await mountProject()
-      expect(wrapper.find('[data-testid="databases-phpmyadmin-login"]').exists()).toBe(false)
+    it('shows the title button to a user who may also manage MySQL, and none for a diagnostic account', async () => {
+      vi.mocked(getPhpMyAdminSsoUrl).mockResolvedValue('https://pma.example.com/sso')
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      const { wrapper } = await mountProject(service({ privileges: ['hosting.manage_mysql', 'hosting.phpmyadmin_sso'] }))
+      expect(tabTestIds(wrapper)).not.toEqual([])
+
+      await wrapper.get('[data-testid="databases-phpmyadmin-login"]').trigger('click')
+      await flushPromises()
+
+      expect(getPhpMyAdminSsoUrl).toHaveBeenCalledWith(11)
+      expect(open).toHaveBeenCalledWith('https://pma.example.com/sso')
+      open.mockRestore()
       wrapper.unmount()
+
+      const manageOnly = await mountProject(service({ privileges: ['hosting.manage_mysql'] }))
+      expect(manageOnly.wrapper.find('[data-testid="databases-phpmyadmin-login"]').exists()).toBe(false)
+      manageOnly.wrapper.unmount()
 
       const diagnostic = await mountProject(service({
         privileges: ['hosting.phpmyadmin_sso'],

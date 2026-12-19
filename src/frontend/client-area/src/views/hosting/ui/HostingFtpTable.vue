@@ -282,12 +282,11 @@
     }
   }
 
-  // The quota is the maximum; an unlimited quota draws the bar full.
+  // The quota is the maximum; an unlimited account is never full, so its bar stays empty (a zero maximum).
   function usageChart (row: HostingFtpTableRow): { value: number, maxValue: number } {
-    const used = Number.parseInt(String(row.diskused))
     return {
-      value: used,
-      maxValue: row.diskquota === 'unlimited' ? used : Number.parseInt(String(row.diskquota)),
+      value: Number.parseInt(String(row.diskused)),
+      maxValue: row.diskquota === 'unlimited' ? 0 : Number.parseInt(String(row.diskquota)),
     }
   }
 </script>

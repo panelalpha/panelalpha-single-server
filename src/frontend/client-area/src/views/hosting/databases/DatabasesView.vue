@@ -3,7 +3,7 @@
     <!-- `project` uses the global `.page-title--advanced` frame. -->
     <PageTitle
       v-if="isProject"
-      :filters-visible="current.items.length > 0 || showImportButton || showSsoOnlyButton"
+      :filters-visible="current.items.length > 0 || showImportButton || showPhpmyadminButton"
       :title="t('heading.hosting.databases.title')"
       title-testid="databases-title"
       variant="advanced"
@@ -39,11 +39,11 @@
         />
 
         <PageAddButton
-          v-if="showSsoOnlyButton"
+          v-if="showPhpmyadminButton"
           data-testid="databases-phpmyadmin-login"
           icon="$database"
           :label="t('button.login.phpmyadmin')"
-          :loading="phpmyadminSso.state.loading"
+          :loading="phpmyadminSso.state.loading && phpmyadminLoginUser === null"
           @click="onPhpmyadminLogin()"
         />
       </template>
@@ -589,10 +589,9 @@
   const selectedAccount = ref<HostingServerAccount | null>(props.service.server_accounts[0] ?? null)
   const showTabs = computed(() => selectedAccount.value !== null && !selectedAccount.value.diagnostic_mode)
 
-  // A user with the SSO privilege and without the MySQL privilege has no tabs and no lists: one button in the page title.
-  const ssoOnly = computed(() => canPhpmyadminSso.value && !canManageMysql.value)
+  // Every user with the SSO privilege gets phpMyAdmin in the page title; without the MySQL privilege it is the only action.
   const showImportButton = computed(() => canImportSql.value && showTabs.value)
-  const showSsoOnlyButton = computed(() => ssoOnly.value && showTabs.value)
+  const showPhpmyadminButton = computed(() => canPhpmyadminSso.value && showTabs.value)
 
   // The phpMyAdmin login of a Users row or of the page title, with the server account's type and SSO host.
   // The login is one per project, so the row only decides which spinner to show.
