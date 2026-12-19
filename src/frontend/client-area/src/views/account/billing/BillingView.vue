@@ -31,7 +31,10 @@
         </template>
       </EmptyState>
 
-      <no-available-invoices-view v-else />
+      <no-available-invoices-view
+        v-else
+        :trial="hasTrialService"
+      />
     </template>
 
     <template #sidebar>
@@ -183,7 +186,7 @@
   // system, which is not a failed request but the page's own state.
   const notSetUpMessage = ref('')
 
-  // The upgrade link only for a trial service.
+  // The upgrade link and the trial texts only for a trial service.
   const hasTrialService = computed(() => Boolean(getTrialService(session.home?.user?.services)))
   const upgradeUrl = computed(() => trialUpgradeUrl(session.home?.user?.services))
 

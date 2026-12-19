@@ -39,6 +39,7 @@ const PAGE_KEYS = [
   'heading.billing.invoice.title',
   'heading.billing.noData.title',
   'heading.billing.noData.text',
+  'heading.billing.noData.paidText',
   'button.upgradeNow',
   'button.billing.pay_now',
   'button.dashboard.back',

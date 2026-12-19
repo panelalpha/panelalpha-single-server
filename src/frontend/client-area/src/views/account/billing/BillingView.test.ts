@@ -16,8 +16,8 @@ vi.mock('./billing.api', () => ({
   invoiceDownloadUrl: (id: number | string) => `https://api.test/api/billing/invoices/${id}/download`,
 }))
 
-function makeHome (app: Record<string, unknown> = {}): HomeResponse {
-  return { app: { billing_enabled: true, ...app }, user: { services: [] } } as unknown as HomeResponse
+function makeHome (app: Record<string, unknown> = {}, services: Record<string, unknown>[] = []): HomeResponse {
+  return { app: { billing_enabled: true, ...app }, user: { services } } as unknown as HomeResponse
 }
 
 async function mountBilling (home: HomeResponse | null) {
@@ -68,6 +68,24 @@ describe('BillingView', () => {
     const { wrapper } = await mountBilling(makeHome())
 
     expect(wrapper.find('[data-testid="billing-empty"]').exists()).toBe(true)
+  })
+
+  it('tells a client with only paid services that there is no billing information', async () => {
+    vi.mocked(billingApi.getBilling).mockResolvedValue(null)
+    const { wrapper } = await mountBilling(makeHome({}, [{ status: 'active', is_trial: false }]))
+
+    const empty = wrapper.get('[data-testid="billing-empty"]')
+    expect(empty.text()).toContain('heading.billing.noData.paidText')
+    expect(empty.text()).not.toContain('heading.billing.noData.text')
+  })
+
+  it('keeps the trial text in the empty view for a client with a trial service', async () => {
+    vi.mocked(billingApi.getBilling).mockResolvedValue(null)
+    const { wrapper } = await mountBilling(makeHome({}, [{ status: 'active', is_trial: true }]))
+
+    const empty = wrapper.get('[data-testid="billing-empty"]')
+    expect(empty.text()).toContain('heading.billing.noData.text')
+    expect(empty.text()).not.toContain('heading.billing.noData.paidText')
   })
 
   it('shows the empty view and an alert when the request fails', async () => {
