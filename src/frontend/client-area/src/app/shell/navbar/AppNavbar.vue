@@ -28,6 +28,30 @@
             v-if="tabsPlacement(smAndDown) === 'inline'"
             class="ml-11"
           />
+
+          <AppButton
+            v-if="demoPanel"
+            class="ml-2"
+            color="info"
+            data-testid="shell-demo-website"
+            :href="DEMO_WEBSITE_URL"
+            kind="link"
+          >
+            <span
+              v-if="!mobile"
+              class="p-2 font-weight-light"
+            >
+              {{ t('button.website.visit') }}
+            </span>
+
+            <v-icon
+              class="ml-2"
+              color="info"
+              size="16"
+            >
+              $externallink
+            </v-icon>
+          </AppButton>
         </v-toolbar-title>
 
         <div
@@ -65,12 +89,14 @@
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import { useDisplay, useRtl } from 'vuetify'
+  import { DEMO_WEBSITE_URL, isDemoPanel } from '@/app/shell/demo/demo-shell'
   import NotificationsDropdown from '@/app/shell/notifications/NotificationsDropdown.vue'
   import ProFeatureModal from '@/app/shell/upgrade/ProFeatureModal.vue'
   import { showUpgrade } from '@/shared/session/home-access'
   import { preferredSpaBaseLabels } from '@/shared/session/preferred-spa-base'
   import { useSessionStore } from '@/shared/session/session.store'
   import { useThemeStore } from '@/shared/theme/theme.store'
+  import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AddNewInstanceButton from './AddNewInstanceButton.vue'
   import { adminAreaMode } from './admin-menu-rules'
   import AdminAreaDropdown from './AdminAreaDropdown.vue'
@@ -93,6 +119,8 @@
   const upgradeOffered = computed(() => showUpgrade(session.home))
   // The Hub pill (`hub_pairing`) on every width.
   const hubOffered = computed(() => hubPillOffered(session.home))
+  // The public demo links back to the PanelAlpha website (legacy `Navbar.vue`).
+  const demoPanel = computed(() => isDemoPanel(session.home))
   const height = computed(() => navbarHeight({ smAndDown: smAndDown.value, mobile: mobile.value }))
   const labels = computed(() => preferredSpaBaseLabels())
   const logo = computed(() => resolveNavbarLogo({ logo: themeStore.lightLogo, darkLogo: themeStore.darkLogo }, themeStore.isDark))

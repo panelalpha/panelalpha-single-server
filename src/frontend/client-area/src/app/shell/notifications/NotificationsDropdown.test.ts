@@ -157,16 +157,16 @@ describe('NotificationsDropdown', () => {
     expect(store.notifications).toEqual([])
   })
 
-  it('observes the load-more sentinel only from 10 items and loads the next page on intersection', async () => {
+  it('observes the load-more sentinel while fewer items are listed than the total and loads the next page on intersection', async () => {
     const store = useNotificationsStore()
     store.notifications = Array.from({ length: 9 }, (_, i) => dto(`n${i}`))
-    store.total = 30
+    store.total = 9
     await open()
     expect(document.querySelector('.infinite-loader')).toBeNull()
     wrapper?.unmount()
     wrapper = null
 
-    store.notifications = Array.from({ length: 10 }, (_, i) => dto(`n${i}`))
+    store.total = 30
     await open()
     expect(document.querySelector('.infinite-loader')).not.toBeNull()
     expect(observed).toHaveLength(1)
@@ -174,12 +174,38 @@ describe('NotificationsDropdown', () => {
     observerCallback?.([{ isIntersecting: false }])
     expect(api.fetchNotificationsPage).not.toHaveBeenCalled()
     observerCallback?.([{ isIntersecting: true }])
-    expect(api.fetchNotificationsPage).toHaveBeenCalledWith(2)
+    expect(api.fetchNotificationsPage).toHaveBeenCalledWith(1)
+  })
+
+  it('keeps the older notifications reachable after one of the first ten is dismissed', async () => {
+    const store = useNotificationsStore()
+    store.notifications = Array.from({ length: 10 }, (_, i) => dto(`n${i}`))
+    store.total = 11
+    await open()
+
+    const dismiss = document.querySelector('.notification__info button') as HTMLButtonElement
+    dismiss.click()
+    await nextTick()
+
+    expect(store.notifications).toHaveLength(9)
+    expect(document.querySelector('.infinite-loader')).not.toBeNull()
+    observerCallback?.([{ isIntersecting: true }])
+    expect(api.fetchNotificationsPage).toHaveBeenCalledWith(1)
+  })
+
+  it('hides the sentinel once every notification is listed', async () => {
+    const store = useNotificationsStore()
+    store.notifications = Array.from({ length: 11 }, (_, i) => dto(`n${i}`))
+    store.total = 11
+    await open()
+
+    expect(document.querySelector('.infinite-loader')).toBeNull()
   })
 
   it('hides the sentinel once allNotificationsLoaded is set', async () => {
     const store = useNotificationsStore()
     store.notifications = Array.from({ length: 10 }, (_, i) => dto(`n${i}`))
+    store.total = 30
     store.allNotificationsLoaded = true
     await open()
 

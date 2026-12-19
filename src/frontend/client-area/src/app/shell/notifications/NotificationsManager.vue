@@ -54,7 +54,7 @@
       </div>
 
       <div
-        v-if="!store.allNotificationsLoaded && notifications.length >= 10"
+        v-if="store.hasMorePages"
         ref="infinite-loader"
         class="infinite-loader"
       >

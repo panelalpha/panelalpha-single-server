@@ -120,6 +120,26 @@ describe('notifications store', () => {
       expect(store.notifications.map(item => item.id)).toEqual(['pushed', ...first.map(item => item.id), ...many(9, 'p').map(item => item.id)])
     })
 
+    it('has more pages while fewer rows are listed than the total, also after a dismiss', async () => {
+      const store = useNotificationsStore()
+      vi.mocked(api.fetchNotifications).mockResolvedValue({ data: many(10), meta: { total: 11 } })
+      await store.load()
+      expect(store.hasMorePages).toBe(true)
+
+      store.remove('n0')
+
+      expect(store.notifications).toHaveLength(9)
+      expect(store.hasMorePages).toBe(true)
+    })
+
+    it('has no more pages once every row is listed', async () => {
+      const store = useNotificationsStore()
+      vi.mocked(api.fetchNotifications).mockResolvedValue({ data: many(10), meta: { total: 10 } })
+      await store.load()
+
+      expect(store.hasMorePages).toBe(false)
+    })
+
     it('after a dismiss asks for the page again and appends only the rows it did not have', async () => {
       const store = useNotificationsStore()
       const first = many(10)

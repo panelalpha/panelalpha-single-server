@@ -137,6 +137,26 @@ describe('App trial modal', () => {
   })
 })
 
+describe('App demo shell', () => {
+  it('shows the feedback button and the demo footer in place of the bottom inset on a demo panel', async () => {
+    const { session, wrapper } = await setup()
+    session.hydrateHome({ app: { demo_mode: true }, user: { email: 'a@b.c', services: [] } } as never)
+    await nextTick()
+    expect(wrapper.find('[data-testid="shell-demo-feedback"]').attributes('href')).toBe('mailto:feedback@panelalpha.com?subject=PanelAlpha%20Demo%20Feedback')
+    expect(wrapper.find('[data-testid="shell-demo-footer"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="shell-bottom-inset"]').exists()).toBe(false)
+  })
+
+  it('shows neither on another panel', async () => {
+    const { session, wrapper } = await setup()
+    session.hydrateHome(home([]))
+    await nextTick()
+    expect(wrapper.find('[data-testid="shell-demo-feedback"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="shell-demo-footer"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="shell-bottom-inset"]').exists()).toBe(true)
+  })
+})
+
 describe('App document title', () => {
   it('recomputes document.title on the document-title-update event', async () => {
     const { session } = await setup()

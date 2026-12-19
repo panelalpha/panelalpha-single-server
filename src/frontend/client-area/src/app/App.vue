@@ -22,9 +22,13 @@
         <router-view />
       </div>
 
+      <DemoSendFeedbackButton v-if="demoPanel" />
+
+      <DemoFooter v-if="displayNavbar && demoPanel" />
+
       <!-- With the floating Add Project button the page keeps room under its last controls, so they scroll clear of it. -->
       <div
-        v-if="displayNavbar"
+        v-else-if="displayNavbar"
         class="w-100"
         :class="showFloatingButton(displayNavbar, mobile) ? 'shell-fab-inset' : 'mt-10'"
         data-testid="shell-bottom-inset"
@@ -71,6 +75,9 @@
   import { rememberStartLanguage } from '@/shared/ui/language/apply-language'
   import { injectCustomCode } from './shell/app-head'
   import AppFooter from './shell/AppFooter.vue'
+  import { isDemoPanel } from './shell/demo/demo-shell'
+  import DemoFooter from './shell/demo/DemoFooter.vue'
+  import DemoSendFeedbackButton from './shell/demo/DemoSendFeedbackButton.vue'
   import { onFirstHomeHydration } from './shell/first-hydration'
   import AppNavbar from './shell/navbar/AppNavbar.vue'
   import { showFloatingButton } from './shell/navbar/navbar-rules'
@@ -93,6 +100,9 @@
   const displayNavbar = computed(() => route.meta.displayNavbar === true)
   // The mobile Add Project button; `has-fab` keeps the end of the page (the last card, the footer's language switch) clear of it.
   const floatingButton = computed(() => showFloatingButton(displayNavbar.value, mobile.value, route.meta.hideFloatingButton === true))
+
+  // The public demo's feedback button and footer (legacy `App.vue`).
+  const demoPanel = computed(() => isDemoPanel(session.home))
 
   // The footer of the signed-in shell; a route can hide it (`meta.hideShellFooter`: the first-run wizard is a full page of its own).
   const shellFooter = computed(() => !!session.home?.user && route.meta.hideShellFooter !== true)

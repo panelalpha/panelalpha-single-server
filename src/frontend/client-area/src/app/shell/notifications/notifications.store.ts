@@ -36,6 +36,8 @@ export const useNotificationsStore = defineStore('notifications', () => {
 
   const items = computed(() => notifications.value.map(item => toNotificationItem(item)))
   const hasUnread = computed(() => notifications.value.some(item => !item.read_at))
+  /** Counted against the server total, so a dismiss that leaves fewer than a page listed keeps the older rows reachable. */
+  const hasMorePages = computed(() => !allNotificationsLoaded.value && notifications.value.length < total.value)
 
   // Bumped by `clear()` (sign-out): a response from before it is dropped, so a slow fetch cannot refill the list of the next
   // session. Legacy did not need it (it loaded once per page load); next loads after every sign-in.
@@ -121,6 +123,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     allNotificationsLoaded,
     items,
     hasUnread,
+    hasMorePages,
     load,
     loadNextPage,
     readAll,
