@@ -7,7 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Illuminate\Support\Str;
 use PanelAlpha\AiConsole\Conversations;
 use PanelAlpha\AiConsole\Models\ConsoleConversation;
@@ -126,8 +126,8 @@ final class LiveModelTest extends TestCase
             ? app(Conversations::class)->send($user, $state, (string) $prompt)
             : app(Conversations::class)->decide($user, $state, $decisions);
 
-        $job = unserialize(serialize(Queue::pushed(BroadcastAgent::class)->last()));
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = unserialize(serialize(Queue::pushed(ConsoleTurnJob::class)->last()));
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         try {
             $job->handle();
         } catch (\Throwable $e) {

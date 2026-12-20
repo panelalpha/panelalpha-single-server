@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Laravel\Ai\Agents\ConversationTitleAgent;
 use Laravel\Ai\Events\StartingStep;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use PanelAlpha\AiConsole\Agents\CompactionAgent;
@@ -279,11 +279,13 @@ final class ConsoleTurnsTest extends TestCase
      */
     private function runQueuedTurn(): string
     {
-        $job = Queue::pushed(BroadcastAgent::class)->last();
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = Queue::pushed(ConsoleTurnJob::class)->last();
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         $payload = serialize($job);
+        // No closure in the job: the encoded paid image cannot rebuild one from its source (#389).
+        $this->assertStringNotContainsString('SerializableClosure', $payload);
         $job = unserialize($payload);
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
 
         try {
             $job->handle();

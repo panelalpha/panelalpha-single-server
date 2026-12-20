@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Laravel\Ai\Agents\ConversationTitleAgent;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Responses\Data\ToolCall;
 use PanelAlpha\AiConsole\Agents\ConsoleAgent;
 use PanelAlpha\AiConsole\Conversations;
@@ -59,7 +59,7 @@ final class ToolGrantsTest extends TestCase
             'allow' => ['call_1'],
         ])->assertStatus(202);
         $this->assertSame(['ssh_run'], ConsoleConversation::query()->findOrFail($id)->allowedTools());
-        Queue::assertPushed(BroadcastAgent::class);
+        Queue::assertPushed(ConsoleTurnJob::class);
         // The grant keeps the time it was made (the Permissions tab shows it).
         $grants = ConsoleConversation::query()->findOrFail($id)->toolGrants();
         $this->assertSame('ssh_run', $grants[0]['tool']);
@@ -148,7 +148,7 @@ final class ToolGrantsTest extends TestCase
             $this->actingAs($user)->postJson('/api/ai-console/conversations/'.$id.'/approvals', $body)->assertStatus(422);
         }
 
-        Queue::assertNotPushed(BroadcastAgent::class);
+        Queue::assertNotPushed(ConsoleTurnJob::class);
         $this->assertSame([], ConsoleConversation::query()->findOrFail($id)->allowedTools());
         $this->assertSame(ConsoleConversation::STATUS_AWAITING_APPROVAL, ConsoleConversation::query()->findOrFail($id)->status);
     }
@@ -273,10 +273,10 @@ final class ToolGrantsTest extends TestCase
 
     private function runQueuedTurn(): void
     {
-        $job = Queue::pushed(BroadcastAgent::class)->last();
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = Queue::pushed(ConsoleTurnJob::class)->last();
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         $job = unserialize(serialize($job));
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
 
         try {
             $job->handle();

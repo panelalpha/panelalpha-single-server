@@ -236,7 +236,10 @@ final class ConsoleProvider
      * `context_window` and `compaction_threshold` are the panel settings
      * (null: the env value applies, see the page's `compaction`).
      *
-     * @return array{driver: string|null, model: string|null, compaction_model: string|null, url: string|null, has_key: bool, configured: bool, context_window: int|null, compaction_threshold: float|null}
+     * `has_saved_key` is the own provider's key stored in the panel, also
+     * while the free PanelAlpha AI is chosen: the page offers to remove it.
+     *
+     * @return array{driver: string|null, model: string|null, compaction_model: string|null, url: string|null, has_key: bool, has_saved_key: bool, configured: bool, context_window: int|null, compaction_threshold: float|null}
      */
     public function describe(): array
     {
@@ -246,6 +249,7 @@ final class ConsoleProvider
             'compaction_model' => $this->string('compaction_model'),
             'url' => $this->url(),
             'has_key' => $this->hasKey(),
+            'has_saved_key' => $this->hasSavedKey(),
             'configured' => $this->configured(),
             'context_window' => $this->storedContextWindow(),
             'compaction_threshold' => $this->storedThreshold(),
@@ -311,6 +315,12 @@ final class ConsoleProvider
     public function hasKey(): bool
     {
         return $this->key() !== null;
+    }
+
+    /** Whether the own provider's API key is stored in the panel (not the env's, not the Hub's). */
+    public function hasSavedKey(): bool
+    {
+        return $this->setting(self::SETTINGS['key']) !== null;
     }
 
     /**

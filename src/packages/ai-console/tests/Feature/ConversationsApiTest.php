@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Approvals\Decisions;
 use Laravel\Ai\Files\Image;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Messages\UserMessage;
 use PanelAlpha\AiConsole\Agents\ConsoleAgent;
 use PanelAlpha\AiConsole\Files\ConsoleFiles;
@@ -93,7 +93,7 @@ final class ConversationsApiTest extends TestCase
         $id = (string) $response->json('data.id');
 
         // laravel/ai's own queued broadcast, on the long worker.
-        Queue::assertPushedOn('long', BroadcastAgent::class, fn (BroadcastAgent $job): bool => $job->agent instanceof ConsoleAgent
+        Queue::assertPushedOn('long', ConsoleTurnJob::class, fn (ConsoleTurnJob $job): bool => $job->agent instanceof ConsoleAgent
             && $job->agent->state->id === $id
             && $job->agent->currentConversation() === $id
             && $job->prompt === 'List my projects'
@@ -137,7 +137,7 @@ final class ConversationsApiTest extends TestCase
             'images' => [UploadedFile::fake()->createWithContent('screen.png', (string) base64_decode(self::PNG))],
         ], ['Accept' => 'application/json'])->json('data.id');
 
-        Queue::assertPushed(BroadcastAgent::class, fn (BroadcastAgent $job): bool => count($job->attachments) === 1
+        Queue::assertPushed(ConsoleTurnJob::class, fn (ConsoleTurnJob $job): bool => count($job->attachments) === 1
             && str_starts_with((string) ($job->attachments[0]->toArray()['path'] ?? ''), 'ai-console/'.$id.'/upload-'));
         $this->assertCount(1, Storage::disk('local')->allFiles('ai-console/'.$id));
 
@@ -164,7 +164,7 @@ final class ConversationsApiTest extends TestCase
         $this->actingAs($user)->postJson('/api/ai-console/conversations/'.$id.'/messages', ['message' => 'two'])->assertStatus(409);
         // CA: src/frontend/client-area/src/views/ai-console/ai-console.api.ts:339 (new: the AI Console /compact)
         $this->actingAs($user)->postJson('/api/ai-console/conversations/'.$id.'/compact')->assertStatus(409);
-        Queue::assertPushed(BroadcastAgent::class, 1);
+        Queue::assertPushed(ConsoleTurnJob::class, 1);
     }
 
     public function test_stop_ends_a_queued_turn_at_once_and_signals_a_running_one(): void
@@ -224,7 +224,7 @@ final class ConversationsApiTest extends TestCase
         $response->assertStatus(202)->assertJsonPath('data.invocation_id', $state->refresh()->invocation_id);
         // The stored prompt went back into the new turn, images too; laravel/ai stores it again when the turn runs.
         $this->assertSame(0, DB::table('agent_conversation_messages')->where('conversation_id', $id)->count());
-        Queue::assertPushedOn('long', BroadcastAgent::class, fn (BroadcastAgent $job): bool => $job->prompt === 'List my projects'
+        Queue::assertPushedOn('long', ConsoleTurnJob::class, fn (ConsoleTurnJob $job): bool => $job->prompt === 'List my projects'
             && count($job->attachments) === 1);
         $this->assertSame(ConsoleConversation::STATUS_QUEUED, $state->status);
 
@@ -256,7 +256,7 @@ final class ConversationsApiTest extends TestCase
             'reasons' => ['call_1' => 'Delete the staging copy instead.', 'call_2' => 'ignored: approved'],
         ])->assertStatus(202);
 
-        Queue::assertPushedOn('long', BroadcastAgent::class, function (BroadcastAgent $job): bool {
+        Queue::assertPushedOn('long', ConsoleTurnJob::class, function (ConsoleTurnJob $job): bool {
             if (! $job->prompt instanceof Decisions) {
                 return false;
             }

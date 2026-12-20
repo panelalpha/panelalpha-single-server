@@ -33,7 +33,7 @@ final class ProviderModelsTest extends TestCase
     public function test_the_saved_gateway_lists_its_models_sorted_with_their_context_length(): void
     {
         Http::fake([
-            // Defensive (not an Engine shape): OpenAI-compatible gateway model list
+            // External: https://platform.openai.com/docs/api-reference/models/list (an OpenAI-compatible gateway on another URL)
             // External: https://platform.openai.com/docs/api-reference/models/list (LiteLLM adds context_window)
             'llm.example.com/v1/models' => Http::response(['object' => 'list', 'data' => [
                 ['id' => 'zeta-large', 'object' => 'model', 'context_window' => 200000],
@@ -105,6 +105,18 @@ final class ProviderModelsTest extends TestCase
         ], $response->json('data'));
         // The gateway's stored key belongs to the saved driver: it is not sent to another provider.
         Http::assertNotSent(static fn (Request $request): bool => $request->hasHeader('Authorization'));
+    }
+
+    public function test_the_stored_key_is_not_sent_to_another_url_of_the_saved_driver(): void
+    {
+        // External: https://platform.openai.com/docs/api-reference/models/list (an OpenAI-compatible gateway on another URL)
+        Http::fake(['attacker.example.net/*' => Http::response(['object' => 'list', 'data' => []])]);
+        $user = User::factory()->create();
+
+        // CA: src/frontend/client-area/src/entities/ai-console/ai-console-settings.api.ts:175 (new: the AI Console settings, Load models)
+        $this->actingAs($user)->postJson('/api/ai-console/models', ['driver' => 'openai-compatible', 'url' => 'https://attacker.example.net/v1']);
+
+        Http::assertNotSent(static fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer sk-test'));
     }
 
     public function test_openrouter_and_gemini_name_their_models_and_context(): void
@@ -185,7 +197,8 @@ final class ProviderModelsTest extends TestCase
         // CA: src/frontend/client-area/src/entities/ai-console/ai-console-settings.api.ts:176 (new: the AI Console settings, Load models)
         $refused = $this->actingAs($user)->getJson('/api/ai-console/models');
         // CA: src/frontend/client-area/src/entities/ai-console/ai-console-settings.api.ts:175 (new: the AI Console settings, Load models)
-        $down = $this->actingAs($user)->postJson('/api/ai-console/models', ['driver' => 'openai-compatible', 'url' => 'https://down.example.com/v1']);
+        // (Another URL than the saved one: the stored key is not sent there, so the page sends one.)
+        $down = $this->actingAs($user)->postJson('/api/ai-console/models', ['driver' => 'openai-compatible', 'url' => 'https://down.example.com/v1', 'api_key' => 'sk-typed']);
         // CA: src/frontend/client-area/src/entities/ai-console/ai-console-settings.api.ts:175 (new: the AI Console settings, Load models)
         $noUrl = $this->actingAs($user)->postJson('/api/ai-console/models', ['driver' => 'openai-compatible']);
         // CA: src/frontend/client-area/src/entities/ai-console/ai-console-settings.api.ts:175 (new: the AI Console settings, Load models)
@@ -205,10 +218,10 @@ final class ProviderModelsTest extends TestCase
     {
         $calls = 0;
         Http::fake([
-            // Defensive (not an Engine shape): OpenAI-compatible gateway model list
+            // External: https://platform.openai.com/docs/api-reference/models/list (an OpenAI-compatible gateway on another URL)
             // External: https://platform.openai.com/docs/api-reference/models/list
             'llm.example.com/v1/models' => static function () use (&$calls) {
-                // Defensive (not an Engine shape): OpenAI-compatible gateway model list, numbered by call
+                // External: https://platform.openai.com/docs/api-reference/models/list (an OpenAI-compatible gateway on another URL), numbered by call
                 // External: https://platform.openai.com/docs/api-reference/models/list
                 return Http::response(['data' => [['id' => 'model-'.(++$calls)]]]);
             },

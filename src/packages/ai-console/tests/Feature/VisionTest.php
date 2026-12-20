@@ -15,7 +15,7 @@ use Laravel\Ai\Agents\ConversationTitleAgent;
 use Laravel\Ai\Events\StartingStep;
 use Laravel\Ai\Exceptions\RateLimitedException;
 use Laravel\Ai\Files\StoredImage;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Messages\Message;
 use Laravel\Ai\Messages\ToolResultMessage;
 use Laravel\Ai\Messages\UserMessage;
@@ -251,10 +251,10 @@ final class VisionTest extends TestCase
     /** Run the newest queued `BroadcastAgent` the way the worker does, `failed()` on an exception. */
     private function runQueuedTurn(): void
     {
-        $job = Queue::pushed(BroadcastAgent::class)->last();
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = Queue::pushed(ConsoleTurnJob::class)->last();
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         $job = unserialize(serialize($job));
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
 
         try {
             $job->handle();

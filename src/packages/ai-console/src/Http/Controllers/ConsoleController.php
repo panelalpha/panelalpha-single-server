@@ -14,7 +14,8 @@ use PanelAlpha\ClientArea\Contracts\PanelUser;
 
 /**
  * The console's state for the page (`GET /api/ai-console`), its model
- * settings (`PUT /api/ai-console/settings`) and the signed-in user's own
+ * settings (`PUT /api/ai-console/settings`, the stored API key removed with
+ * `DELETE /api/ai-console/settings/key`) and the signed-in user's own
  * preferences (`PUT /api/ai-console/preferences`), and the skill updates from
  * PanelAlpha's GitHub repository (`PUT /api/ai-console/skills`, `POST
  * /api/ai-console/skills/sync`). The model settings and the skill updates are
@@ -53,6 +54,16 @@ final class ConsoleController extends Controller
         $user = $this->user($request);
         $this->assertCanConfigure();
         $this->configuration->update($request);
+
+        return response()->json(['data' => $this->state($user)]);
+    }
+
+    /** Remove key ({@see ConsoleConfiguration::forgetKey()}). */
+    public function forgetKey(Request $request): JsonResponse
+    {
+        $user = $this->user($request);
+        $this->assertCanConfigure();
+        $this->configuration->forgetKey();
 
         return response()->json(['data' => $this->state($user)]);
     }

@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Ai\Agents\ConversationTitleAgent;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Tools\Request as ToolRequest;
@@ -472,10 +472,10 @@ final class PanelToolsTest extends TestCase
      */
     private function runQueuedTurn(): void
     {
-        $job = Queue::pushed(BroadcastAgent::class)->last();
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = Queue::pushed(ConsoleTurnJob::class)->last();
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         $job = unserialize(serialize($job));
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
 
         try {
             $job->handle();

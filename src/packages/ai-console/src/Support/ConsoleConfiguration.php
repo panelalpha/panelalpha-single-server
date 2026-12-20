@@ -32,6 +32,9 @@ use PanelAlpha\ClientArea\Support\Payload;
  */
 final class ConsoleConfiguration
 {
+    /** The provider and URL the stored API key was entered for (`driver|url`). */
+    public const KEY_SCOPE_SETTING = 'ai-console-api-key-for';
+
     public function __construct(
         private readonly ConsoleProvider $provider,
         private readonly PanelSettings $settings,
@@ -105,14 +108,23 @@ final class ConsoleConfiguration
             $this->switch->set($request->boolean('enabled'));
         }
         if (! $free) {
+            $keyFor = $this->storedKeyScope();
             foreach (['driver', 'model', 'compaction_model', 'url'] as $key) {
                 $value = $request->string($key)->trim()->toString();
                 $value === '' ? $this->settings->forget(ConsoleProvider::SETTINGS[$key]) : $this->settings->set(ConsoleProvider::SETTINGS[$key], $value);
             }
-            // An empty key keeps the stored one: the page never sees it.
+            $scope = self::keyScope($request->string('driver')->trim()->toString(), $request->string('url')->trim()->toString());
             $key = $request->string('api_key')->trim()->toString();
             if ($key !== '') {
                 $this->settings->set(ConsoleProvider::SETTINGS['key'], $key);
+                $this->settings->set(self::KEY_SCOPE_SETTING, $scope);
+            } elseif ($keyFor !== null && $keyFor !== $scope) {
+                // An empty key keeps the stored one (the page never sees it),
+                // but only for the provider and URL it was entered for: a key
+                // is never sent to another provider or address.
+                $this->settings->forget(ConsoleProvider::SETTINGS['key'], self::KEY_SCOPE_SETTING);
+            } else {
+                $this->settings->set(self::KEY_SCOPE_SETTING, $scope);
             }
         }
         if ($request->exists('context_window')) {
@@ -127,6 +139,16 @@ final class ConsoleConfiguration
         if ($request->exists('vision')) {
             $this->settings->set(Vision::SETTING, $request->boolean('vision') ? 'true' : 'false');
         }
+    }
+
+    /**
+     * Remove key: an empty key field keeps the stored key (the page never
+     * sees it), so deleting it is its own request. The free PanelAlpha AI's
+     * key is the Hub's and stays.
+     */
+    public function forgetKey(): void
+    {
+        $this->settings->forget(ConsoleProvider::SETTINGS['key'], self::KEY_SCOPE_SETTING);
     }
 
     /**
@@ -179,8 +201,8 @@ final class ConsoleConfiguration
      * The models the provider lists (`GET`: the saved settings; `POST`: the
      * driver, URL and key the Settings page holds, so they can be tried
      * before they are saved). An empty key uses the stored one, for the saved
-     * driver only: a key is never sent to another provider. The key is never
-     * answered back.
+     * driver and the URL the key was saved for only: a key is never sent to
+     * another provider or address. The key is never answered back.
      */
     public function models(Request $request): JsonResponse
     {
@@ -205,7 +227,10 @@ final class ConsoleConfiguration
             }
         }
         $url = $request->isMethod('POST') ? Settings::asString($data['url'] ?? null) : $this->provider->url();
-        $key = Settings::asString($data['api_key'] ?? null) ?? ($driver === $saved ? $this->provider->key() : null);
+        // The key from the server's environment belongs to its own URL.
+        $keyFor = $this->storedKeyScope() ?? ($saved !== null ? self::keyScope($saved, $this->provider->url()) : null);
+        $stored = $driver === $saved && $keyFor === self::keyScope($driver, $url) ? $this->provider->key() : null;
+        $key = Settings::asString($data['api_key'] ?? null) ?? $stored;
 
         try {
             $list = $this->container->make(ProviderModels::class)->list($driver, $url, $key, $request->boolean('refresh'));
@@ -214,6 +239,30 @@ final class ConsoleConfiguration
         }
 
         return response()->json(['data' => $list]);
+    }
+
+    /**
+     * The provider and URL the stored key was entered for; for a key saved
+     * before this was kept, the stored own provider and URL (none while the
+     * free PanelAlpha AI is chosen: unknown, so the key is kept).
+     */
+    private function storedKeyScope(): ?string
+    {
+        if (Settings::asString($this->settings->get(ConsoleProvider::SETTINGS['key'])) === null) {
+            return null;
+        }
+        $scope = Settings::asString($this->settings->get(self::KEY_SCOPE_SETTING));
+        if ($scope !== null) {
+            return $scope;
+        }
+        $driver = Settings::asString($this->settings->get(ConsoleProvider::SETTINGS['driver']));
+
+        return $driver === null || $driver === ConsoleProvider::FREE ? null : self::keyScope($driver, $this->settings->get(ConsoleProvider::SETTINGS['url']));
+    }
+
+    private static function keyScope(string $driver, ?string $url): string
+    {
+        return $driver.'|'.rtrim(trim($url ?? ''), '/');
     }
 
     /** The switch "Get skill updates from PanelAlpha" (`ai-console-skills-remote`). */

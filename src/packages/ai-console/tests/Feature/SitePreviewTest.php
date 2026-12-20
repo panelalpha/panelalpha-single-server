@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Agents\ConversationTitleAgent;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Tools\Request as ToolRequest;
 use PanelAlpha\AiConsole\Agents\ConsoleAgent;
@@ -366,10 +366,10 @@ final class SitePreviewTest extends TestCase
     /** Run the newest queued `BroadcastAgent` the way the worker does, after a trip through serialisation. */
     private function runQueuedTurn(): void
     {
-        $job = Queue::pushed(BroadcastAgent::class)->last();
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = Queue::pushed(ConsoleTurnJob::class)->last();
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         $job = unserialize(serialize($job));
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
 
         try {
             $job->handle();

@@ -11,6 +11,10 @@ use PanelAlpha\AiConsole\Http\Controllers\ConversationController;
 */
 Route::get('/', [ConsoleController::class, 'show'])->name('ai-console.show');
 Route::put('/settings', [ConsoleController::class, 'updateSettings'])->name('ai-console.settings.update');
+// Remove key: an empty key field keeps the stored key.
+Route::delete('/settings/key', [ConsoleController::class, 'forgetKey'])
+    ->middleware('throttle:ai-console.writes')
+    ->name('ai-console.settings.key.destroy');
 // The models the provider lists: GET with the saved settings, POST with the ones the Settings page holds.
 Route::match(['get', 'post'], '/models', [ConsoleController::class, 'models'])
     ->middleware('throttle:ai-console.writes')

@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Laravel\Ai\Agents\ConversationTitleAgent;
+use Laravel\Ai\Ai;
 use Laravel\Ai\Approvals\Decision;
 use Laravel\Ai\Approvals\Decisions;
 use Laravel\Ai\Exceptions\InsufficientCreditsException;
@@ -17,9 +18,9 @@ use Laravel\Ai\Exceptions\ProviderConnectionException;
 use Laravel\Ai\Exceptions\ProviderOverloadedException;
 use Laravel\Ai\Exceptions\RateLimitedException;
 use Laravel\Ai\Files\Image;
-use Laravel\Ai\Jobs\BroadcastAgent;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Models\Conversation;
+use Laravel\Ai\QueuedAgentPrompt;
 use Laravel\Ai\Responses\Data\Step;
 use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Responses\StreamedAgentResponse;
@@ -43,10 +44,10 @@ use Throwable;
 
 /**
  * Starts and settles a console turn on laravel/ai's queued broadcasting: the
- * agent goes to `broadcastOnQueue()` (laravel/ai's `BroadcastAgent` job, on
+ * agent goes to a {@see ConsoleTurnJob} (laravel/ai's `BroadcastAgent` job, on
  * the long worker: `database-long`, queue `long`), which streams the run and
- * broadcasts every event on the user's channel; its `then` and `catch`
- * callbacks settle the conversation. laravel/ai stores the turn
+ * broadcasts every event on the user's channel, then settles the
+ * conversation through {@see finished()} or {@see failed()}. laravel/ai stores the turn
  * (`RememberConversation`); the start and the context size of each step come
  * from laravel/ai's own events (`TracksConsoleTurns`).
  */
@@ -85,10 +86,16 @@ final class ConsoleTurns
         $input = $decisions !== null ? self::decisions($decisions, $reasons) : (string) $prompt;
         $attachments = $decisions !== null ? [] : array_map(static fn (string $path) => Image::fromStorage($path, ConsoleFiles::DISK), $images);
 
-        $queued = $agent->broadcastOnQueue($input, ConsoleEvents::channel($user), $attachments);
+        // laravel/ai's `broadcastOnQueue()` with its `then`/`catch`, in a job of
+        // the console's own that keeps no closure ({@see ConsoleTurnJob}).
+        if (ConsoleAgent::isFaked()) {
+            Ai::recordPrompt(new QueuedAgentPrompt($agent, $input, $attachments, null, null));
+        }
+        // An untitled conversation is named after the turn (`name()` keeps any title it already has).
+        $queued = ConsoleTurnJob::dispatch($agent, $input, ConsoleEvents::channel($user), $attachments, $state->id, $state->user_id, $prompt, $decisions === null ? $prompt : null, $images);
         $job = $queued->getJob();
-        if (! $job instanceof BroadcastAgent) {
-            throw new \UnexpectedValueException('laravel/ai queued no BroadcastAgent job.');
+        if (! $job instanceof ConsoleTurnJob) {
+            throw new \UnexpectedValueException('No console turn job was queued.');
         }
         $invocationId = $job->invocationId;
         $agent->turn = $invocationId;
@@ -101,14 +108,6 @@ final class ConsoleTurns
         if ($queue !== '') {
             $job->onQueue($queue);
         }
-
-        $conversationId = $state->id;
-        $userId = $state->user_id;
-        // An untitled conversation is named after the turn (`name()` keeps any title it already has).
-        $titlePrompt = $decisions === null ? $prompt : null;
-        $queued
-            ->then(static fn (StreamedAgentResponse $response) => app(self::class)->finished($conversationId, $invocationId, $response, $titlePrompt))
-            ->catch(static fn (Throwable $e) => app(self::class)->failed($conversationId, $userId, $invocationId, $prompt, $images, $e));
 
         $state->forceFill([
             'status' => ConsoleConversation::STATUS_QUEUED,
