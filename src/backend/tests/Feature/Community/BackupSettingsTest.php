@@ -5,8 +5,11 @@ namespace Tests\Feature\Community;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
+use PanelAlpha\Community\Backups\BackupDefaults;
 use PanelAlpha\Community\Backups\BackupStoreManager;
 use PanelAlpha\Community\Jobs\DiscardUnusedBackupStores;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -513,6 +516,121 @@ class BackupSettingsTest extends TestCase
 
         $this->assertSame([2], array_column($this->containers, 'id'));
         $this->assertNull($settings->get('userapp.backups.stores-created'));
+    }
+
+    public function test_a_store_save_while_another_change_to_the_store_runs_is_a_409_and_asks_the_engine_nothing(): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers();
+        config(['community.backup_store_wait' => 0]);
+        $running = Cache::lock(BackupStoreManager::LOCK, 60);
+        $running->get();
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the error message is shown in the modal)
+        $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/test1'])
+            ->assertStatus(409)
+            ->assertJsonPath('message', BackupStoreManager::BUSY);
+
+        $this->assertCount(0, Http::recorded());
+        $this->assertNull(app(PanelSettings::class)->get('userapp.backups.store'));
+
+        $running->release();
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
+        $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/test1'])
+            ->assertOk()
+            ->assertJsonPath('store_created', true);
+    }
+
+    public function test_removing_the_store_while_another_change_to_it_runs_is_a_409_and_keeps_the_store(): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers();
+        config(['community.backup_store_wait' => 0]);
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:800 (store, store_created)
+        $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/test1'])
+            ->assertOk()
+            ->assertJsonPath('store.id', 11);
+        $running = Cache::lock(BackupStoreManager::LOCK, 60);
+        $running->get();
+
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
+        $client->deleteJson('/api/community/backups/store')
+            ->assertStatus(409)
+            ->assertJsonPath('message', BackupStoreManager::BUSY);
+
+        $this->assertSame([], $this->sent('DELETE', '/11'));
+        $this->assertSame('11', app(PanelSettings::class)->get('userapp.backups.store'));
+        $this->assertSame('11', app(PanelSettings::class)->get('userapp.backups.stores-created'));
+    }
+
+    public function test_the_sweep_leaves_the_stores_to_the_next_run_while_a_change_to_the_store_runs(): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers();
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/test1'])->assertOk();
+        $this->inUse = [11];
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:799 (store, store_selected, cleanup)
+        $client->deleteJson('/api/community/backups/store')->assertOk()->assertJsonPath('cleanup.reason', 'in_use');
+        $this->inUse = [];
+        $running = Cache::lock(BackupStoreManager::LOCK, 60);
+        $running->get();
+        $before = count(Http::recorded());
+
+        DiscardUnusedBackupStores::dispatchSync();
+
+        $this->assertCount($before, Http::recorded());
+        $this->assertSame('11', app(PanelSettings::class)->get('userapp.backups.stores-created'));
+    }
+
+    /**
+     * Another request or worker stores its change in the settings while this
+     * one waits for the lock, after this one first read them.
+     *
+     * @param  array<string, string>  $values
+     */
+    private function storedElsewhere(array $values): void
+    {
+        app(PanelSettings::class)->get(BackupDefaults::STORE);
+        foreach ($values as $name => $value) {
+            DB::table('settings')->updateOrInsert(['name' => $name], ['value' => $value, 'created_at' => now(), 'updated_at' => now()]);
+        }
+    }
+
+    public function test_a_store_save_works_from_the_store_another_save_chose_while_it_waited(): void
+    {
+        $client = $this->signedIn();
+        $this->fakeContainers([['id' => 7, 'name' => 'panel-local-20261217000000-abcd', 'driver' => 'local', 'location' => '/opt/panelalpha/backups/a']]);
+        $this->storedElsewhere([BackupDefaults::STORE => '7', BackupDefaults::CREATED_STORES => '7']);
+
+        // CA: src/frontend/client-area/src/views/account/settings/backups/free-backups.api.ts:73 (the 422 messages are shown in the modal)
+        // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:432 (store, cleanup)
+        $client->putJson('/api/community/backups/store', ['driver' => 'local', 'location' => '/opt/panelalpha/backups/b'])
+            ->assertOk()
+            ->assertJsonPath('store.id', 11)
+            ->assertJsonPath('cleanup.id', 7)
+            ->assertJsonPath('cleanup.container', 'deleted');
+
+        $this->assertSame([11], array_column($this->containers, 'id'));
+        $this->assertSame('11', app(PanelSettings::class)->get(BackupDefaults::CREATED_STORES));
+    }
+
+    public function test_the_sweep_deletes_a_leftover_another_change_recorded_after_it_first_read_the_settings(): void
+    {
+        $this->signedIn();
+        $this->fakeContainers([['id' => 7, 'name' => 'panel-local-20261217000000-abcd', 'driver' => 'local', 'location' => '/opt/panelalpha/backups/a']]);
+        $this->storedElsewhere([BackupDefaults::CREATED_STORES => '7']);
+
+        DiscardUnusedBackupStores::dispatchSync();
+
+        $this->assertCount(1, $this->sent('DELETE', '/7'));
+        $this->assertSame([], $this->containers);
+        $this->assertNull(app(PanelSettings::class)->get(BackupDefaults::CREATED_STORES));
     }
 
     public function test_removing_a_store_the_panel_did_not_create_only_forgets_it(): void

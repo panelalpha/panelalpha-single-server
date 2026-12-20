@@ -57,6 +57,12 @@ final class WatchBackupTaskJob implements ShouldQueue
     public ?string $siteHost = null;
 
     /**
+     * A restore's: whether it puts back the backup's files, wp-config.php
+     * included. Not promoted, so an already queued job reads false.
+     */
+    public bool $restoresFiles = false;
+
+    /**
      * @param  string  $action  create|restore|delete (the old CA type segment)
      * @param  array<string, mixed>  $snapshot  the 202 row, sent when a terminal read is impossible
      */
@@ -71,8 +77,10 @@ final class WatchBackupTaskJob implements ShouldQueue
         public readonly int $startedAt = 0,
         public readonly int $hiccupAttempt = 0,
         ?string $siteHost = null,
+        bool $restoresFiles = false,
     ) {
         $this->siteHost = $siteHost;
+        $this->restoresFiles = $restoresFiles;
         $this->onQueue(self::QUEUE);
     }
 
@@ -111,28 +119,57 @@ final class WatchBackupTaskJob implements ShouldQueue
         }
 
         $details = Payload::object($task['details'] ?? null);
-        $message = $status === 'completed' ? null : EngineTaskError::ofDetails($details);
+        $completed = $status === 'completed';
+        $message = $completed ? null : EngineTaskError::ofDetails($details);
 
-        if ($this->action === 'restore' && $status === 'completed' && $application->site_name !== null) {
-            // The restore put the backup's WordPress `blogname` back, so the
-            // panel-owned `site_name` is dropped and the site's own read again.
-            $application->forceFill(['site_name' => null])->save();
-        }
-
-        if ($this->action === 'restore' && $status === 'completed' && $this->siteHost !== null) {
-            $this->keepSiteHost($application, $this->siteHost);
-        }
-
-        if ($this->action === 'restore' && $application->type === Application::TYPE_WORDPRESS) {
-            // The restore put back the backup's WordPress core and plugins, so
-            // the cached versions are re-read before the CA hears the restore
-            // ended. Best effort.
-            app(ProjectWordPressDetails::class)->refresh($application);
+        if ($this->action === 'restore') {
+            $this->afterRestore($application, $completed);
         }
 
         RefreshProjectBackupsJob::dispatch($application->id)->onConnection('database');
 
-        $this->finish($application, $status !== 'completed', $message);
+        $this->finish($application, ! $completed, $message);
+    }
+
+    /**
+     * What the panel keeps about the project that a restore has just replaced.
+     */
+    private function afterRestore(Application $application, bool $completed): void
+    {
+        if ($completed) {
+            $this->dropSiteName($application);
+            if ($this->siteHost !== null) {
+                $this->keepSiteHost($application, $this->siteHost);
+            }
+            if ($this->restoresFiles) {
+                $application->keepRestoredDebugConstants();
+            }
+        }
+
+        if ($application->type === Application::TYPE_WORDPRESS) {
+            $this->refreshWordPressDetails($application);
+        }
+    }
+
+    /**
+     * The restore put the backup's WordPress `blogname` back, so the
+     * panel-owned `site_name` is dropped and the site's own read again.
+     */
+    private function dropSiteName(Application $application): void
+    {
+        if ($application->site_name !== null) {
+            $application->forceFill(['site_name' => null])->save();
+        }
+    }
+
+    /**
+     * The restore put back the backup's WordPress core and plugins, so the
+     * cached versions are re-read before the CA hears the restore ended.
+     * Best effort.
+     */
+    private function refreshWordPressDetails(Application $application): void
+    {
+        app(ProjectWordPressDetails::class)->refresh($application);
     }
 
     /**
@@ -238,6 +275,7 @@ final class WatchBackupTaskJob implements ShouldQueue
             $startedAt,
             $hiccupAttempt,
             $this->siteHost,
+            $this->restoresFiles,
         )->delay(now()->addSeconds($delay));
     }
 }

@@ -32,8 +32,8 @@ final class AutomaticBackupRequest extends FormRequest
         return [
             'frequency' => ['required', 'string', 'in:never,daily,weekly,monthly,custom'],
             'cron_frequency' => ['nullable', 'string', 'max:255'],
-            'cron_hour' => [...self::SCHEDULED_ONLY, 'nullable', 'integer', 'min:0', 'max:23'],
-            'cron_minute' => [...self::SCHEDULED_ONLY, 'nullable', 'integer', 'min:0', 'max:59'],
+            'cron_hour' => [...self::SCHEDULED_ONLY, 'nullable', self::notBoolean(), 'integer', 'min:0', 'max:23'],
+            'cron_minute' => [...self::SCHEDULED_ONLY, 'nullable', self::notBoolean(), 'integer', 'min:0', 'max:59'],
             'cron_day_of_month' => [...self::SCHEDULED_ONLY, 'nullable', self::day(1, 31)],
             'cron_day_of_week' => [...self::SCHEDULED_ONLY, 'nullable', self::day(0, 6)],
             // The GET answers `rotation: null` and the same object saves again,
@@ -54,7 +54,21 @@ final class AutomaticBackupRequest extends FormRequest
     }
 
     /**
-     * A day field: `*` (unset, as the GET answers it) or an integer in the range.
+     * The `integer` rule takes JSON `true` as 1, and the schedule would then
+     * silently run at the fallback time: a boolean is no cron field.
+     */
+    private static function notBoolean(): \Closure
+    {
+        return static function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_bool($value)) {
+                $fail(__('validation.integer', ['attribute' => str_replace('_', ' ', $attribute)]));
+            }
+        };
+    }
+
+    /**
+     * A day field: `*` (unset, as the GET answers it) or an integer in the
+     * range ({@see notBoolean()}).
      */
     private static function day(int $min, int $max): \Closure
     {
@@ -62,7 +76,7 @@ final class AutomaticBackupRequest extends FormRequest
             if ($value === '*') {
                 return;
             }
-            $int = filter_var($value, FILTER_VALIDATE_INT);
+            $int = is_bool($value) ? false : filter_var($value, FILTER_VALIDATE_INT);
             if ($int === false) {
                 $fail(__('validation.integer', ['attribute' => str_replace('_', ' ', $attribute)]));
 

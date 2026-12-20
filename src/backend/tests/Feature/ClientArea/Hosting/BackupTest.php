@@ -758,6 +758,8 @@ class BackupTest extends TestCase
             ])], 202),
             // Engine: core/app/Http/Controllers/User/BackupController.php:137 -> BackupController::show
             'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5)]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index (no restore of the project runs)
+            'engine.example.com/api/projects/site1/backups' => Http::response(['data' => []]),
         ]);
 
         // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:143
@@ -796,6 +798,8 @@ class BackupTest extends TestCase
             ])], 202),
             // Engine: core/app/Http/Controllers/User/BackupController.php:137 -> BackupController::show
             'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5)]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index (no restore of the project runs)
+            'engine.example.com/api/projects/site1/backups' => Http::response(['data' => []]),
         ]);
 
         // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:143
@@ -1327,6 +1331,26 @@ class BackupTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('errors.cron_day_of_week', ['The cron day of week field must be an integer.'])
             ->assertJsonPath('errors.cron_day_of_month', ['The cron day of month field must be between 1 and 31.']);
+    }
+
+    public function test_a_boolean_is_no_time_or_day_of_the_automatic_backup(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:110
+        // CA reads: src/frontend/client-area/src/entities/project/ui/backups/AutomaticBackupsConfirmation.vue:101
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/automatic-backup", [
+                'frequency' => 'weekly', 'cron_hour' => true, 'cron_minute' => false, 'cron_day_of_week' => true, 'cron_day_of_month' => true,
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.cron_hour', ['The cron hour field must be an integer.'])
+            ->assertJsonPath('errors.cron_minute', ['The cron minute field must be an integer.'])
+            ->assertJsonPath('errors.cron_day_of_week', ['The cron day of week field must be an integer.'])
+            ->assertJsonPath('errors.cron_day_of_month', ['The cron day of month field must be an integer.']);
+        Http::assertNothingSent();
     }
 
     /**

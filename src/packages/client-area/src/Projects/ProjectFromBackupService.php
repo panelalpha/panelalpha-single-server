@@ -25,6 +25,7 @@ use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\ProjectName;
 use PanelAlpha\EngineClient\Api\BackupsApi;
+use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
@@ -94,6 +95,7 @@ final class ProjectFromBackupService
         private readonly ServiceOnboarding $onboarding,
         private readonly KeptBackups $kept,
         private readonly CrossServerBackups $cross,
+        private readonly OnboardingGate $gate,
     ) {}
 
     /**
@@ -132,8 +134,9 @@ final class ProjectFromBackupService
     }
 
     /**
-     * Create the project: the checks of the service, the backup and the domain,
-     * then the edition's provisioner (on the backup's Engine), and
+     * Create the project: the checks of the service, the backup, the plan's
+     * project types and the domain, then the edition's provisioner (on the
+     * backup's Engine), and
      * {@see WatchRestoreIntoJob} follows the restore. The backup is one of a
      * live project of the user's (`instance_id`); a deleted project's kept
      * backup is refused as an unknown one.
@@ -157,8 +160,22 @@ final class ProjectFromBackupService
             throw ValidationException::withMessages(['backup_id' => [self::INVALID_BACKUP]]);
         }
         $source = $this->liveSource($user, $instanceId, $params['backup_id']);
+        $this->assertPlanTakesProjectOf($service, $source);
 
         return $this->start($user, $service, $source, Payload::nullableString($params['domain'] ?? null), Payload::nullableString($params['name'] ?? null));
+    }
+
+    /**
+     * The new project is of the backup's project's type, which the chosen
+     * service's plan must allow as for any other new project.
+     *
+     * @throws ValidationException
+     */
+    private function assertPlanTakesProjectOf(HostingService $service, BackupSource $source): void
+    {
+        if ($source->project !== null) {
+            $this->gate->assertProjectTypeOf($service, $source->project);
+        }
     }
 
     /**
@@ -516,7 +533,8 @@ final class ProjectFromBackupService
     private static function isNameProblem(EngineRequestException|EngineValidationException $e): bool
     {
         // Engine: core/app/System/Project/Backup/RestoredDatabases.php:42 (`database_exists` on `new_username`)
-        return $e->hasProblem('name_taken', 'name_unavailable', 'database_exists');
+        return $e->hasProblem('name_taken', 'name_unavailable', 'database_exists')
+            || ($e instanceof EngineRequestException && ProjectsApi::isNameBeingDeleted($e));
     }
 
     /** The Engine's own refusals of the backup, in the panel's words. */

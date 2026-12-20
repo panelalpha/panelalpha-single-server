@@ -321,7 +321,7 @@ final class BackupService
      */
     public function start(Application $application, bool $files, bool $databases, ?string $note = null, ?int $convertFrom = null): array
     {
-        if (in_array($application->status, ['pending', 'failed'], true)) {
+        if ($application->isUnmade()) {
             throw ValidationException::withMessages([self::INVALID_ACTION]);
         }
         $this->assertNotInstalling($application);
@@ -353,22 +353,49 @@ final class BackupService
     /**
      * Restore a backup. The CA sends booleans; the Engine filters by name:
      * only the files is `only.files`, only the databases is `exclude.files`
-     * (the database names are not known to the panel).
+     * (the database names are not known to the panel). Another project's
+     * backup is not found, whatever the body, as for a download or a delete:
+     * a refusal of the body would confirm it exists. A restore is refused
+     * while another of the project is queued or running: the Engine would run
+     * each after the other, replacing the project again. A database restore puts
+     * back the `home` and `siteurl` of the day of the backup; the watcher
+     * moves them back to where the site answers now.
      *
      * @param  array<string, mixed>  $params  validated RestoreBackupRequest
      * @param  array<string, mixed>|null  $backup  the backup, presented, when the caller has read it
      * @return array<string, mixed> the backup as the Engine answered the restore, presented, with its `task_id`
+     *                              (the Engine task a caller such as the MCP `backup_restore` follows with `task_get`)
      */
     public function restore(Application $application, int $backupId, array $params, ?array $backup = null): array
     {
         $this->assertNotInstalling($application);
         $this->assertNoWordPressOperation($application);
 
-        // Another project's backup is not found, whatever the body, as for a
-        // download or a delete: a refusal of the body would confirm it exists.
         $api = new BackupsApi($application->engine());
         $backup ??= $this->present($api->show($application->engineProject(), $backupId));
 
+        [$directory, $database] = self::restoredParts($params);
+        self::assertRestoreConfirmed($params);
+        $this->assertHolds($backup, $directory, $database);
+        self::assertNoRestoreRunning($this->rows($application));
+
+        $siteHost = $database ? self::siteHost($application) : null;
+        $restored = self::startRestore($api, $application, $backupId, self::engineRestoreParams($params, $directory, $database));
+        $this->watch($application, $restored, 'restore', siteHost: $siteHost, restoresFiles: $directory);
+
+        return $this->present($restored) + ['task_id' => Payload::int(Payload::object($restored['async_status'] ?? null)['task_id'] ?? null)];
+    }
+
+    /**
+     * The files and the databases flags of a restore; at least one is asked.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{bool, bool}
+     *
+     * @throws ValidationException
+     */
+    private static function restoredParts(array $params): array
+    {
         $directory = (bool) ($params['restoreDirectory'] ?? false);
         $database = (bool) ($params['restoreDatabase'] ?? false);
         if (! $directory && ! $database) {
@@ -377,17 +404,33 @@ final class BackupService
             ]);
         }
 
-        // The CA's restore modal is the confirmation, so the panel sends
-        // `confirm:true` itself; a caller that sends `confirm:false` is refused
-        // before any Engine call.
+        return [$directory, $database];
+    }
+
+    /**
+     * The CA's restore modal is the confirmation, so the panel sends
+     * `confirm:true` itself; a caller that sends `confirm:false` is refused
+     * before any Engine call.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private static function assertRestoreConfirmed(array $params): void
+    {
         if (array_key_exists('confirm', $params) && (bool) $params['confirm'] === false) {
             throw ValidationException::withMessages([
                 'confirm' => ['Confirm the restore before restoring a backup.'],
             ]);
         }
+    }
 
-        $this->assertHolds($backup, $directory, $database);
-
+    /**
+     * @param  array<string, mixed>  $params
+     * @return array{confirm: bool, only?: array<string, mixed>, exclude?: array<string, mixed>, delete_existing_files?: bool}
+     */
+    private static function engineRestoreParams(array $params, bool $directory, bool $database): array
+    {
         $engineParams = ['confirm' => true];
         if ($directory && ! $database) {
             $engineParams['only'] = ['files' => true];
@@ -398,18 +441,25 @@ final class BackupService
             $engineParams['delete_existing_files'] = (bool) ($params['deleteExistingFiles'] ?? true);
         }
 
-        // A database restore puts back the `home` and `siteurl` of the day of
-        // the backup; the watcher moves them back to where the site answers now.
-        $siteHost = $database ? self::siteHost($application) : null;
+        return $engineParams;
+    }
 
-        // The file manager and the WordPress tools refuse writes while the
-        // restore replaces the project ({@see ProjectReplaceMark}); the mark is
-        // set before the Engine call so a fast watcher cannot clear it first.
-        // A refused restore leaves a mark another restore or push set.
+    /**
+     * Starts the Engine restore. The file manager and the WordPress tools
+     * refuse writes while the restore replaces the project
+     * ({@see ProjectReplaceMark}); the mark is set before the Engine call so a
+     * fast watcher cannot clear it first. A refused restore leaves a mark
+     * another restore or push set.
+     *
+     * @param  array{confirm: bool, only?: array<string, mixed>, exclude?: array<string, mixed>, delete_existing_files?: bool}  $engineParams
+     * @return array<string, mixed> the backup as the Engine answered
+     */
+    private static function startRestore(BackupsApi $api, Application $application, int $backupId, array $engineParams): array
+    {
         $owned = ProjectReplaceMark::start($application->id);
 
         try {
-            $backup = $api->restore($application->engineProject(), $backupId, $engineParams);
+            return $api->restore($application->engineProject(), $backupId, $engineParams);
         } catch (Throwable $e) {
             if ($owned) {
                 ProjectReplaceMark::end($application->id);
@@ -417,12 +467,6 @@ final class BackupService
 
             throw $e;
         }
-
-        $this->watch($application, $backup, 'restore', siteHost: $siteHost);
-
-        // The restore runs as an Engine task: its id is the handle a caller
-        // (the MCP `backup_restore`) follows with `task_get`.
-        return $this->present($backup) + ['task_id' => Payload::int(Payload::object($backup['async_status'] ?? null)['task_id'] ?? null)];
     }
 
     /**
@@ -534,9 +578,7 @@ final class BackupService
     public function restoreLatest(Application $application, array $params): array
     {
         $rows = $this->rows($application);
-        if (self::restoreRunning($rows)) {
-            throw ValidationException::withMessages([self::RESTORE_IN_PROGRESS]);
-        }
+        self::assertNoRestoreRunning($rows);
 
         $latest = self::latestRestorable($rows);
         if ($latest === null) {
@@ -615,6 +657,18 @@ final class BackupService
         return $date === $thanDate
             ? (Payload::int($row['id'] ?? null) ?? 0) > (Payload::int($than['id'] ?? null) ?? 0)
             : $date > $thanDate;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows  presented backups
+     *
+     * @throws ValidationException while a restore of the project is queued or running
+     */
+    private static function assertNoRestoreRunning(array $rows): void
+    {
+        if (self::restoreRunning($rows)) {
+            throw ValidationException::withMessages([self::RESTORE_IN_PROGRESS]);
+        }
     }
 
     /**
@@ -1029,7 +1083,7 @@ final class BackupService
      * @param  array<string, mixed>  $backup
      * @param  array<string, mixed>  $snapshot
      */
-    private function watch(Application $application, array $backup, string $action, array $snapshot = [], ?string $siteHost = null): void
+    private function watch(Application $application, array $backup, string $action, array $snapshot = [], ?string $siteHost = null, bool $restoresFiles = false): void
     {
         $taskId = Payload::int(Payload::object($backup['async_status'] ?? null)['task_id'] ?? null);
         if ($taskId === null) {
@@ -1050,6 +1104,7 @@ final class BackupService
             "user.instance.backup.{$action}_failed",
             $snapshot === [] ? $this->present($backup) : $snapshot,
             siteHost: $siteHost,
+            restoresFiles: $restoresFiles,
         )->onConnection('database');
     }
 

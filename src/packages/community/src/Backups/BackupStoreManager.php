@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\Community\Backups;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Support\EngineErrors;
@@ -21,6 +23,9 @@ use PanelAlpha\EngineClient\Support\StoreTestFailure;
  * credentials, so two stores cannot be told apart, and updating one would
  * orphan its backups. A container this panel made is deleted once nothing uses
  * it (the Engine answers 409 until then); one it only reused never is.
+ *
+ * One change to the store at a time ({@see self::LOCK}): two saves at once would each find no container at the
+ * location and each create one, and the record of the containers this panel made is one setting.
  */
 final class BackupStoreManager
 {
@@ -31,6 +36,12 @@ final class BackupStoreManager
     public const string KEYS_REFUSED = 'The S3 store refused the access key. Check the access key and the secret key.';
 
     public const string UNREACHABLE = 'The server did not answer. Check the host and the port.';
+
+    public const string BUSY = 'Another change to the backup store is running. Try again once it has finished.';
+
+    public const string LOCK = 'community:backup-store:change';
+
+    private const int LOCK_SECONDS = 300;
 
     public function __construct(
         private readonly EngineResolver $engines,
@@ -44,6 +55,17 @@ final class BackupStoreManager
      * @throws ValidationException
      */
     public function save(array $store): array
+    {
+        return $this->exclusively(fn (): array => $this->choose($store));
+    }
+
+    /**
+     * @param  array{driver: string, location: string, credentials?: array<string, string|int|bool|null>|null}  $store
+     * @return array{container: array<string, mixed>, cleanup: array{id: int, container: string, reason: string|null}|null}
+     *
+     * @throws ValidationException
+     */
+    private function choose(array $store): array
     {
         $api = $this->api();
         $fields = $this->fields($store);
@@ -85,6 +107,14 @@ final class BackupStoreManager
      */
     public function remove(): ?array
     {
+        return $this->exclusively(fn (): ?array => $this->unchoose());
+    }
+
+    /**
+     * @return array{id: int, container: string, reason: string|null}|null
+     */
+    private function unchoose(): ?array
+    {
         $id = $this->defaults->storeId();
         $created = $this->defaults->createdByPanel();
         $this->defaults->forgetStore();
@@ -102,11 +132,30 @@ final class BackupStoreManager
      * Delete the containers this panel made that are no longer the chosen
      * store. One the Engine kept at a removal or a change (a schedule or a
      * backup still used it) goes once nothing uses it; one still in use stays
-     * for the next run. No Engine call when there is none.
+     * for the next run, as is every one while a change to the store runs. No Engine call when there is none.
      *
      * @return list<array{id: int, container: string, reason: string|null}>
      */
     public function discardUnused(): array
+    {
+        $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            return [];
+        }
+
+        try {
+            $this->defaults->reload();
+
+            return $this->discardLeftovers();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @return list<array{id: int, container: string, reason: string|null}>
+     */
+    private function discardLeftovers(): array
     {
         $current = $this->defaults->storeId();
         $ids = array_values(array_filter($this->defaults->createdStoreIds(), static fn (int $id): bool => $id !== $current));
@@ -298,6 +347,30 @@ final class BackupStoreManager
         }
 
         return ['driver' => $driver, 'location' => $store['location'], 'credentials' => $credentials];
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $change
+     * @return T
+     */
+    private function exclusively(callable $change): mixed
+    {
+        $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
+        try {
+            $lock->block(max(0, Payload::int(config('community.backup_store_wait')) ?? 30));
+        } catch (LockTimeoutException) {
+            abort(409, self::BUSY);
+        }
+
+        try {
+            $this->defaults->reload();
+
+            return $change();
+        } finally {
+            $lock->release();
+        }
     }
 
     private static function refused(string $message): ValidationException

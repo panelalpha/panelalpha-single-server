@@ -40,6 +40,15 @@ final class BackupDefaults
     public function __construct(private readonly PanelSettings $settings) {}
 
     /**
+     * Read the settings again: another request or worker may have changed the
+     * store since this one first read them.
+     */
+    public function reload(): void
+    {
+        $this->settings->reload();
+    }
+
+    /**
      * The Engine container id of the saved store, or null when none was saved.
      */
     public function storeId(): ?int

@@ -162,6 +162,8 @@ class BackupServiceGapsTest extends TestCase
             'engine.example.com/api/projects/site1/backups/5/restore' => Http::response(['data' => $this->engineBackup()], 202),
             // Engine: core/app/Http/Controllers/User/BackupController.php:137 -> BackupController::show (the parts the restore may ask for)
             'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup()]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index (no restore of the project runs)
+            'engine.example.com/api/projects/site1/backups' => Http::response(['data' => []]),
         ]);
 
         $this->service()->restore($application, 5, $params);

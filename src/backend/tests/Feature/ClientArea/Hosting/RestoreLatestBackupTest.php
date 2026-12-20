@@ -221,6 +221,28 @@ class RestoreLatestBackupTest extends TestCase
         $this->assertNoRestoreSent();
     }
 
+    public function test_a_restore_by_id_is_refused_while_another_restore_runs(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $backups = [
+            $this->engineBackup(4, '2026-10-10T12:00:00.000000Z'),
+            $this->engineBackup(3, '2026-10-09T12:00:00.000000Z', ['async_status' => ['backup' => 'completed', 'restore' => 'running']]),
+        ];
+        // Engine: core/app/Http/Controllers/User/BackupController.php:147 -> BackupController::show
+        Http::fake([self::BACKUPS.'/4' => Http::response(['data' => $backups[0]])]);
+        $this->fakeEngine($backups);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:143
+        // CA reads: src/frontend/client-area/src/views/projects/project/backups/backup-actions.ts:166 (message)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/backups/4/restore", ['restoreDatabase' => true, 'confirm' => true])
+            ->assertStatus(422)
+            ->assertJsonPath('message', BackupService::RESTORE_IN_PROGRESS);
+
+        $this->assertNoRestoreSent();
+    }
+
     public function test_restore_latest_is_refused_without_a_backup_to_restore(): void
     {
         $user = User::factory()->create();

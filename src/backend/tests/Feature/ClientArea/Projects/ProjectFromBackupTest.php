@@ -17,6 +17,7 @@ use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -181,7 +182,24 @@ class ProjectFromBackupTest extends TestCase
         Queue::assertPushed(WatchRestoreIntoJob::class, static fn (WatchRestoreIntoJob $job): bool => $job->applicationId === $created->id);
     }
 
-    public function test_a_taken_name_is_tried_again_with_a_suffix(): void
+    /**
+     * @return array<string, array{array<string, mixed>, int}>
+     */
+    public static function refusedNames(): array
+    {
+        return [
+            // Engine: core/app/Lib/Project/ProjectCreator.php:639 -> ProblemException::one($nameField, 'name_taken', …)
+            'taken' => [['message' => 'The name is taken.', 'errors' => ['new_username' => ['The name is taken.']], 'problems' => [['field' => 'new_username', 'code' => 'name_taken', 'message' => 'The name is taken.']]], 422],
+            // Engine: core/app/Exceptions/ProjectBusyException.php:93 -> deleting (409 `project_busy`, thrown by Lib/Project/NameBeingDeleted.php)
+            'still being deleted' => [['message' => "Project 'shop' is being deleted. Wait for it to finish.", 'problems' => [['code' => 'project_busy']]], 409],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $refusal
+     */
+    #[DataProvider('refusedNames')]
+    public function test_a_refused_name_is_tried_again_with_a_suffix(array $refusal, int $status): void
     {
         Queue::fake();
         $user = User::factory()->create();
@@ -191,8 +209,8 @@ class ProjectFromBackupTest extends TestCase
             // Engine: core/app/Http/Controllers/User/BackupController.php:135 -> BackupController::show
             'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5)]),
             'engine.example.com/api/projects/site1/backups/5/restore-into' => Http::sequence()
-                // Engine: core/app/Lib/Project/ProjectCreator.php:639 -> ProblemException::one($nameField, 'name_taken', …)
-                ->push(['message' => 'The name is taken.', 'errors' => ['new_username' => ['The name is taken.']], 'problems' => [['field' => 'new_username', 'code' => 'name_taken', 'message' => 'The name is taken.']]], 422)
+                // Engine: core/app/Lib/Project/ProjectCreator.php:639 -> a refusal of the name, from refusedNames()
+                ->push($refusal, $status)
                 // Engine: core/app/Http/Controllers/User/BackupController.php:264 -> BackupController::restoreInto (202, UserResource + task_id)
                 ->push(['data' => $this->engineProject(12, 'shop1234', ['domain' => 'shop.example.org', 'status' => 'pending']), 'task_id' => 78], 202),
         ]);
