@@ -152,6 +152,9 @@ final class ApplicationQueryRule implements Rule
         // `panel:import-1x`: writes the mirror rows of a PanelAlpha 1.x
         // panel's projects, off the request path, for no user in particular.
         'App\\Support\\Import1x\\Importer',
+        // `panel:import-1x --wp-cloud-stagings`: links the imported WP Cloud
+        // staging projects to their live ones, for no user in particular.
+        'App\\Support\\Import1x\\WpCloudStagings',
     ];
 
     /**
