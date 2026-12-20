@@ -33,8 +33,7 @@ final class DefaultEngineCallSitesTest extends TestCase
         'packages/admin-area-controller/src/Tasks/EngineTasks.php' => [1, "A bare task id is the default Engine's (Pro's contract)."],
         'packages/admin-area-controller/src/Http/Presenters/TaskPresenter.php' => [1, 'The fallback for a task without its engine_id.'],
         'packages/admin-area-controller/src/Settings/AdminAreaAddressMove.php' => [1, "It routes the panel's own project, on the panel's own Engine."],
-        'packages/admin-area-controller/src/Http/Controllers/Wizard/WizardStepsController.php' => [1, "The server step names the panel's own Engine."],
-        'packages/admin-area-controller/src/Http/Controllers/Wizard/WizardController.php' => [1, "The finished wizard names the panel's own Engine after the company (single server only)."],
+        'packages/admin-area-controller/src/Wizard/WizardServer.php' => [1, "The first-run wizard's server is the panel's own Engine: its summary, server step, plans and the single-server name step."],
         'packages/admin-area-controller/src/Engines/SingleEngineRegistry.php' => [2, "Pro's registry: one Engine."],
         'packages/admin-area-controller/src/Console/TelemetryHourlyCommand.php' => [1, "Telemetry reports the panel's own Engine (still open)."],
         'packages/admin-area-controller/src/Servers/EngineVersionCheck.php' => [1, "The servers list's newest Engine release is the Hub's, as the panel's own Engine reads it; each server's own check asks its Engine."],
@@ -60,8 +59,8 @@ final class DefaultEngineCallSitesTest extends TestCase
         'packages/community/src/Jobs/DiscardUnusedBackupStores.php' => [1, 'Community only: one Engine.'],
         'packages/community/src/Tasks/EngineTaskList.php' => [2, 'Community only: one Engine (the list and a task\'s log).'],
         // edition-multi
+        'packages/edition-multi/src/Engines/EnginePlacement.php' => [1, 'Placement: the default server of a plan of no group, only when it passes the same capacity, maintenance and health checks.'],
         'packages/edition-multi/src/Engines/LicensedEngineResolver.php' => [1, 'The resolver contract itself: it hands the call to the single- or many-Engine resolver the licence gives (PA-471 M1).'],
-        'packages/edition-multi/src/Engines/MultiEngineRegistry.php' => [1, 'Placement: the default server of a plan of no group, only when it passes the same capacity, maintenance and health checks.'],
     ];
 
     public function test_every_default_engine_call_is_decided(): void

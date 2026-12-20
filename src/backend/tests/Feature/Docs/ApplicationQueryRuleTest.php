@@ -249,6 +249,7 @@ final class ApplicationQueryRuleTest extends RuleTestCase
             'PanelAlpha\\AdminAreaController\\Projects\\ProjectUsageQueries',
             'PanelAlpha\\AdminAreaController\\Monitoring\\MonitoredProjects',
             'App\\Support\\Import1x\\Importer',
+            'App\\Support\\Import1x\\WpCloudStagings',
         ], ApplicationQueryRule::EXCLUDED_CLASSES);
 
         $this->assertSame([

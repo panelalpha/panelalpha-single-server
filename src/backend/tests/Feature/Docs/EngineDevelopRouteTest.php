@@ -106,6 +106,13 @@ final class EngineDevelopRouteTest extends TestCase
      */
     private const PANEL_EDITION_PATHS = ['system/panel-edition'];
 
+    /**
+     * Project paths no Engine serves: a WordPress site's edge cache, which
+     * only a WP Cloud server of the Multi edition has and answers through its
+     * transport (`EdgeCacheApi`). The Client Area asks a WP Cloud project only.
+     */
+    private const WP_CLOUD_EDGE_CACHE_PATHS = ['edge-cache', 'edge-cache/purge', 'edge-cache/defensive-mode'];
+
     public function test_every_engine_path_the_panel_calls_exists_on_the_required_engine(): void
     {
         $routes = $this->routes();
@@ -146,6 +153,9 @@ final class EngineDevelopRouteTest extends TestCase
                 continue;
             }
             if ($scope === 'global' && in_array($path, self::PANEL_EDITION_PATHS, true)) {
+                continue;
+            }
+            if ($scope === 'project' && in_array($path, self::WP_CLOUD_EDGE_CACHE_PATHS, true)) {
                 continue;
             }
             if (! self::exists($list, $path, $scope)) {
