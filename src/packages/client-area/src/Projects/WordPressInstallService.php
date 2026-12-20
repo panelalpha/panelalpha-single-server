@@ -17,6 +17,7 @@ use PanelAlpha\ClientArea\Jobs\WordPress\InstallFromTemplateJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Onboarding\WordPressVersionPhpGuard;
 use PanelAlpha\ClientArea\Provisioning\TemplateSource;
 use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -47,10 +48,16 @@ final class WordPressInstallService
 
     public const NO_ADMIN_EMAIL = 'The WordPress administrator email is required.';
 
-    /** The administrator login the Engine takes for a site made from a template in the template store. */
-    public const string TEMPLATE_ADMIN_USER = '/^[A-Za-z0-9 _.@-]{1,60}$/';
+    /**
+     * An administrator login WordPress keeps as typed: `sanitize_user()` strict
+     * strips other characters, trims and joins runs of spaces, and a login
+     * without a letter, digit or underscore leaves an empty nicename, so
+     * `wp_insert_user()` creates no administrator. The Engine takes the same
+     * characters for a site made from a template in the template store.
+     */
+    public const string TEMPLATE_ADMIN_USER = '/^(?=.*[A-Za-z0-9_])(?! )(?!.* $)(?!.*  )[A-Za-z0-9 _.@-]{1,60}$/';
 
-    public const string TEMPLATE_ADMIN_USER_REFUSED = 'The administrator username may hold letters, digits, spaces and the characters _ . @ - only, 60 at most.';
+    public const string TEMPLATE_ADMIN_USER_REFUSED = 'The administrator username needs a letter, a digit or an underscore, and may hold letters, digits, single spaces and the characters _ . @ - only, 60 at most.';
 
     /** The Engine's `ValidatesMysqlName` message (core/app/Http/Requests/Concerns/ValidatesMysqlName.php:23). */
     public const DB_NAME_INVALID = 'Database name must start with a letter, underscore or hyphen and can only contain letters, numbers, underscores and hyphens.';
@@ -77,6 +84,7 @@ final class WordPressInstallService
         private readonly ServiceOnboarding $onboarding,
         private readonly OnboardingTemplate $templates,
         private readonly WordPressInstallDefaults $defaults,
+        private readonly WordPressVersionPhpGuard $phpGuard,
     ) {}
 
     /**
@@ -121,13 +129,58 @@ final class WordPressInstallService
      */
     private function startLocked(Authenticatable $user, Application $application, array $params, ?string $siteName): Application
     {
+        self::refuseStart($application);
+        $existing = $application->wordpressInstall;
+        $service = $this->services->ofApplication($application);
+        $this->assertInstallType($service, Payload::nullableString($params['install_type'] ?? null));
+
+        $title = $this->siteTitle($user, $service, $application, $params, $siteName);
+        $admin = self::admin($user, $params);
+        $values = $this->installValues($service, $user, $params);
+
+        $template = $this->template($application, $service, $params);
+        if ($template !== null) {
+            return $this->startFromAnyTemplate($application, $template, $params, $title, $values['language'], $admin);
+        }
+
+        $this->phpGuard->assertRunsOnProjectPhp($application, $values['version']);
+        // A failed run may have left a database and user the Engine has not dropped yet.
+        $install = $this->installParams($application, $service, $params, $title, $values, $admin)
+            + array_intersect_key($existing->params ?? [], array_flip([InstallWordPressJob::CREATED, InstallWordPressJob::TO_DROP]));
+
+        return $this->queueInstall($application, $install, $title);
+    }
+
+    /**
+     * The plan's language and version where it decides them, and the plan's
+     * default theme over the form's.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{language: string|null, version: string|null, theme: string|null}
+     */
+    private function installValues(HostingService $service, Authenticatable $user, array $params): array
+    {
+        return $this->defaults->resolve($service, $user, [
+            'language' => Payload::nullableString($params['language'] ?? null),
+            'version' => Payload::nullableString($params['version'] ?? null),
+            'theme' => Payload::nullableString($params['theme'] ?? null),
+        ]);
+    }
+
+    /**
+     * Only the project the domain step created for this install is a target:
+     * it carries the `onboarding_at` marker and nothing deployed into it yet
+     * (ClassicOnboardingState). Any other project the caller names - its
+     * domain is another site - is refused, as is one whose install runs or
+     * finished.
+     *
+     * @throws ValidationException
+     */
+    private static function refuseStart(Application $application): void
+    {
         if ($application->isContainer()) {
             throw ValidationException::withMessages([self::NOT_CLASSIC]);
         }
-        // Only the project the domain step created for this install is a
-        // target: it carries the `onboarding_at` marker and nothing deployed
-        // into it yet (ClassicOnboardingState). Any other project the caller
-        // names - its domain is another site - is refused.
         if (! ClassicOnboardingState::isUntouchedOnboardingProject($application)) {
             throw ValidationException::withMessages([self::NOT_NEW_SITE]);
         }
@@ -135,91 +188,139 @@ final class WordPressInstallService
         if ($existing !== null && $existing->status !== WordPressInstall::FAILED) {
             throw ValidationException::withMessages([self::ALREADY_INSTALLING]);
         }
-        $service = $this->services->ofApplication($application);
-        $this->assertInstallType($service, Payload::nullableString($params['install_type'] ?? null));
+    }
 
-        // The plan names the site; the default is the domain.
+    /**
+     * The plan names the site; the default is the domain.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function siteTitle(Authenticatable $user, HostingService $service, Application $application, array $params, ?string $siteName): string
+    {
         $title = $siteName ?? $this->onboarding->siteName($service, Payload::nullableString($params['name'] ?? null), $this->siteNames($user));
 
+        return $title === null || trim($title) === '' ? (string) $application->domain : trim($title);
+    }
+
+    /**
+     * The site's administrator: the form's, or `admin` with the user's e-mail
+     * and a generated password, kept as WordPress's sign-in checks it.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{admin_user: string, admin_email: string, admin_password: string}
+     *
+     * @throws ValidationException no admin e-mail
+     */
+    private static function admin(Authenticatable $user, array $params): array
+    {
         $email = Payload::nullableString($params['admin_email'] ?? null) ?? Payload::nullableString(data_get($user, 'email'));
         if ($email === null || $email === '') {
             throw ValidationException::withMessages(['admin_email' => [self::NO_ADMIN_EMAIL]]);
         }
-        $email = self::wordpressEmail($email);
 
-        $domain = (string) $application->domain;
+        return [
+            'admin_user' => self::filled($params['admin_username'] ?? null, 'admin'),
+            'admin_email' => self::wordpressEmail($email),
+            'admin_password' => WordPressPassword::asSignInChecksIt(self::filled($params['admin_password'] ?? null, Str::password(16, symbols: false))),
+        ];
+    }
+
+    /**
+     * The site address: the form's protocol (https by default) and the
+     * project's domain.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private static function siteUrl(Application $application, array $params): string
+    {
+        return (Payload::nullableString($params['protocol'] ?? null) ?? 'https://').$application->domain;
+    }
+
+    /**
+     * The description the user gave the AI site builders: kept for the paid
+     * edition's onboarding solution, which builds the site from it.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private static function siteDescription(array $params): string
+    {
+        return Payload::string($params['site_description'] ?? null);
+    }
+
+    /**
+     * A site made from a template project or a stored template.
+     *
+     * The Engine's own rule for the administrator of a site made from a
+     * stored template is told on the form's field before anything is sent (a
+     * plain install's login goes through WP-CLI and keeps its own).
+     * Engine: core/app/Lib/Project/Create/CreateBody.php:399 (`source.wordpress.admin_user`)
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array{admin_user: string, admin_email: string, admin_password: string}  $admin
+     *
+     * @throws ValidationException
+     */
+    private function startFromAnyTemplate(Application $application, Application|TemplateSource $template, array $params, string $title, ?string $language, array $admin): Application
+    {
+        $url = self::siteUrl($application, $params);
+        $locale = self::locale($language);
+        if ($template instanceof Application) {
+            return $this->startFromTemplate($application, $template, $title, $url, $locale, self::siteDescription($params), $admin);
+        }
+        if (preg_match(self::TEMPLATE_ADMIN_USER, $admin['admin_user']) !== 1) {
+            throw ValidationException::withMessages(['admin_username' => [self::TEMPLATE_ADMIN_USER_REFUSED]]);
+        }
+
+        return $this->startFromStoredTemplate($application, $template, [
+            'url' => $url,
+            'title' => $title,
+            'locale' => $locale,
+            'site_description' => self::siteDescription($params),
+        ], $admin);
+    }
+
+    /**
+     * What {@see InstallWordPressJob} installs. The advanced form's database
+     * name, when the plan's form offers it; otherwise the job generates one.
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array{language: string|null, version: string|null, theme: string|null}  $values
+     * @param  array{admin_user: string, admin_email: string, admin_password: string}  $admin
+     * @return array<string, mixed>
+     */
+    private function installParams(Application $application, HostingService $service, array $params, string $title, array $values, array $admin): array
+    {
         $dir = trim(Payload::string($params['dir'] ?? ''), '/');
-        $title = $title === null || trim($title) === '' ? $domain : trim($title);
-
-        // The plan's language and version where it decides them, and the
-        // plan's default theme over the form's.
-        $values = $this->defaults->resolve($service, $user, [
-            'language' => Payload::nullableString($params['language'] ?? null),
-            'version' => Payload::nullableString($params['version'] ?? null),
-            'theme' => Payload::nullableString($params['theme'] ?? null),
-        ]);
-        $locale = self::locale($values['language']);
-
-        // The description the user gave the AI site builders: kept for the
-        // paid edition's onboarding solution, which builds the site from it.
-        $description = Payload::string($params['site_description'] ?? null);
-
-        $template = $this->template($application, $service, $params);
-        if ($template instanceof TemplateSource) {
-            // The Engine's own rule for the administrator of a site made from
-            // a template, told on the form's field before anything is sent
-            // (a plain install's login goes through WP-CLI and keeps its own).
-            // Engine: core/app/Lib/Project/Create/CreateBody.php:399 (`source.wordpress.admin_user`)
-            if (preg_match(self::TEMPLATE_ADMIN_USER, self::filled($params['admin_username'] ?? null, 'admin')) !== 1) {
-                throw ValidationException::withMessages(['admin_username' => [self::TEMPLATE_ADMIN_USER_REFUSED]]);
-            }
-
-            return $this->startFromStoredTemplate($application, $template, [
-                'url' => (Payload::nullableString($params['protocol'] ?? null) ?? 'https://').$domain,
-                'title' => $title,
-                'locale' => $locale,
-                'site_description' => $description,
-            ], [
-                'admin_user' => self::filled($params['admin_username'] ?? null, 'admin'),
-                'admin_email' => $email,
-                'admin_password' => self::filled($params['admin_password'] ?? null, Str::password(16, symbols: false)),
-            ]);
-        }
-        if ($template !== null) {
-            return $this->startFromTemplate($application, $template, $title, (Payload::nullableString($params['protocol'] ?? null) ?? 'https://').$domain, $locale, $description, [
-                'admin_user' => self::filled($params['admin_username'] ?? null, 'admin'),
-                'admin_email' => $email,
-                'admin_password' => self::filled($params['admin_password'] ?? null, Str::password(16, symbols: false)),
-            ]);
-        }
         $version = $values['version'];
 
-        $install = [
-            'url' => (Payload::nullableString($params['protocol'] ?? null) ?? 'https://').$domain.($dir === '' ? '' : '/'.$dir),
+        return [
+            'url' => self::siteUrl($application, $params).($dir === '' ? '' : '/'.$dir),
             'title' => $title,
-            'admin_user' => self::filled($params['admin_username'] ?? null, 'admin'),
-            'admin_email' => $email,
-            'admin_password' => self::filled($params['admin_password'] ?? null, Str::password(16, symbols: false)),
-            'locale' => $locale,
+            ...$admin,
+            'locale' => self::locale($values['language']),
             'version' => $version === null || $version === '' || $version === 'latest' ? null : $version,
             'dir' => $dir,
             'db_prefix' => self::filled($params['db_prefix'] ?? null, 'wp_'),
-            // The advanced form's database name, when the plan's form offers
-            // it; otherwise the job generates one.
             'db_name' => $this->databaseName($application, $service, $params),
             'theme' => $values['theme'],
-            'site_description' => $description,
+            'site_description' => self::siteDescription($params),
         ];
-        // A failed run may have left a database and user the Engine has not dropped yet.
-        $install += array_intersect_key($existing->params ?? [], array_flip([InstallWordPressJob::CREATED, InstallWordPressJob::TO_DROP]));
+    }
 
+    /**
+     * Not active before WordPress answers: the account serves a placeholder
+     * until the install ends, which settles the status again
+     * (ApplicationSynchronizer::settleInstalled(); a failed one leaves it to
+     * the next sync).
+     *
+     * @param  array<string, mixed>  $install
+     */
+    private function queueInstall(Application $application, array $install, string $title): Application
+    {
         WordPressInstall::query()->updateOrCreate(
             ['application_id' => $application->id],
             ['status' => WordPressInstall::IN_PROGRESS, 'params' => $install, 'error' => null],
         );
-        // Not active before WordPress answers: the account serves a
-        // placeholder until the install ends, which settles the status again
-        // (ApplicationSynchronizer::settleInstalled(); a failed one leaves it to the next sync).
         $application->forceFill(['site_name' => $title] + ($application->status === 'active' ? ['status' => 'pending'] : []))->save();
         $application->unsetRelation('wordpressInstall');
 

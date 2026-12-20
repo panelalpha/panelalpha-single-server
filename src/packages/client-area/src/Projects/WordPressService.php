@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -19,7 +20,7 @@ use PanelAlpha\ClientArea\Contracts\ProjectFeaturedItems;
 use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\Hosting\BackupService;
 use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
-use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\WordPressConstants;
 use PanelAlpha\ClientArea\Http\Presenters\WordPress\PluginPresenter;
 use PanelAlpha\ClientArea\Http\Presenters\WordPress\ThemePresenter;
 use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
@@ -71,6 +72,12 @@ final class WordPressService
      * removes may be left behind. The reason is WordPress's, as one plain sentence ({@see self::uninstallWarning()}).
      */
     public const UNINSTALL_DID_NOT_RUN = "The plugin '%s' was deleted, but its uninstall did not run, so settings it keeps may be left behind. %s";
+
+    /**
+     * A delete WordPress did not carry out: the plugin is still listed afterwards, so the panel
+     * says so instead of "Plugin has been deleted".
+     */
+    public const PLUGIN_STILL_INSTALLED = "The plugin '%s' is still installed: WordPress did not delete it. Try again, or remove its folder from wp-content/plugins.";
 
     public function __construct(
         private readonly PluginPresenter $plugins,
@@ -741,7 +748,7 @@ final class WordPressService
         // A plugin missing from WordPress (e.g. a failed install) answers success and
         // drops its stale status row instead of failing in WP-CLI.
         if (! $this->pluginInstalled($api, $application, $plugin)) {
-            $this->forgetPluginStatus($application, $plugin);
+            $this->forgetAsyncStatus($application, WordPressAsyncStatus::PLUGIN, $plugin);
 
             return;
         }
@@ -750,34 +757,69 @@ final class WordPressService
     }
 
     /**
+     * A plugin missing from WordPress is not deleted again, and the plugin's
+     * status row goes in both cases. The plugin list decides over a `false`
+     * installed check: a plugin WordPress lists is deleted, never only its
+     * row.
+     *
      * @return string|null the panel's sentence when the plugin's files were deleted but its uninstall did not run
      *                     (a plugin that breaks the site when loaded): its settings, dropins or constants may be left
      *                     behind
      */
     public function deletePlugin(Application $application, string $plugin): ?string
     {
+        $this->refuseWhileInstalling($application, WordPressAsyncStatus::PLUGIN, $plugin);
         $api = $this->api($application);
         $warning = null;
 
-        // A plugin missing from WordPress is not deleted again, and the plugin's status
-        // row goes in both cases.
-        if ($this->pluginInstalled($api, $application, $plugin)) {
-            $message = Payload::nullableString(Payload::object($api->deletePlugin($application->engineProject(), $plugin)->json('data'))['message'] ?? null);
-            // Engine `Plugins::deleteWithoutUninstall()`: "Plugin '<slug>' was deleted, but its uninstall did not run: …".
-            if ($message !== null && str_contains($message, 'uninstall did not run')) {
-                $warning = self::uninstallWarning($plugin, $message);
-            }
-        } elseif ($this->asyncInstallRunning($application, WordPressAsyncStatus::PLUGIN, $plugin)) {
-            // Nothing to delete yet: the queued install puts the plugin in place a moment later.
-            throw new EngineRequestException(409, "The plugin '{$plugin}' is still being installed. Delete it when the install has finished.");
-        } elseif (! $this->hasPluginStatus($application, $plugin)) {
-            // Neither in WordPress nor a row of a failed install to clear: 404, as an update of it answers.
-            throw new EngineRequestException(404, "The plugin '{$plugin}' is not installed.");
+        if ($this->pluginInstalled($api, $application, $plugin) || $this->pluginListed($api, $application, $plugin)) {
+            $warning = $this->deleteInstalledPlugin($api, $application, $plugin);
+        } else {
+            $this->refuseUnknownPlugin($application, $plugin);
         }
 
-        $this->forgetPluginStatus($application, $plugin);
+        $this->forgetAsyncStatus($application, WordPressAsyncStatus::PLUGIN, $plugin);
 
         return $warning;
+    }
+
+    /**
+     * The Engine's `Plugins::deleteWithoutUninstall()` answers "Plugin '<slug>' was deleted, but its uninstall did
+     * not run: …".
+     *
+     * @return string|null the panel's sentence when the uninstall did not run
+     */
+    private function deleteInstalledPlugin(WordPressApi $api, Application $application, string $plugin): ?string
+    {
+        $message = Payload::nullableString(Payload::object($api->deletePlugin($application->engineProject(), $plugin)->json('data'))['message'] ?? null);
+        $this->deleteLeftoverPlugin($api, $application, $plugin);
+
+        return $message !== null && str_contains($message, 'uninstall did not run') ? self::uninstallWarning($plugin, $message) : null;
+    }
+
+    /**
+     * A queued or running install would put the plugin or theme (back) in place a moment after the delete, also a
+     * forced reinstall of one WordPress has.
+     *
+     * @throws EngineRequestException 409
+     */
+    private function refuseWhileInstalling(Application $application, string $type, string $name): void
+    {
+        if ($this->asyncInstallRunning($application, $type, $name)) {
+            throw new EngineRequestException(409, "The {$type} '{$name}' is still being installed. Delete it when the install has finished.");
+        }
+    }
+
+    /**
+     * A plugin neither in WordPress nor with a row of a failed install to clear: 404, as an update of it answers.
+     *
+     * @throws EngineRequestException 404
+     */
+    private function refuseUnknownPlugin(Application $application, string $plugin): void
+    {
+        if (! $this->hasAsyncStatus($application, WordPressAsyncStatus::PLUGIN, $plugin)) {
+            throw new EngineRequestException(404, "The plugin '{$plugin}' is not installed.");
+        }
     }
 
     /**
@@ -800,13 +842,12 @@ final class WordPressService
         return sprintf(self::UNINSTALL_DID_NOT_RUN, $plugin, $friendly ?? $reason);
     }
 
-    private function hasPluginStatus(Application $application, string $plugin): bool
+    /**
+     * Whether the plugin or theme has a status row (a failed or stale install the list still shows).
+     */
+    private function hasAsyncStatus(Application $application, string $type, string $name): bool
     {
-        return WordPressAsyncStatus::query()
-            ->where('application_id', $application->id)
-            ->where('type', WordPressAsyncStatus::PLUGIN)
-            ->where('name', $plugin)
-            ->exists();
+        return $this->asyncStatuses($application, $type, $name)->exists();
     }
 
     /**
@@ -836,15 +877,71 @@ final class WordPressService
     }
 
     /**
-     * Drop the plugin's status row.
+     * `wp plugin uninstall` answers success and leaves the files when the plugin's own uninstall.php exits, as many
+     * do when they are not run from wp-admin's Delete (Disable Blog: `check_ajax_referer()`), and the Engine's delete
+     * passes that success on. A plugin WordPress still lists after it is deleted without its
+     * uninstall and without loading any plugin, as the Engine deletes one whose uninstall fails. What WP-CLI answers
+     * is not trusted: the controller reads the list again and says so when the plugin is still there.
      */
-    private function forgetPluginStatus(Application $application, string $plugin): void
+    private function deleteLeftoverPlugin(WordPressApi $api, Application $application, string $plugin): void
     {
-        WordPressAsyncStatus::query()
+        if (! $this->pluginListed($api, $application, $plugin)) {
+            return;
+        }
+
+        try {
+            $api->command($application->engineProject(), ['plugin', 'delete', $plugin, '--skip-plugins', '--skip-themes']);
+        } catch (EngineException|EngineValidationException $e) {
+            Log::warning('The leftover plugin could not be deleted.', ['application' => $application->id, 'plugin' => $plugin, 'message' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Whether WordPress lists the plugin (`GET wp/plugins`). A list the Engine
+     * cannot give counts as not listed, so the installed check alone decides,
+     * as before.
+     */
+    private function pluginListed(WordPressApi $api, Application $application, string $plugin): bool
+    {
+        try {
+            $rows = $api->plugins($application->engineProject());
+        } catch (EngineException|EngineValidationException) {
+            return false;
+        }
+
+        return self::lists($rows, $plugin);
+    }
+
+    /**
+     * Whether a plugin list (the Engine's rows or the presented ones) has a row named `$plugin`.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     */
+    public static function lists(array $rows, string $plugin): bool
+    {
+        foreach ($rows as $row) {
+            if (($row['name'] ?? null) === $plugin) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function forgetAsyncStatus(Application $application, string $type, string $name): void
+    {
+        $this->asyncStatuses($application, $type, $name)->delete();
+    }
+
+    /**
+     * @return Builder<WordPressAsyncStatus>
+     */
+    private function asyncStatuses(Application $application, string $type, string $name): Builder
+    {
+        return WordPressAsyncStatus::query()
             ->where('application_id', $application->id)
-            ->where('type', WordPressAsyncStatus::PLUGIN)
-            ->where('name', $plugin)
-            ->delete();
+            ->where('type', $type)
+            ->where('name', $name);
     }
 
     public function activateTheme(Application $application, string $theme): void
@@ -854,24 +951,38 @@ final class WordPressService
 
     public function deleteTheme(Application $application, string $theme): void
     {
+        $this->refuseWhileInstalling($application, WordPressAsyncStatus::THEME, $theme);
         $api = $this->api($application);
         $themes = $this->installedThemes($api, $application);
 
         if ($themes !== null) {
-            if (($themes[$theme] ?? null) === 'active') {
-                throw ValidationException::withMessages(['theme' => [self::ACTIVE_THEME_REFUSAL]]);
-            }
-
-            // WP-CLI answers success for a theme it does not have, so a delete of one WordPress does not list is
-            // refused here (a queued install would bring it back, a missing one would read as deleted).
-            if (! array_key_exists($theme, $themes)) {
-                throw $this->asyncInstallRunning($application, WordPressAsyncStatus::THEME, $theme)
-                    ? new EngineRequestException(409, "The theme '{$theme}' is still being installed. Delete it when the install has finished.")
-                    : new EngineRequestException(404, "The theme '{$theme}' is not installed.");
-            }
+            $this->refuseUndeletableTheme($application, $themes, $theme);
         }
 
-        $api->deleteTheme($application->engineProject(), $theme);
+        if ($themes === null || array_key_exists($theme, $themes)) {
+            $api->deleteTheme($application->engineProject(), $theme);
+        }
+        $this->forgetAsyncStatus($application, WordPressAsyncStatus::THEME, $theme);
+    }
+
+    /**
+     * WP-CLI never deletes the active theme, and answers success for a theme it does not have, so a theme
+     * WordPress does not list is never sent to it. Its failed or stale install row is cleared, as a plugin's is;
+     * with no row at all there is nothing to delete.
+     *
+     * @param  array<string, string>  $themes  name => status
+     *
+     * @throws ValidationException|EngineRequestException 404 when there is nothing to clear
+     */
+    private function refuseUndeletableTheme(Application $application, array $themes, string $theme): void
+    {
+        if (($themes[$theme] ?? null) === 'active') {
+            throw ValidationException::withMessages(['theme' => [self::ACTIVE_THEME_REFUSAL]]);
+        }
+
+        if (! array_key_exists($theme, $themes) && ! $this->hasAsyncStatus($application, WordPressAsyncStatus::THEME, $theme)) {
+            throw new EngineRequestException(404, "The theme '{$theme}' is not installed.");
+        }
     }
 
     /**
@@ -1333,7 +1444,7 @@ final class WordPressService
         }
 
         $value = Payload::string($params['value'] ?? null);
-        if ($value === ServerAccountService::wordPressConstant($application, $constant)) {
+        if ($value === WordPressConstants::get($application, $constant)) {
             return;
         }
 

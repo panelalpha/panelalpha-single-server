@@ -127,6 +127,10 @@ class WordPressRouteMatrixTest extends TestCase
             'debug.update' => ['PUT', 'projects/{application}/wordpress/debug-mode', 'wordpress.manage_debug_mode'],
             'indexing.show' => ['GET', 'projects/{application}/wordpress/search-engine-indexing', null],
             'indexing.update' => ['PUT', 'projects/{application}/wordpress/search-engine-indexing', 'wordpress.manage_search_engine_indexing'],
+            'edge_cache.show' => ['GET', 'projects/{application}/wordpress/edge-cache', null],
+            'edge_cache.update' => ['PUT', 'projects/{application}/wordpress/edge-cache', 'wordpress.manage_edge_cache'],
+            'edge_cache.purge' => ['PUT', 'projects/{application}/wordpress/edge-cache/purge', 'wordpress.manage_edge_cache'],
+            'edge_cache.defensive_mode' => ['PUT', 'projects/{application}/wordpress/edge-cache/defensive-mode', 'wordpress.manage_edge_cache'],
             'auto_update.show' => ['GET', 'projects/{application}/wordpress/auto-update', null],
             'auto_update.update' => ['PUT', 'projects/{application}/wordpress/auto-update', 'wordpress.manage_auto_update'],
             'plugins.index' => ['GET', 'projects/{application}/wordpress/plugins', 'wordpress.manage_plugins'],
@@ -232,6 +236,11 @@ class WordPressRouteMatrixTest extends TestCase
             // The secret reveal answers 423 (password confirmation) before it
             // ever reaches the Engine for a session that has not confirmed.
             'projects/{application}/secrets/reveal',
+            // The Edge Cache answers its 422 before the Engine: only a WP Cloud
+            // server has one (EdgeCacheTest).
+            'projects/{application}/wordpress/edge-cache',
+            'projects/{application}/wordpress/edge-cache/purge',
+            'projects/{application}/wordpress/edge-cache/defensive-mode',
         ];
 
         $cases = [];
@@ -475,6 +484,10 @@ class WordPressRouteMatrixTest extends TestCase
             'projects/{application}/wordpress/maintenance-mode',
             'projects/{application}/wordpress/debug-mode',
             'projects/{application}/wordpress/search-engine-indexing' => ['status' => true],
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/edge-cache/edge-cache.api.ts:19
+            'projects/{application}/wordpress/edge-cache' => ['status' => true],
+            // CA: src/frontend/client-area/src/views/projects/project/advanced/edge-cache/edge-cache.api.ts:29
+            'projects/{application}/wordpress/edge-cache/defensive-mode' => ['status' => true, 'ttl' => 1800],
             // CA: src/frontend/client-area/src/views/projects/project/advanced/auto-updates/auto-updates.api.ts:40
             'projects/{application}/wordpress/auto-update' => ['auto_update' => 1, 'auto_update_plugins' => 1, 'auto_update_themes' => 1],
             // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-config/wordpress-config.api.ts:29

@@ -12,6 +12,7 @@
 
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Project\BackupController;
+use PanelAlpha\ClientArea\Http\Controllers\Project\EdgeCacheController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressMcpController;
 use PanelAlpha\ClientArea\Http\Middleware\RefuseWhileProjectReplaced;
@@ -53,6 +54,21 @@ Route::prefix('projects/{application}')
         Route::put('/wordpress/search-engine-indexing', [WordPressController::class, 'setSearchEngineIndexing'])
             ->middleware(['privilege:wordpress.manage_search_engine_indexing', 'privilege:wordpress.manage_security', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.indexing.update');
+
+        // The Edge Cache page (old `EdgeCacheController`): WP Cloud only, a
+        // project on another server is refused with a 422. The read stays
+        // unprivileged; the writes need `wordpress.manage_edge_cache`.
+        Route::get('/wordpress/edge-cache', [EdgeCacheController::class, 'show'])
+            ->name('client-area.projects.wordpress.edge_cache.show');
+        Route::put('/wordpress/edge-cache', [EdgeCacheController::class, 'update'])
+            ->middleware('privilege:wordpress.manage_edge_cache')
+            ->name('client-area.projects.wordpress.edge_cache.update');
+        Route::put('/wordpress/edge-cache/purge', [EdgeCacheController::class, 'purge'])
+            ->middleware('privilege:wordpress.manage_edge_cache')
+            ->name('client-area.projects.wordpress.edge_cache.purge');
+        Route::put('/wordpress/edge-cache/defensive-mode', [EdgeCacheController::class, 'defensiveMode'])
+            ->middleware('privilege:wordpress.manage_edge_cache')
+            ->name('client-area.projects.wordpress.edge_cache.defensive_mode');
 
         Route::get('/wordpress/auto-update', [WordPressController::class, 'autoUpdate'])
             ->name('client-area.projects.wordpress.auto_update.show');

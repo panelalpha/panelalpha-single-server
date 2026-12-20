@@ -30,6 +30,7 @@ use PanelAlpha\ClientArea\Projects\ProjectSecrets;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Projects\WordPressService;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\DemoMode;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
@@ -59,7 +60,7 @@ final class WordPressController extends Controller
     /** WP-CLI's `plugin activate` does not see a must-use plugin and says it "could not be found". */
     public const string MUST_USE_ACTIVATE = 'Plugin "%s" is a must-use plugin: WordPress always loads it, so it is always active.';
 
-    /** WP-CLI's `plugin is-installed` does not see a must-use plugin, so its update says "not installed". */
+    /** WordPress does not update a must-use plugin: a queued update of one only fails later. */
     public const string MUST_USE_UPDATE = 'Plugin "%s" is a must-use plugin: WordPress does not update it, it is updated with whatever put it in place, such as your hosting panel.';
 
     public function __construct(
@@ -211,6 +212,11 @@ final class WordPressController extends Controller
         return response()->json(['success' => true]);
     }
 
+    /**
+     * WP-CLI can answer success and leave the plugin in place: the list read
+     * after the delete decides, so the user is never told a plugin that is
+     * still there was deleted.
+     */
     public function deletePlugin(Application $application, string $plugin): JsonResponse
     {
         $this->refuseMustUse($application, $plugin, self::MUST_USE_REFUSAL);
@@ -220,6 +226,11 @@ final class WordPressController extends Controller
         // answered; the CA feeds `response.data.data` straight into its table.
         $plugins = $this->wordpress->plugins($application);
         $this->wordpressDetails->pluginsChanged($application, $plugins);
+
+        $stillListed = WordPressService::lists($plugins, $plugin);
+        if ($stillListed) {
+            $warning = sprintf(WordPressService::PLUGIN_STILL_INSTALLED, $plugin);
+        }
 
         if ($warning === null) {
             return response()->json(['data' => $plugins]);
@@ -255,16 +266,14 @@ final class WordPressController extends Controller
         }
     }
 
+    /**
+     * A demo panel is refused before the plugin list is read: it sends the Engine nothing for a change.
+     */
     public function updatePlugin(Application $application, string $plugin): JsonResponse
     {
-        try {
-            $this->wordpress->updatePlugin($application, $plugin);
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus === 404) {
-                $this->refuseMustUse($application, $plugin, self::MUST_USE_UPDATE);
-            }
-            throw $e;
-        }
+        DemoMode::refuse();
+        $this->refuseMustUse($application, $plugin, self::MUST_USE_UPDATE);
+        $this->wordpress->updatePlugin($application, $plugin);
 
         return response()->json(['success' => true], 202);
     }

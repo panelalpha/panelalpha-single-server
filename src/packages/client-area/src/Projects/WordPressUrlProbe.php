@@ -26,8 +26,9 @@ use PanelAlpha\ClientArea\Hosting\SslProbe;
  *   detected, and the connection test checks the site from the Engine.
  *
  * The connection is pinned to the guard's addresses (or the `ip_address` the
- * user gave for a site whose DNS does not point there yet) and redirects are
- * followed by hand, each target checked again.
+ * user gave for a named site whose DNS does not point there yet; an address in
+ * the URL is checked itself) and redirects are followed by hand, each target
+ * checked again.
  */
 final class WordPressUrlProbe
 {
@@ -54,7 +55,7 @@ final class WordPressUrlProbe
             }
             $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
 
-            $pinnedTo = $ipAddress !== null && $ipAddress !== '' && $hop === 0 ? $ipAddress : null;
+            $pinnedTo = $hop === 0 && self::isName($host) && $ipAddress !== null && $ipAddress !== '' ? $ipAddress : null;
             try {
                 $addresses = $this->hosts->validatedAddresses($pinnedTo ?? $host);
             } catch (ValidationException $e) {
@@ -63,13 +64,8 @@ final class WordPressUrlProbe
                 return ['wordpress_detected' => false, 'error_message' => $engineTakesIt ? null : self::firstMessage($e)];
             }
 
-            try {
-                $response = Http::withOptions([
-                    'allow_redirects' => false,
-                    'verify' => false,
-                    'curl' => [CURLOPT_RESOLVE => [trim($host, '[]').':'.$port.':'.SslProbe::endpoint($addresses[0])]],
-                ])->timeout(5)->get($url);
-            } catch (ConnectionException) {
+            $response = self::fetch($url, $host, $port, $addresses[0]);
+            if ($response === null) {
                 return self::unreachable();
             }
 
@@ -85,6 +81,28 @@ final class WordPressUrlProbe
         }
 
         return ['wordpress_detected' => false, 'error_message' => null];
+    }
+
+    private static function fetch(string $url, string $host, int $port, string $address): ?Response
+    {
+        try {
+            return Http::withOptions([
+                'allow_redirects' => false,
+                'verify' => false,
+                'curl' => [CURLOPT_RESOLVE => [$host.':'.$port.':'.SslProbe::endpoint($address)]],
+            ])->timeout(5)->get($url);
+        } catch (ConnectionException) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the URL names its host; an address in the URL is where the
+     * connection goes, so no other address may stand in for it.
+     */
+    private static function isName(string $host): bool
+    {
+        return filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false;
     }
 
     private static function isWordPress(Response $response): bool

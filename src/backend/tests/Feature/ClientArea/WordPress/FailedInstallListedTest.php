@@ -89,8 +89,8 @@ class FailedInstallListedTest extends TestCase
                 ->assertJsonPath('data.1.status', null)
                 // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
                 ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED])
-                // The reason the notification gave, for a caller that polls the list.
-                ->assertJsonPath('data.1.async_message', "Warning: Couldn't find 'no-such-plugin' in the WordPress.org plugin directory.\nError: No plugins installed.")
+                // The reason the notification gave, for a caller that polls the list: one sentence, not WP-CLI's lines.
+                ->assertJsonPath('data.1.async_message', 'The plugin no-such-plugin could not be found.')
                 // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:48
                 ->assertJsonPath('data.0.async_message', null);
         }
@@ -165,7 +165,7 @@ class FailedInstallListedTest extends TestCase
             // CA reads: src/frontend/client-area/src/entities/project/instance-themes.api.ts:43
             ->assertJsonPath('data.1.async_status', ['install' => WordPressAsyncStatus::FAILED])
             // CA reads: src/frontend/client-area/src/entities/project/instance-themes.api.ts:43
-            ->assertJsonPath('data.1.async_message', "Warning: Couldn't find 'no-such-theme' in the WordPress.org theme directory.\nError: No themes installed.");
+            ->assertJsonPath('data.1.async_message', 'The theme no-such-theme could not be found.');
     }
 
     public function test_a_failed_install_leaves_the_list_once_it_is_old(): void

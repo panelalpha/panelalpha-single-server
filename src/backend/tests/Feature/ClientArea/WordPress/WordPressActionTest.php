@@ -331,14 +331,6 @@ class WordPressActionTest extends TestCase
                 ->assertJsonPath('message', "The theme 'sydney' is still being installed. Delete it when the install has finished.");
         }
 
-        // An install that ended (or a row a dead worker left behind) no longer holds it: the theme is not there.
-        WordPressAsyncStatus::query()->where('name', 'sydney')->update(['status' => WordPressAsyncStatus::FAILED]);
-        // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:88
-        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/themes/use-theme-actions.ts:50 (the CA shows the refusal's `message`)
-        $this->actingAs($user)
-            ->deleteJson("/api/projects/{$application->id}/wordpress/themes/sydney")
-            ->assertStatus(404)
-            ->assertJsonPath('message', "The theme 'sydney' is not installed.");
         // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:88
         // CA reads: src/frontend/client-area/src/views/projects/project/advanced/themes/use-theme-actions.ts:50 (the CA shows the refusal's `message`)
         $this->actingAs($user)
@@ -346,6 +338,41 @@ class WordPressActionTest extends TestCase
             ->assertStatus(404)
             ->assertJsonPath('message', "The theme 'nosuchtheme' is not installed.");
 
+        Http::assertNotSent(fn ($r) => $r->method() === 'DELETE');
+    }
+
+    /**
+     * A failed install, or one a dead worker left pending, stays listed; its
+     * delete clears the row as a plugin's does, without asking WP-CLI to
+     * delete a theme it does not have.
+     */
+    public function test_a_missing_theme_whose_install_failed_or_went_stale_is_cleaned_up(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:63 -> WpCoreController::status
+        $this->fakeEngineWordPressCore('wpsite');
+        // Engine: core/app/Http/Controllers/User/Wp/WpThemeController.php:74 -> WpThemeController::index
+        Http::fake(['engine.example.com/api/projects/wpsite/wp/themes?*' => Http::response(['data' => [
+            ['name' => 'twentytwentyfour', 'status' => 'active'],
+        ]])]);
+        foreach (['failed-one' => WordPressAsyncStatus::FAILED, 'stale-one' => WordPressAsyncStatus::PENDING] as $theme => $status) {
+            WordPressAsyncStatus::query()->create([
+                'application_id' => $application->id, 'type' => WordPressAsyncStatus::THEME, 'name' => $theme, 'action' => 'install', 'status' => $status,
+            ]);
+        }
+        WordPressAsyncStatus::query()->where('name', 'stale-one')->toBase()
+            ->update(['updated_at' => now()->subSeconds(RunWordPressActionJob::TIMEOUT_SECONDS + 60)]);
+
+        foreach (['failed-one', 'stale-one'] as $theme) {
+            // CA: src/frontend/client-area/src/entities/project/instance-themes.api.ts:88
+            $this->actingAs($user)
+                ->deleteJson("/api/projects/{$application->id}/wordpress/themes/{$theme}")
+                ->assertOk();
+        }
+
+        $this->assertFalse(WordPressAsyncStatus::query()->where('application_id', $application->id)->where('type', WordPressAsyncStatus::THEME)->exists());
         Http::assertNotSent(fn ($r) => $r->method() === 'DELETE');
     }
 

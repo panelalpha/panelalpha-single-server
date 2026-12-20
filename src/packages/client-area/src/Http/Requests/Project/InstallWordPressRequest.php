@@ -91,10 +91,6 @@ final class InstallWordPressRequest extends FormRequest
             'db_name' => ['nullable', 'string'],
             'db_prefix' => ['nullable', 'string', 'max:32', 'regex:/^[A-Za-z0-9_]+$/'],
             'admin_username' => ['nullable', 'string', 'max:60', function (string $attribute, mixed $value, Closure $fail): void {
-                // WordPress strips every other character from a login
-                // (`sanitize_user()` strict), which can leave no administrator
-                // at all. The rule the Engine applies to a template's
-                // administrator, for every install.
                 if (is_string($value) && preg_match(WordPressInstallService::TEMPLATE_ADMIN_USER, $value) !== 1) {
                     $fail(WordPressInstallService::TEMPLATE_ADMIN_USER_REFUSED);
                 }

@@ -4,9 +4,13 @@ namespace Tests\Feature\Community;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\UserApi\UserApiKind;
+use PanelAlpha\ClientArea\UserApi\UserApiTokens;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -89,5 +93,40 @@ final class WpDatabaseDumpRefusalTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('message', 'The SQL file was not found in the project or cannot be read. Upload it first, then give its path relative to the project home, such as example.com/backup.sql.');
         $this->assertStringNotContainsString('/home/', (string) $missing->getContent());
+    }
+
+    public function test_an_mcp_import_runs_only_once_confirmed(): void
+    {
+        // Engine: core/app/Http/Controllers/User/Wp/WpDatabaseController.php:149 -> WpDatabaseController::import
+        Http::fake(['engine.example.com/api/projects/site1/wp/database/import' => Http::response(['data' => ['file' => '/home/site1/example.com/backup.sql', 'message' => 'Success: Imported from \'/home/site1/example.com/backup.sql\'.']])]);
+        $key = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, 'Claude', null, null)['plain_text_token'];
+        $arguments = ['name' => 'site1', 'file' => 'example.com/backup.sql'];
+
+        $unconfirmed = $this->toolCall($key, 'wp_database_import', $arguments);
+        $this->assertTrue($unconfirmed['isError'] ?? false);
+        $this->assertSame('wp_database_import cannot be undone: ask the user first, then call it again with `confirm: true`. Nothing was changed.', $unconfirmed['content'][0]['text'] ?? null);
+        Http::assertNothingSent();
+
+        $this->assertFalse($this->toolCall($key, 'wp_database_import', [...$arguments, 'confirm' => true])['isError'] ?? true);
+        Http::assertSent(static fn (HttpRequest $request): bool => str_ends_with($request->url(), '/wp/database/import') && $request['file'] === 'example.com/backup.sql');
+    }
+
+    /**
+     * The result of one `tools/call` on `<panel>/mcp`.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function toolCall(string $key, string $tool, array $arguments): array
+    {
+        // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31 (new: an AI client calls the panel's MCP server with its key)
+        $response = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => $arguments]], [
+            'Authorization' => 'Bearer '.$key,
+            'Accept' => 'application/json, text/event-stream',
+        ])->assertOk();
+        $body = $response->baseResponse instanceof StreamedResponse ? $response->streamedContent() : (string) $response->getContent();
+        $lines = array_values(array_filter(array_map(static fn (string $line): string => preg_replace('/^data: /', '', $line) ?? '', explode("\n", $body)), static fn (string $line): bool => str_starts_with($line, '{')));
+
+        return (array) (json_decode((string) end($lines), true)['result'] ?? []);
     }
 }

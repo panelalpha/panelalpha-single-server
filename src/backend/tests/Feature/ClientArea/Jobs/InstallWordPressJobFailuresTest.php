@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
+use PanelAlpha\ClientArea\Contracts\ProjectLimits;
 use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
@@ -194,6 +195,8 @@ class InstallWordPressJobFailuresTest extends TestCase
             'configured 260 MB limit' => [['config' => ['disk_space_limit' => 260]], 260],
             // Measured: 450 MB limit with 200 MB used leaves 250 MB.
             'measured, 250 MB free' => [['disk' => ['total_bytes' => 200 * 1024 * 1024, 'limit_bytes' => 450 * 1024 * 1024]], 250],
+            // Measured without a limit in the figures: the configured one.
+            'measured, configured 260 MB limit' => [['disk' => ['total_bytes' => 0, 'limit_bytes' => null], 'config' => ['disk_space_limit' => 260]], 260],
         ];
     }
 
@@ -214,6 +217,33 @@ class InstallWordPressJobFailuresTest extends TestCase
         $this->assertSame($message, $this->install($application)->error);
         $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) #'));
         $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, $message);
+    }
+
+    public function test_a_brand_new_project_without_mirrored_figures_is_checked_against_the_plans_disk_limit(): void
+    {
+        // A project the sync has not mirrored yet: no `disk`, no `config` (#403).
+        $application = $this->application();
+        $application->forceFill(['engine_payload' => []])->save();
+        $this->app->instance(ProjectLimits::class, new class implements ProjectLimits
+        {
+            public function ceilings(Application $application): array
+            {
+                return ['disk_space_limit' => 260];
+            }
+
+            public function update(Application $application, array $values): array
+            {
+                return [];
+            }
+        });
+        $this->fakeEngine();
+
+        $this->runJob($application);
+
+        $message = sprintf(InstallWordPressJob::NOT_ENOUGH_DISK, 260);
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame($message, $this->install($application)->error);
+        $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) #'));
     }
 
     public function test_a_disk_limit_with_room_for_wordpress_installs(): void

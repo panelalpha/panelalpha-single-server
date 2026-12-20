@@ -174,23 +174,52 @@ final class ImportDetailsPresenter
     }
 
     /**
+     * What the Engine's `SourcePluginOnFailure` appends after a failed step:
+     * a note on the source plugin, not why the step failed.
+     */
+    private const array SOURCE_PLUGIN_NOTES = [
+        'Removed the migrator plugin from the source site;',
+        'The migrator plugin stays on the source site until',
+    ];
+
+    /**
      * The newest failed step's message from the Engine's step log, as the
-     * Engine wrote it.
+     * Engine wrote it; a source plugin note only when nothing else failed.
      *
      * @param  array<string, mixed>  $engine
      */
     public static function rawFailure(array $engine): ?string
     {
-        foreach (array_reverse(Payload::objects($engine['step_log'] ?? null)) as $entry) {
-            if (($entry['status'] ?? null) === 'failed') {
-                $message = Payload::nullableString($entry['message'] ?? null);
-                if ($message !== null && $message !== '') {
-                    return $message;
-                }
+        $messages = self::failedMessages($engine);
+        foreach ($messages as $message) {
+            if (! self::isSourcePluginNote($message)) {
+                return $message;
             }
         }
 
-        return null;
+        return $messages[0] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $engine
+     * @return list<string> newest first
+     */
+    private static function failedMessages(array $engine): array
+    {
+        $messages = [];
+        foreach (array_reverse(Payload::objects($engine['step_log'] ?? null)) as $entry) {
+            $message = Payload::nullableString($entry['message'] ?? null);
+            if (($entry['status'] ?? null) === 'failed' && $message !== null && $message !== '') {
+                $messages[] = $message;
+            }
+        }
+
+        return $messages;
+    }
+
+    private static function isSourcePluginNote(string $message): bool
+    {
+        return array_any(self::SOURCE_PLUGIN_NOTES, static fn (string $note): bool => str_starts_with($message, $note));
     }
 
     /**

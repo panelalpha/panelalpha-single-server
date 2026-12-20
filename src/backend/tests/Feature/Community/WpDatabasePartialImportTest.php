@@ -51,4 +51,41 @@ final class WpDatabasePartialImportTest extends TestCase
 
         $this->assertStringNotContainsString('/home/', (string) $response->getContent());
     }
+
+    /**
+     * The Engine's pre-check of a file that is not a SQL dump says what
+     * to do; the client gets that, without the file's home path.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function notSqlDumps(): array
+    {
+        return [
+            'gzip' => ['is gzip-compressed: unpack it (gunzip) and import the .sql file inside'],
+            'archive' => ['is a compressed archive (zip, bzip2 or xz): unpack it and import the .sql file inside'],
+            'utf-16' => ['is UTF-16 text: save it as UTF-8 and import it again'],
+            'binary' => ['holds binary data, not SQL text: export the database as a .sql dump and import that'],
+            'not sql' => ['does not start with a SQL statement (such as SET, CREATE, DROP or INSERT), so it is not a SQL dump'],
+            'unreadable' => ['could not be read'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('notSqlDumps')]
+    public function test_a_file_that_is_not_a_sql_dump_says_what_to_do_without_the_host_path(string $what): void
+    {
+        // Engine: core/app/Http/Controllers/User/Wp/WpDatabaseController.php:149 -> WpDatabaseController::import
+        // Engine: core/app/System/Project/PhpHosting/WordPress/Database.php:135 -> Database::refuseNonSqlCode (a 422 with the text)
+        Http::fake(['engine.example.com/api/projects/site1/wp/database/import' => Http::response(
+            ['message' => "Error: /home/site1/example.com/dump.sql {$what}, so it was not imported and the database is unchanged."],
+            422,
+        )]);
+
+        // CA: src/frontend/client-area/src/entities/wordpress/wp-tools.api.ts:80 (Import SQL)
+        $response = $this->actingAs($this->owner)->postJson('/api/projects/1/wp/database/import', ['file' => 'example.com/dump.sql'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/wordpress/wp-database-transfer.ts:220 (the failed import shows the refusal's `message`)
+            ->assertJsonPath('message', "The SQL file {$what}, so it was not imported and the database is unchanged.");
+
+        $this->assertStringNotContainsString('/home/', (string) $response->getContent());
+    }
 }

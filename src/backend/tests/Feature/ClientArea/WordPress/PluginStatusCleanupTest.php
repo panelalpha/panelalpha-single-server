@@ -166,6 +166,124 @@ class PluginStatusCleanupTest extends TestCase
     }
 
     /**
+     * The installed check can answer `false` for a plugin WordPress still lists; the delete used to drop only the
+     * status row and answer success while the plugin stayed. The list decides: the plugin is deleted. The must-use
+     * check and the delete's own look read it listed; once the Engine deleted it, it is not.
+     */
+    public function test_a_listed_plugin_the_installed_check_misses_is_still_deleted(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->createStatus($application, 'disable-blog', 'install', WordPressAsyncStatus::FINISHED);
+        $listed = [['name' => 'disable-blog', 'status' => 'inactive', 'update' => 'none', 'version' => '2.2.0']];
+        $deleted = false;
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/disable-blog/installed*' => Http::response(['data' => ['plugin' => 'disable-blog', 'installed' => false]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:471
+            'engine.example.com/api/projects/wpsite/wp/plugins/disable-blog' => function () use (&$deleted) {
+                $deleted = true;
+
+                // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:471
+                return Http::response(['data' => ['plugin' => 'disable-blog', 'message' => "Uninstalled and deleted 'disable-blog' plugin.\nSuccess: Uninstalled 1 of 1 plugins."]]);
+            },
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => function () use (&$deleted, $listed) {
+                // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+                return Http::response(['data' => $deleted ? [] : $listed]);
+            },
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        $this->actingAs($user)
+            ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/disable-blog")
+            ->assertOk()
+            ->assertJsonPath('data', []);
+
+        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE'
+            && str_ends_with($request->url(), '/wp/plugins/disable-blog'));
+        $this->assertSame([], $this->statusNames($application));
+    }
+
+    /**
+     * Reproduced on an Engine (2.5.3, WP-CLI 2.8.1) with Disable Blog 0.5.6: its uninstall.php exits unless it runs from
+     * wp-admin's Delete, so `wp plugin uninstall --deactivate` ends with exit 0 after "Deactivating…", the Engine answers
+     * success and the files stay. The plugin still listed is deleted without its uninstall and without
+     * loading any plugin, as the Engine deletes one whose uninstall fails, and the answer's list no longer has it.
+     */
+    public function test_a_plugin_whose_uninstall_exits_early_is_deleted_without_it(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $listed = [['name' => 'disable-blog', 'status' => 'inactive', 'update' => 'none', 'version' => '0.5.6']];
+        $deleted = false;
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/disable-blog/installed*' => Http::response(['data' => ['plugin' => 'disable-blog', 'installed' => true]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:471 (the answer seen on the Engine)
+            'engine.example.com/api/projects/wpsite/wp/plugins/disable-blog' => Http::response(['data' => ['plugin' => 'disable-blog', 'message' => "Deactivating 'disable-blog'..."]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run() (`wp plugin delete`)
+            'engine.example.com/api/projects/wpsite/wp/command' => function () use (&$deleted) {
+                $deleted = true;
+
+                // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run()
+                return Http::response(['exit_code' => 0, 'stdout' => "Deleted 'disable-blog' plugin.\nSuccess: Deleted 1 of 1 plugins.", 'stderr' => '']);
+            },
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => function () use (&$deleted, $listed) {
+                // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+                return Http::response(['data' => $deleted ? [] : $listed]);
+            },
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        // CA reads: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        $this->actingAs($user)
+            ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/disable-blog")
+            ->assertOk()
+            ->assertJsonPath('data', []);
+
+        Http::assertSent(fn ($request): bool => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/wp/command')
+            && $request['args'] === ['plugin', 'delete', 'disable-blog', '--skip-plugins', '--skip-themes']);
+    }
+
+    /**
+     * A plugin WordPress still lists after the delete and its fallback is not answered as deleted: the answer is the
+     * refusal with the list, so the Client Area says so and shows the plugin again.
+     */
+    public function test_a_plugin_still_listed_after_its_delete_is_answered_as_not_deleted(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $listed = [['name' => 'disable-blog', 'status' => 'inactive', 'update' => 'none', 'version' => '0.5.6']];
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244
+            'engine.example.com/api/projects/wpsite/wp/plugins/disable-blog/installed*' => Http::response(['data' => ['plugin' => 'disable-blog', 'installed' => true]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:471
+            'engine.example.com/api/projects/wpsite/wp/plugins/disable-blog' => Http::response(['data' => ['plugin' => 'disable-blog', 'message' => "Deactivating 'disable-blog'..."]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpCliController.php:61 -> run() (a folder WordPress cannot remove)
+            'engine.example.com/api/projects/wpsite/wp/command' => Http::response(['exit_code' => 1, 'stdout' => '', 'stderr' => "Warning: The 'disable-blog' plugin could not be deleted.\nError: No plugins deleted."]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['data' => $listed]),
+        ]);
+        $this->fakeEngineWordPressCore('wpsite');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:91
+        $this->actingAs($user)
+            ->deleteJson("/api/projects/{$application->id}/wordpress/plugins/disable-blog")
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/projects/project/plugins/use-plugin-actions.ts:160 (the alert shows the refusal and the list is read again)
+            ->assertJsonPath('message', "The plugin 'disable-blog' is still installed: WordPress did not delete it. Try again, or remove its folder from wp-content/plugins.")
+            ->assertJsonPath('data.0.name', 'disable-blog');
+    }
+
+    /**
      * A delete sent before the queued install put the plugin in place would delete nothing while the install
      * still brings it back.
      *
@@ -398,6 +516,36 @@ class PluginStatusCleanupTest extends TestCase
             ->putJson("/api/projects/{$application->id}/wordpress/plugins/controlpanel-connector/update")
             ->assertStatus(422)
             ->assertJsonPath('errors.plugin.0', 'Plugin "controlpanel-connector" is a must-use plugin: WordPress does not update it, it is updated with whatever put it in place, such as your hosting panel.');
+
+        Queue::assertNothingPushed();
+        $this->assertSame([], $this->statusNames($application));
+    }
+
+    /**
+     * An Engine whose installed check sees the must-use plugin accepts its update as a queued job that fails a few
+     * seconds later, so Update is refused before anything is queued, as Deactivate and Delete are.
+     */
+    public function test_a_must_use_plugin_the_installed_check_sees_is_not_updated_either(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:74
+            'engine.example.com/api/projects/wpsite/wp/plugins?*' => Http::response(['data' => [
+                ['name' => 'controlpanel-connector', 'status' => 'must-use', 'update' => 'none', 'version' => '1.0'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/Wp/WpPluginController.php:244 -> WpPluginController::installed
+            'engine.example.com/api/projects/wpsite/wp/plugins/controlpanel-connector/installed*' => Http::response(['data' => ['plugin' => 'controlpanel-connector', 'installed' => true]]),
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:86
+        // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:49-53 (the CA shows the refusal from the `errors` bag)
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/wordpress/plugins/controlpanel-connector/update")
+            ->assertStatus(422)
+            ->assertJsonPath('errors.plugin.0', sprintf(WordPressController::MUST_USE_UPDATE, 'controlpanel-connector'));
 
         Queue::assertNothingPushed();
         $this->assertSame([], $this->statusNames($application));

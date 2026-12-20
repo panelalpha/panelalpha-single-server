@@ -21,6 +21,7 @@ use PanelAlpha\ClientArea\Http\Requests\Project\InstallWordPressRequest;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Onboarding\WordPressVersionPhpGuard;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Projects\RunState;
 use PanelAlpha\ClientArea\Projects\WordPressInstallService;
@@ -80,14 +81,17 @@ final class InstallWordPressTest extends TestCase
      *
      * @param  array<string, array{int, array<string, mixed>}>  $fail  "METHOD path-suffix" => [status, body]
      * @param  list<array<string, mixed>>  $offers  what the WordPress.org version check offers (empty: the call never answers)
+     * @param  string|null  $php  the main domain's PHP version (null: the Engine tells none)
      */
-    private function fakeEngine(array $fail = [], int $activeTasks = 0, array $offers = [], bool $taskAfterInstall = false): void
+    private function fakeEngine(array $fail = [], int $activeTasks = 0, array $offers = [], bool $taskAfterInstall = false, ?string $php = null): void
     {
         $this->configureEngine();
         $installed = false;
         Http::fake([
             // External: https://codex.wordpress.org/WordPress.org_API (api.wordpress.org/core/version-check/1.7/; the panel's version list)
             'api.wordpress.org/*' => Http::response(['offers' => $offers]),
+            // Engine: core/app/Http/Controllers/DomainController.php:49 -> getPhpVersion (`{data: "8.4"|null}`)
+            'engine.example.com/api/domains/*/php-version' => Http::response(['data' => $php]),
             '*' => function (Request $request) use ($fail, &$activeTasks, $taskAfterInstall, &$installed) {
                 $path = (string) parse_url($request->url(), PHP_URL_PATH);
                 $key = $request->method().' '.$path;
@@ -432,6 +436,33 @@ final class InstallWordPressTest extends TestCase
         $this->assertSame(InstallWordPressJob::SERVER_NOT_ANSWERING, $install?->error);
         $this->assertSame([], array_values(array_filter($this->calls, fn (string $c): bool => $c !== 'GET /api/tasks' && ! str_contains($c, '/projects/all'))), implode(', ', $this->calls));
         Carbon::setTestNow();
+    }
+
+    /**
+     * `wp-login.php` checks the password with the slashes WordPress adds to
+     * every POSTed value, while WP-CLI stores what it is given, so a quote
+     * or backslash reaches `wp core install` slashed and the browser sign-in matches.
+     */
+    public function test_a_password_with_quotes_is_installed_as_the_sign_in_checks_it(): void
+    {
+        Queue::fake();
+        Sleep::fake();
+        Event::fake([ClientAreaNotificationRequested::class, WordPressSiteCreated::class]);
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        $this->fakeEngine();
+        $application = $this->application($user);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'install_method' => 'simple',
+            'admin_password' => 'Ab"cd\'ef\\g9',
+        ])->assertCreated();
+        $this->runJob($application);
+
+        Http::assertSent(fn (Request $r): bool => str_ends_with($r->url(), '/wp/core/install')
+            && $r['admin_password'] === 'Ab\\"cd\\\'ef\\\\g9');
     }
 
     public function test_the_job_runs_download_database_config_install_and_language(): void
@@ -952,6 +983,40 @@ final class InstallWordPressTest extends TestCase
             'version' => '6.8.1',
         ])->assertCreated();
         $this->assertSame('6.8.1', $application->fresh()?->wordpressInstall?->params['version']);
+    }
+
+    /**
+     * An offered release the project's PHP cannot run would fail at
+     * `wp core install` and leave a site answering 500, so it is refused up front.
+     */
+    public function test_install_refuses_a_version_the_projects_php_cannot_run(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        $application = $this->application($user);
+        $this->fakeEngine(offers: [['version' => '6.8.1'], ['version' => '4.7.40']], php: '8.4');
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $refused = $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'install_method' => 'simple',
+            'version' => '4.7.40',
+        ]);
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
+        $refused->assertStatus(422)->assertJsonValidationErrors([
+            'version' => sprintf(WordPressVersionPhpGuard::TOO_OLD_FOR_PHP, '4.7.40', '8.4', '6.7'),
+        ]);
+        $this->assertNull($application->fresh()?->wordpressInstall);
+        Queue::assertNotPushed(InstallWordPressJob::class);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'install_method' => 'simple',
+            'version' => '6.8.1',
+        ])->assertCreated();
     }
 
     /**

@@ -11,6 +11,7 @@ use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
+use PanelAlpha\ClientArea\Contracts\ProjectLimits;
 use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\DiskLimits\DiskUse;
@@ -156,11 +157,12 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
     /**
      * Free space an install needs inside the project's disk limit: the archive
      * (~35 MB), WP-CLI's temporary copy (~117 MB) and the unpacked files
-     * (~117 MB) at the same time, with some room left.
+     * (~117 MB) at the same time, with some room left (the Engine measured a
+     * peak of about 383 MB).
      */
-    public const MIN_FREE_DISK_BYTES = 300 * 1024 * 1024;
+    public const MIN_FREE_DISK_BYTES = 400 * 1024 * 1024;
 
-    public const NOT_ENOUGH_DISK = 'The project has %d MB of free disk space within its limit, and a WordPress installation needs about 300 MB. Raise the project\'s disk space limit and try the installation again.';
+    public const NOT_ENOUGH_DISK = 'The project has %d MB of free disk space within its limit, and a WordPress installation needs about 400 MB. Raise the project\'s disk space limit and try the installation again.';
 
     /**
      * The download and unpack take well under a minute; one that runs for
@@ -169,7 +171,7 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
      */
     public const CORE_DOWNLOAD_TIMEOUT_SECONDS = 300;
 
-    public const CORE_DOWNLOAD_STUCK = 'Downloading and unpacking WordPress did not finish within 5 minutes. Check that the project has enough free disk space (about 300 MB) and try the installation again.';
+    public const CORE_DOWNLOAD_STUCK = 'Downloading and unpacking WordPress did not finish within 5 minutes. Check that the project has enough free disk space (about 400 MB) and try the installation again.';
 
     public function __construct(public readonly int $applicationId)
     {
@@ -719,18 +721,23 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
 
     /**
      * The reason to stop before anything is written when the project's disk
-     * limit leaves too little room for the install, from the Engine's figures
-     * the sync mirrors: its measured use and limit (`disk`), else the
-     * configured limit (`config.disk_space_limit`, MB) of a project not
-     * measured yet. Without a limit, or without figures, nothing is decided.
+     * limit leaves too little room for the install. The limit is the
+     * Engine's measured one (`disk`), else the configured one the sync
+     * mirrors (`config.disk_space_limit`, MB), else the plan's ceiling: a
+     * brand-new project has no mirrored figures yet, and its limit is the
+     * plan's (#403). Without any limit nothing is decided.
      */
     private static function notEnoughDisk(Application $application): ?string
     {
         $payload = is_array($application->engine_payload) ? $application->engine_payload : [];
         $disk = DiskUse::of($application);
-        $limit = $disk?->limitBytes;
-        if ($disk === null) {
+        $limit = $disk?->limitBytes !== null && $disk->limitBytes > 0 ? $disk->limitBytes : null;
+        if ($limit === null) {
             $megabytes = Payload::int(Payload::object($payload['config'] ?? null)['disk_space_limit'] ?? null);
+            if ($megabytes === null || $megabytes <= 0) {
+                $ceiling = app(ProjectLimits::class)->ceilings($application)['disk_space_limit'] ?? null;
+                $megabytes = is_numeric($ceiling) ? (int) $ceiling : null;
+            }
             $limit = $megabytes !== null && $megabytes > 0 ? $megabytes * 1024 * 1024 : null;
         }
         if ($limit === null) {

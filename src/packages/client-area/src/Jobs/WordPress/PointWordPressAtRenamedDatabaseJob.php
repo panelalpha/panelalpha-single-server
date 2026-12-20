@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\WordPressConstants;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -81,7 +82,7 @@ final class PointWordPressAtRenamedDatabaseJob implements ShouldQueue, ChangesOu
 
         $status = Payload::string($task['status'] ?? '');
         if ($status === 'completed') {
-            ServerAccountService::pointWordPressAt($application, $this->database);
+            WordPressConstants::pointDatabaseAt($application, $this->database);
 
             return;
         }
