@@ -79,7 +79,7 @@ class ApiAccessTest extends TestCase
      */
     private function restKey(User $user, ?array $permissions = null, ?string $expiresIn = null): int
     {
-        return (int) app(UserApiTokens::class)->create($user, UserApiKind::REST, 'CI', $permissions, $expiresIn)['id'];
+        return (int) app(UserApiTokens::class)->create($user, UserApiKind::REST, uniqid('CI '), $permissions, $expiresIn)['id'];
     }
 
     public function test_a_guest_is_refused_and_another_edition_has_no_such_page(): void
@@ -131,7 +131,7 @@ class ApiAccessTest extends TestCase
                 return true;
             }
         });
-        app(UserApiTokens::class)->create($user, UserApiKind::MCP, 'Claude', null, null);
+        app(UserApiTokens::class)->create($user, UserApiKind::MCP, uniqid('Claude '), null, null);
         app(UserApiTokens::class)->create($other, UserApiKind::MCP, 'Theirs', null, null);
 
         $response = $this->apiAccess('GET', '/api/community/api-access')->assertOk();
@@ -323,7 +323,7 @@ class ApiAccessTest extends TestCase
         $this->restKey($user, null, '90d');
         UserApiToken::query()->whereKey($this->restKey($user))->update(['revoked_at' => now()]);
         UserApiToken::query()->whereKey($this->restKey($user))->update(['expires_at' => now()->subDay()]);
-        app(UserApiTokens::class)->create($user, UserApiKind::MCP, 'Claude', null, null);
+        app(UserApiTokens::class)->create($user, UserApiKind::MCP, uniqid('Claude '), null, null);
 
         $this->assertSame(2, $this->apiAccess('GET', '/api/community/api-access')->assertOk()->json('rest.active_tokens'));
     }
@@ -382,7 +382,7 @@ class ApiAccessTest extends TestCase
         $keys->create($user, UserApiKind::MCP, 'Codex', null, null);
         $keys->revoke($user, (int) $keys->create($user, UserApiKind::MCP, 'Old', null, null)['id']);
         $keys->create($user, UserApiKind::MCP, 'Claude (OAuth)', null, null, null, (string) app(ClientRepository::class)->createAuthorizationCodeGrantClient('Claude', ['https://claude.ai/cb'])->getKey());
-        $keys->create($user, UserApiKind::REST, 'CI', null, null);
+        $keys->create($user, UserApiKind::REST, uniqid('CI '), null, null);
 
         $this->assertSame(3, $this->apiAccess('GET', '/api/community/api-access')->assertOk()->json('mcp.active_tokens'));
     }

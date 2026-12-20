@@ -12,6 +12,7 @@ use PanelAlpha\ClientArea\Contracts\UserActionGate;
 use PanelAlpha\ClientArea\Contracts\UserApiPolicy;
 use PanelAlpha\ClientArea\Contracts\UserApiSwitches;
 use PanelAlpha\ClientArea\Mcp\McpProjectScope;
+use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\UserApiToken;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -37,6 +38,12 @@ final class UserApiAccess
 {
     /** A project outside the token's projects, as the API document words it for a key. */
     public const string OUT_OF_REACH = 'This token may not reach that project.';
+
+    /** The panel-wide REST switch is off. */
+    public const string REST_OFF = 'The REST API is turned off in Settings.';
+
+    /** `%s` the tool a token limited to some projects may not call. */
+    public const string PROJECT_LIMITED = 'This token is limited to some projects, so it may not call %s.';
 
     public function __construct(
         private readonly UserApiTokens $tokens,
@@ -91,6 +98,21 @@ final class UserApiAccess
             'rest' => ['enabled' => $this->policy->enabled($user, UserApiKind::REST) && $this->switches->on(UserApiKind::REST)],
             'mcp' => ['enabled' => $this->policy->enabled($user, UserApiKind::MCP) && $this->switches->on(UserApiKind::MCP)],
         ];
+    }
+
+    /**
+     * Why no key or OAuth token of the kind may be made for the user now, or
+     * null when one may: a panel-wide switch that is off (it would refuse
+     * every call of the key, which would start working once the switch is
+     * on), else the policy's reason.
+     */
+    public function issueRefusal(PanelUser $user, string $kind): ?string
+    {
+        if (! $this->switches->on($kind)) {
+            return $kind === UserApiKind::MCP ? McpTurnedOff::MESSAGE : self::REST_OFF;
+        }
+
+        return $this->policy->refusal($user, $kind);
     }
 
     /**
@@ -168,6 +190,19 @@ final class UserApiAccess
     {
         if (! self::reaches($token, (string) $application->engine_username)) {
             throw UserApiRefusal::forbidden(self::OUT_OF_REACH);
+        }
+    }
+
+    /**
+     * A token limited to some projects calls nothing that reaches beyond them,
+     * such as a tool that makes a new project; a browser session has no token.
+     *
+     * @throws UserApiRefusal
+     */
+    public static function assertNotProjectLimited(?UserApiToken $token, string $tool): void
+    {
+        if ($token !== null && $token->projects !== null) {
+            throw UserApiRefusal::forbidden(sprintf(self::PROJECT_LIMITED, $tool));
         }
     }
 

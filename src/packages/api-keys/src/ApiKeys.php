@@ -2,9 +2,13 @@
 
 namespace PanelAlpha\ApiKeys;
 
+use Closure;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * Issues, finds and revokes API keys ({@see ApiKey}) of any owner, as
@@ -13,6 +17,12 @@ use Illuminate\Support\Str;
  */
 final class ApiKeys
 {
+    private const string ABILITIES_LOCK = 'api-keys:abilities:';
+
+    private const int ABILITIES_LOCK_SECONDS = 10;
+
+    private const int ABILITIES_WAIT_SECONDS = 5;
+
     /**
      * A new key of the owner. The plain text is the answer's `plainText`.
      *
@@ -63,6 +73,28 @@ final class ApiKeys
     public function changeAbilities(ApiKey $key, Abilities $abilities): void
     {
         $key->forceFill(['abilities' => $abilities->list()])->save();
+    }
+
+    /**
+     * Change a part of a key's abilities (its tools, its projects) from the
+     * abilities stored now, one change of the key at a time: two changes at
+     * once both stay, the later one does not undo the earlier.
+     *
+     * @param  Closure(Abilities): Abilities  $change
+     *
+     * @throws ConflictHttpException another change kept the key too long
+     */
+    public function updateAbilities(ApiKey $key, Closure $change): void
+    {
+        try {
+            Cache::lock(self::ABILITIES_LOCK.$key->id, self::ABILITIES_LOCK_SECONDS)
+                ->block(self::ABILITIES_WAIT_SECONDS, function () use ($key, $change): void {
+                    $key->refresh();
+                    $this->changeAbilities($key, $change(Abilities::of($key)));
+                });
+        } catch (LockTimeoutException) {
+            throw new ConflictHttpException('The key is being changed by another request. Try again.');
+        }
     }
 
     /**

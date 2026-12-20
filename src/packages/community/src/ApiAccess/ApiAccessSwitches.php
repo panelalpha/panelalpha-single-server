@@ -6,6 +6,7 @@ use PanelAlpha\ClientArea\Contracts\McpAvailability;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\ClientArea\Contracts\UserApiGate;
 use PanelAlpha\ClientArea\Contracts\UserApiSwitches;
+use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\UserApiKind;
 
 /**
@@ -18,7 +19,7 @@ use PanelAlpha\ClientArea\UserApi\UserApiKind;
  */
 final class ApiAccessSwitches implements McpAvailability, UserApiGate, UserApiSwitches
 {
-    public const string REST_OFF = 'The REST API is turned off in Settings.';
+    public const string REST_OFF = UserApiAccess::REST_OFF;
 
     public const string REST_ENABLED = 'userapp.api-access.rest-enabled';
 

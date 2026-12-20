@@ -22,6 +22,8 @@ use Illuminate\Support\Facades\Config;
  * @property string $token_name the token's name, an OAuth connection's client name
  * @property int|null $user_id the user whose token it was; null for an admin's call
  * @property int|null $admin_id the admin whose token it was; null for a user's call
+ * @property string|null $actor_name the admin's name when the call was made, kept after the admin is deleted
+ * @property string|null $actor_email the admin's e-mail when the call was made, kept after the admin is deleted
  * @property int $engine_id the server the call went to; 0 for a call the panel answered across servers
  * @property string|null $project the project's Engine username, when the call named one
  * @property string|null $action the MCP tool, or the matched REST operation key
@@ -67,6 +69,8 @@ class ApiActivityLog extends Model
         'token_name',
         'user_id',
         'admin_id',
+        'actor_name',
+        'actor_email',
         'engine_id',
         'project',
         'action',

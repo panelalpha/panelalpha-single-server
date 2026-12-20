@@ -19,6 +19,8 @@ final class ApiActivityRecorder
     /** @var array<string, int> */
     private const array LENGTHS = [
         'token_name' => 255,
+        'actor_name' => 255,
+        'actor_email' => 255,
         'project' => 255,
         'action' => 255,
         'method' => 10,
