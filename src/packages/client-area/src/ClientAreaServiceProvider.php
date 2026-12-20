@@ -195,11 +195,14 @@ use PanelAlpha\ClientArea\Http\Middleware\McpOAuthBearer;
 use PanelAlpha\ClientArea\Http\Middleware\McpOAuthClientNamePolicy;
 use PanelAlpha\ClientArea\Http\Middleware\McpOAuthRedirectPolicy;
 use PanelAlpha\ClientArea\Http\Middleware\OAuthApproveNeedsChoice;
+use PanelAlpha\ClientArea\Http\Middleware\OAuthDenyForgetsChoice;
 use PanelAlpha\ClientArea\Http\Middleware\OAuthGuestToSignIn;
 use PanelAlpha\ClientArea\Http\Middleware\OAuthPkceS256Only;
 use PanelAlpha\ClientArea\Http\Middleware\SecureSessionCookie;
 use PanelAlpha\ClientArea\McpOAuth\McpOAuthTokens;
 use PanelAlpha\ClientArea\McpOAuth\PassportKeys;
+use PanelAlpha\ClientArea\McpOAuth\McpOAuthAuthCodeRepository;
+use PanelAlpha\ClientArea\McpOAuth\McpOAuthScopeRepository;
 use PanelAlpha\ClientArea\McpOAuth\RotatingRefreshTokenRepository;
 use PanelAlpha\ClientArea\UserApi\McpRouter;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -210,7 +213,9 @@ use Illuminate\Foundation\Http\Kernel as FoundationHttpKernel;
 use Illuminate\Http\RedirectResponse;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\Registrar;
+use Laravel\Passport\Bridge\AuthCodeRepository as PassportAuthCodeRepository;
 use Laravel\Passport\Bridge\RefreshTokenRepository as PassportRefreshTokenRepository;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\ResourceServer;
@@ -275,6 +280,8 @@ class ClientAreaServiceProvider extends ServiceProvider
         // The refresh grant's rotation revokes the old token atomically, so two
         // requests with one refresh token cannot both get a new pair.
         $this->app->bind(PassportRefreshTokenRepository::class, RotatingRefreshTokenRepository::class);
+        $this->app->bind(PassportAuthCodeRepository::class, McpOAuthAuthCodeRepository::class);
+        $this->app->bind(PassportScopeRepository::class, McpOAuthScopeRepository::class);
 
         // A demo panel only reads its Engines: the Engine client refuses every
         // request that would change one ({@see DemoMode}).
@@ -918,6 +925,7 @@ class ClientAreaServiceProvider extends ServiceProvider
             Route::getRoutes()->getByName('passport.authorizations.authorize')?->middleware([OAuthPkceS256Only::class, OAuthGuestToSignIn::class]);
             // Approve only what the user chose on the consent page, and only while MCP is on.
             Route::getRoutes()->getByName('passport.authorizations.approve')?->middleware(OAuthApproveNeedsChoice::class);
+            Route::getRoutes()->getByName('passport.authorizations.deny')?->middleware(OAuthDenyForgetsChoice::class);
         });
 
         // Native clients' private-use redirect schemes (RFC 8252 §7.1); which
