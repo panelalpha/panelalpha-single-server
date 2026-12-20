@@ -86,6 +86,7 @@ One transaction, every id kept. A failure changes nothing.
 | `server_accounts` + `applications` | the `applications` mirror row of the Engine project named after the account, with its old id |
 | `servers` of type `cpanel`, `directadmin`, `plesk`, `wp-cloud` (Multi Server Business) | an `engines` row of that type; its connection fields and the onboarding domain in `connection_config`, encrypted with this panel's key; its details without the old host's WP Cloud key path and webhook key. A WP Cloud server makes and registers a new SSH key the first time it is used. `--engine=<old id>=<server id>` names an existing server of the same type |
 | `server_accounts` on those servers | `control_panel_accounts`, with their ids and `details` (a WP Cloud site's `remote_id`); each site is the project of its account, and an account without a site becomes the project of its service |
+| a staging site on a WP Cloud server (a site of its own account, `applications.staging` naming its live site) | the staging of its live project (`control_panel_stagings`), listed under that project as a staging made here is |
 | `services` and `plans` on those servers | the service on its account's server, else the one 1.x recorded for it (`config.server_id`), its plan's server or the first of its type in the plan's server group; a plan's `server_id` becomes that server |
 | `server_account_id` in SSL orders, DNS zones, e-mail domains and diagnostics | the id of the account's project, as this panel names it; a row whose account has no project is cleared, or dropped where the column needs one |
 | `server_group_server` | `server_group_engine` (Multi) |
@@ -113,11 +114,37 @@ Never imported: sessions, the queue, failed jobs, password reset and SSO tokens,
 | hosting account passwords of those servers (`server_accounts.password`) | 1.x used them only to create the account; signing in goes through the control panel's SSO |
 | a WP Cloud server's SSH key and webhook key | the key is a file on the old panel's host; this panel makes its own on first use and lets its address through WP Cloud's client SSH firewall |
 | `control_panel_upgrades` | short-lived upgrade tokens |
-| a staging copy in the account of its parent site | on Engine 1.0 a staging site is a second site in the parent's account, and the Engine keeps it as a domain of that project; here a staging site is a project of its own. The site keeps working, the panel does not list it as staging |
+| a staging copy in the account of its parent site (not on WP Cloud) | on Engine 1.0 a staging site is a second site in the parent's account, and the Engine keeps it as a domain of that project; here a staging site is a project of its own. The site keeps working, the panel does not list it as staging |
 | a second site in one account | one account is one project here (on a control panel too); the site stays in the account on the server |
 | rows of the above in other tables | cleared where the column allows it (activity log), dropped where it does not |
 | the old panel's backups (`backups`) | its archives stay where 1.x wrote them, in each account's home under `backups`; the Engine lists only the backups it makes itself, so the panel cannot show them and each one is named in the report for a restore by hand |
 | resellers' SMTP passwords | stored as the old panel kept them until the reseller saves the e-mail settings again |
+
+## A panel imported before WP Cloud stagings were carried
+
+Such a panel lists each WP Cloud staging site as a project of its own, and its live project offers to
+create a staging. The import saved its report in the panel (`app/import-1x-report.json` in its storage, on the
+data volume), and that report names each staging with its live project, so no export is needed. Link
+them in the panel's container, with a dry run first:
+
+```bash
+docker exec -u www-data -w /app/backend <container> php artisan panel:import-1x --wp-cloud-stagings --dry-run
+docker exec -u www-data -w /app/backend <container> php artisan panel:import-1x --wp-cloud-stagings
+```
+
+For a panel that is an Engine project, run the same inside it:
+`docker exec <project> docker exec -u www-data -w /app/backend panelalpha-single-server php artisan …`.
+
+When the report is gone (a later import replaced it), export the old panel again (it is kept, stopped)
+and name the export:
+
+```bash
+bash import-1x.sh panel-export.tar.gz --container <name> -- --wp-cloud-stagings --dry-run
+bash import-1x.sh panel-export.tar.gz --container <name> -- --wp-cloud-stagings
+```
+
+Only the stagings change: each gets its `control_panel_stagings` row, and the project its account became
+takes the staging's name and type and its live project. The next sync lists it under that project.
 
 ## Going back
 

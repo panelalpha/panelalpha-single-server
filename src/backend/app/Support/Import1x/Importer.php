@@ -155,6 +155,8 @@ final class Importer
     /** @var array<int, true> */
     private array $applications = [];
 
+    private ?WpCloudStagings $wpCloudStagings = null;
+
     /** @var array<int, true> */
     private array $services = [];
 
@@ -190,21 +192,26 @@ final class Importer
         $this->oldKey = self::encrypter($export->appKey());
         $this->refuseUnlessEmpty($force);
 
+        $this->inOneTransaction($dryRun, fn () => $this->import($export, $engineMap));
+
+        if ($this->write) {
+            $this->afterWrite($export);
+        }
+
+        return $this->report;
+    }
+
+    /**
+     * Runs the import with foreign keys off, committed unless it is a dry run.
+     *
+     * @param  callable(): void  $import
+     */
+    private function inOneTransaction(bool $dryRun, callable $import): void
+    {
         Schema::disableForeignKeyConstraints();
         DB::beginTransaction();
         try {
-            $this->importEngines($export, $engineMap);
-            $this->readAccounts($export);
-            $this->prepareServices($export);
-            $this->prepareApplications($export);
-            $this->prepareControlPanelAccounts($export);
-            $this->prepareServerGroupEngines($export);
-            $this->writeTables($export);
-            $this->importSettings($export);
-            $this->importSystemSettings($export);
-            $this->importBranding($export);
-            $this->reportUncopied($export);
-            $this->checkForeignKeys();
+            $import();
             $dryRun ? DB::rollBack() : DB::commit();
         } catch (Throwable $e) {
             DB::rollBack();
@@ -212,17 +219,37 @@ final class Importer
         } finally {
             Schema::enableForeignKeyConstraints();
         }
+    }
 
-        if ($this->write) {
-            $this->afterImport();
-            $this->scheduleBackups($export);
-            $this->reportOldBackups($export);
-            $this->verify($export);
-            $this->verifyControlPanels();
-            file_put_contents(storage_path('app/import-1x-report.json'), json_encode($this->report->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-        }
+    /**
+     * @param  array<int, int|null>  $engineMap
+     */
+    private function import(Export $export, array $engineMap): void
+    {
+        $this->importEngines($export, $engineMap);
+        $this->readAccounts($export);
+        $this->prepareServices($export);
+        $this->readWpCloudStagings($export);
+        $this->prepareApplications($export);
+        $this->prepareControlPanelAccounts($export);
+        $this->prepareWpCloudStagings();
+        $this->prepareServerGroupEngines($export);
+        $this->writeTables($export);
+        $this->importSettings($export);
+        $this->importSystemSettings($export);
+        $this->importBranding($export);
+        $this->reportUncopied($export);
+        $this->checkForeignKeys();
+    }
 
-        return $this->report;
+    private function afterWrite(Export $export): void
+    {
+        $this->afterImport();
+        $this->scheduleBackups($export);
+        $this->reportOldBackups($export);
+        $this->verify($export);
+        $this->verifyControlPanels();
+        file_put_contents(storage_path(Report::FILE), json_encode($this->report->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     }
 
     private function refuseUnlessEmpty(bool $force): void
@@ -249,16 +276,7 @@ final class Importer
             $type = Payload::string($server['type']);
             $this->serverTypes[$id] = $type;
             if (isset(self::CONTROL_PANEL_TYPES[$type])) {
-                if (! self::servesControlPanels()) {
-                    $this->report->notCarried(sprintf(
-                        'Server #%d "%s" (%s): refused, only a Multi Server Business panel manages cPanel, DirectAdmin, Plesk and WP Cloud servers; its accounts, projects and services are not imported',
-                        $id, Payload::string($server['name']), $type,
-                    ));
-
-                    continue;
-                }
-                $this->engines[$id] = $this->controlPanelEngine($server, $map);
-                $this->controlPanels[$id] = $this->engines[$id];
+                $this->importControlPanelServer($server, $map);
 
                 continue;
             }
@@ -267,19 +285,53 @@ final class Importer
 
                 continue;
             }
-            $engineId = array_key_exists($id, $map)
-                ? ($map[$id] ?? $this->createEngine($server))
-                : ($this->matchEngine($server, $identities) ?? $this->createEngine($server));
-            if (! DB::table('engines')->where('id', $engineId)->exists()) {
-                throw new RuntimeException("--engine names Engine #{$engineId}, which this panel does not have");
-            }
-            $this->engines[$id] = $engineId;
+            $this->engines[$id] = $this->panelAlphaEngine($server, $map, $identities);
             $imported++;
         }
         $this->report->record('servers', $export->exportedRows('servers'), $imported + count($this->controlPanels), sprintf(
             '%d Engine servers mapped to engines rows, %d control-panel servers as engines rows of their type',
             $imported, count($this->controlPanels),
         ));
+    }
+
+    /**
+     * @param  array<string, mixed>  $server
+     * @param  array<int, int|null>  $map
+     */
+    private function importControlPanelServer(array $server, array $map): void
+    {
+        $id = self::id($server['id']);
+        if (! self::servesControlPanels()) {
+            $this->report->notCarried(sprintf(
+                'Server #%d "%s" (%s): refused, only a Multi Server Business panel manages cPanel, DirectAdmin, Plesk and WP Cloud servers; its accounts, projects and services are not imported',
+                $id, Payload::string($server['name']), Payload::string($server['type']),
+            ));
+
+            return;
+        }
+        $this->engines[$id] = $this->controlPanelEngine($server, $map);
+        $this->controlPanels[$id] = $this->engines[$id];
+    }
+
+    /**
+     * The Engine an --engine mapping names, else the existing Engine that
+     * answers to the server's names, else a new one.
+     *
+     * @param  array<string, mixed>  $server
+     * @param  array<int, int|null>  $map
+     * @param  array<int, list<string>>  $identities
+     */
+    private function panelAlphaEngine(array $server, array $map, array $identities): int
+    {
+        $id = self::id($server['id']);
+        $engineId = array_key_exists($id, $map)
+            ? ($map[$id] ?? $this->createEngine($server))
+            : ($this->matchEngine($server, $identities) ?? $this->createEngine($server));
+        if (! DB::table('engines')->where('id', $engineId)->exists()) {
+            throw new RuntimeException("--engine names Engine #{$engineId}, which this panel does not have");
+        }
+
+        return $engineId;
     }
 
     /** edition-multi's table: only a Multi panel serves the control-panel types. */
@@ -301,6 +353,26 @@ final class Importer
     {
         $id = self::id($server['id']);
         $type = Payload::string($server['type']);
+        $config = $this->controlPanelConfig($server);
+        $row = $this->controlPanelRow($server, $type, $config);
+        $this->controlPanelRows[$id] = ['type' => $type, 'name' => Payload::string($row['name']), 'config' => $config];
+
+        $engineId = $this->existingControlPanel($id, $type, $config, $map);
+        if ($engineId === null) {
+            return DB::table('engines')->insertGetId($row);
+        }
+        unset($row['created_at']);
+        DB::table('engines')->where('id', $engineId)->update($row);
+
+        return $engineId;
+    }
+
+    /**
+     * @param  array<string, mixed>  $server
+     * @return array<string, mixed>
+     */
+    private function controlPanelConfig(array $server): array
+    {
         $config = [];
         foreach (self::decode($server['connection_config']) as $field => $value) {
             $config[$field] = is_string($value) ? $this->oldSecret($value) : $value;
@@ -309,8 +381,20 @@ final class Importer
         if ($onboarding !== '') {
             $config['onboarding_domain'] = $onboarding;
         }
+
+        return $config;
+    }
+
+    /**
+     * @param  array<string, mixed>  $server
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private function controlPanelRow(array $server, string $type, array $config): array
+    {
         $details = array_diff_key(self::decode($server['details'] ?? null), array_flip(self::OLD_HOST_DETAILS));
-        $row = [
+
+        return [
             'name' => Payload::string($server['name']),
             'type' => $type,
             'connection_config' => Crypt::encryptString(json_encode($config, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)),
@@ -318,27 +402,40 @@ final class Importer
             'details' => $details === [] ? null : self::encode($details),
             'created_at' => $server['created_at'],
             'updated_at' => $server['updated_at'],
-        ];
-        if (Schema::hasColumn('engines', 'assigned_user_id')) {
-            $row['assigned_user_id'] = Payload::int($server['assigned_user_id'] ?? null);
-        }
-        $this->controlPanelRows[$id] = ['type' => $type, 'name' => $row['name'], 'config' => $config];
+        ] + self::assignedUser($server);
+    }
 
-        if (($map[$id] ?? null) !== null) {
-            $engineId = (int) $map[$id];
-            if (DB::table('engines')->where('id', $engineId)->value('type') !== $type) {
-                throw new RuntimeException("--engine names Engine #{$engineId} for old server #{$id}, which is not a {$type} server of this panel");
-            }
-        } else {
-            $engineId = array_key_exists($id, $map) ? null : $this->matchControlPanel($type, $config);
+    /**
+     * The row an --engine mapping names (it must be of the server's type); an
+     * explicit mapping to a new row, null; else the row an earlier import made.
+     *
+     * @param  array<string, mixed>  $config
+     * @param  array<int, int|null>  $map
+     */
+    private function existingControlPanel(int $id, string $type, array $config, array $map): ?int
+    {
+        if (($map[$id] ?? null) === null) {
+            return array_key_exists($id, $map) ? null : $this->matchControlPanel($type, $config);
         }
-        if ($engineId === null) {
-            return DB::table('engines')->insertGetId($row);
+        $engineId = (int) $map[$id];
+        if (DB::table('engines')->where('id', $engineId)->value('type') !== $type) {
+            throw new RuntimeException("--engine names Engine #{$engineId} for old server #{$id}, which is not a {$type} server of this panel");
         }
-        unset($row['created_at']);
-        DB::table('engines')->where('id', $engineId)->update($row);
 
         return $engineId;
+    }
+
+    /**
+     * The owner of an Engine row, where this edition's engines have one.
+     *
+     * @param  array<string, mixed>  $server
+     * @return array{assigned_user_id?: int|null}
+     */
+    private static function assignedUser(array $server): array
+    {
+        return Schema::hasColumn('engines', 'assigned_user_id')
+            ? ['assigned_user_id' => Payload::int($server['assigned_user_id'] ?? null)]
+            : [];
     }
 
     /**
@@ -459,10 +556,7 @@ final class Importer
             'details' => self::encode($server['details']),
             'created_at' => $server['created_at'],
             'updated_at' => $server['updated_at'],
-        ];
-        if (Schema::hasColumn('engines', 'assigned_user_id')) {
-            $row['assigned_user_id'] = Payload::int($server['assigned_user_id'] ?? null);
-        }
+        ] + self::assignedUser($server);
         $this->report->notCarried(sprintf('Server #%d "%s" added as a new Engine (%s); check its connection in Servers', self::id($server['id']), $row['name'], $row['api_url']));
 
         return DB::table('engines')->insertGetId($row);
@@ -578,25 +672,7 @@ final class Importer
             $account = $this->accounts[self::id($app['server_account_id'])];
             $engineId = $this->engines[$account['server_id']];
             $seen[$engineId][$account['username']] = self::id($app['id']);
-            $this->projectOfAccount[self::id($app['server_account_id'])] = self::id($app['id']);
-            $serviceId = $account['service_id'] !== null && isset($this->services[$account['service_id']]) ? $account['service_id'] : null;
-            if ($serviceId !== null && ($app['user_id'] ?? null) !== null) {
-                $serviceId = $this->serviceOwnedBy(self::id($app['user_id']), $serviceId);
-            }
-            $this->prepared['applications'][] = [
-                'id' => $app['id'],
-                'engine_id' => $engineId,
-                'engine_username' => $account['username'],
-                'name' => $app['name'],
-                'domain' => $app['domain'],
-                'status' => $app['status'],
-                'type' => $app['type'] ?? 'wordpress',
-                'service_id' => $serviceId,
-                'panel_created_at' => $app['created_at'],
-                'created_at' => $app['created_at'],
-                'updated_at' => $app['updated_at'],
-            ];
-            $this->applications[self::id($app['id'])] = true;
+            $this->prepareApplication($app, $account, $engineId);
             $imported++;
         }
         $accountsOnly = $this->prepareAccountProjects($export, $seen);
@@ -604,13 +680,57 @@ final class Importer
             'Engine and control-panel projects, keyed by the old account username%s',
             $accountsOnly > 0 ? sprintf('; %d added: a control-panel hosting account without a site is the project of its service', $accountsOnly) : '',
         ));
-        if ($this->ownerServices !== []) {
-            $services = $this->report->tables()['services'] ?? ['exported' => 0, 'imported' => 0];
-            $this->report->record('services', $services['exported'], $services['imported'] + count($this->ownerServices), sprintf(
-                '%d added: a site the 1.x panel gave to another user than its service\'s owner (the single-server panel puts every site on one service) gets a service of that user, on the same plan',
-                count($this->ownerServices),
-            ));
+        $this->reportOwnerServices();
+    }
+
+    /**
+     * @param  array<string, mixed>  $app
+     * @param  array{server_id: int, username: string, service_id: int|null}  $account
+     */
+    private function prepareApplication(array $app, array $account, int $engineId): void
+    {
+        $this->projectOfAccount[self::id($app['server_account_id'])] = self::id($app['id']);
+        $serviceId = $this->importedService($account);
+        if ($serviceId !== null && ($app['user_id'] ?? null) !== null) {
+            $serviceId = $this->serviceOwnedBy(self::id($app['user_id']), $serviceId);
         }
+        $this->prepared['applications'][] = [
+            'id' => $app['id'],
+            'engine_id' => $engineId,
+            'engine_username' => $account['username'],
+            'name' => $app['name'],
+            'domain' => $app['domain'],
+            'status' => $app['status'],
+            'type' => $app['type'] ?? 'wordpress',
+            'service_id' => $serviceId,
+            'staging_of_id' => $this->wpCloudStagings?->liveOf(self::id($app['id'])),
+            'panel_created_at' => $app['created_at'],
+            'created_at' => $app['created_at'],
+            'updated_at' => $app['updated_at'],
+        ];
+        $this->applications[self::id($app['id'])] = true;
+    }
+
+    /**
+     * The account's service, when it was imported.
+     *
+     * @param  array{server_id: int, username: string, service_id: int|null}  $account
+     */
+    private function importedService(array $account): ?int
+    {
+        return $account['service_id'] !== null && isset($this->services[$account['service_id']]) ? $account['service_id'] : null;
+    }
+
+    private function reportOwnerServices(): void
+    {
+        if ($this->ownerServices === []) {
+            return;
+        }
+        $services = $this->report->tables()['services'] ?? ['exported' => 0, 'imported' => 0];
+        $this->report->record('services', $services['exported'], $services['imported'] + count($this->ownerServices), sprintf(
+            '%d added: a site the 1.x panel gave to another user than its service\'s owner (the single-server panel puts every site on one service) gets a service of that user, on the same plan',
+            count($this->ownerServices),
+        ));
     }
 
     /**
@@ -670,7 +790,7 @@ final class Importer
                 'domain' => $row['domain'] ?? null,
                 'status' => ($row['status'] ?? null) === 'suspended' ? 'suspended' : 'active',
                 'type' => Application::TYPE_CUSTOM,
-                'service_id' => $account['service_id'] !== null && isset($this->services[$account['service_id']]) ? $account['service_id'] : null,
+                'service_id' => $this->importedService($account),
                 'panel_created_at' => $row['created_at'] ?? null,
                 'created_at' => $row['created_at'] ?? null,
                 'updated_at' => $row['updated_at'] ?? null,
@@ -726,6 +846,28 @@ final class Importer
         $this->report->record('control_panel_accounts', $exported, count($this->prepared['control_panel_accounts']), 'from server_accounts of the cPanel, DirectAdmin, Plesk and WP Cloud servers');
     }
 
+    /** The WP Cloud stagings, which this panel keeps only on Multi Server Business. */
+    private function readWpCloudStagings(Export $export): void
+    {
+        $this->wpCloudStagings = self::servesControlPanels() && WpCloudStagings::served() ? WpCloudStagings::of($export) : null;
+    }
+
+    /** Each WP Cloud staging is the staging of its live project, as the server lists it. */
+    private function prepareWpCloudStagings(): void
+    {
+        if ($this->wpCloudStagings === null) {
+            return;
+        }
+        $accounts = [];
+        foreach ($this->prepared['control_panel_accounts'] ?? [] as $account) {
+            $accounts[self::id($account['id'])] = ['engine_id' => self::id($account['engine_id']), 'username' => Payload::string($account['username'])];
+        }
+        $this->prepared['control_panel_stagings'] = $this->wpCloudStagings->rows($accounts);
+        if ($this->prepared['control_panel_stagings'] !== []) {
+            $this->report->record('control_panel_stagings', 0, count($this->prepared['control_panel_stagings']), 'the WP Cloud staging sites, each the staging of its live project');
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $app
      * @param  array<int, array<string, int>>  $seen
@@ -745,7 +887,7 @@ final class Importer
             // project to point at, and an empty one would address the Engine's list of all projects.
             return 'its hosting account was never created on the server (no username)';
         }
-        if ($app['staging'] !== null) {
+        if ($app['staging'] !== null && $this->wpCloudStagings?->liveOf(self::id($app['id'])) === null) {
             return sprintf('a staging copy inside the account of project #%d; the site stays on the Engine as a domain of %s', self::id($app['staging']), $account['username']);
         }
         if (isset($seen[$engineId][$account['username']])) {
@@ -1145,15 +1287,15 @@ final class Importer
         if ($this->controlPanels === []) {
             return;
         }
+        $this->verifyControlPanelServers();
+        $this->verifyControlPanelAccounts();
+    }
+
+    private function verifyControlPanelServers(): void
+    {
         $differing = [];
         foreach ($this->controlPanelRows as $oldId => $expected) {
-            $stored = DB::table('engines')->where('id', $this->controlPanels[$oldId])->first();
-            try {
-                $config = $stored === null ? null : json_decode(Crypt::decryptString(Payload::string($stored->connection_config)), true);
-            } catch (DecryptException) {
-                $config = null;
-            }
-            if ($stored === null || $stored->type !== $expected['type'] || $stored->name !== $expected['name'] || $config != $expected['config']) {
+            if (! $this->controlPanelServerReadsBack($this->controlPanels[$oldId], $expected)) {
                 $differing[] = "#{$oldId}";
             }
         }
@@ -1161,17 +1303,28 @@ final class Importer
         $this->report->record('servers', $servers['exported'], $servers['imported'], $servers['note'].'; '.($differing === []
             ? sprintf('%d control-panel servers read back identical', count($this->controlPanelRows))
             : sprintf('%d of %d control-panel servers read back different (%s)', count($differing), count($this->controlPanelRows), implode(', ', $differing))));
+    }
 
+    /**
+     * @param  array{type: string, name: string, config: array<string, mixed>}  $expected
+     */
+    private function controlPanelServerReadsBack(int $engineId, array $expected): bool
+    {
+        $stored = DB::table('engines')->where('id', $engineId)->first();
+        try {
+            $config = $stored === null ? null : json_decode(Crypt::decryptString(Payload::string($stored->connection_config)), true);
+        } catch (DecryptException) {
+            $config = null;
+        }
+
+        return ! ($stored === null || $stored->type !== $expected['type'] || $stored->name !== $expected['name'] || $config != $expected['config']);
+    }
+
+    private function verifyControlPanelAccounts(): void
+    {
         $differing = [];
         foreach ($this->prepared['control_panel_accounts'] ?? [] as $account) {
-            $stored = DB::table('control_panel_accounts')->where('id', $account['id'])->first();
-            $project = DB::table('applications')->where('engine_id', $account['engine_id'])->where('engine_username', $account['username'])->exists();
-            $same = $stored !== null && $project
-                && self::id($stored->engine_id) === $account['engine_id']
-                && $stored->username === $account['username']
-                && $stored->domain === $account['domain']
-                && json_decode(Payload::string($stored->details), true) == json_decode(Payload::string($account['details']), true);
-            if (! $same) {
+            if (! $this->controlPanelAccountReadsBack($account)) {
                 $differing[] = '#'.Payload::string($account['id']);
             }
         }
@@ -1180,6 +1333,21 @@ final class Importer
         $this->report->record('control_panel_accounts', $accounts['exported'], $accounts['imported'], $accounts['note'].'; '.($differing === []
             ? "{$checked} rows read back identical, each with its project"
             : sprintf('%d of %d rows read back different or without their project (%s)', count($differing), $checked, implode(', ', $differing))));
+    }
+
+    /**
+     * @param  array<string, mixed>  $account
+     */
+    private function controlPanelAccountReadsBack(array $account): bool
+    {
+        $stored = DB::table('control_panel_accounts')->where('id', $account['id'])->first();
+        $project = DB::table('applications')->where('engine_id', $account['engine_id'])->where('engine_username', $account['username'])->exists();
+
+        return $stored !== null && $project
+            && self::id($stored->engine_id) === $account['engine_id']
+            && $stored->username === $account['username']
+            && $stored->domain === $account['domain']
+            && json_decode(Payload::string($stored->details), true) == json_decode(Payload::string($account['details']), true);
     }
 
     /**

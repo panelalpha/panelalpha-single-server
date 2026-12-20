@@ -7,6 +7,9 @@ namespace App\Support\Import1x;
  */
 final class Report
 {
+    /** Where an import keeps its report, under the panel's storage. */
+    public const string FILE = 'app/import-1x-report.json';
+
     /** @var array<string, array{exported: int, imported: int, note: string}> */
     private array $tables = [];
 

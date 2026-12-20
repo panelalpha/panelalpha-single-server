@@ -221,6 +221,64 @@ final class WordPressImportTest extends TestCase
             ->assertExactJson(['wordpress_detected' => true, 'error_message' => null]);
     }
 
+    /**
+     * The address the user gives stands in for DNS only: an address in the
+     * URL itself is where the connection goes, so it is checked whatever
+     * address is given.
+     */
+    #[DataProvider('internalUrlHosts')]
+    public function test_the_url_test_refuses_an_internal_address_in_the_url_whatever_address_is_given(string $url): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        Http::fake([
+            // Engine: core/app/Http/Requests/WordpressMigrationStoreRequest.php:72 -> source_ip / url rule (SourceFetchGuard refusal, 422)
+            'engine.example.com/api/wordpress/migrations/test' => Http::response(['message' => 'refused', 'errors' => ['url' => ['refused']]], 422),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => $url, 'ip_address' => TestNetwork::routable(9)]))
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->assertExactJson(['wordpress_detected' => false, 'error_message' => HostGuard::REFUSAL]);
+
+        Http::assertNotSent(fn (Request $request): bool => ! str_contains($request->url(), 'engine.example.com'));
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function internalUrlHosts(): array
+    {
+        return [
+            'loopback' => ['http://'.TestNetwork::LOOPBACK.'/'],
+            'loopback as an IPv4-mapped IPv6 address' => ['http://[::ffff:'.TestNetwork::LOOPBACK.']/'],
+            'IPv6 loopback' => ['http://[::1]/'],
+            'the Docker bridge gateway' => ['http://'.TestNetwork::DOCKER_BRIDGE_GATEWAY.'/'],
+            'a container network, mapped' => ['http://[::ffff:'.TestNetwork::container(1).']:2011/'],
+            'a private network' => ['http://'.TestNetwork::PRIVATE_10.':8080/'],
+            'cloud metadata' => ['http://'.TestNetwork::METADATA.'/latest/meta-data/'],
+        ];
+    }
+
+    public function test_the_given_address_pins_a_named_host(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        Http::fake([
+            // External: the old site's front page, on the address its DNS will point to
+            'https://www.blog.example.org*' => Http::response('<script src="/wp-includes/js/jquery.js"></script>'),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => self::SITE, 'ip_address' => TestNetwork::routable(9)]))
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->assertExactJson(['wordpress_detected' => true, 'error_message' => null]);
+    }
+
     private function fakeHostGuard(bool $refused): void
     {
         $this->app->instance(HostGuard::class, new class($refused) implements HostGuard
@@ -928,6 +986,13 @@ final class WordPressImportTest extends TestCase
             'failed step' => [['status' => 'failed', 'step_log' => [
                 ['step' => 'migrate_files', 'status' => 'failed', 'message' => 'The source plugin stopped answering.'],
             ]], 'The source plugin stopped answering.'],
+            'failed step, then the source plugin removed' => [['status' => 'failed', 'step_log' => [
+                ['step' => 'remote_sync', 'status' => 'failed', 'message' => 'PanelAlpha Migrator refused to send the transfer to this server.'],
+                ['step' => 'remote_sync', 'status' => 'failed', 'message' => 'Removed the migrator plugin from the source site; resume installs it again and restarts the transfer.'],
+            ]], EngineText::IMPORT_UNREACHABLE],
+            'only the source plugin note' => [['status' => 'failed', 'step_log' => [
+                ['step' => 'remote_sync', 'status' => 'failed', 'message' => 'Removed the migrator plugin from the source site; resume installs it again and restarts the transfer.'],
+            ]], 'Removed the migrator plugin from the source site; resume installs it again and restarts the transfer.'],
             'failed step with a PHP error' => [['status' => 'failed', 'step_log' => [
                 ['step' => 'migrate_database', 'status' => 'failed', 'message' => 'Call to undefined method WP_Migration::run()'],
             ]], EngineText::INTERNAL_ERROR_DETAIL],
