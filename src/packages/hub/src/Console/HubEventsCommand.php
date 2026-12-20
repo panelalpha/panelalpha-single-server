@@ -3,6 +3,7 @@
 namespace PanelAlpha\Hub\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Log;
 use PanelAlpha\Hub\HubClient;
 use PanelAlpha\Hub\HubEvents;
@@ -41,50 +42,16 @@ final class HubEventsCommand extends Command
                 break;
             }
 
-            try {
-                $response = $hub->events(array_values($batch));
-            } catch (Throwable $e) {
-                // The class only: a transport message may carry the request URL.
-                Log::warning('PanelAlpha Hub events failed', ['exception' => $e::class]);
-
+            $response = $this->send($hub, $batch);
+            if ($response === null) {
                 return self::FAILURE;
             }
-
-            $skew = $pairing->clockSkew();
-            if ($response->status() === 401 && $skew !== null) {
-                // The events wait for a corrected clock, as for a Hub that cannot be reached.
-                Log::warning('PanelAlpha Hub refused the events for the server clock', ['clock_skew_seconds' => $skew]);
-                $this->warn(HubClient::clockMessage($skew));
-
-                return self::FAILURE;
-            }
-            if ($response->status() === 401) {
-                $events->pending();
-                $this->warn('PanelAlpha no longer knows this panel, the connection was removed.');
-
-                return self::SUCCESS;
-            }
-            if (! $response->successful() && $response->status() !== 422) {
-                // Never the body or the headers: they hold the signature.
-                Log::warning('PanelAlpha Hub rejected the events', [
-                    'status' => $response->status(),
-                    'error' => is_string($response->json('error')) ? $response->json('error') : '',
-                ]);
-
-                return self::FAILURE;
+            $stop = $this->stopFor($response, $pairing, $events);
+            if ($stop !== null) {
+                return $stop;
             }
             if ($response->status() === 422) {
-                // The Hub took none of the batch. The events it names are
-                // dropped and the rest go again in the next pass, a body
-                // without them; a batch it refuses as a whole is dropped.
-                $fields = HubClient::refusedFields($response);
-                $refused = self::refusedRows(array_keys($batch), $fields);
-                Log::warning('PanelAlpha Hub refused a batch of events', [
-                    'count' => count($batch),
-                    'dropped' => count($refused),
-                    'fields' => $fields,
-                ]);
-                $events->forget($refused);
+                $this->dropRefused($response, $batch, $events);
 
                 continue;
             }
@@ -96,6 +63,75 @@ final class HubEventsCommand extends Command
         $this->info("{$sent} event(s) sent.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Logs the exception's class only: a transport message may carry the request URL.
+     *
+     * @param  array<int, array<string, mixed>>  $batch
+     */
+    private function send(HubClient $hub, array $batch): ?Response
+    {
+        try {
+            return $hub->events(array_values($batch));
+        } catch (Throwable $e) {
+            Log::warning('PanelAlpha Hub events failed', ['exception' => $e::class]);
+
+            return null;
+        }
+    }
+
+    /**
+     * The exit code when the run must end: a 401 for the server clock leaves
+     * the events waiting for a corrected clock, as for a Hub that cannot be
+     * reached; any other 401 means the connection was removed. A failure
+     * other than a 422 is logged without the body or the headers, which hold
+     * the signature.
+     */
+    private function stopFor(Response $response, HubPairing $pairing, HubEvents $events): ?int
+    {
+        $skew = $pairing->clockSkew();
+        if ($response->status() === 401 && $skew !== null) {
+            Log::warning('PanelAlpha Hub refused the events for the server clock', ['clock_skew_seconds' => $skew]);
+            $this->warn(HubClient::clockMessage($skew));
+
+            return self::FAILURE;
+        }
+        if ($response->status() === 401) {
+            $events->pending();
+            $this->warn('PanelAlpha no longer knows this panel, the connection was removed.');
+
+            return self::SUCCESS;
+        }
+        if (! $response->successful() && $response->status() !== 422) {
+            Log::warning('PanelAlpha Hub rejected the events', [
+                'status' => $response->status(),
+                'error' => is_string($response->json('error')) ? $response->json('error') : '',
+            ]);
+
+            return self::FAILURE;
+        }
+
+        return null;
+    }
+
+    /**
+     * The Hub took none of the batch. The events it names are dropped and the
+     * rest go again in the next pass, a body without them; a batch it refuses
+     * as a whole is dropped.
+     *
+     * @param  array<int, array<string, mixed>>  $batch
+     */
+    private function dropRefused(Response $response, array $batch, HubEvents $events): void
+    {
+        $fields = HubClient::refusedFields($response);
+        $refused = self::refusedRows(array_keys($batch), $fields);
+        Log::warning('PanelAlpha Hub refused a batch of events', [
+            'count' => count($batch),
+            'dropped' => count($refused),
+            'fields' => $fields,
+        ]);
+        $events->forget($refused);
     }
 
     /**

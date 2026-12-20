@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\Community\Console;
 
+use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Client\Response;
@@ -81,57 +82,110 @@ final class HubClaimInstallCodeCommand extends Command
         ['code' => $code, 'password' => $password] = $input->read();
         $code = strtoupper($code);
         $email = strtolower(trim(Payload::string($this->argument('email'))));
-        if (! preg_match('/^[A-Z0-9-]{1,32}$/', $code)) {
-            return $this->refused('the code is missing or not a PanelAlpha code');
-        }
-        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            return $this->refused('the email is not valid');
+        $invalid = self::invalidInput($code, $email);
+        if ($invalid !== null) {
+            return $this->refused($invalid);
         }
 
         $adminUrl = HubClient::origin($panelUrl->base());
-        try {
-            $response = $hub->claimInstallCode($code, $email, $adminUrl);
-        } catch (Throwable $e) {
-            // The class only: a transport message may carry the request URL.
-            Log::warning('PanelAlpha install code claim failed', ['exception' => $e::class]);
+        $claimed = $this->claim($hub, $activation, $code, $email, $adminUrl);
+        if (is_string($claimed)) {
+            return $this->refused($claimed);
+        }
+        [$user, $store] = $claimed;
 
-            return $this->refused('PanelAlpha could not be reached');
+        return $this->setUp($setup, $activation, $pairing, $user, $store, $this->adminCreator($users, $user, $password), $panel->hostname($adminUrl));
+    }
+
+    private static function invalidInput(string $code, string $email): ?string
+    {
+        if (! preg_match('/^[A-Z0-9-]{1,32}$/', $code)) {
+            return 'the code is missing or not a PanelAlpha code';
+        }
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return 'the email is not valid';
+        }
+
+        return null;
+    }
+
+    /**
+     * The Hub's answer to the code: its user and the pairing to store, or why
+     * the panel cannot use it. The Hub checks the email against the code's
+     * creator; the panel holds it to the same answer (an unconfirmed pairing
+     * expires on the Hub). Hub sign-in takes only this user's tickets, so the
+     * pairing must name them.
+     *
+     * @return array{HubConnectedUser, Closure}|string
+     */
+    private function claim(HubClient $hub, HubActivation $activation, string $code, string $email, string $adminUrl): array|string
+    {
+        $response = $this->send($hub, $code, $email, $adminUrl);
+        if ($response === null) {
+            return 'PanelAlpha could not be reached';
         }
         if ($response->status() !== 200) {
-            return $this->refused(self::reason($response));
+            return self::reason($response);
         }
 
         $answer = Payload::object($response->json());
         $user = HubConnectedUser::fromAnswer($answer);
-        // The Hub checks the email against the code's creator; the panel
-        // holds it to the same answer. An unconfirmed pairing expires on the Hub.
         if ($user === null || $user->email !== $email) {
-            return $this->refused('PanelAlpha answered for another account');
+            return 'PanelAlpha answered for another account';
         }
-        // Hub sign-in takes only this user's tickets, so the pairing must name them.
         if ($user->id === null) {
-            return $this->refused('PanelAlpha did not say which account the code belongs to');
+            return 'PanelAlpha did not say which account the code belongs to';
         }
         $store = $activation->storer($answer, $adminUrl);
         if ($store === null) {
-            return $this->refused('PanelAlpha sent an incomplete answer');
+            return 'PanelAlpha sent an incomplete answer';
         }
 
+        return [$user, $store];
+    }
+
+    /** Logs the exception's class only: a transport message may carry the request URL. */
+    private function send(HubClient $hub, string $code, string $email, string $adminUrl): ?Response
+    {
+        try {
+            return $hub->claimInstallCode($code, $email, $adminUrl);
+        } catch (Throwable $e) {
+            Log::warning('PanelAlpha install code claim failed', ['exception' => $e::class]);
+
+            return null;
+        }
+    }
+
+    private function adminCreator(FirstUserCreator $users, HubConnectedUser $user, string $password): Closure
+    {
+        return fn () => $password !== ''
+            ? $users->create($user->email, $password, $user->name)
+            : $users->createWithGeneratedPassword($user->email, $user->name);
+    }
+
+    /**
+     * Creates the admin, sets the server name and stores the pairing in one
+     * transaction. A failure rolls the admin back, so the pairing must not
+     * outlive it; on a rejected pairing the rollback undid the report's own
+     * forget, and forgetting again drops the cached settings.
+     */
+    private function setUp(
+        FirstRunSetup $setup,
+        HubActivation $activation,
+        HubPairing $pairing,
+        HubConnectedUser $user,
+        Closure $store,
+        Closure $createAdmin,
+        string $serverName,
+    ): int {
         $reported = false;
         try {
-            $setup->runUnattended(
-                fn () => $password !== ''
-                    ? $users->create($user->email, $password, $user->name)
-                    : $users->createWithGeneratedPassword($user->email, $user->name),
-                $panel->hostname($adminUrl),
-                function () use ($activation, $store, &$reported): void {
-                    $reported = $activation->storeAndReport($store);
-                },
-            );
+            $setup->runUnattended($createAdmin, $serverName, function () use ($activation, $store, &$reported): void {
+                $reported = $activation->storeAndReport($store);
+            });
         } catch (SetupAlreadyDone) {
             return $this->setupDone();
         } catch (PairingRejected) {
-            // The rollback undid the report's own forget; this drops the cached settings.
             $pairing->forget();
 
             return $this->refused('PanelAlpha did not accept the connection');
@@ -140,7 +194,6 @@ final class HubClaimInstallCodeCommand extends Command
 
             return $this->refused('the admin could not be created: '.implode(' ', $e->validator->errors()->all()));
         } catch (Throwable $e) {
-            // The rollback left no admin; the pairing must not outlive it.
             Log::warning('PanelAlpha install code setup failed', ['exception' => $e::class]);
             $pairing->forget();
             $this->error('The setup could not be finished; see the log.');
@@ -148,6 +201,11 @@ final class HubClaimInstallCodeCommand extends Command
             return self::FAILURE;
         }
 
+        return $this->connected($user, $reported);
+    }
+
+    private function connected(HubConnectedUser $user, bool $reported): int
+    {
         Log::info('Connected to PanelAlpha', ['by' => $user->email, 'admin_created' => true, 'via' => 'install code']);
         $this->info($reported
             ? 'Connected to PanelAlpha.'

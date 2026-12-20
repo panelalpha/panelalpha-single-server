@@ -32,6 +32,8 @@ final class HubLoginTicket
     public ?string $lastFailure = null;
 
     /**
+     * The `jti` is checked last, so a ticket failing another check is not burnt.
+     *
      * @param  string|null  $sessionState  the state the panel kept when it started the login, if it did
      * @return array<string, mixed>|null the claims when the ticket is valid
      */
@@ -42,9 +44,32 @@ final class HubLoginTicket
             return $this->fail('not_paired');
         }
 
+        $claims = $this->signedClaims($ticket);
+        if (is_string($claims)) {
+            return $this->fail($claims);
+        }
+
+        $now = time();
+        $failure = $this->issuerFailure($claims)
+            ?? $this->userFailure($claims)
+            ?? $this->lifetimeFailure($claims, $now)
+            ?? self::stateFailure($claims['state'] ?? null, $sessionState)
+            ?? $this->replayFailure($claims, $now);
+
+        return $failure === null ? $claims : $this->fail($failure);
+    }
+
+    /**
+     * The claims of a well-formed ticket signed HS256 (never "none" or
+     * anything else) with the server secret, or why it is not one.
+     *
+     * @return array<string, mixed>|string
+     */
+    private function signedClaims(string $ticket): array|string
+    {
         $parts = explode('.', $ticket);
         if (count($parts) !== 3) {
-            return $this->fail('malformed');
+            return 'malformed';
         }
         [$encodedHeader, $encodedClaims, $encodedSignature] = $parts;
 
@@ -52,70 +77,107 @@ final class HubLoginTicket
         $claims = json_decode((string) self::base64UrlDecode($encodedClaims), true);
         $signature = self::base64UrlDecode($encodedSignature);
         if (! is_array($header) || ! is_array($claims) || $signature === null) {
-            return $this->fail('malformed');
+            return 'malformed';
         }
         $claims = array_combine(array_map(static fn (mixed $key): string => (string) $key, array_keys($claims)), array_values($claims));
 
-        // only HS256, never "none" or anything else
         if (($header['alg'] ?? null) !== 'HS256') {
-            return $this->fail('alg');
+            return 'alg';
         }
 
         $expected = hash_hmac('sha256', $encodedHeader.'.'.$encodedClaims, (string) $this->pairing->serverSecret(), true);
         if (! hash_equals($expected, $signature)) {
-            return $this->fail('signature');
-        }
-
-        if (rtrim(self::text($claims['iss'] ?? null), '/') !== rtrim($this->pairing->hubUrl(), '/')) {
-            return $this->fail('iss');
-        }
-        if (self::text($claims['aud'] ?? null) !== (string) $this->pairing->serverId()) {
-            return $this->fail('aud');
-        }
-        // `sub` is the signed-in Hub user's id and `email` their full address.
-        $sub = $claims['sub'] ?? null;
-        if (! is_string($sub) || $sub === '') {
-            return $this->fail('sub');
-        }
-        $pairedUser = $this->pairing->hubUserId();
-        if ($pairedUser !== null && ! hash_equals($pairedUser, $sub)) {
-            return $this->fail('sub_not_paired_user');
-        }
-        $email = $claims['email'] ?? null;
-        if (! is_string($email) || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            return $this->fail('email');
-        }
-
-        $now = time();
-        $exp = $claims['exp'] ?? null;
-        if (! is_int($exp) || $exp + self::CLOCK_TOLERANCE < $now) {
-            return $this->fail('expired');
-        }
-        $iat = $claims['iat'] ?? null;
-        if (! is_int($iat) || $iat - self::CLOCK_TOLERANCE > $now) {
-            return $this->fail('iat_future');
-        }
-        if ($exp - $iat > self::MAX_LIFETIME) {
-            return $this->fail('lifetime');
-        }
-
-        // login started on the panel: state must match this visitor's session;
-        // started on the Hub: no state at all
-        $state = $claims['state'] ?? null;
-        if ($state !== null || $sessionState !== null) {
-            if (! is_string($state) || $sessionState === null || ! hash_equals($sessionState, $state)) {
-                return $this->fail('state');
-            }
-        }
-
-        // single use, remembered until the ticket expires; checked last so a ticket failing another check is not burnt
-        $jti = $claims['jti'] ?? null;
-        $remember = max(self::JTI_TTL, $exp + self::CLOCK_TOLERANCE - $now + 1);
-        if (! is_string($jti) || strlen($jti) < 16 || ! Cache::add('hub-login-jti:'.hash('sha256', $jti), 1, $remember)) {
-            return $this->fail('jti');
+            return 'signature';
         }
 
         return $claims;
+    }
+
+    /** @param  array<string, mixed>  $claims */
+    private function issuerFailure(array $claims): ?string
+    {
+        if (rtrim(self::text($claims['iss'] ?? null), '/') !== rtrim($this->pairing->hubUrl(), '/')) {
+            return 'iss';
+        }
+        if (self::text($claims['aud'] ?? null) !== (string) $this->pairing->serverId()) {
+            return 'aud';
+        }
+
+        return null;
+    }
+
+    /**
+     * `sub` is the signed-in Hub user's id and `email` their full address.
+     *
+     * @param  array<string, mixed>  $claims
+     */
+    private function userFailure(array $claims): ?string
+    {
+        $sub = $claims['sub'] ?? null;
+        if (! is_string($sub) || $sub === '') {
+            return 'sub';
+        }
+        $pairedUser = $this->pairing->hubUserId();
+        if ($pairedUser !== null && ! hash_equals($pairedUser, $sub)) {
+            return 'sub_not_paired_user';
+        }
+        $email = $claims['email'] ?? null;
+        if (! is_string($email) || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return 'email';
+        }
+
+        return null;
+    }
+
+    /** @param  array<string, mixed>  $claims */
+    private function lifetimeFailure(array $claims, int $now): ?string
+    {
+        $exp = $claims['exp'] ?? null;
+        if (! is_int($exp) || $exp + self::CLOCK_TOLERANCE < $now) {
+            return 'expired';
+        }
+        $iat = $claims['iat'] ?? null;
+        if (! is_int($iat) || $iat - self::CLOCK_TOLERANCE > $now) {
+            return 'iat_future';
+        }
+        if ($exp - $iat > self::MAX_LIFETIME) {
+            return 'lifetime';
+        }
+
+        return null;
+    }
+
+    /**
+     * A login started on the panel: the state must match this visitor's
+     * session; started on the Hub: no state at all.
+     */
+    private static function stateFailure(mixed $state, ?string $sessionState): ?string
+    {
+        if ($state === null && $sessionState === null) {
+            return null;
+        }
+        if (! is_string($state) || $sessionState === null || ! hash_equals($sessionState, $state)) {
+            return 'state';
+        }
+
+        return null;
+    }
+
+    /**
+     * Single use: the `jti` is remembered until the ticket expires.
+     *
+     * @param  array<string, mixed>  $claims  claims whose `exp` passed {@see lifetimeFailure()}
+     */
+    private function replayFailure(array $claims, int $now): ?string
+    {
+        $jti = $claims['jti'] ?? null;
+        $exp = is_int($claims['exp'] ?? null) ? $claims['exp'] : $now;
+        $remember = max(self::JTI_TTL, $exp + self::CLOCK_TOLERANCE - $now + 1);
+        if (! is_string($jti) || strlen($jti) < 16 || ! Cache::add('hub-login-jti:'.hash('sha256', $jti), 1, $remember)) {
+            return 'jti';
+        }
+
+        return null;
     }
 
     private function fail(string $reason): null

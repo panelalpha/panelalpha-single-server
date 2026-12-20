@@ -220,7 +220,7 @@ class HubConnectTest extends TestCase
             && $r->data() === [
                 'product' => 'single-server-community',
                 'panel' => [
-                    'version' => '2.0.1',
+                    'version' => '2.0.2',
                     'admin_url' => self::ORIGIN,
                     'hostname' => 'box.example.com',
                     'ip' => TestNetwork::public(7),
