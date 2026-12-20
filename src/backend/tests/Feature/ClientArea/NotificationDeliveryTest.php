@@ -117,6 +117,44 @@ final class NotificationDeliveryTest extends TestCase
     }
 
     /**
+     * A staging copy whose live site has no wp-config.php: WP-CLI's two lines
+     * and its `wp config create` hint read as one sentence in the bell.
+     */
+    public function test_a_failed_staging_copy_reads_wp_cli_text_as_one_sentence(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user);
+        Notification::fake();
+
+        ClientAreaNotificationRequested::dispatch($application, 'user.instance.create_staging_failed', message: "Error: 'wp-config.php' not found.\nEither create one manually or use `wp config create`.", isError: true);
+
+        Notification::assertSentTo(
+            $user,
+            ApplicationNotification::class,
+            fn (ApplicationNotification $notification): bool => $notification->payload === ['message' => EngineText::WP_CONFIG_MISSING],
+        );
+    }
+
+    /**
+     * A plugin WordPress.org does not have: WP-CLI's warnings and error read
+     * as one sentence that names the plugin.
+     */
+    public function test_a_failed_plugin_install_names_the_plugin_that_was_not_found(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user);
+        Notification::fake();
+
+        ClientAreaNotificationRequested::dispatch($application, 'user.plugin.install_failed', message: "Warning: nope-xyz: Plugin not found.\nWarning: The 'nope-xyz' plugin could not be found.\nError: No plugins installed.", isError: true);
+
+        Notification::assertSentTo(
+            $user,
+            ApplicationNotification::class,
+            fn (ApplicationNotification $notification): bool => $notification->payload === ['message' => 'The plugin nope-xyz could not be found.'],
+        );
+    }
+
+    /**
      * The job payload as it was written before the move: the serialized
      * notification and the display name carry the client-area-legacy class.
      */
