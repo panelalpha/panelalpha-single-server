@@ -12,7 +12,11 @@ use PanelAlpha\ClientArea\Settings\PanelAddressMove;
 use PanelAlpha\Hub\HubPairing;
 use PanelAlpha\Community\CommunityServiceProvider;
 use PanelAlpha\Community\Http\Requests\SettingsUrlRequest;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineFeatures;
 use Tests\Feature\ClientArea\EngineFixtures;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -629,6 +633,63 @@ class SettingsTest extends TestCase
             ->assertOk()
             // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
             ->assertJsonPath('moved', false);
+    }
+
+    public function test_a_panel_served_on_its_address_saves_that_address_without_a_move(): void
+    {
+        $this->selfProject();
+        $this->fakeEngine([]);
+        app(PanelSettings::class)->set('userapp.url', 'https://'.TestNetwork::public(10));
+
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+        $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://'.TestNetwork::public(10)])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
+            ->assertExactJson(['url' => 'https://'.TestNetwork::public(10), 'moved' => false]);
+
+        $this->assertSame([], $this->domainCalls());
+    }
+
+    public function test_a_panel_served_on_its_address_moves_to_a_name_that_becomes_its_main_domain(): void
+    {
+        $this->selfProject();
+        $this->fakeEngine([]);
+        app(PanelSettings::class)->set('userapp.url', 'https://'.TestNetwork::public(10));
+        $client = $this->signedIn();
+        $this->rememberEngineVersion('2.5.3');
+
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+        $client->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:912 (`data.url`)
+            ->assertExactJson(['url' => 'https://new.example.com', 'moved' => true]);
+
+        $this->assertSame([
+            ['POST /domains', ['domain' => 'new.example.com', 'type' => 'addon']],
+            ['POST /domains/new.example.com/request-ssl-cert', []],
+            ['PUT /domains/new.example.com', ['main' => true]],
+        ], $this->domainCalls());
+        $this->assertSame('https://new.example.com', app(PanelSettings::class)->get('userapp.url'));
+    }
+
+    public function test_a_panel_served_on_its_address_by_an_engine_of_unknown_version_is_refused(): void
+    {
+        $this->selfProject();
+        $this->fakeEngine([]);
+
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+        $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://new.example.com'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (the inline error from `errors.url`)
+            ->assertJsonPath('errors.url.0', PanelAddressMove::ENGINE_TOO_OLD);
+
+        $this->assertSame([], $this->domainCalls());
+    }
+
+    private function rememberEngineVersion(string $version): void
+    {
+        // Engine: core/app/Http/Controllers/SystemController.php:59 -> info, `version` is the Engine's release
+        EngineFeatures::remember(app(EngineResolver::class)->forEngine(EngineConnection::DEFAULT_ID), ['version' => $version]);
     }
 
     /**

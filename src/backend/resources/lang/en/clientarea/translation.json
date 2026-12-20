@@ -1880,7 +1880,8 @@
             "title": "My Billing",
             "noData": {
                 "title": "No Information To Display",
-                "text": "You are using a trial account. This section is available after you upgrade to a paid plan."
+                "text": "You are using a trial account. This section is available after you upgrade to a paid plan.",
+                "paidText": "No billing information is available for your account."
             },
             "details": {
                 "title": "Billing Details",
@@ -1971,6 +1972,8 @@
             "modal.sharedAccess.mixedTole.title": "Mixed Roles",
             "modal.sharedAccess.selectRole": "Select Role",
             "modal.sharedAccess.stagingQuestion": "Do you want the changes to apply to the staging project as well?",
+            "modal.sharedAccess.stagingNote": "This is a staging copy. People you invite here also get access to the live project, and a role you change here changes there too. Removing someone here takes away only this staging copy.",
+            "modal.sharedAccess.inviteRefused": "{{email}} was not invited: {{reason}}",
             "modal.createStaging.calculatingUsage": "Calculating Disk Usage",
             "modal.createStaging.wordpressUsage": "WordPress Disk Usage",
             "modal.createStaging.uploadsDirUsage": "Uploads Folder Usage",
@@ -2959,7 +2962,7 @@
             "domains.mailDns.info": "These records let other servers trust mail sent from <b>{{domain}}</b>. Add the missing or wrong ones at your DNS provider.",
             "domains.mailDns.description.dmarc": "Tells receivers what to do with mail that fails the SPF and DKIM checks.",
             "domains.mailDns.description.mx": "Tells other servers where to send mail for this domain.",
-            "domains.modal.setAsPrimary.onlineWarning": "{{ domain }} is a PanelAlpha Online address. It stays available as an addon domain, but it cannot become the project's main domain again.",
+            "domains.modal.setAsPrimary.onlineWarning": "{{ domain }} is a PanelAlpha Online address. It stays available as an addon domain, and you can make it the main domain again later.",
             "ftp.title": "FTP Accounts",
             "ftp.modal.add.title": "Add FTP Account",
             "ftp.modal.show.title": "FTP Account Login Details: {{- user}}",
@@ -3998,6 +4001,15 @@
                 "apiKey": "API Key",
                 "apiKeyStored": "A key is saved. Leave empty to keep it.",
                 "apiKeyOptional": "Optional. {{provider}} runs without a key.",
+                "removeKey": {
+                  "action": "Remove key",
+                  "keptForSwitch": "The API key of your own provider is still saved for a switch back.",
+                  "title": "Remove the API key?",
+                  "text": "The saved API key is deleted from this panel. To use your own provider again, enter a key and save.",
+                  "confirm": "Remove key",
+                  "removing": "Removing…",
+                  "removed": "The API key is removed."
+                },
                 "url": "Base URL",
                 "urlHint": "Where the provider's API answers, for example https://llm.example.com/v1.",
                 "urlInvalid": "Enter an address that starts with http:// or https://.",
@@ -4168,6 +4180,7 @@
         "instance.hasSubinstance": "This project has a {{label}} copy.",
         "instance.delete.stagingFirst": "This project still has a staging copy, so it cannot be deleted. Delete the staging copy first, then delete the project.",
         "instance.notFound": "No project matches \"{{searchField}}\". Please try a different search.",
+        "projectNotFound": "This project does not exist or you no longer have access to it.",
         "instance.searchReplace.dryRun_one": "Dry run finished. {{count}} place would change. Nothing was changed.",
         "instance.searchReplace.dryRun_other": "Dry run finished. {{count}} places would change. Nothing was changed.",
         "instance.searchReplace.done_one": "Done. {{count}} place was changed.",

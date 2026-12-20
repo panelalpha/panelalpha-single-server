@@ -204,6 +204,10 @@ final class HomePayload
      * The signed-in user's `app` block: {@see publicApp()} plus the panel's
      * links, integrations, the single server's task and import flags, the
      * Hub pairing and the MCP URL. No `beta_mode`: v1 has no beta mode.
+     * `billing_enabled` is none in Community, the paid Admin Area's
+     * background-billing settings otherwise. A signed-in user is past the
+     * first-run wizard, so `setup_required` is false and `setup_url` (the
+     * guest `/home`'s key) is null.
      *
      * @return array<string, mixed>
      */
@@ -212,53 +216,87 @@ final class HomePayload
         $billing = $this->billingFlags->flags();
 
         return [
-            ...$this->publicApp(
-                $billing,
-                integrations: [
-                    'report_provider_enabled' => true,
-                    'google_analytics_enabled' => $this->googleAnalytics->enabled(),
-                    'preview_site_provider_enabled' => false,
-                    'atarim_enabled' => Atarim::isEnabled(),
-                ],
-                singleServer: [
-                    'server_id' => null,
-                    'has_running_tasks' => $this->runningTasks->get(),
-                    'has_uncompleted_imports' => $this->uncompletedImports->exists(),
-                ],
-            ),
-            'documentation_link' => Setting::get('system.documentation-link'),
-            'order_custom_ssl_certificate_link' => Setting::get('system.order-ssl-certificate-link'),
-            // The old PageSpeed switch, which v1 does not have: with it on, a project
-            // without Lighthouse scores would get empty rings instead of the no-data note.
-            'page_speed_enabled' => false,
-            'upload_max_bytes' => Payload::int(config('client-area.upload_max_bytes')) ?? 268435456,
-            // Billing: none in Community, the paid Admin Area's
-            // background-billing settings otherwise.
+            ...$this->publicApp($billing, $this->signedInIntegrations(), $this->singleServerState()),
+            ...$this->panelLinks(),
             'billing_enabled' => $billing['billing_enabled'],
-            // First-run wizard flag: a signed-in user is past it.
             'setup_required' => false,
-            // The same key as the guest `/home`: a signed-in user's panel is set up.
             'setup_url' => null,
-            // The Community menu reminder to pair with PanelAlpha Hub (UserInfoDropdown.vue).
-            'hub_paired' => $this->hubPairingStatus->paired(),
-            // The onboarding's PanelAlpha Go source: paired with the Hub or
-            // licensed (no Hub or Go call; `GET /api/go` says whether Go answers).
-            'go_catalog' => $this->goCatalog->available(),
-            // Connect AI server URL: the panel's own `/mcp`, which proxies to
-            // the Engine with the client's token. The Engine's address (its
-            // port 2011) refuses a client token, so it is never handed out.
+            ...$this->hubFlags(),
             'mcp_url' => $this->mcpUrl(),
-            // The AI Console package may be left out, and then the tab is off; with it,
-            // the release must offer it, then the panel's `ai-console-enabled` switch wins.
             'ai_console' => $this->aiConsole(),
-            // The panel's version, for the Community owner's Settings: the
-            // paid editions show it in the Admin Area, and their clients'
-            // Client Area carries the hosting company's brand, not ours.
-            'version' => SingleUserMode::active(app()) ? Payload::nullableString(config('system.version')) : null,
+            'version' => $this->ownerVersion(),
         ];
     }
 
-    /** The AI Console's switch as the package's `ConsoleSwitch` reads it, without its classes (it may be left out). */
+    /** @return array<string, mixed> */
+    private function signedInIntegrations(): array
+    {
+        return [
+            'report_provider_enabled' => true,
+            'google_analytics_enabled' => $this->googleAnalytics->enabled(),
+            'preview_site_provider_enabled' => false,
+            'atarim_enabled' => Atarim::isEnabled(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function singleServerState(): array
+    {
+        return [
+            'server_id' => null,
+            'has_running_tasks' => $this->runningTasks->get(),
+            'has_uncompleted_imports' => $this->uncompletedImports->exists(),
+        ];
+    }
+
+    /**
+     * `page_speed_enabled` is the old PageSpeed switch, which v1 does not
+     * have: with it on, a project without Lighthouse scores would get empty
+     * rings instead of the no-data note.
+     *
+     * @return array<string, mixed>
+     */
+    private function panelLinks(): array
+    {
+        return [
+            'documentation_link' => Setting::get('system.documentation-link'),
+            'order_custom_ssl_certificate_link' => Setting::get('system.order-ssl-certificate-link'),
+            'page_speed_enabled' => false,
+            'upload_max_bytes' => Payload::int(config('client-area.upload_max_bytes')) ?? 268435456,
+        ];
+    }
+
+    /**
+     * `hub_paired` is the Community menu reminder to pair with PanelAlpha Hub
+     * (UserInfoDropdown.vue). `go_catalog` is the onboarding's PanelAlpha Go
+     * source: paired with the Hub or licensed (no Hub or Go call; `GET /api/go`
+     * says whether Go answers).
+     *
+     * @return array{hub_paired: bool, go_catalog: bool}
+     */
+    private function hubFlags(): array
+    {
+        return [
+            'hub_paired' => $this->hubPairingStatus->paired(),
+            'go_catalog' => $this->goCatalog->available(),
+        ];
+    }
+
+    /**
+     * The panel's version, for the Community owner's Settings: the paid
+     * editions show it in the Admin Area, and their clients' Client Area
+     * carries the hosting company's brand, not ours.
+     */
+    private function ownerVersion(): ?string
+    {
+        return SingleUserMode::active(app()) ? Payload::nullableString(config('system.version')) : null;
+    }
+
+    /**
+     * The AI Console's switch as the package's `ConsoleSwitch` reads it, without its classes (it may be left out):
+     * without the package the tab is off; with it, the release must offer it, then the panel's
+     * `ai-console-enabled` switch wins. A multi-user panel's console stays off until its administrator turns it on.
+     */
     private function aiConsole(): bool
     {
         $configured = Payload::bool(config('ai-console.enabled'));
@@ -268,7 +306,6 @@ final class HomePayload
         $stored = Setting::get('ai-console-enabled');
         $stored = $stored === null ? null : filter_var(trim($stored), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
 
-        // A multi-user panel's console stays off until its administrator turns it on.
         return $stored ?? (SingleUserMode::active(app()) && $configured);
     }
 
@@ -279,6 +316,13 @@ final class HomePayload
      * (`single_server.wordpress_catalog`, `single_server.direct_billing`,
      * `project_templates`, `resellers`, `branding_enabled`). {@see app()} adds
      * its own `integrations` and `single_server` keys.
+     *
+     * `integrations.auth` holds the login page's social buttons. `hub_login`
+     * is "Sign in with PanelAlpha" on the login page (Login.vue:547-548): the
+     * Community panel once paired with PanelAlpha Connect (community); the
+     * button needs it before sign-in, so a guest learns whether the panel is
+     * paired. A demo panel ({@see DemoMode}) answers 403 to what a reload of
+     * the panel would not undo, so `demo_mode` lets a client say so up front.
      *
      * @param  array{billing_enabled: bool, registration_enabled: bool, registration_tos: string|null, recaptcha_site_key: string|null, from_control_panel_registration: array{tos: string|null}}  $billing
      * @param  array<string, mixed>  $integrations
@@ -292,6 +336,30 @@ final class HomePayload
         $edition = $this->edition->edition();
 
         return [
+            ...$this->panelIdentity($languages, $branding),
+            ...self::signUp($billing),
+            'integrations' => [
+                'auth' => SocialProviders::enabled(),
+                ...$integrations,
+            ],
+            ...$this->editionFields($edition, $singleServer),
+            ...$this->planLocks(),
+            'hub_login' => $this->hubLogin->available(),
+            ...self::appearance($branding),
+            'demo_mode' => DemoMode::on(),
+        ];
+    }
+
+    /**
+     * The panel's name, languages and support link, and the custom code a
+     * plan with branding adds.
+     *
+     * @param  list<string>  $languages
+     * @return array<string, mixed>
+     */
+    private function panelIdentity(array $languages, bool $branding): array
+    {
+        return [
             'name' => self::nonEmpty(Setting::get('userapp.name', self::DEFAULT_NAME), self::DEFAULT_NAME),
             'default_language' => self::nonEmpty(Setting::get('userapp.default-language', 'en'), 'en'),
             'default_date_format' => DateFormats::normalize(Setting::get('userapp.default-date-format')),
@@ -301,59 +369,95 @@ final class HomePayload
             'custom_js_header' => $branding ? Setting::get('userapp.custom-js-header') : null,
             'custom_js_footer' => $branding ? Setting::get('userapp.custom-js-footer') : null,
             'custom_css' => $branding ? Setting::get('userapp.custom-css') : null,
-            // Sign-up: the login page's link, the terms and
-            // the reCAPTCHA key of the sign-up page.
-            'registration_enabled' => $billing['registration_enabled'],
-            'registration_tos' => $billing['registration_tos'],
-            'recaptcha_site_key' => $billing['recaptcha_site_key'],
-            'from_control_panel_registration' => $billing['from_control_panel_registration'],
-            'integrations' => [
-                // The login page's social buttons.
-                'auth' => SocialProviders::enabled(),
-                ...$integrations,
-            ],
-            // The name of the edition the panel runs ({@see RunningEdition}),
-            // for display and telemetry: Community on a paid image whose
-            // licence does not cover it. The Client Area decides nothing by
-            // it: what it offers is `capabilities` ({@see ClientAreaCapabilities}).
-            'edition' => $this->running->running(),
-            // Derived from the panel's edition ({@see PanelEdition}), which
-            // keeps the paid mode under such a licence, for older readers: the Community panel
-            // (its Tasks and Settings pages instead of the Admin Area link) and
-            // the single-server mode (false in Multi, the old multi-server
-            // edition).
-            'community_panel' => EditionMode::isCommunity($edition),
-            'single_server' => [
-                'active' => ! EditionMode::isMultiServer($edition),
-                // The Business locks the Admin Area `/home` sends under the
-                // same names, from the same plan, so every edition reports
-                // each one: true on Business, false (locked) on Pro and
-                // Community. The Client Area reads its own offer from
-                // `capabilities`; these say what the plan has.
-                'wordpress_catalog' => $this->plan->has(PlanFeature::WORDPRESS_CATALOG),
-                'direct_billing' => $this->plan->has(PlanFeature::DIRECT_BILLING),
-                ...$singleServer,
-            ],
-            // Project templates and resellers, the Admin Area `/home`'s other
-            // two plan locks: templates on both Business plans, resellers on
-            // Multi Server Business alone.
-            'project_templates' => $this->plan->has(PlanFeature::PROJECT_TEMPLATES),
-            'resellers' => $this->plan->has(PlanFeature::MULTI_SERVER),
-            // "Sign in with PanelAlpha" on the login page (Login.vue:547-548):
-            // the Community panel once paired with PanelAlpha Connect (community).
-            // The button needs it before sign-in, so a guest learns whether
-            // the panel is paired.
-            'hub_login' => $this->hubLogin->available(),
-            'theme' => $branding ? ClientAreaTheme::saved() : ClientAreaTheme::DEFAULT,
-            // The Client Area hides its StyleManager without it.
-            'branding_enabled' => $branding,
-            // A demo panel ({@see DemoMode}): what a reload of the panel would
-            // not undo answers 403, so a client can say so up front.
-            'demo_mode' => DemoMode::on(),
         ];
     }
 
     /**
+     * Sign-up: the login page's link, the terms and the reCAPTCHA key of the
+     * sign-up page.
+     *
+     * @param  array{billing_enabled: bool, registration_enabled: bool, registration_tos: string|null, recaptcha_site_key: string|null, from_control_panel_registration: array{tos: string|null}}  $billing
+     * @return array<string, mixed>
+     */
+    private static function signUp(array $billing): array
+    {
+        return [
+            'registration_enabled' => $billing['registration_enabled'],
+            'registration_tos' => $billing['registration_tos'],
+            'recaptcha_site_key' => $billing['recaptcha_site_key'],
+            'from_control_panel_registration' => $billing['from_control_panel_registration'],
+        ];
+    }
+
+    /**
+     * `edition` is the name of the edition the panel runs ({@see RunningEdition}),
+     * for display and telemetry: Community on a paid image whose licence does
+     * not cover it. The Client Area decides nothing by it: what it offers is
+     * `capabilities` ({@see ClientAreaCapabilities}).
+     *
+     * `community_panel` and `single_server.active` are derived from the panel's
+     * edition ({@see PanelEdition}), which keeps the paid mode under such a
+     * licence, for older readers: the Community panel (its Tasks and Settings
+     * pages instead of the Admin Area link) and the single-server mode (false
+     * in Multi, the old multi-server edition).
+     *
+     * The Business locks the Admin Area `/home` sends under the same names,
+     * from the same plan, so every edition reports each one: true on Business,
+     * false (locked) on Pro and Community. The Client Area reads its own offer
+     * from `capabilities`; these say what the plan has.
+     *
+     * @param  array<string, mixed>  $singleServer
+     * @return array<string, mixed>
+     */
+    private function editionFields(string $edition, array $singleServer): array
+    {
+        return [
+            'edition' => $this->running->running(),
+            'community_panel' => EditionMode::isCommunity($edition),
+            'single_server' => [
+                'active' => ! EditionMode::isMultiServer($edition),
+                'wordpress_catalog' => $this->plan->has(PlanFeature::WORDPRESS_CATALOG),
+                'direct_billing' => $this->plan->has(PlanFeature::DIRECT_BILLING),
+                ...$singleServer,
+            ],
+        ];
+    }
+
+    /**
+     * Project templates and resellers, the Admin Area `/home`'s other two
+     * plan locks: templates on both Business plans, resellers on Multi Server
+     * Business alone.
+     *
+     * @return array{project_templates: bool, resellers: bool}
+     */
+    private function planLocks(): array
+    {
+        return [
+            'project_templates' => $this->plan->has(PlanFeature::PROJECT_TEMPLATES),
+            'resellers' => $this->plan->has(PlanFeature::MULTI_SERVER),
+        ];
+    }
+
+    /**
+     * The panel's theme; the Client Area hides its StyleManager without branding.
+     *
+     * @return array<string, mixed>
+     */
+    private static function appearance(bool $branding): array
+    {
+        return [
+            'theme' => $branding ? ClientAreaTheme::saved() : ClientAreaTheme::DEFAULT,
+            'branding_enabled' => $branding,
+        ];
+    }
+
+    /**
+     * The CA shows the Admin Area dropdown to the single-server default user
+     * alone (`is_ss_default`; Multi has none). `hosting` is the My Server
+     * pages this panel offers the user, the Client Area's route gate and
+     * menu. `two_factor_auth_required`: the admin-forced 2FA deadline passed;
+     * never set in Community, which has no security policy.
+     *
      * @param  array<string, mixed>|null  $resellerSettings  the reseller's own settings, else null
      * @return array<string, mixed>
      */
@@ -362,6 +466,25 @@ final class HomePayload
         $language = self::nonEmpty($user->language ?? null, self::nonEmpty(Setting::get('userapp.default-language'), 'en'));
         $hostingServices = $this->services->forUser($user);
 
+        return [
+            ...self::profile($user, $language),
+            'services' => $this->homeServices->services($user, $hostingServices),
+            'reseller_settings' => $resellerSettings,
+            'is_ss_default' => ! EditionMode::isMultiServer($this->edition->edition())
+                && $this->defaultUser->isDefault($user),
+            ...$this->orderLinks(),
+            'has_hosting_access' => true,
+            'hosting' => $this->homeServices->hosting($user, $hostingServices),
+            'password_change_required' => (bool) $user->password_change_required,
+            'password_generated' => (bool) $user->password_generated,
+            'two_factor_auth_required' => $user->twoFactorAuthRequired(),
+            'api_access' => $this->apiAccess($user),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function profile(User $user, string $language): array
+    {
         return [
             'email' => $user->email,
             'first_name' => $user->first_name,
@@ -373,25 +496,16 @@ final class HomePayload
             'gravatar_hash' => $user->gravatarHash(),
             'two_factor_auth_enabled' => $user->hasEnabledTwoFactorAuthentication(),
             'new_device_detection' => self::nonEmpty($user->new_device_detection, 'ip, device, browser'),
-            'services' => $this->homeServices->services($user, $hostingServices),
-            'reseller_settings' => $resellerSettings,
-            // The CA shows the Admin Area dropdown to the single-server
-            // default user alone. Multi has none.
-            'is_ss_default' => ! EditionMode::isMultiServer($this->edition->edition())
-                && $this->defaultUser->isDefault($user),
+        ];
+    }
+
+    /** @return array{order_service_link: string|null, service_unsuspend_link: string|null, order_domain_link: string|null} */
+    private function orderLinks(): array
+    {
+        return [
             'order_service_link' => $this->businessLink('system.order-service-link'),
             'service_unsuspend_link' => $this->businessLink('system.unsuspend-service-link'),
             'order_domain_link' => $this->businessLink('system.order-domain-link'),
-            'has_hosting_access' => true,
-            // The My Server pages this panel offers the user, the Client Area's
-            // route gate and menu.
-            'hosting' => $this->homeServices->hosting($user, $hostingServices),
-            'password_change_required' => (bool) $user->password_change_required,
-            'password_generated' => (bool) $user->password_generated,
-            // The admin-forced 2FA deadline passed; never set in
-            // Community, which has no security policy.
-            'two_factor_auth_required' => $user->twoFactorAuthRequired(),
-            'api_access' => $this->apiAccess($user),
         ];
     }
 
@@ -417,7 +531,9 @@ final class HomePayload
     /**
      * The MCP server URL a client connects to: the panel's public origin (the
      * same one its other links use) plus `/mcp`, served by the panel's MCP
-     * proxy. Null when the panel has no URL configured at all.
+     * proxy. Null when the panel has no URL configured at all. The panel's
+     * `/mcp` proxies to the Engine with the client's token; the Engine's
+     * address (its port 2011) refuses a client token, so it is never handed out.
      */
     private function mcpUrl(): ?string
     {

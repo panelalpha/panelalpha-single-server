@@ -12,6 +12,7 @@ use PanelAlpha\ClientArea\Support\SelfProject;
 use PanelAlpha\EngineClient\Api\DomainsApi;
 use PanelAlpha\EngineClient\Api\SystemApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
@@ -64,6 +65,9 @@ final class PanelAddressMove
 
     private const int DEFAULT_PORT = 443;
 
+    /** The Engine release whose domain update takes `main` and `https_ports`, also on a project without a main domain. */
+    private const string MAIN_SWITCH_SINCE = '2.3.0';
+
     /** The certificate status the Engine gives a certificate browsers accept (`CertificateStatus::TRUSTED`). */
     private const string TRUSTED = 'trusted';
 
@@ -101,58 +105,116 @@ final class PanelAddressMove
         $mainName = $main === null ? null : strtolower(Payload::string($main['domain'] ?? null));
 
         $this->warning = null;
-        $moved = false;
         $pending = null;
-        if ($host === $mainName) {
-            if (self::mainPort($main) !== $port) {
-                self::assertMovable($main);
-                $this->update($api, $project, $host, ['https_ports' => [$port], 'https_port' => $port]);
-                $moved = true;
-            }
+        if (self::servedWithoutDomain($main, $host, $port)) {
+            $moved = false;
+        } elseif ($host === $mainName) {
+            $moved = $this->movePort($engineId, $api, $project, $main, $host, $port);
         } else {
-            self::assertMovable($main);
-            $target = self::find($domains, static fn (array $domain): bool => strtolower(Payload::string($domain['domain'] ?? null)) === $host);
-            $added = $target === null;
-            if ($added) {
-                $this->create($api, $project, $host);
-            }
-
-            try {
-                // The server's own name is served with the certificate the Engine holds for it; the Engine refuses
-                // to request another under its shared zone. A name that kept a trusted certificate needs none.
-                $keeps = $mainName !== null && $mainName !== '';
-                if ($host !== $this->serverName($engineId) && ($added || ! $this->hasTrustedCertificate($api, $project, $host))) {
-                    $pending = $this->requestSsl($api, $project, $host, deferRateLimit: $keeps);
-                }
-
-                $change = ['main' => true];
-                if (self::ports($target) !== [$port]) {
-                    $change += ['https_ports' => [$port], 'https_port' => $port];
-                }
-                $this->update($api, $project, $host, $change);
-            } catch (\Throwable $e) {
-                if ($added) {
-                    $this->withdraw($api, $project, $host);
-                }
-
-                throw $e;
-            }
+            $pending = $this->moveHost($engineId, $api, $project, $domains, $main, $host, $port);
             $moved = true;
-
-            if ($mainName !== null && $mainName !== '') {
-                if ($pending === null) {
-                    $this->delete($api, $project, $mainName);
-                } else {
-                    $this->warning = sprintf(self::CERTIFICATE_PENDING, $host, $pending, $mainName);
-                    Log::warning('The panel moved before its certificate could be issued.', ['domain' => $host, 'error' => $pending]);
-                }
-            }
         }
 
         $this->dropPrevious($api, $project, $domains, $host, $mainName);
         $this->settlePending($api, $project, $host, $pending === null ? null : (string) $mainName);
 
         return $moved;
+    }
+
+    /**
+     * The main domain answers HTTPS on another port.
+     *
+     * @param  ?array<string, mixed>  $main
+     * @return bool whether the port changed
+     */
+    private function movePort(int $engineId, DomainsApi $api, EngineProject $project, ?array $main, string $host, int $port): bool
+    {
+        if (self::mainPort($main) === $port) {
+            return false;
+        }
+        $this->assertMovable($engineId, $main);
+        $this->update($api, $project, $host, ['https_ports' => [$port], 'https_port' => $port]);
+
+        return true;
+    }
+
+    /**
+     * Another host becomes the main domain and the old main domain goes, unless it keeps answering while the new
+     * host waits for its certificate.
+     *
+     * @param  list<array<string, mixed>>  $domains
+     * @param  ?array<string, mixed>  $main
+     * @return ?string the authority's refusal the new host waits out, or null when it has its certificate
+     */
+    private function moveHost(int $engineId, DomainsApi $api, EngineProject $project, array $domains, ?array $main, string $host, int $port): ?string
+    {
+        $this->assertMovable($engineId, $main);
+        $mainName = $main === null ? '' : strtolower(Payload::string($main['domain'] ?? null));
+        $target = self::find($domains, static fn (array $domain): bool => strtolower(Payload::string($domain['domain'] ?? null)) === $host);
+
+        $pending = $this->makeMain($engineId, $api, $project, $target, $host, $port, keepsOldName: $mainName !== '');
+        if ($mainName !== '') {
+            $this->leaveOldMain($api, $project, $mainName, $host, $pending);
+        }
+
+        return $pending;
+    }
+
+    /**
+     * The host added when it is not a domain yet, given its certificate and made the main domain on the port. A host
+     * this attempt added goes again when the attempt fails.
+     *
+     * @param  ?array<string, mixed>  $target  the host's domain when the project has it already
+     */
+    private function makeMain(int $engineId, DomainsApi $api, EngineProject $project, ?array $target, string $host, int $port, bool $keepsOldName): ?string
+    {
+        $added = $target === null;
+        if ($added) {
+            $this->create($api, $project, $host);
+        }
+
+        try {
+            $pending = $this->needsCertificate($engineId, $api, $project, $host, $added)
+                ? $this->requestSsl($api, $project, $host, deferRateLimit: $keepsOldName)
+                : null;
+
+            $change = ['main' => true];
+            if (self::ports($target) !== [$port]) {
+                $change += ['https_ports' => [$port], 'https_port' => $port];
+            }
+            $this->update($api, $project, $host, $change);
+        } catch (\Throwable $e) {
+            if ($added) {
+                $this->withdraw($api, $project, $host);
+            }
+
+            throw $e;
+        }
+
+        return $pending;
+    }
+
+    /**
+     * The server's own name is served with the certificate the Engine holds for it; the Engine refuses to request
+     * another under its shared zone. A name that kept a trusted certificate needs none.
+     */
+    private function needsCertificate(int $engineId, DomainsApi $api, EngineProject $project, string $host, bool $added): bool
+    {
+        return $host !== $this->serverName($engineId) && ($added || ! $this->hasTrustedCertificate($api, $project, $host));
+    }
+
+    /**
+     * The old main domain is deleted once the new host has its certificate; until then it keeps answering.
+     */
+    private function leaveOldMain(DomainsApi $api, EngineProject $project, string $mainName, string $host, ?string $pending): void
+    {
+        if ($pending === null) {
+            $this->delete($api, $project, $mainName);
+
+            return;
+        }
+        $this->warning = sprintf(self::CERTIFICATE_PENDING, $host, $pending, $mainName);
+        Log::warning('The panel moved before its certificate could be issued.', ['domain' => $host, 'error' => $pending]);
     }
 
     /**
@@ -265,13 +327,28 @@ final class PanelAddressMove
     }
 
     /**
-     * An older Engine reports no HTTPS ports, ignores `main` and cannot move the main domain off 443.
+     * A panel installed on an address has no domain: the Engine's catch-all serves the server's addresses on 443,
+     * so such an address is the panel's already.
      *
      * @param  ?array<string, mixed>  $main
      */
-    private static function assertMovable(?array $main): void
+    private static function servedWithoutDomain(?array $main, string $host, int $port): bool
     {
-        if ($main === null || ! array_key_exists('https_ports', Payload::object($main['details'] ?? null))) {
+        return $main === null && $port === self::DEFAULT_PORT && filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false;
+    }
+
+    /**
+     * An older Engine reports no HTTPS ports, ignores `main` and cannot move the main domain off 443. A project
+     * without a main domain has none to read that from, so the Engine's release decides.
+     *
+     * @param  ?array<string, mixed>  $main
+     */
+    private function assertMovable(int $engineId, ?array $main): void
+    {
+        $movable = $main === null
+            ? EngineFeatures::versionAtLeast($this->engines->forEngine($engineId), self::MAIN_SWITCH_SINCE)
+            : array_key_exists('https_ports', Payload::object($main['details'] ?? null));
+        if (! $movable) {
             throw ValidationException::withMessages(['url' => [self::ENGINE_TOO_OLD]]);
         }
     }
