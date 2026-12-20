@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Http\Presenters;
 
 use Illuminate\Support\Carbon;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\GitDrift;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
@@ -151,7 +152,7 @@ final class GitPresenter
             // disconnect and push for such a project with 422 "Git is managed by
             // deploy." (WorkTree.php:918-921, :1242-1247); a client can hide them.
             'managed_by' => Payload::nullableString($status['managed_by'] ?? null),
-            'show_drift_banner' => false,
+            'show_drift_banner' => $connected && $driftStatus === 'dirty' && ! GitDrift::isIgnored($application),
             // Auto-deploy is on when the Engine hook exists AND the panel
             // registered the provider webhook. The Engine never
             // returns an `enabled` flag, so the panel's stored id decides.

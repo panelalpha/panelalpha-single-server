@@ -80,37 +80,7 @@ final class DeployService
     public function redeploy(Application $viewed, array $params): array
     {
         $target = $this->mirrorIfFirstDeployEnded($this->resolveTarget($viewed, (bool) ($params['deploy_staging'] ?? false)));
-        // A suspended project is not built: the Engine accepted the rebuild,
-        // ran it beside the suspension page and reported the 503 as the
-        // application's fault.
-        if ($target->status === 'suspended') {
-            throw new AccessDeniedHttpException(self::PROJECT_SUSPENDED);
-        }
-        // A project whose classic onboarding project is being replaced by the
-        // git one, or that the panel created and the Engine has not described
-        // yet, has its first deploy starting: the same 409 as a running deploy,
-        // not "only for container projects".
-        if (ClassicOnboardingState::isReplacing($target) || ($target->status === 'pending' && ! $target->isMirrored())) {
-            throw new EngineRequestException(409, 'A deploy of this project is already running.');
-        }
-        // A project the Engine is still creating can be mirrored before its
-        // payload names the container: the reason is the running first
-        // deploy, not "only for container projects".
-        if ($target->status === 'pending' && ! $target->isContainer()) {
-            throw new EngineRequestException(409, self::FIRST_DEPLOY_RUNNING);
-        }
-        // The Engine's archive deploy (`deploy-archive`) is Dind-only and
-        // `rebuild` ignores `zip_path` for a classic project, so neither the
-        // git porcelain nor a files archive can deploy a classic project;
-        // refuse up front.
-        $this->assertContainer($target);
-        $source = $this->sourceType($target);
-        // A git project never deploys an archive.
-        if ($source === DeployState::SOURCE_GIT && trim(Payload::string($params['remote_filepath'] ?? null)) !== '') {
-            throw ValidationException::withMessages(['remote_filepath' => [self::GIT_PROJECT_ARCHIVE]]);
-        }
-
-        $this->assertNotRunning($target);
+        $source = $this->assertRedeployable($target, $params);
 
         // Validate the source-specific input before touching the Engine.
         $archive = null;
@@ -122,30 +92,8 @@ final class DeployService
         }
 
         $api = new ProjectsApi($target->engine());
-        $mode = null;
-        try {
-            $skip = $this->engineSkip($target, $params);
-            if ($archive !== null) {
-                $mode = $this->archiveMode($api, $params);
-            }
-        } catch (ValidationException $e) {
-            // Refused before any Engine call: the staged archive has no deploy.
-            StagedArchive::delete($target, $archive);
-
-            throw $e;
-        }
-
-        try {
-            $response = $source === DeployState::SOURCE_GIT
-                ? $this->gitRedeploy($api, $target, $params, $skip)
-                : $api->rebuild($target->engineProject(), array_filter(['zip_path' => $archive, 'mode' => $mode], static fn (?string $value): bool => $value !== null), $skip);
-        } catch (EngineValidationException|EngineException $e) {
-            // No 202 means no deploy task, so nothing else will delete the
-            // staged archive.
-            $this->deleteStagedArchiveIfNoTask($target, $archive, $e);
-
-            throw $e;
-        }
+        [$skip, $mode] = $this->redeployOptions($api, $target, $params, $archive);
+        $response = $this->startRedeploy($api, $target, $source, $params, $skip, $archive, $mode);
 
         // The Engine accepted (2xx/202): only now is there a deploy to follow.
         // The Source card and the alert must show it as running, not the cached
@@ -153,8 +101,107 @@ final class DeployService
         ProjectSourceReport::forget($target);
         $this->state->follow($target, $this->taskIdOf($response), new DeployWatch(self::NOTIFY_FINISHED, self::NOTIFY_FAILED, $archive), $source);
 
-        // The CA stores this id and never reads it
-        // (`GitRedeployModal.vue:611`, `FilesUploadVersionModal.vue:524`).
+        return self::redeployResult($target, $archive, $mode);
+    }
+
+    /**
+     * The refusals of a redeploy, before any input is read; the project's
+     * deploy source when it may redeploy.
+     *
+     * A suspended project is not built: the Engine accepted the rebuild, ran
+     * it beside the suspension page and reported the 503 as the application's
+     * fault. A project whose classic onboarding project is being replaced by
+     * the git one, or that the panel created and the Engine has not described
+     * yet, has its first deploy starting: the same 409 as a running deploy,
+     * not "only for container projects". A project the Engine is still
+     * creating can be mirrored before its payload names the container: the
+     * reason is the running first deploy too.
+     *
+     * The Engine's archive deploy (`deploy-archive`) is Dind-only and
+     * `rebuild` ignores `zip_path` for a classic project, so neither the git
+     * porcelain nor a files archive can deploy a classic project; it is
+     * refused up front. A git project never deploys an archive.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException|EngineRequestException|AccessDeniedHttpException
+     */
+    private function assertRedeployable(Application $target, array $params): string
+    {
+        if ($target->status === 'suspended') {
+            throw new AccessDeniedHttpException(self::PROJECT_SUSPENDED);
+        }
+        if (ClassicOnboardingState::isReplacing($target) || ($target->status === 'pending' && ! $target->isMirrored())) {
+            throw new EngineRequestException(409, 'A deploy of this project is already running.');
+        }
+        if ($target->status === 'pending' && ! $target->isContainer()) {
+            throw new EngineRequestException(409, self::FIRST_DEPLOY_RUNNING);
+        }
+        $this->assertContainer($target);
+        $source = $this->sourceType($target);
+        if ($source === DeployState::SOURCE_GIT && trim(Payload::string($params['remote_filepath'] ?? null)) !== '') {
+            throw ValidationException::withMessages(['remote_filepath' => [self::GIT_PROJECT_ARCHIVE]]);
+        }
+
+        $this->assertNotRunning($target);
+
+        return $source;
+    }
+
+    /**
+     * The Engine steps to skip and, for a files redeploy, the archive mode.
+     * A refusal comes before any Engine call, so the staged archive has no
+     * deploy and is deleted.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{0: list<string>, 1: string|null}
+     *
+     * @throws ValidationException
+     */
+    private function redeployOptions(ProjectsApi $api, Application $target, array $params, ?string $archive): array
+    {
+        try {
+            $skip = $this->engineSkip($target, $params);
+
+            return [$skip, $archive !== null ? $this->archiveMode($api, $params) : null];
+        } catch (ValidationException $e) {
+            StagedArchive::delete($target, $archive);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * The Engine redeploy: a git pull or branch switch, or a rebuild from the
+     * archive. No 202 means no deploy task, so nothing else will delete the
+     * staged archive.
+     *
+     * @param  array<string, mixed>  $params
+     * @param  list<string>  $skip
+     *
+     * @throws EngineValidationException|EngineException
+     */
+    private function startRedeploy(ProjectsApi $api, Application $target, string $source, array $params, array $skip, ?string $archive, ?string $mode): Response
+    {
+        try {
+            return $source === DeployState::SOURCE_GIT
+                ? $this->gitRedeploy($api, $target, $params, $skip)
+                : $api->rebuild($target->engineProject(), array_filter(['zip_path' => $archive, 'mode' => $mode], static fn (?string $value): bool => $value !== null), $skip);
+        } catch (EngineValidationException|EngineException $e) {
+            $this->deleteStagedArchiveIfNoTask($target, $archive, $e);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * The CA stores `deploy_log_id` and never reads it
+     * (`GitRedeployModal.vue:611`, `FilesUploadVersionModal.vue:524`).
+     *
+     * @return array{deploy_log_id: null, target_id: int, mode?: string}
+     */
+    private static function redeployResult(Application $target, ?string $archive, ?string $mode): array
+    {
         $result = ['deploy_log_id' => null, 'target_id' => $target->id];
         if ($archive !== null) {
             $result['mode'] = $mode ?? ProjectsApi::ARCHIVE_MODE_REPLACE;
@@ -164,19 +211,22 @@ final class DeployService
     }
 
     /**
-     * Retry a failed deploy of a container project: rebuild from the files
-     * already in `~/project` (old InstanceController::retryInstall). Only a
-     * project whose last deploy failed may retry, and the CA waits for an
-     * `installation_*` notification, not `redeploy_*`.
+     * Retry a failed deploy of a container project: pull its repository
+     * again (old InstanceController::retryInstall). Only a project whose last
+     * deploy failed may retry, and the CA waits for an `installation_*`
+     * notification, not `redeploy_*`.
      *
-     * `$clientAreaRetry`: the Client Area asks for a gone archive and re-clones a
-     * missing checkout; the Admin Area keeps the rebuild and the pull.
+     * A project installed from an archive asks for the archive on every
+     * retry: the deploy watcher deletes it when its deploy ends, and a rebuild
+     * would deploy the Engine's placeholder as a finished install.
+     * `$clientAreaRetry`: the Client Area re-clones a missing checkout; the
+     * Admin Area keeps the pull.
      *
      * @return Application the application, whose latest deploy can be followed
      *
      * @throws ValidationException when the project is not a container, its
      *                             installation did not fail (old `cannot_retry_installation`),
-     *                             or `$clientAreaRetry` and it was installed from an archive
+     *                             or it was installed from an archive
      * @throws EngineRequestException 409 while another deploy runs
      */
     public function retryInstall(Application $application, bool $clientAreaRetry = false): Application
@@ -184,59 +234,75 @@ final class DeployService
         // A demo panel makes, deploys or removes no project ({@see DemoMode}).
         DemoMode::refuse();
         $application = $this->mirrorIfFirstDeployEnded($application);
-        // "Install WordPress" on a classic project is the panel's own job:
-        // a failed one re-runs with its recorded form.
         if ($application->wordpressInstall !== null) {
-            // The Engine's own first deploy failed (e.g. cut by a reboot), so
-            // the install has nothing to install into: the deploy runs again
-            // first and the install waits for it (`InstallWordPressJob::waitForCreate()`).
-            if ($this->wordpressInstalls->retryable($application) && self::firstDeployFailed($application)) {
-                $this->assertNotRunning($application);
-                (new ProjectsApi($application->engine()))->rebuild($application->engineProject());
-            }
-            if (! $this->wordpressInstalls->retry($application)) {
-                // Old custom_validation.cannot_retry_installation text, key 0.
-                throw ValidationException::withMessages(['Cannot retry installation on this instance.']);
-            }
-
-            return $application;
+            return $this->retryWordPressInstall($application);
         }
 
-        $this->assertContainer($application);
-        $this->assertNotRunning($application);
-
-        // The Engine has no `async_status.installation`; the project's deploy
-        // outcome decides, as the presenter shows it: a failed
-        // redeploy after a successful install never counts, and a
-        // cancelled install is a failed one.
-        if (! $this->state->installationFailed($application)) {
-            // Old custom_validation.cannot_retry_installation text, key 0.
-            throw ValidationException::withMessages(['Cannot retry installation on this instance.']);
-        }
-
-        $source = $this->sourceType($application);
-
-        if ($clientAreaRetry && $source === DeployState::SOURCE_FILES) {
-            throw ValidationException::withMessages(['archive' => [self::ARCHIVE_RETRY_REFUSED]]);
-        }
-
-        // Rebuild first (follow-after-accept). A files project rebuilds from
-        // what is already in ~/project; a git project pulls its checkout.
-        $api = new ProjectsApi($application->engine());
-        $response = match (true) {
-            $source !== DeployState::SOURCE_GIT => $api->rebuild($application->engineProject()),
-            $clientAreaRetry => $this->gitRetry($api, $application),
-            default => $api->gitPull($application->engineProject()),
-        };
-
+        $this->assertInstallRetryable($application);
+        $response = $this->pullInstall($application, $clientAreaRetry);
         $this->state->follow(
             $application,
             $this->taskIdOf($response),
             new DeployWatch('user.instance.installation_finished', 'user.instance.installation_failed'),
-            $source,
+            DeployState::SOURCE_GIT,
         );
 
         return $application;
+    }
+
+    /**
+     * "Install WordPress" on a classic project is the panel's own job: a
+     * failed one re-runs with its recorded form. When the Engine's own first
+     * deploy failed (e.g. cut by a reboot), the install has nothing to
+     * install into: the deploy runs again first and the install waits for it
+     * (`InstallWordPressJob::waitForCreate()`).
+     *
+     * @throws ValidationException old custom_validation.cannot_retry_installation text, key 0
+     */
+    private function retryWordPressInstall(Application $application): Application
+    {
+        if ($this->wordpressInstalls->retryable($application) && self::firstDeployFailed($application)) {
+            $this->assertNotRunning($application);
+            (new ProjectsApi($application->engine()))->rebuild($application->engineProject());
+        }
+        if (! $this->wordpressInstalls->retry($application)) {
+            throw ValidationException::withMessages(['Cannot retry installation on this instance.']);
+        }
+
+        return $application;
+    }
+
+    /**
+     * The refusals of an install retry.
+     *
+     * The Engine has no `async_status.installation`; the project's deploy
+     * outcome decides, as the presenter shows it: a failed redeploy after a
+     * successful install never counts, and a cancelled install is a failed
+     * one (old custom_validation.cannot_retry_installation text, key 0).
+     *
+     * @throws ValidationException
+     */
+    private function assertInstallRetryable(Application $application): void
+    {
+        $this->assertContainer($application);
+        $this->assertNotRunning($application);
+        if (! $this->state->installationFailed($application)) {
+            throw ValidationException::withMessages(['Cannot retry installation on this instance.']);
+        }
+
+        if ($this->sourceType($application) === DeployState::SOURCE_FILES) {
+            throw ValidationException::withMessages(['archive' => [self::ARCHIVE_RETRY_REFUSED]]);
+        }
+    }
+
+    /**
+     * Pull the checkout first (follow-after-accept).
+     */
+    private function pullInstall(Application $application, bool $clientAreaRetry): Response
+    {
+        $api = new ProjectsApi($application->engine());
+
+        return $clientAreaRetry ? $this->gitRetry($api, $application) : $api->gitPull($application->engineProject());
     }
 
     /**
@@ -277,30 +343,66 @@ final class DeployService
         // The archive only feeds a redeploy (`rebuild`), which the Engine refuses
         // on a protected project: refuse before staging it.
         ProtectedProject::refuse($target->engineProject());
+        $dir = $this->archiveUploadDir($target);
+        $filename = self::archiveFilename($params);
 
+        // A demo panel uploads nothing: its refusal is no refused upload the
+        // next deploy of the path must be stopped for.
+        DemoMode::refuse();
+
+        // Until the Engine stores this upload, the path holds what an earlier
+        // upload of the name left there: no deploy may read it meanwhile.
+        RefusedArchives::remember($target, $dir.'/'.$filename);
+        self::assertArchiveContents($filename, $contents);
+        $this->assertNotRunning($target);
+        $this->assertNoEngineTask($target);
+
+        $this->storeArchive($target, $dir, $filename, $contents, $timeout);
+        RefusedArchives::forget($target, $dir.'/'.$filename);
+
+        return ['remote_filepath' => $dir.'/'.$filename];
+    }
+
+    /**
+     * The directory an archive deploy reads the upload from.
+     *
+     * A files project the Engine is still creating names no directory yet. A
+     * classic project (the Engine's archive deploy is Dind-only) or a project
+     * with no application directory has none the Engine's archive deploy can
+     * read, so it is refused before anything is written. A git project
+     * deploys its branch and never reads an archive.
+     *
+     * @throws EngineRequestException|ValidationException
+     */
+    private function archiveUploadDir(Application $target): string
+    {
         $dir = $target->archiveUploadDir();
-        // A files project the Engine is still creating names no directory yet.
         if ($dir === null && ($target->status === 'pending' || FollowFilesCreateJob::following($target->id))) {
             throw new EngineRequestException(409, ProvisionWaiter::STILL_CREATING);
         }
         if ($dir === null) {
-            // A classic project (the Engine's archive deploy is Dind-only) or a
-            // project with no application directory: the Engine's archive
-            // deploy cannot read an upload there, so refuse before writing
-            // anything.
             throw ValidationException::withMessages([
                 'filename' => ['This project has no directory an archive deploy can read.'],
             ]);
         }
-
-        // A git project deploys its branch and never reads an archive.
         if ($this->sourceType($target) === DeployState::SOURCE_GIT) {
             throw ValidationException::withMessages(['filename' => [self::GIT_PROJECT_ARCHIVE]]);
         }
 
+        return $dir;
+    }
+
+    /**
+     * The upload's file name. A `"` or a control character cannot travel in
+     * the multipart file name: the Engine would store a truncated name.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private static function archiveFilename(array $params): string
+    {
         $filename = basename(str_replace('\\', '/', Payload::string($params['filename'] ?? null)));
-        // A `"` or a control character cannot travel in the multipart file
-        // name: the Engine would store a truncated name.
         if (preg_match(self::NAME_REFUSED, $filename) === 1) {
             throw ValidationException::withMessages([
                 'filename' => ['The filename field format is invalid.'],
@@ -312,18 +414,18 @@ final class DeployService
             ]);
         }
 
-        // A demo panel uploads nothing: its refusal is no refused upload the
-        // next deploy of the path must be stopped for.
-        DemoMode::refuse();
+        return $filename;
+    }
 
-        // Until the Engine stores this upload, the path holds what an earlier
-        // upload of the name left there: no deploy may read it meanwhile.
-        RefusedArchives::remember($target, $dir.'/'.$filename);
-        self::assertArchiveContents($filename, $contents);
-
-        $this->assertNotRunning($target);
-        $this->assertNoEngineTask($target);
-
+    /**
+     * Writes the archive into the project's directory on the Engine. The
+     * folder usually exists already; a failure to create it is reported and
+     * the upload tells whether anything else went wrong.
+     *
+     * @param  resource|string  $contents
+     */
+    private function storeArchive(Application $target, string $dir, string $filename, $contents, ?int $timeout): void
+    {
         $client = $target->engine();
         if ($timeout !== null) {
             $client = $client->withTimeout($timeout);
@@ -333,14 +435,10 @@ final class DeployService
         try {
             $api->mkdir($target->engineProject(), $dir);
         } catch (EngineException $e) {
-            // Folder usually already exists; anything else is a real failure.
             report($e);
         }
 
         $api->uploadFile($target->engineProject(), $dir, $contents, $filename);
-        RefusedArchives::forget($target, $dir.'/'.$filename);
-
-        return ['remote_filepath' => $dir.'/'.$filename];
     }
 
     /**

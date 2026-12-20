@@ -14,7 +14,7 @@ use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * What the onboarding's create requests (install, deploy, deploy-key, the
- * WordPress import) check against the user's service before they start, and
+ * WordPress import, a copy or a project from a backup) check against the user's service before they start, and
  * the shares they make once the project exists: one of the user's services
  * (else 404), the plan's project types and the onboarding's `shared_access`
  * ({@see OnboardingSharing}). Community allows every type and shares nothing.
@@ -85,6 +85,31 @@ final class OnboardingGate
         if (! $this->onboarding->allowsProjectType($service, $type)) {
             throw ValidationException::withMessages([self::TYPE_NOT_ALLOWED]);
         }
+    }
+
+    /**
+     * A project made from another one (a copy, a backup restored into a new
+     * project) keeps its type, so the plan must allow that type as a create
+     * there would: a WordPress project WordPress, any other one git or files.
+     *
+     * @throws ValidationException the old 422 of {@see self::assertProjectType()}
+     */
+    public function assertProjectTypeOf(HostingService $service, Application $project): void
+    {
+        if (! $this->allowsProjectOf($service, $project)) {
+            throw ValidationException::withMessages([self::TYPE_NOT_ALLOWED]);
+        }
+    }
+
+    /** Whether the plan of `$service` allows a project of `$project`'s type ({@see self::assertProjectTypeOf()}). */
+    public function allowsProjectOf(HostingService $service, Application $project): bool
+    {
+        if ($project->type === Application::TYPE_WORDPRESS) {
+            return $this->onboarding->allowsProjectType($service, ServiceOnboarding::TYPE_WORDPRESS);
+        }
+
+        return $this->onboarding->allowsProjectType($service, ServiceOnboarding::TYPE_GIT)
+            || $this->onboarding->allowsProjectType($service, ServiceOnboarding::TYPE_FILES);
     }
 
     /**

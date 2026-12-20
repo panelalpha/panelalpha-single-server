@@ -72,28 +72,67 @@ final class DeployedCommit
      * also names a commit a webhook deploy moved the checkout to. When the
      * list has no usable item (empty, an archive deploy, an older Engine, or
      * a failed read, which is reported), the `details.git_commit` the Engine
-     * wrote when the deploy finished is the fallback.
+     * wrote when a project created from a repository finished is next. A
+     * connected checkout's rebuild names neither, so its checked-out commit is
+     * the last answer.
      */
     public static function recordAfterDeploy(Application $application): void
     {
-        $deployed = null;
-        try {
-            $deployed = self::newestDeployed((new ProjectsApi($application->engine()))->deploys($application->engineProject()));
-        } catch (Throwable $e) {
-            report($e);
-        }
-
+        $deployed = self::listedDeploy($application) ?? self::createdFromCommit($application);
         if ($deployed === null) {
-            $details = Payload::object(($application->engine_payload ?? [])['details'] ?? null);
-            $commit = Payload::nullableString($details['git_commit'] ?? null);
-            if ($commit === null || $commit === '') {
-                return;
-            }
+            self::recordCheckoutHead($application);
 
-            $deployed = ['commit' => $commit, 'branch' => null];
+            return;
         }
 
         self::record($application, $deployed['commit'], $deployed['branch']);
+    }
+
+    /**
+     * @return array{commit: string, branch: string|null}|null
+     */
+    private static function listedDeploy(Application $application): ?array
+    {
+        try {
+            return self::newestDeployed((new ProjectsApi($application->engine()))->deploys($application->engineProject()));
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * @return array{commit: string, branch: null}|null
+     */
+    private static function createdFromCommit(Application $application): ?array
+    {
+        $details = Payload::object(($application->engine_payload ?? [])['details'] ?? null);
+        $commit = Payload::nullableString($details['git_commit'] ?? null);
+
+        return $commit === null || $commit === '' ? null : ['commit' => $commit, 'branch' => null];
+    }
+
+    /**
+     * The commit the connected checkout has checked out (`git/commits` without
+     * a branch logs HEAD), with its message and date from the same read. A
+     * failed read is reported and changes nothing.
+     */
+    private static function recordCheckoutHead(Application $application): void
+    {
+        if ($application->gitRepositoryUrl() === null) {
+            return;
+        }
+
+        try {
+            $head = (new ProjectsApi($application->engine()))->gitCommits($application->engineProject(), null, 1)[0] ?? [];
+        } catch (Throwable $e) {
+            report($e);
+
+            return;
+        }
+
+        self::store($application, GitOperation::commitAttributes($head));
     }
 
     /**

@@ -500,6 +500,25 @@ final class ProjectSourceCardTest extends TestCase
         $this->assertSame(0, DB::table('jobs')->where('payload', 'like', '%RefreshProjectSourceJob%')->count());
     }
 
+    public function test_a_checkout_connected_with_a_deploy_key_shows_the_branch_of_its_engine_source(): void
+    {
+        $user = User::factory()->create();
+        // Engine: core/app/Lib/Project/Create/ProjectSourceView.php:33-38 -> a dind checkout's source carries its branch, details no git_branch
+        $application = $this->syncedApplication($user, 'site1', [
+            'details' => $this->containerDetails(),
+            'source' => ['type' => 'git', 'url' => 'ssh://git@git.example.com/acme/app.git', 'branch' => 'main', 'auth' => 'deploy_key', 'rebuild' => 'checkout'],
+        ]);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/project-limits.api.ts:10
+        $project = $this->actingAs($user)->getJson('/api/projects/'.$application->id)->assertOk();
+
+        // CA reads: src/frontend/client-area/src/entities/privileges/instance-privilege-methods.ts:135
+        $project->assertJsonPath('data.source.type', 'git');
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/source-info.ts:39
+        $project->assertJsonPath('data.source.branch', 'main');
+    }
+
     public function test_a_gone_project_refresh_does_nothing(): void
     {
         Http::fake();

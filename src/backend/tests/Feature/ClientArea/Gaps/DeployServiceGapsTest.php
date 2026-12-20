@@ -56,18 +56,21 @@ class DeployServiceGapsTest extends TestCase
         Http::assertSent(fn ($request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/git/pull'));
     }
 
-    public function test_an_archive_install_is_rebuilt_for_the_admin_area(): void
+    public function test_an_archive_install_asks_for_the_archive_on_the_admin_areas_retry_too(): void
     {
         Queue::fake();
         $application = $this->application(['template' => 'dind', 'deployment_status' => 'failed']);
+        Http::fake();
 
-        // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild (202 + Task)
-        Http::fake(['engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 45]], 202)]);
+        try {
+            $this->service()->retryInstall($application);
+            $this->fail('A rebuild without the archive deploys the placeholder as a finished install.');
+        } catch (ValidationException $e) {
+            $this->assertSame(['archive' => ['This project deploys from an uploaded archive, and that archive is deleted when its deploy ends. Upload the archive again to retry.']], $e->errors());
+        }
 
-        // Only the Client Area's route asks for the archive.
-        $this->service()->retryInstall($application);
-
-        Http::assertSent(fn ($request): bool => $request->method() === 'POST' && str_ends_with($request->url(), '/projects/site1/rebuild'));
+        Http::assertNotSent(fn ($request): bool => str_ends_with($request->url(), '/rebuild'));
+        Queue::assertNotPushed(WatchDeployJob::class);
     }
 
     public function test_the_client_areas_git_retry_without_a_checkout_deploys_from_the_repository(): void

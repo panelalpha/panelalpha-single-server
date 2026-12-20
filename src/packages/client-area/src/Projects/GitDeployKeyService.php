@@ -10,6 +10,7 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
@@ -24,6 +25,8 @@ final class GitDeployKeyService
     /** Engine 422 codes of a self-hosted forge that cannot be pinned. */
     private const HOST_CODES = ['host_invalid', 'host_unreachable'];
 
+    public const string ENGINE_TOO_OLD = 'This server cannot create SSH deploy keys yet. Use the HTTPS address of the repository with an access token instead.';
+
     public function __construct(
         private readonly HostGuard $hosts,
         private readonly GitPresenter $presenter,
@@ -33,11 +36,15 @@ final class GitDeployKeyService
      * @return array{public_key: string, fingerprint: string, created: bool, hosts: list<array{host: string, pinned: string}>}
      *
      * @throws ValidationException a repo_url that is not an SSH address, a blocked
-     *                             host, or a host the Engine cannot pin
+     *                             host, a host the Engine cannot pin, or an Engine
+     *                             that cannot create keys
      */
     public function show(Application $application, ?string $repoUrl = null): array
     {
         $host = $this->pinHost($repoUrl);
+        if (! self::engineMakesKeys($application)) {
+            throw ValidationException::withMessages(['repo_url' => [self::ENGINE_TOO_OLD]]);
+        }
 
         try {
             $key = (new ProjectsApi($application->engine()))->gitDeployKey($application->engineProject(), $host);
@@ -69,10 +76,19 @@ final class GitDeployKeyService
                 throw $e;
             }
 
-            return $this->isSshRepository($application) ? $this->show($application) : null;
+            return $this->isSshRepository($application) && self::engineMakesKeys($application) ? $this->show($application) : null;
         }
 
         return $key === null ? null : $this->presenter->deployKey($key);
+    }
+
+    /** An Engine whose release cannot be read is asked anyway: its own answer is the better error. */
+    private static function engineMakesKeys(Application $application): bool
+    {
+        $engine = $application->engine();
+
+        return EngineFeatures::version($engine) === null
+            || EngineFeatures::versionAtLeast($engine, EngineFeatures::DEPLOY_KEYS_SINCE);
     }
 
     public function delete(Application $application): void

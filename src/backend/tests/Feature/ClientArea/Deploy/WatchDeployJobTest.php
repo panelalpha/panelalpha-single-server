@@ -306,6 +306,63 @@ class WatchDeployJobTest extends TestCase
         $this->assertSame('Fallback commit', $fresh->git_last_commit_message);
     }
 
+    public function test_a_rebuild_of_a_checkout_connected_with_a_deploy_key_records_its_checked_out_commit(): void
+    {
+        $user = User::factory()->create();
+        $head = str_repeat('d', 40);
+        // Engine: core/app/Lib/Project/Create/ProjectSourceView.php:33-38 -> a dind checkout connected with git/connect
+        $application = $this->application($user, [
+            'details' => ['template' => 'dind'],
+            'source' => ['type' => 'git', 'url' => 'ssh://git@git.example.com/acme/app.git', 'branch' => 'main', 'auth' => 'deploy_key', 'rebuild' => 'checkout'],
+        ]);
+        // Engine: core/app/Lib/Deploy/DeployLog/DeployHistory.php:109-118 -> a rebuild names no branch or commit
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy(['status' => 'partial', 'source' => 'rebuild', 'branch' => null, 'commit' => null, 'action' => 'rebuild'])]);
+
+        Notification::fake();
+        // Engine: core/app/Http/Controllers/User/DeployLogController.php:71 (deploy-log page shape)
+        // Engine: core/app/System/Project/Git/WorkTree.php:732-736 -> without a branch the list logs HEAD
+        Http::fake([
+            'engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => [
+                'id' => 'd-16', 'status' => 'partial', 'stage' => 'done', 'stages' => [], 'lines' => [],
+                'next_offset' => 0, 'more' => false, 'error' => null,
+            ]]),
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response(['data' => [
+                ['hash' => $head, 'short_hash' => substr($head, 0, 7), 'subject' => 'Checked out', 'author' => 'Dev', 'date' => '2026-12-19T19:00:00+00:00'],
+            ]]),
+        ]);
+
+        $this->runOnce($application, ['deploy' => 'd-16']);
+
+        $fresh = $application->fresh();
+        $this->assertSame($head, $fresh->git_last_commit_hash);
+        $this->assertSame('Checked out', $fresh->git_last_commit_message);
+        Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/git/commits')
+            && ! str_contains($request->url(), 'branch=')
+            && str_contains($request->url(), 'limit=1'));
+    }
+
+    public function test_a_deploy_without_a_commit_or_a_repository_records_nothing(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Lib/Deploy/DeployLog/DeployHistory.php:109-118 -> an archive deploy names no commit
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy(['source' => 'archive', 'branch' => null, 'commit' => null, 'action' => 'deploy'])]);
+
+        Notification::fake();
+        // Engine: core/app/Http/Controllers/User/DeployLogController.php:71 (deploy-log page shape)
+        Http::fake([
+            'engine.example.com/api/projects/site1/deploy-log*' => Http::response(['data' => [
+                'id' => 'd-17', 'status' => 'success', 'stage' => 'done', 'stages' => [], 'lines' => [],
+                'next_offset' => 0, 'more' => false, 'error' => null,
+            ]]),
+        ]);
+
+        $this->runOnce($application, ['deploy' => 'd-17']);
+
+        $this->assertNull($application->fresh()?->git_last_commit_hash);
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/git/commits'));
+    }
+
     public function test_a_finished_deploy_takes_the_matching_commit_not_the_newest(): void
     {
         $user = User::factory()->create();

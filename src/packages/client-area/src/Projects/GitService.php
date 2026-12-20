@@ -10,6 +10,7 @@ use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
@@ -71,6 +72,8 @@ final class GitService
 
     /** How long the last answer the Engine gave stands in for a rebuild's refusal. */
     private const int LAST_SHOW_SECONDS = 600;
+
+    private const string WELCOME_PAGE_IGNORED_SINCE = '2.5.1';
 
     /**
      * The token check before a credentials update:
@@ -151,6 +154,7 @@ final class GitService
         private readonly ApplicationSynchronizer $synchronizer,
         private readonly HookDeployFollower $hookDeploys,
         private readonly ServerTypes $serverTypes,
+        private readonly GitDrift $drift,
     ) {}
 
     /**
@@ -219,37 +223,51 @@ final class GitService
      */
     private function readShowOnce(Application $application): array
     {
-        $api = new ProjectsApi($application->engine());
-
-        // Degrade only on absence (no git repository) or while the first
-        // deploy is still preparing the container git runs in, as the live
-        // deploy log does: an unreachable Engine must bubble, not look like
-        // "not connected".
-        $status = [];
-        try {
-            $status = $api->gitStatus($application->engineProject());
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 404 && $this->deploys->installation($application) !== DeployState::INSTALL_IN_PROGRESS) {
-                throw $e;
-            }
-        }
-
-        $hook = [];
-        if (($status['connected'] ?? false) === true) {
-            try {
-                $hook = $api->showDeployHook($application->engineProject());
-            } catch (EngineRequestException $e) {
-                if ($e->engineStatus !== 404) {
-                    throw $e;
-                }
-            }
-        }
-
-        $lastDeployedAt = ($status['connected'] ?? false) === true
+        $status = $this->readStatus($application);
+        $this->drift->forgetIgnoreOnceClean($application, $status);
+        $connected = ($status['connected'] ?? false) === true;
+        $hook = $connected ? $this->readDeployHook($application) : [];
+        $lastDeployedAt = $connected
             ? $this->followEngineDeploys($application, $hook)
             : $application->gitLastDeployedAt();
 
         return $this->presenter->present($application, $status, $hook, $lastDeployedAt);
+    }
+
+    /**
+     * Empty only on absence (no git repository) or while the first deploy is
+     * still preparing the container git runs in, as the live deploy log does:
+     * an unreachable Engine must bubble, not look like "not connected".
+     *
+     * @return array<string, mixed>  Engine git/status `data`
+     */
+    private function readStatus(Application $application): array
+    {
+        try {
+            return (new ProjectsApi($application->engine()))->gitStatus($application->engineProject());
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus !== 404 && $this->deploys->installation($application) !== DeployState::INSTALL_IN_PROGRESS) {
+                throw $e;
+            }
+
+            return [];
+        }
+    }
+
+    /**
+     * @return array<string, mixed>  Engine deploy-hook `data`, empty when the project has none
+     */
+    private function readDeployHook(Application $application): array
+    {
+        try {
+            return (new ProjectsApi($application->engine()))->showDeployHook($application->engineProject());
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus !== 404) {
+                throw $e;
+            }
+
+            return [];
+        }
     }
 
     /**
@@ -347,52 +365,122 @@ final class GitService
      */
     private function connectOnce(Application $application, array $params): array
     {
-        // Guard the host and send the Engine a URL rebuilt from parsed parts
-        // – never the raw user string.
-        $canonical = null;
-        $repoUrl = Payload::string($params['repo_url'] ?? null);
-        // A typed address; a reused one was recorded before and is not the user's input.
-        $typed = $repoUrl !== '';
-        if ($repoUrl === '' && isset($params['git_repository_id'])) {
-            // Reuse the repository already recorded for this project or its
-            // pair (the CA sends the pair's `git_repository_id`).
-            $repoUrl = (string) ($this->reuseRepositoryUrl($application) ?? '');
-            if ($repoUrl === '') {
-                throw ValidationException::withMessages([
-                    'repo_url' => ['The repository is not available any more.'],
-                ]);
-            }
-        }
-        if ($repoUrl !== '') {
-            $parsed = RepositoryUrl::parse($repoUrl);
-            if ($parsed === null) {
-                throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
-            }
-            if ($typed) {
-                RepositoryUrl::assertNoCredentials($repoUrl);
-            }
-            $this->hosts->assertAllowed($parsed['host']);
-            $canonical = $parsed['canonical'];
-        }
-
+        $canonical = $this->canonicalRepository($application, $params);
         $ssh = $canonical !== null && RepositoryUrl::isSsh($canonical);
         $repair = ($params['repair'] ?? false) === true;
 
-        // An SSH repository is reached with the project's deploy key: no token.
-        $token = $ssh ? null : Payload::nullableString($params['token'] ?? null);
-        if (! $ssh && self::asksForToken($params) && self::isBlank($token)) {
+        $token = $this->connectToken($params, $canonical, $ssh);
+        $branch = $this->connectBranch($application, $params, $canonical, $token, $ssh, $repair);
+        $sameCheckout = self::followsSameCheckout($application, $canonical, $branch);
+        $payload = self::connectPayload($params, $canonical, $branch, $token, $ssh, $repair);
+
+        [$application, $connected] = $this->connectOnEngine($application, $payload, $ssh, $repair);
+
+        $wasConnected = $application->gitRepositoryUrl() !== null;
+        $this->recordConnection($application, $canonical, $token, $repair, $repair || $sameCheckout);
+
+        if (! $repair && ! $wasConnected) {
+            $this->operations->recordClone($application);
+        }
+
+        $result = $this->show($application);
+
+        if ($ssh && Payload::string($connected['sync_error'] ?? null) !== '') {
+            $result['branch_missing'] = true;
+        }
+
+        return $result;
+    }
+
+    /**
+     * The repository to connect, rebuilt from its parsed parts after the host
+     * guard (the Engine never gets the raw user string); null when the request
+     * names none. A reused repository (the one recorded for this project or
+     * its pair; the CA sends the pair's `git_repository_id`) was recorded
+     * before and is not the user's input, so only a typed address is checked
+     * for credentials.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function canonicalRepository(Application $application, array $params): ?string
+    {
+        $repoUrl = Payload::string($params['repo_url'] ?? null);
+        $typed = $repoUrl !== '';
+        if (! $typed && isset($params['git_repository_id'])) {
+            $repoUrl = $this->reusableRepositoryUrl($application);
+        }
+        if ($repoUrl === '') {
+            return null;
+        }
+
+        $parsed = RepositoryUrl::parse($repoUrl);
+        if ($parsed === null) {
+            throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
+        }
+        if ($typed) {
+            RepositoryUrl::assertNoCredentials($repoUrl);
+        }
+        $this->hosts->assertAllowed($parsed['host']);
+
+        return $parsed['canonical'];
+    }
+
+    /**
+     * @throws ValidationException when nothing can be reused any more
+     */
+    private function reusableRepositoryUrl(Application $application): string
+    {
+        $repoUrl = (string) ($this->reuseRepositoryUrl($application) ?? '');
+        if ($repoUrl === '') {
+            throw ValidationException::withMessages([
+                'repo_url' => ['The repository is not available any more.'],
+            ]);
+        }
+
+        return $repoUrl;
+    }
+
+    /**
+     * The provider token of the connect. An SSH repository is reached with
+     * the project's deploy key: no token. The Engine's clone reads a public
+     * repository anonymously and accepts any token, so the provider checks it.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function connectToken(array $params, ?string $canonical, bool $ssh): ?string
+    {
+        if ($ssh) {
+            return null;
+        }
+
+        $token = Payload::nullableString($params['token'] ?? null);
+        if (self::asksForToken($params) && self::isBlank($token)) {
             throw ValidationException::withMessages(['token' => [self::ACCESS_TOKEN_REQUIRED_MESSAGE]]);
         }
 
-        // The Engine's clone reads a public repository anonymously and accepts any token.
         if ($token !== null && $token !== '' && $canonical !== null) {
             $this->assertProviderAcceptsToken($canonical, $token);
         }
 
-        // The Engine requires a `branch`; the CA does not always send one, so
-        // default it from the mirror or `POST source/inspect`.
-        // Over SSH `source/inspect` cannot read the repository: the branch
-        // comes from the request or the mirror.
+        return $token;
+    }
+
+    /**
+     * The Engine requires a `branch`; the CA does not always send one, so it
+     * defaults from the mirror or `POST source/inspect`. Over SSH
+     * `source/inspect` cannot read the repository: the branch comes from the
+     * request or the mirror.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function connectBranch(Application $application, array $params, ?string $canonical, ?string $token, bool $ssh, bool $repair): string
+    {
         $branch = trim(Payload::string($params['branch'] ?? null));
         if ($branch === '') {
             $branch = $ssh
@@ -405,43 +493,75 @@ final class GitService
             throw ValidationException::withMessages(['branch' => ['Enter the branch to deploy.']]);
         }
 
-        $sameCheckout = $canonical !== null && $branch !== ''
+        return $branch;
+    }
+
+    private static function followsSameCheckout(Application $application, ?string $canonical, string $branch): bool
+    {
+        return $canonical !== null && $branch !== ''
             && self::sameRepository($application->gitRepositoryUrl(), $canonical)
             && $application->gitBranch() === $branch;
+    }
 
-        $payload = array_filter([
+    /**
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    private static function connectPayload(array $params, ?string $canonical, string $branch, ?string $token, bool $ssh, bool $repair): array
+    {
+        return array_filter([
             'repo_url' => $canonical,
             'branch' => $branch !== '' ? $branch : null,
             'token' => $token,
             'auth_type' => $ssh ? null : ($params['auth_type'] ?? null),
             'repair' => $repair ? true : null,
         ], static fn ($v) => $v !== null && $v !== '');
+    }
 
-        // The Engine clones inside this call, up to its own clone budget.
+    /**
+     * The Engine clones inside this call, up to its own clone budget. Over SSH
+     * a busy 409 may make the connect wait for the create task, so the budget
+     * runs from the request start. A fresh HTTPS checkout whose fetch failed is
+     * refused; over SSH the Engine answers 200 + `sync_error` after a good
+     * probe when it could not fetch the branch, and the caller reports the
+     * branch missing.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{0: Application, 1: array<string, mixed>}  the (re-mirrored) application and the Engine `data`
+     *
+     * @throws ValidationException
+     */
+    private function connectOnEngine(Application $application, array $payload, bool $ssh, bool $repair): array
+    {
         $engine = $application->engine()->withTimeout(EngineClient::LONG_TIMEOUT_SECONDS);
 
         if ($ssh) {
-            // A busy 409 may make the connect wait for the create task: the
-            // budget runs from the request start.
             $deadline = now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS;
-            [$application, $connected] = $this->connectSsh($engine, $application, $payload, $deadline);
-        } else {
-            $connected = $this->connectHttps($engine, $application, $payload);
-            if (! $repair) {
-                $this->refuseAnEmptyCheckout($application, $connected);
-            }
+
+            return $this->connectSsh($engine, $application, $payload, $deadline);
         }
 
-        // A repair re-adopts the existing checkout: keep the panel's record of
-        // what it last deployed and the provider token. A fresh connect starts
-        // the deploy record over, but a public repository has no token to keep
-        // (the token is stored encrypted, never sent to the CA). A connect to
-        // the repository and branch the checkout already follows changes no
-        // files, so its deploy record stays; otherwise the Redeploy dialog
-        // lists the whole history as new commits.
+        $connected = $this->connectHttps($engine, $application, $payload);
+        if (! $repair) {
+            $this->refuseAnEmptyCheckout($application, $connected);
+        }
+
+        return [$application, $connected];
+    }
+
+    /**
+     * A repair re-adopts the existing checkout: it keeps the panel's record of
+     * what it last deployed and the provider token. A fresh connect starts the
+     * deploy record over, but a public repository has no token to keep (the
+     * token is stored encrypted, never sent to the CA). A connect to the
+     * repository and branch the checkout already follows changes no files, so
+     * its deploy record stays; otherwise the Redeploy dialog lists the whole
+     * history as new commits. Only the first connect is a clone the recorder
+     * logs; a repair or a reconnect is not.
+     */
+    private function recordConnection(Application $application, ?string $canonical, ?string $token, bool $repair, bool $keepsDeployRecord): void
+    {
         $provider = $canonical !== null ? RepositoryUrl::provider($canonical) : null;
-        $wasConnected = $application->gitRepositoryUrl() !== null;
-        $keepsDeployRecord = $repair || $sameCheckout;
 
         $application->forceFill([
             'git_source' => $canonical,
@@ -455,23 +575,6 @@ final class GitService
             'git_last_commit_message' => $keepsDeployRecord ? $application->git_last_commit_message : null,
             'git_last_commit_at' => $keepsDeployRecord ? $application->git_last_commit_at : null,
         ])->save();
-
-        // The Engine connect performs the initial clone; the recorder logs it
-        // (only the first connect is a clone – a repair or a reconnect is not).
-        if (! $repair && ! $wasConnected) {
-            $this->operations->recordClone($application);
-        }
-
-        $result = $this->show($application);
-
-        // The connect itself worked, but the Engine could not fetch the branch
-        // (it answers 200 + `sync_error` after a good SSH probe): the checkout
-        // is empty and the customer has to pick another branch.
-        if ($ssh && Payload::string($connected['sync_error'] ?? null) !== '') {
-            $result['branch_missing'] = true;
-        }
-
-        return $result;
     }
 
     /**
@@ -1092,12 +1195,7 @@ final class GitService
      */
     public function changeBranch(Application $application, string $branch): void
     {
-        // A checkout that was never deployed still has the Engine's untracked
-        // welcome files, which make it refuse the switch. A server that is not
-        // an Engine has neither those files nor a rebuild.
-        if ($this->serverTypes->ofServer($application->engine_id) === ServerTypes::ENGINE
-            && ! $this->deploys->hasGitInstall($application)
-            && $this->assertRemoteHasBranch($application, $branch)) {
+        if ($this->switchNeedsSettledCheckout($application, $branch)) {
             $this->settleCheckout($application, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
         }
 
@@ -1127,6 +1225,23 @@ final class GitService
             new DeployWatch('user.instance.redeploy_finished', 'user.instance.redeploy_failed'),
             DeployState::SOURCE_GIT,
         );
+    }
+
+    /**
+     * A checkout that was never deployed still has the Engine's untracked
+     * welcome files, which make an Engine before 2.5.1 refuse the switch; a
+     * later one leaves its untouched welcome page out of the dirty check and
+     * the switch, so the local changes are refused before anything runs. A
+     * server that is not an Engine has neither those files nor a rebuild.
+     *
+     * @throws ValidationException
+     */
+    private function switchNeedsSettledCheckout(Application $application, string $branch): bool
+    {
+        return $this->serverTypes->ofServer($application->engine_id) === ServerTypes::ENGINE
+            && ! $this->deploys->hasGitInstall($application)
+            && ! EngineFeatures::versionAtLeast($application->engine(), self::WELCOME_PAGE_IGNORED_SINCE)
+            && $this->assertRemoteHasBranch($application, $branch);
     }
 
     /**
@@ -1253,14 +1368,5 @@ final class GitService
         }
 
         return false;
-    }
-
-    /**
-     * POST /projects/{id}/git/drift/ignore – panel-side; nothing to call.
-     */
-    public function ignoreDrift(Application $application): void
-    {
-        // The Engine never reports drift (no drift key), so this is a no-op
-        // kept for CA compatibility.
     }
 }

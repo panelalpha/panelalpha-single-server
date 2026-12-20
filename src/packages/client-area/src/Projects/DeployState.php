@@ -107,56 +107,85 @@ final class DeployState
      */
     public function installation(Application $application, bool $listed = false): ?string
     {
-        // A WordPress import fills the project on the Engine; the
-        // panel follows it. A dead run (`stale`) reads as failed, so the CA
-        // offers its quick-retry.
         $import = $application->wordpressImport;
         if ($import !== null) {
-            return match (true) {
-                $import->status === WordPressImport::COMPLETED => self::INSTALL_FINISHED,
-                in_array($import->status, [WordPressImport::FAILED, WordPressImport::CANCELLED], true), $import->isStale() => self::INSTALL_FAILED,
-                default => self::INSTALL_IN_PROGRESS,
-            };
+            return self::importInstallation($import);
         }
-
-        // "Install WordPress" on a classic project is the panel's own job.
         $install = $application->wordpressInstall;
         if ($install !== null) {
-            return match ($install->status) {
-                WordPressInstall::FINISHED => self::INSTALL_FINISHED,
-                WordPressInstall::FAILED => self::INSTALL_FAILED,
-                default => self::INSTALL_IN_PROGRESS,
-            };
+            return self::wordPressInstallation($install);
         }
-
         if ($application->onboarding_files_at === null && FollowFilesCreateJob::following($application->id)) {
-            // The files domain step answered before the Engine created the
-            // project; the Client Area waits for this before it uploads.
             return self::INSTALL_IN_PROGRESS;
         }
-        if ($application->onboarding_files_at !== null) {
-            return null;
-        }
-        // A row the panel just asked the Engine to create (`pending`, no synced
-        // payload yet) is read like a container project.
-        if (! $application->isContainer() && $application->status !== 'pending') {
+        if (! self::installsByDeploy($application)) {
             return null;
         }
 
+        return $this->deployInstallation($application, $listed);
+    }
+
+    /**
+     * A WordPress import fills the project on the Engine; the panel follows
+     * it. A dead run (`stale`) reads as failed, so the CA offers its
+     * quick-retry.
+     */
+    private static function importInstallation(WordPressImport $import): string
+    {
+        return match (true) {
+            $import->status === WordPressImport::COMPLETED => self::INSTALL_FINISHED,
+            in_array($import->status, [WordPressImport::FAILED, WordPressImport::CANCELLED], true), $import->isStale() => self::INSTALL_FAILED,
+            default => self::INSTALL_IN_PROGRESS,
+        };
+    }
+
+    /**
+     * "Install WordPress" on a classic project is the panel's own job.
+     */
+    private static function wordPressInstallation(WordPressInstall $install): string
+    {
+        return match ($install->status) {
+            WordPressInstall::FINISHED => self::INSTALL_FINISHED,
+            WordPressInstall::FAILED => self::INSTALL_FAILED,
+            default => self::INSTALL_IN_PROGRESS,
+        };
+    }
+
+    /**
+     * Whether the project installs through the Engine's deploys: a container
+     * project not onboarded from files. A row the panel just asked the Engine
+     * to create (`pending`, no synced payload yet) is read like a container
+     * project. A files-onboarding project whose files domain step answered
+     * before the Engine created it is installing (the Client Area waits for
+     * this before it uploads; {@see self::installation()}).
+     */
+    private static function installsByDeploy(Application $application): bool
+    {
+        return $application->onboarding_files_at === null
+            && ($application->isContainer() || $application->status === 'pending');
+    }
+
+    /**
+     * The installation state from the synced deploy outcome, and from the
+     * newest deploy while the install has not succeeded.
+     *
+     * A first deploy a reboot cut short is failed too, though only the
+     * Engine's `app.status` says it ({@see RunState::firstDeployFailed()}). A
+     * redeploy that failed after the install succeeded leaves it finished.
+     * When the Engine does not answer, the synced outcome stands (best effort).
+     */
+    private function deployInstallation(Application $application, bool $listed): ?string
+    {
         $details = Payload::object(($application->engine_payload ?? [])['details'] ?? null);
         $outcome = Payload::nullableString($details['deployment_status'] ?? null);
         if (in_array($outcome, ['success', 'partial'], true)) {
             return self::INSTALL_FINISHED;
         }
 
-        // A first deploy a reboot cut short is failed too, though only the
-        // Engine's `app.status` says it ({@see RunState::firstDeployFailed()}).
         $failed = $outcome === 'failed' || RunState::firstDeployFailed($application);
         if ($failed && ($details['deployed_before'] ?? null) === true) {
-            // A redeploy failed after the install succeeded.
             return self::INSTALL_FINISHED;
         }
-
         if (! $failed && ! $this->mayStillInstall($application)) {
             return null;
         }
@@ -164,51 +193,75 @@ final class DeployState
         try {
             $newest = $listed ? $this->listedNewestDeploy($application, $outcome, $failed) : $this->newestDeploy($application);
         } catch (EngineException $e) {
-            // Best effort: the synced outcome stands until the Engine answers.
             report($e);
 
             return $failed ? self::INSTALL_FAILED : null;
         }
 
+        return $this->newestDeployInstallation($application, $newest, $failed);
+    }
+
+    /**
+     * The installation state the newest deploy shows. The archive's deploy
+     * takes over a waiting create deploy, which the Engine closes as
+     * cancelled at once; until the new deploy is listed (and the mirror has
+     * its outcome) the install is still running. Nothing logged yet: a
+     * project the panel just created is waiting for its create task to start
+     * the deploy. Otherwise the mirror has not seen the outcome yet.
+     *
+     * @param  array<string, mixed>|null  $newest
+     */
+    private function newestDeployInstallation(Application $application, ?array $newest, bool $failed): ?string
+    {
         $status = $newest === null ? null : Payload::nullableString($newest['status'] ?? null);
         if ($status === 'running') {
-            if ($newest !== null && self::waitsForFiles($newest)) {
-                // A project that waits for its files has no install the panel
-                // can show or cancel.
-                return $failed ? self::INSTALL_FAILED : null;
-            }
-
-            // The install, or a retry of a failed one, is running.
-            return self::INSTALL_IN_PROGRESS;
+            return self::runningInstallation($newest, $failed);
         }
         if ($status === self::ENGINE_WAITING) {
-            // The create deploy waits for the files. Right after the panel
-            // handed the Engine the deploy that brings them, that deploy is not
-            // listed yet: the install is going on. Otherwise there is no install
-            // the panel can show or cancel, and it never reads as failed.
-            if (Cache::has(self::acceptedKey($application->id))) {
-                return self::INSTALL_IN_PROGRESS;
-            }
-
-            return $failed ? self::INSTALL_FAILED : null;
+            return self::waitingInstallation($application, $failed);
         }
         if ($newest !== null && self::waitingTakenOver($newest)) {
-            // The archive's deploy took over the waiting create deploy, which the
-            // Engine closes as cancelled at once; until the new deploy is listed
-            // (and the mirror has its outcome) the install is still running.
             return self::INSTALL_IN_PROGRESS;
         }
         if ($failed) {
             return self::INSTALL_FAILED;
         }
         if ($status === null) {
-            // Nothing logged yet: a project the panel just created is waiting
-            // for its create task to start the deploy.
             return $application->status === 'pending' ? self::INSTALL_IN_PROGRESS : null;
         }
 
-        // The mirror has not seen the outcome yet.
         return self::caStatus($status) === self::STATUS_FINISHED ? self::INSTALL_FINISHED : self::INSTALL_FAILED;
+    }
+
+    /**
+     * The install, or a retry of a failed one, is running – unless the
+     * running deploy waits for the project's files: that has no install the
+     * panel can show or cancel.
+     *
+     * @param  array<string, mixed>|null  $newest
+     */
+    private static function runningInstallation(?array $newest, bool $failed): ?string
+    {
+        if ($newest !== null && self::waitsForFiles($newest)) {
+            return $failed ? self::INSTALL_FAILED : null;
+        }
+
+        return self::INSTALL_IN_PROGRESS;
+    }
+
+    /**
+     * The create deploy waits for the files. Right after the panel handed the
+     * Engine the deploy that brings them, that deploy is not listed yet: the
+     * install is going on. Otherwise there is no install the panel can show
+     * or cancel, and it never reads as failed.
+     */
+    private static function waitingInstallation(Application $application, bool $failed): ?string
+    {
+        if (Cache::has(self::acceptedKey($application->id))) {
+            return self::INSTALL_IN_PROGRESS;
+        }
+
+        return $failed ? self::INSTALL_FAILED : null;
     }
 
     /** Refusal of a backup, restore or staging copy while {@see self::panelInstallRunning()}. */

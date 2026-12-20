@@ -117,57 +117,78 @@ final class WatchDeployJob implements ShouldQueue
     {
         $application = Application::query()->find($this->applicationId);
         if ($application === null) {
-            // The project is gone; nobody is waiting for the notification.
             return;
         }
 
         $startedAt = $this->startedAt > 0 ? $this->startedAt : now()->getTimestamp();
 
-        // 1. Resolve the Engine deploy id from the 202 task.
-        $deployId = $this->deployId;
+        $deployId = $this->deployId ?? $this->resolveDeployId($application, $startedAt);
         if ($deployId === null) {
-            $deployId = $this->resolveDeployId($application, $startedAt);
-            if ($deployId === null) {
-                return; // finished, retried, or still waiting – handled inside
-            }
+            return;
         }
 
-        // 2. Poll the deploy log; accept only this deploy.
-        try {
-            $page = (new ProjectsApi($application->engine()))->deployLog($application->engineProject(), $this->offset);
-        } catch (EngineUnavailableException) {
-            $this->retryLater($application, $startedAt, $deployId, $this->offset, $this->hiccupAttempt + 1);
-
-            return;
-        } catch (EngineRequestException $e) {
-            if (in_array($e->engineStatus, [403, 404], true)) {
-                if ($this->finishFromFailedTask($application, $deployId, $startedAt)) {
-                    return;
-                }
-
-                $this->finish($application, DeployState::STATUS_FAILED, 'The Engine has no deploy log for this project.');
-
-                return;
-            }
-
-            if ($e->engineStatus >= 500) {
-                $this->retryLater($application, $startedAt, $deployId, $this->offset, $this->hiccupAttempt + 1);
-
-                return;
-            }
-
-            $this->finish($application, DeployState::STATUS_FAILED, EngineErrors::message($e));
-
+        $page = $this->readDeployLog($application, $startedAt, $deployId);
+        if ($page === null) {
             return;
         }
 
         if (Payload::string($page['id'] ?? '') !== $deployId) {
-            // The Engine is still serving the previous deploy's log.
             $this->retryLater($application, $startedAt, $deployId, 0, 0);
 
             return;
         }
 
+        $this->follow($application, $startedAt, $deployId, $page);
+    }
+
+    /**
+     * The deploy log page at this job's offset; null when this attempt ends
+     * here (retried or finished). The page may still be the previous
+     * deploy's log; the caller accepts only this deploy.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readDeployLog(Application $application, int $startedAt, string $deployId): ?array
+    {
+        try {
+            return (new ProjectsApi($application->engine()))->deployLog($application->engineProject(), $this->offset);
+        } catch (EngineUnavailableException) {
+            $this->retryLater($application, $startedAt, $deployId, $this->offset, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            $this->afterRefusedLog($application, $startedAt, $deployId, $e);
+        }
+
+        return null;
+    }
+
+    private function afterRefusedLog(Application $application, int $startedAt, string $deployId, EngineRequestException $e): void
+    {
+        if (in_array($e->engineStatus, [403, 404], true)) {
+            if (! $this->finishFromFailedTask($application, $deployId, $startedAt)) {
+                $this->finish($application, DeployState::STATUS_FAILED, 'The Engine has no deploy log for this project.');
+            }
+
+            return;
+        }
+
+        if ($e->engineStatus >= 500) {
+            $this->retryLater($application, $startedAt, $deployId, $this->offset, $this->hiccupAttempt + 1);
+
+            return;
+        }
+
+        $this->finish($application, DeployState::STATUS_FAILED, EngineErrors::message($e));
+    }
+
+    /**
+     * Broadcasts this deploy's log chunk and polls on until the deploy is
+     * terminal, its `more=true` chunks are drained over re-dispatches and its
+     * task has settled; then finishes.
+     *
+     * @param  array<string, mixed>  $page
+     */
+    private function follow(Application $application, int $startedAt, string $deployId, array $page): void
+    {
         $status = Payload::string($page['status'] ?? 'none');
         $lines = Payload::objects($page['lines'] ?? null);
         $nextOffset = Payload::int($page['next_offset'] ?? $this->offset + count($lines)) ?? ($this->offset + count($lines));
@@ -182,16 +203,9 @@ final class WatchDeployJob implements ShouldQueue
             return;
         }
 
-        // Terminal: broadcast this chunk; drain `more=true` over re-dispatches.
         $this->broadcast($application, $status, $this->offset, $lines, $nextOffset, $page);
 
-        if (($page['more'] ?? false) === true) {
-            $this->retryLater($application, $startedAt, $deployId, $nextOffset, 0);
-
-            return;
-        }
-
-        if ($this->taskStillSettling($application, $page)) {
+        if (($page['more'] ?? false) === true || $this->taskStillSettling($application, $page)) {
             $this->retryLater($application, $startedAt, $deployId, $nextOffset, 0);
 
             return;
@@ -273,64 +287,77 @@ final class WatchDeployJob implements ShouldQueue
             return null;
         }
 
-        try {
-            $task = $application->engine()->task($taskId);
-        } catch (EngineUnavailableException) {
-            $this->retryLater($application, $startedAt, null, $this->offset, $this->hiccupAttempt + 1);
-
-            return null;
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus === 404) {
-                $this->finish($application, DeployState::STATUS_FAILED, 'The Engine task is gone.');
-
-                return null;
-            }
-            if ($e->engineStatus >= 500) {
-                $this->retryLater($application, $startedAt, null, $this->offset, $this->hiccupAttempt + 1);
-
-                return null;
-            }
-
-            $this->finish($application, DeployState::STATUS_FAILED, EngineErrors::message($e));
-
+        $task = $this->readTask($application, $startedAt, $taskId);
+        if ($task === null) {
             return null;
         }
 
         $details = Payload::object($task['details'] ?? null);
         $deployId = $this->deployIdOf($details);
-        $status = Payload::string($task['status'] ?? '');
-
         if ($deployId !== null) {
             return $deployId;
         }
 
+        $this->finishWithoutDeploy($application, $startedAt, $taskId, Payload::string($task['status'] ?? ''), $details);
+
+        return null;
+    }
+
+    /**
+     * The deploy's task; null when this dispatch ends here (retried or
+     * finished).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readTask(Application $application, int $startedAt, int $taskId): ?array
+    {
+        try {
+            return $application->engine()->task($taskId);
+        } catch (EngineUnavailableException) {
+            $this->retryLater($application, $startedAt, null, $this->offset, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus === 404) {
+                $this->finish($application, DeployState::STATUS_FAILED, 'The Engine task is gone.');
+            } elseif ($e->engineStatus >= 500) {
+                $this->retryLater($application, $startedAt, null, $this->offset, $this->hiccupAttempt + 1);
+            } else {
+                $this->finish($application, DeployState::STATUS_FAILED, EngineErrors::message($e));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A task that names no deploy: queued or running, the deploy has not
+     * started yet, so it polls again. A completed one finished without ever
+     * recording a deploy log (e.g. a rebuild that replaced the tree without a
+     * full deploy) and ends from the task's own result. A cancellation is its
+     * own terminal state; the installation counts it as failed and
+     * retry-install accepts it. The Engine's history has no entry for such a
+     * task: its own log is the only record of what ran (kept as the task's
+     * tail).
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private function finishWithoutDeploy(Application $application, int $startedAt, int $taskId, string $status, array $details): void
+    {
         if ($status === 'completed') {
-            // The task finished without ever recording a deploy log (e.g. a
-            // rebuild that replaced the tree without a full deploy); finish
-            // from the task's own result.
             $deployment = Payload::nullableString($details['deployment_status'] ?? null) ?? 'success';
             $ok = in_array($deployment, ['success', 'partial'], true);
             $outcome = $ok ? DeployState::STATUS_FINISHED : DeployState::STATUS_FAILED;
             $error = $ok ? null : $this->taskError($details);
         } elseif (in_array($status, ['failed', 'cancelled'], true)) {
-            // A cancellation is its own terminal state; the installation counts
-            // it as failed and retry-install accepts it.
             $outcome = $status === 'cancelled' ? DeployState::STATUS_CANCELLED : DeployState::STATUS_FAILED;
             $error = $this->taskError($details, $status);
         } else {
-            // Queued/running, deploy not started yet.
             $this->retryLater($application, $startedAt, null, $this->offset, 0);
 
-            return null;
+            return;
         }
 
-        // The task never named a deploy, so the Engine's history has no entry
-        // for it: its own log is the only record of what ran (kept
-        // as the task's tail).
         $this->storeTaskLogTail($application, $taskId, null, $outcome, $error, $startedAt);
         $this->finish($application, $outcome, $error);
-
-        return null;
     }
 
     /**
@@ -425,14 +452,24 @@ final class WatchDeployJob implements ShouldQueue
     }
 
     /**
+     * The Engine's own error text is carried in the notification; an
+     * Engine-internal path (the archive stage, a `/home/…` path) is replaced by
+     * the safe text and logged. The streamed deploy-log body is left exactly
+     * as the Engine sent it.
+     *
+     * A create the user cancelled: the Engine removes the project, and the
+     * sync dropped its row. Nothing failed and nothing is left, so no
+     * "Installation of … failed." notification, alert or bell entry; the
+     * cancelled broadcast ends the deploy log.
+     *
+     * The Engine ends a deploy `success` while the domain answers the
+     * webserver's own 404 page (no vhost routes to the app); it records that
+     * only in the project's reachability detail.
+     *
      * @param  string  $status  CA status: finished, failed or cancelled
      */
     private function finish(Application $application, string $status, ?string $error): void
     {
-        // The Engine's own error text is carried in the notification; an
-        // Engine-internal path (the archive stage, a `/home/…` path) is replaced
-        // by the safe text and logged. The streamed deploy-log
-        // body is left exactly as the Engine sent it.
         if ($error !== null && $error !== '') {
             $error = EngineText::sanitize($error);
         }
@@ -441,47 +478,66 @@ final class WatchDeployJob implements ShouldQueue
 
         $this->broadcast($application, $status, $this->offset, [], null, null);
 
-        try {
-            app(ApplicationSynchronizer::class)->sync($application->engine_id);
-        } catch (EngineException $e) {
-            report($e);
-        }
+        self::syncQuietly($application);
 
-        // A create the user cancelled: the Engine removes the project, and the
-        // sync above dropped its row. Nothing failed and nothing is left, so no
-        // "Installation of … failed." notification, alert or bell entry; the
-        // cancelled broadcast above ends the deploy log.
         if ($status === DeployState::STATUS_CANCELLED && ! Application::query()->whereKey($application->id)->exists()) {
             return;
         }
 
         $finished = $status === DeployState::STATUS_FINISHED;
 
-        // Before the notification below: it makes the CA refetch the project,
-        // and that must not read the answers cached while the deploy ran.
-        ProjectSourceReport::forget($application);
-        $this->refreshSourceFacts($application);
+        $this->forgetSourceAnswers($application);
 
         if ($finished) {
-            // The mirror was just synced; the fallback commit is on the fresh row.
-            $fresh = $application->fresh();
-            if ($fresh !== null) {
-                DeployedCommit::recordAfterDeploy($fresh);
-            }
+            self::recordDeployedCommit($application);
         }
 
-        // The Engine ends a deploy `success` while the domain answers the
-        // webserver's own 404 page (no vhost routes to the app); it records that
-        // only in the project's reachability detail.
         if ($finished && $this->domainNotRouted($application)) {
             $finished = false;
             $error = self::NOT_ROUTED_MESSAGE;
         }
 
-        // A finished (also partial) deploy's Engine `error` is a warning (e.g.
-        // a self-signed certificate) and is not sent.
+        $this->notifyEnded($application, $status, $finished, $error);
+    }
+
+    private static function syncQuietly(Application $application): void
+    {
+        try {
+            app(ApplicationSynchronizer::class)->sync($application->engine_id);
+        } catch (EngineException $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * Runs before the notification: it makes the CA refetch the project, and
+     * that must not read the answers cached while the deploy ran.
+     */
+    private function forgetSourceAnswers(Application $application): void
+    {
+        ProjectSourceReport::forget($application);
+        $this->refreshSourceFacts($application);
+    }
+
+    /**
+     * The mirror was just synced; the fallback commit is on the fresh row.
+     */
+    private static function recordDeployedCommit(Application $application): void
+    {
+        $fresh = $application->fresh();
+        if ($fresh !== null) {
+            DeployedCommit::recordAfterDeploy($fresh);
+        }
+    }
+
+    /**
+     * A finished (also partial) deploy's Engine `error` is a warning (e.g. a
+     * self-signed certificate) and is not sent. A cancel is no failure to
+     * mail: the open tab still hears of it.
+     */
+    private function notifyEnded(Application $application, string $status, bool $finished, ?string $error): void
+    {
         $payload = ! $finished && is_string($error) && $error !== '' ? ['message' => $error] : [];
-        // A cancel is no failure to mail: the open tab still hears of it.
         if ($status === DeployState::STATUS_CANCELLED) {
             $payload[ApplicationNotification::CANCELLED] = true;
         }

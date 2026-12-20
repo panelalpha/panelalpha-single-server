@@ -3,6 +3,8 @@
 namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Cache\Lock as CacheLock;
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Hosting\EnvFileParser;
@@ -85,72 +87,108 @@ final class GitCheckoutService
         }
 
         try {
-            // `isContainer()` and the connected branch read the mirror, which
-            // the connect call just changed on the Engine.
-            $api = new ProjectsApi($application->engine());
-            $application = $this->synchronizer->mirror($application->engine_id, $api->show($application->engineProject())) ?? $application;
-
-            if (! $application->isContainer()) {
-                throw ValidationException::withMessages([
-                    'deploy' => ['Deploys are only available for container projects.'],
-                ]);
-            }
-            if ($application->gitRepositoryUrl() === null) {
-                throw ValidationException::withMessages([
-                    'deploy' => ['Connect a Git repository to this project first.'],
-                ]);
-            }
-
-            // A git deploy is already recorded (the settle rebuild below counts as
-            // one): repeat the call as a no-op only when no other branch is asked
-            // for, so a retry after a failed branch switch still switches. While
-            // that deploy runs the repeat is the wizard's double click; once it
-            // ended, the call would deploy nothing, so it is refused and the
-            // redeploy is named instead.
-            $branch = trim(Payload::string($params['branch'] ?? null));
-            $switchBranch = $branch !== '' && $branch !== $application->gitBranch();
-            $hasInstall = $this->deployState->hasGitInstall($application);
-            if ($hasInstall && ! $switchBranch) {
-                if (! $this->deployState->hasRunningGitInstall($application)) {
-                    throw ValidationException::withMessages([
-                        'branch' => ['This branch is already deployed. Redeploy the project to deploy it again.'],
-                    ]);
-                }
-
-                return $application;
-            }
-
-            if ($switchBranch && ! $hasInstall) {
-                // Before anything changes and before the settle rebuild waits.
-                $this->git->assertRemoteHasBranch($application, $branch);
-            }
-
-            $this->storeEnvVars($application, $params['env_vars'] ?? null);
-
-            if ($switchBranch) {
-                if (! $hasInstall) {
-                    // The settle rebuild may wait up to the Engine's long timeout.
-                    if ($lock instanceof CacheLock) {
-                        $lock->refresh(EngineClient::LONG_TIMEOUT_SECONDS + OnboardingDeployService::deployLockSeconds());
-                    }
-                    $this->git->settleCheckout($application, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
-                }
-                $response = $api->gitChangeBranch($application->engineProject(), $branch);
-            } else {
-                $response = $api->rebuild($application->engineProject());
-            }
-
-            $this->deployState->follow(
-                $application,
-                Payload::int($response->json('data.id')),
-                new DeployWatch('user.instance.installation_finished', 'user.instance.installation_failed'),
-                DeployState::SOURCE_GIT,
-            );
+            return $this->deployLocked($application, $params, $lock);
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * {@see deploy()} under the project's deploy lock. `isContainer()` and the
+     * connected branch read the mirror, which the connect call just changed
+     * on the Engine.
+     *
+     * A git deploy is already recorded (the settle rebuild counts as one):
+     * the call is repeated as a no-op only when no other branch is asked for,
+     * so a retry after a failed branch switch still switches
+     * ({@see self::repeatedDeploy()}). A branch the remote lacks is refused
+     * before anything changes and before the settle rebuild waits.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function deployLocked(Application $application, array $params, Lock $lock): Application
+    {
+        $api = new ProjectsApi($application->engine());
+        $application = $this->synchronizer->mirror($application->engine_id, $api->show($application->engineProject())) ?? $application;
+        self::assertDeployable($application);
+
+        $branch = trim(Payload::string($params['branch'] ?? null));
+        $switchBranch = $branch !== '' && $branch !== $application->gitBranch();
+        $hasInstall = $this->deployState->hasGitInstall($application);
+        if ($hasInstall && ! $switchBranch) {
+            return $this->repeatedDeploy($application);
+        }
+        if ($switchBranch && ! $hasInstall) {
+            $this->git->assertRemoteHasBranch($application, $branch);
+        }
+
+        $this->storeEnvVars($application, $params['env_vars'] ?? null);
+        $response = $switchBranch
+            ? $this->switchBranch($api, $application, $branch, $hasInstall, $lock)
+            : $api->rebuild($application->engineProject());
+
+        $this->deployState->follow(
+            $application,
+            Payload::int($response->json('data.id')),
+            new DeployWatch('user.instance.installation_finished', 'user.instance.installation_failed'),
+            DeployState::SOURCE_GIT,
+        );
 
         return $application;
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    private static function assertDeployable(Application $application): void
+    {
+        if (! $application->isContainer()) {
+            throw ValidationException::withMessages([
+                'deploy' => ['Deploys are only available for container projects.'],
+            ]);
+        }
+        if ($application->gitRepositoryUrl() === null) {
+            throw ValidationException::withMessages([
+                'deploy' => ['Connect a Git repository to this project first.'],
+            ]);
+        }
+    }
+
+    /**
+     * The same deploy asked for again. While that deploy runs the repeat is
+     * the wizard's double click; once it ended, the call would deploy
+     * nothing, so it is refused and the redeploy is named instead.
+     *
+     * @throws ValidationException
+     */
+    private function repeatedDeploy(Application $application): Application
+    {
+        if (! $this->deployState->hasRunningGitInstall($application)) {
+            throw ValidationException::withMessages([
+                'branch' => ['This branch is already deployed. Redeploy the project to deploy it again.'],
+            ]);
+        }
+
+        return $application;
+    }
+
+    /**
+     * The Engine's branch switch; before the first install the checkout is
+     * settled first, and that settle rebuild may wait up to the Engine's long
+     * timeout, so the deploy lock is held that much longer.
+     */
+    private function switchBranch(ProjectsApi $api, Application $application, string $branch, bool $hasInstall, Lock $lock): Response
+    {
+        if (! $hasInstall) {
+            if ($lock instanceof CacheLock) {
+                $lock->refresh(EngineClient::LONG_TIMEOUT_SECONDS + OnboardingDeployService::deployLockSeconds());
+            }
+            $this->git->settleCheckout($application, now()->getTimestamp() + EngineClient::LONG_TIMEOUT_SECONDS);
+        }
+
+        return $api->gitChangeBranch($application->engineProject(), $branch);
     }
 
     /**

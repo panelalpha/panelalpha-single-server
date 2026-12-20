@@ -15,12 +15,14 @@ use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Jobs\Git\WatchGitOperationJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\GitOperation;
+use PanelAlpha\ClientArea\Projects\GitDeployKeyService;
 use PanelAlpha\ClientArea\Projects\GitService;
 use PanelAlpha\ClientArea\Projects\WorkingTreeDirtyException;
 use PanelAlpha\ClientArea\Support\EngineText;
@@ -287,6 +289,101 @@ class GitTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.drift_status', 'dirty')
             ->assertJsonPath('data.commits_ahead', 1);
+    }
+
+    public function test_a_dirty_checkout_shows_the_drift_banner(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status; deploy-hook GET DeployHookController.php:158 -> DeployHookController::show
+        Http::fake([
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => self::dirtyStatus(true)]),
+            'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:463 (`show_drift_banner` shows the banner with Revert)
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertOk()
+            ->assertJsonPath('data.drift_status', 'dirty')
+            ->assertJsonPath('data.show_drift_banner', true);
+    }
+
+    public function test_a_clean_checkout_shows_no_drift_banner(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status; deploy-hook GET DeployHookController.php:158 -> DeployHookController::show
+        Http::fake([
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => self::dirtyStatus(false)]),
+            'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:463 (`show_drift_banner`)
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertOk()
+            ->assertJsonPath('data.drift_status', 'clean')
+            ->assertJsonPath('data.show_drift_banner', false);
+    }
+
+    public function test_an_ignored_drift_banner_comes_back_once_the_checkout_was_clean(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $dirty = true;
+
+        // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status; deploy-hook GET DeployHookController.php:158 -> DeployHookController::show
+        Http::fake([
+            'engine.example.com/api/projects/site1/git/status' => function () use (&$dirty) {
+                // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status (`dirty` is the checkout's `git status --porcelain`)
+                return Http::response(['data' => self::dirtyStatus($dirty)]);
+            },
+            // Engine: core/app/Http/Controllers/User/DeployHookController.php:158 -> DeployHookController::show
+            'engine.example.com/api/projects/site1/git/deploy-hook' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:93
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:414 (the CA reads the status again, no body read)
+            ->postJson("/api/projects/{$application->id}/git/drift/ignore")
+            ->assertOk();
+
+        $this->assertShowsDriftBanner($user, $application, false);
+        $dirty = false;
+        $this->assertShowsDriftBanner($user, $application, false);
+        $dirty = true;
+        $this->assertShowsDriftBanner($user, $application, true);
+    }
+
+    private function assertShowsDriftBanner(User $user, Application $application, bool $shown): void
+    {
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-status.ts:463 (`show_drift_banner`)
+            ->getJson("/api/projects/{$application->id}/git")
+            ->assertOk()
+            ->assertJsonPath('data.show_drift_banner', $shown);
+    }
+
+    /** @return array<string, mixed> */
+    private static function dirtyStatus(bool $dirty): array
+    {
+        return [
+            'managed_by' => 'deploy',
+            'connected' => true,
+            'repository_exists' => true,
+            'remote_url' => 'https://github.com/acme/site',
+            'branch' => 'main',
+            'dirty' => $dirty,
+            'tracking' => 'origin/main',
+            'commits_ahead' => 0,
+            'commits_behind' => 0,
+        ];
     }
 
     public function test_show_reports_no_drift_when_the_repository_is_absent(): void
@@ -2371,6 +2468,66 @@ class GitTest extends TestCase
     }
 
     /**
+     * From Engine 2.5.1 the dirty check leaves the untouched welcome page out,
+     * so a never-deployed checkout is not rebuilt first: a local change is
+     * refused and stays on the server.
+     */
+    public function test_change_branch_on_a_never_deployed_dirty_checkout_is_refused_without_a_rebuild(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeNeverDeployedCheckoutOnEngine($application, '2.5.1', dirty: true);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+            ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git-actions.ts:148 (a dirty tree is `git_working_tree_dirty`, never a plain toast)
+            ->assertJsonPath('error_code', WorkingTreeDirtyException::ERROR_CODE);
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/site1/rebuild'));
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/git/change-branch'));
+    }
+
+    public function test_change_branch_on_a_never_deployed_clean_checkout_switches_without_a_rebuild(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeNeverDeployedCheckoutOnEngine($application, '2.5.3', dirty: false);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:126
+            ->putJson("/api/projects/{$application->id}/change-branch", ['branch' => 'develop'])
+            ->assertOk();
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/site1/rebuild'));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/site1/git/change-branch') && $r['branch'] === 'develop');
+    }
+
+    private function fakeNeverDeployedCheckoutOnEngine(Application $application, string $version, bool $dirty): void
+    {
+        EngineFeatures::remember($application->engine(), ['version' => $version, 'features' => []]);
+        Queue::fake();
+        Sleep::fake();
+        $this->fakeEngineDeploys('site1');
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/GitController.php:162 -> GitController::commits (the branch is on the remote)
+            'engine.example.com/api/projects/site1/git/commits*' => Http::response(['data' => [['hash' => str_repeat('a', 40), 'message' => 'Initial']]]),
+            // Engine: core/app/Http/Controllers/UserController.php:738 -> UserController::rebuild (202 + TaskResource :813)
+            'engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 47, 'status' => 'queued']], 202),
+            // Engine: core/app/Http/Controllers/TaskController.php:180 -> tasks show
+            'engine.example.com/api/tasks/47*' => Http::response(['data' => ['id' => 47, 'status' => 'completed']]),
+            // Engine: core/app/Http/Controllers/UserController.php:1245-1250 -> show
+            'engine.example.com/api/projects/site1' => Http::response(['data' => $this->engineProject(10, 'site1')]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:86 -> GitController::status (from 2.5.1 `dirty` leaves the untouched welcome page out)
+            'engine.example.com/api/projects/site1/git/status' => Http::response(['data' => ['connected' => true, 'branch' => 'main', 'repository_exists' => true, 'dirty' => $dirty]]),
+            // Engine: core/app/Http/Controllers/User/GitController.php:252-257 -> GitController::changeBranch (202 + TaskResource, queuedOrDone :492)
+            'engine.example.com/api/projects/site1/git/change-branch' => Http::response(['data' => ['id' => 48, 'status' => 'queued']], 202),
+        ]);
+    }
+
+    /**
      * A server that is not an Engine (a control panel) has no welcome files to
      * settle and no rebuild: the switch goes straight to the checkout.
      */
@@ -3148,6 +3305,44 @@ class GitTest extends TestCase
         $this->actingAs($user)
             ->postJson("/api/projects/{$application->id}/git/deploy-key")
             ->assertOk();
+    }
+
+    public function test_deploy_key_is_refused_without_a_call_on_an_engine_older_than_2_5_4(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake();
+        EngineFeatures::remember($application->engine(), ['version' => '2.5.3', 'features' => []]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:72 (the connect form's payload)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:421 (the error under the URL field)
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/git/deploy-key", ['repo_url' => 'git@github.com:acme/site.git'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.repo_url.0', GitDeployKeyService::ENGINE_TOO_OLD);
+
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/git/deploy-key'));
+    }
+
+    public function test_the_current_deploy_key_is_none_on_an_engine_older_than_2_5_4_without_the_read(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->connectViaSsh($application);
+
+        EngineFeatures::remember($application->engine(), ['version' => '2.5.0', 'features' => []]);
+        // Engine: core/app/Http/Controllers/User/GitController.php:445 -> GitController::deployKey (POST only; Laravel answers 405 to the GET)
+        Http::fake(['engine.example.com/api/projects/site1/git/deploy-key' => Http::response(['message' => 'Method not allowed.'], 405)]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:66 (`Api.get('/instances/{id}/git/deploy-key')`, loadConnectedKey)
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/GitView.vue:471 (no key: the connected card shows none)
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/git/deploy-key")
+            ->assertOk()
+            ->assertJsonPath('data', null);
+
+        Http::assertNotSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/git/deploy-key'));
     }
 
     public function test_deploy_key_sends_the_host_only_for_a_self_hosted_forge(): void

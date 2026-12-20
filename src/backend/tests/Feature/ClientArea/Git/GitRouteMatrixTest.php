@@ -227,7 +227,7 @@ class GitRouteMatrixTest extends TestCase
         Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException('down')]);
 
         // `GET git/logs` is the panel's own (empty) operation log and
-        // `POST git/drift/ignore` is a no-op: neither may depend on the Engine.
+        // `POST git/drift/ignore` is kept by the panel: neither may depend on the Engine.
         // CA: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:43
         // CA reads: src/frontend/client-area/src/views/projects/project/advanced/git/git.api.ts:48 (`response.data.data`, `meta.total`, `meta.last_page`)
         $this->actingAs($user)

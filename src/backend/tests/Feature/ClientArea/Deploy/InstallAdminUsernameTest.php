@@ -11,9 +11,9 @@ use Tests\TestCase;
 /**
  * The WordPress administrator's login on `POST /projects/install` (and the AI
  * console's create). WordPress strips every character outside letters, digits,
- * spaces and `_ . @ -` from a login (`sanitize_user()` strict), so such a login is
- * refused before anything is queued, with the rule the Engine applies to a
- * template's administrator.
+ * spaces and `_ . @ -` from a login (`sanitize_user()` strict), trims and joins its
+ * spaces, and creates no user whose login leaves an empty nicename, so such a
+ * login is refused before anything is queued.
  */
 final class InstallAdminUsernameTest extends TestCase
 {
@@ -44,6 +44,10 @@ final class InstallAdminUsernameTest extends TestCase
             'SQL-looking' => ["' OR 1=1 --"],
             'an emoji' => ['huntadmin🔥'],
             'an accented letter' => ['józef'],
+            'dots only (an empty nicename)' => ['...'],
+            'punctuation only' => ['@.-'],
+            'a run of spaces WordPress joins' => ['shop  owner'],
+            'a space WordPress trims' => [' admin'],
         ];
     }
 
@@ -65,6 +69,7 @@ final class InstallAdminUsernameTest extends TestCase
             'one character' => ['a'],
             'a space' => ['hunt admin'],
             'every allowed sign' => ['shop owner.1@x-y_z'],
+            'an underscore is a nicename' => ['_'],
         ];
     }
 }

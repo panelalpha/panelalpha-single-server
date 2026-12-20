@@ -22,29 +22,50 @@ final class RepositoryUrl
             return null;
         }
 
-        // scp-like `[user@]host:path` (no scheme). The user is the ssh login
-        // (`git@`), not a credential, so it is kept (Engine
-        // core/app/Lib/Deploy/Source/GitUrl.php:148 keeps it too). The path may be
-        // absolute (`git@host:/srv/git/repo.git`), as git allows.
         if (! str_contains($url, '://') && preg_match('/^(?:([^@\/]+)@)?([^\/:@]+):(.+)$/', $url, $m) === 1) {
-            $host = self::normalizeHost($m[2]);
-            if ($host === null) {
-                return null;
-            }
-
-            $user = self::normalizeUser($m[1]);
-            if ($user === false) {
-                return null;
-            }
-
-            $path = ltrim($m[3], '/');
-            if ($path === '') {
-                return null;
-            }
-
-            return ['host' => $host, 'canonical' => 'ssh://'.($user !== null ? $user.'@' : '').$host.'/'.$path];
+            return self::parseScp($m[1], $m[2], $m[3]);
         }
 
+        return self::parseWithScheme($url);
+    }
+
+    /**
+     * An scp-like `[user@]host:path` (no scheme). The user is the ssh login
+     * (`git@`), not a credential, so it is kept (Engine
+     * core/app/Lib/Deploy/Source/GitUrl.php:148 keeps it too). The path may be
+     * absolute (`git@host:/srv/git/repo.git`), as git allows.
+     *
+     * @return array{host: string, canonical: string}|null
+     */
+    private static function parseScp(string $user, string $host, string $path): ?array
+    {
+        $host = self::normalizeHost($host);
+        if ($host === null) {
+            return null;
+        }
+
+        $user = self::normalizeUser($user);
+        if ($user === false) {
+            return null;
+        }
+
+        $path = ltrim($path, '/');
+        if ($path === '') {
+            return null;
+        }
+
+        return ['host' => $host, 'canonical' => 'ssh://'.($user !== null ? $user.'@' : '').$host.'/'.$path];
+    }
+
+    /**
+     * An `https`, `http` or `ssh` URL (`https` when it names no scheme).
+     * https/http userinfo (user and password) is a credential: dropped. ssh
+     * keeps its login user and drops only a password.
+     *
+     * @return array{host: string, canonical: string}|null
+     */
+    private static function parseWithScheme(string $url): ?array
+    {
         $withScheme = str_contains($url, '://') ? $url : 'https://'.$url;
         $parts = parse_url($withScheme);
         if (! is_array($parts) || ! isset($parts['host'])) {
@@ -72,8 +93,6 @@ final class RepositoryUrl
             return null;
         }
 
-        // https/http userinfo (user and password) is a credential: dropped.
-        // ssh keeps its login user and drops only a password.
         $canonical = 'https' === $scheme || 'http' === $scheme
             ? 'https://'.$host.$port.$path
             : 'ssh://'.($user !== null ? $user.'@' : '').$host.$port.$path;

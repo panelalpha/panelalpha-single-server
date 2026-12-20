@@ -17,6 +17,7 @@ use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\GitCheckoutService;
 use PanelAlpha\ClientArea\Projects\GitDeployKeyService;
+use PanelAlpha\ClientArea\Projects\GitDrift;
 use PanelAlpha\ClientArea\Projects\GitService;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
@@ -35,6 +36,7 @@ final class GitController extends Controller
         private readonly GitDeployKeyService $deployKeys,
         private readonly GitCheckoutService $checkout,
         private readonly ProjectPresenter $projects,
+        private readonly GitDrift $drift,
     ) {}
 
     public function show(Application $application): JsonResponse
@@ -144,7 +146,7 @@ final class GitController extends Controller
 
     public function ignoreDrift(Application $application): JsonResponse
     {
-        $this->git->ignoreDrift($application);
+        $this->drift->ignore($application);
 
         return response()->json(['success' => true]);
     }
