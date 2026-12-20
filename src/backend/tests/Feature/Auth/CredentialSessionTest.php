@@ -345,4 +345,27 @@ class CredentialSessionTest extends TestCase
         $this->assertNull($user->fresh()->two_factor_secret);
         $this->assertNotSame($session['id'], session()->getId());
     }
+
+    public function test_disabling_two_factor_ends_the_other_sessions_and_rotates_the_remember_token(): void
+    {
+        $user = User::factory()->create([
+            'two_factor_secret' => encrypt(app(Google2FA::class)->generateSecretKey()),
+            'two_factor_confirmed_at' => now(),
+            'remember_token' => 'old-remember-token',
+        ]);
+        app(\Laravel\Fortify\Actions\GenerateNewRecoveryCodes::class)($user);
+
+        $session = $this->warmup($user);
+        $this->warmupCarry($session, $user);
+        $this->confirmPassword();
+        $this->otherSession($user, str_repeat('d', 40));
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:61
+        $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
+            ->actingAs($user)->deleteJson('/api/user/two-factor-authentication')
+            ->assertOk();
+
+        $this->assertDatabaseMissing('sessions', ['id' => str_repeat('d', 40)]);
+        $this->assertNotSame('old-remember-token', $user->fresh()?->remember_token);
+    }
 }

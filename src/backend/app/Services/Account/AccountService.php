@@ -3,6 +3,7 @@
 namespace App\Services\Account;
 
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
@@ -39,7 +40,7 @@ final class AccountService
     /**
      * Change the e-mail after confirming the current password.
      *
-     * @throws ValidationException when the password does not match
+     * @throws ValidationException when the password does not match or the address is taken
      */
     public function updateEmail(User $user, string $email, string $password): void
     {
@@ -47,7 +48,29 @@ final class AccountService
             throw ValidationException::withMessages(['password' => ['Invalid Password']]);
         }
 
-        // Login is case-insensitive, so store the address lower-cased.
-        $user->forceFill(['email' => strtolower(trim($email))])->save();
+        $this->saveEmail($user, self::loginForm($email));
+    }
+
+    /**
+     * The request's uniqueness rule and this save are not atomic: another
+     * account can take the address in between, and the unique index refuses
+     * the save. That answers as the rule does.
+     *
+     * @throws ValidationException
+     */
+    private function saveEmail(User $user, string $email): void
+    {
+        try {
+            $user->forceFill(['email' => $email])->save();
+        } catch (UniqueConstraintViolationException) {
+            $user->setAttribute('email', $user->getOriginal('email'));
+            throw ValidationException::withMessages(['email' => [__('validation.unique', ['attribute' => 'email'])]]);
+        }
+    }
+
+    /** Login is case-insensitive, so the address is stored lower-cased. */
+    private static function loginForm(string $email): string
+    {
+        return strtolower(trim($email));
     }
 }

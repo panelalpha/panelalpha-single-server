@@ -22,6 +22,7 @@ use PanelAlpha\ClientArea\Contracts\SocialLoginCredentials;
 use PanelAlpha\ClientArea\Contracts\SocialUserResolution;
 use PanelAlpha\ClientArea\Contracts\SocialUserResolver;
 use App\Services\Auth\SingleUserSocialResolver;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -257,6 +258,21 @@ class SocialLoginTest extends TestCase
         $this->assertIsString($url);
         $this->assertStringStartsWith('https://accounts.google.com/', $url);
         $this->assertStringContainsString('redirect_uri=', $url);
+    }
+
+    /** A call without the browser's session is refused, and nothing is logged as an error. */
+    public function test_redirect_url_without_a_session_is_a_422_not_an_error(): void
+    {
+        $this->enableProvider('google');
+        Log::spy();
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:324 (here without the browser's cookies)
+        $this->getJson('/api/auth/google/redirect-url')
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/views/auth/LoginView.vue:502 (`getErrorMessage(error)`)
+            ->assertJsonPath('message', 'Start the sign-in from the login page in your browser.');
+
+        Log::shouldNotHaveReceived('error');
     }
 
     public function test_redirect_url_is_404_for_an_unconfigured_provider(): void

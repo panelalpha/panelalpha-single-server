@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Actions\Fortify\ConfirmTwoFactorAuthentication;
+use App\Actions\Fortify\DisableTwoFactorAuthentication;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Actions\Fortify\UpdateUserPassword;
 use App\Http\Requests\TwoFactorChallengeRequest;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication as FortifyConfirmTwoFactorAuthentication;
+use Laravel\Fortify\Actions\DisableTwoFactorAuthentication as FortifyDisableTwoFactorAuthentication;
 use Laravel\Fortify\Contracts\FailedPasswordResetResponse;
 use Laravel\Fortify\Contracts\FailedTwoFactorLoginResponse;
 use Laravel\Fortify\Contracts\PasswordConfirmedResponse;
@@ -62,6 +64,7 @@ class FortifyServiceProvider extends ServiceProvider
         // The confirm endpoint injects the action directly, so the binding is
         // what swaps its validation message (see the class).
         $this->app->bind(FortifyConfirmTwoFactorAuthentication::class, ConfirmTwoFactorAuthentication::class);
+        $this->app->bind(FortifyDisableTwoFactorAuthentication::class, DisableTwoFactorAuthentication::class);
         // An action that asks for the code again (the backup key's recovery file) checks it as the sign-in does.
         $this->app->bind(TwoFactorCodes::class, FortifyTwoFactorCodes::class);
         // The env file gate asks a user with a generated password to set one instead of entering it.

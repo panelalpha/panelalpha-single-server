@@ -24,22 +24,30 @@ final class ProfileUpdateRequest extends FormRequest
      */
     public function rules(): array
     {
-        $current = $this->user()?->getAttribute('email');
-
         return [
             'first_name' => ['nullable', 'string', 'max:255', $this->showable()],
             'last_name' => ['nullable', 'string', 'max:255', $this->showable()],
             'company_name' => ['nullable', 'string', 'max:255', $this->showable()],
             'language' => ['nullable', 'string', Rule::in(PanelLanguageList::all())],
             'new_device_detection' => ['nullable', 'string', Rule::in(DeviceDetection::SIGNALS)],
-            // The address changes only through `PUT /api/user/edit/email`, with
-            // the password; the current address sent back unchanged passes.
-            'email' => ['nullable', function (string $attribute, mixed $value, \Closure $fail) use ($current): void {
-                if ($value !== $current) {
-                    $fail('The email address is changed with Change Email Address (PUT /api/user/edit/email), not with the profile.');
-                }
-            }],
+            'email' => ['sometimes', 'required', $this->unchangedEmail()],
         ];
+    }
+
+    /**
+     * The address changes only through `PUT /api/user/edit/email`, with the
+     * password; the current address sent back unchanged passes. A blank one
+     * is refused by `required`: the column takes no NULL.
+     */
+    private function unchangedEmail(): Closure
+    {
+        $current = $this->user()?->getAttribute('email');
+
+        return function (string $attribute, mixed $value, Closure $fail) use ($current): void {
+            if ($value !== $current) {
+                $fail('The email address is changed with Change Email Address (PUT /api/user/edit/email), not with the profile.');
+            }
+        };
     }
 
     /**

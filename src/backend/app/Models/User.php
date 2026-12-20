@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Auth\PasswordResetLinks;
 use App\Notifications\ResetPassword;
 use Database\Factories\UserFactory;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -17,6 +19,7 @@ use Laravel\Sanctum\HasApiTokens;
 use PanelAlpha\ClientArea\Contracts\PanelUser;
 
 #[Fillable(['name', 'first_name', 'last_name', 'company_name', 'email', 'password', 'language', 'dark_mode', 'new_device_detection'])]
+#[ObservedBy(PasswordResetLinks::class)]
 #[Hidden(['password', 'remember_token', 'two_factor_secret', 'two_factor_recovery_codes', 'social_auth'])]
 class User extends Authenticatable implements HasApiTokensContract, PanelUser
 {

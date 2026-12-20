@@ -8,6 +8,7 @@ use App\Notifications\NewDeviceLogin;
 use App\Support\ClientAreaSessions;
 use App\Support\DeviceDetection;
 use App\Support\UserAgent;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -24,64 +25,82 @@ final class DeviceService
 {
     /**
      * The user's live sessions, each joined to its remembered device (created
-     * on first sight so "forget" can find it later).
+     * on first sight so "forget" can find it later). Only the user's Client
+     * Area sign-ins: an Admin Area session of the admin with the same id is
+     * not the user's. Remembered devices without a live session are listed
+     * too, as in 1.x.
      *
      * @return list<DeviceView>
      */
     public function forUser(User $user, string $currentSessionId): array
     {
-        // The user's Client Area sign-ins only: an Admin Area session of the
-        // admin with the same id is not the user's.
-        $sessions = array_map(static fn (object $row): object => (object) [
-            'session_id' => $row->id ?? null,
-            'ip_address' => $row->ip_address ?? null,
-            'user_agent' => $row->user_agent ?? null,
-        ], ClientAreaSessions::ofUser($user->id));
-
+        $sessions = ClientAreaSessions::ofUser($user->id);
         $devices = Device::query()
             ->where('authenticatable_type', $user::class)
             ->where('authenticatable_id', $user->id)
             ->get();
 
+        $rows = array_map(fn (object $session): DeviceView => $this->sessionRow($user, $devices, $session, $currentSessionId), $sessions);
+
+        return [...$rows, ...self::rememberedRows($devices, array_column($rows, 'deviceId'))];
+    }
+
+    /**
+     * @param  Collection<int, Device>  $devices
+     */
+    private function sessionRow(User $user, Collection $devices, object $session, string $currentSessionId): DeviceView
+    {
+        $sessionId = Payload::nullableString($session->id ?? null);
+        $ipAddress = Payload::nullableString($session->ip_address ?? null);
+        $userAgent = Payload::nullableString($session->user_agent ?? null);
+        $parsed = UserAgent::parse($userAgent);
+        $device = $this->deviceOf($user, $devices, $ipAddress, $userAgent, $parsed);
+
+        return new DeviceView(
+            deviceId: $device->id,
+            sessionId: $sessionId,
+            ipAddress: $ipAddress,
+            browser: $parsed['browser'],
+            device: $parsed['device'],
+            lastLogin: $device->last_login?->diffForHumans(),
+            current: $sessionId === $currentSessionId,
+        );
+    }
+
+    /**
+     * The remembered device with the session's address, browser and device,
+     * else a new one.
+     *
+     * @param  Collection<int, Device>  $devices
+     * @param  array{browser: ?string, device: ?string}  $parsed
+     */
+    private function deviceOf(User $user, Collection $devices, ?string $ipAddress, ?string $userAgent, array $parsed): Device
+    {
+        return $devices->first(fn (Device $d) => $d->ip_address === $ipAddress
+            && $d->browser === $parsed['browser']
+            && $d->device === $parsed['device'])
+            ?? Device::query()->create([
+                'authenticatable_type' => $user::class,
+                'authenticatable_id' => $user->id,
+                'ip_address' => $ipAddress,
+                'user_agent' => $userAgent,
+                'browser' => $parsed['browser'],
+                'device' => $parsed['device'],
+                'detection' => $user->new_device_detection,
+                'last_login' => now(),
+            ]);
+    }
+
+    /**
+     * @param  Collection<int, Device>  $devices
+     * @param  list<int|null>  $listed  the devices of the live sessions
+     * @return list<DeviceView>
+     */
+    private static function rememberedRows(Collection $devices, array $listed): array
+    {
         $rows = [];
-        $matched = [];
-        foreach ($sessions as $session) {
-            $sessionId = Payload::nullableString($session->session_id);
-            $ipAddress = Payload::nullableString($session->ip_address);
-            $userAgent = Payload::nullableString($session->user_agent);
-
-            $parsed = UserAgent::parse($userAgent);
-
-            $device = $devices->first(fn (Device $d) => $d->ip_address === $ipAddress
-                && $d->browser === $parsed['browser']
-                && $d->device === $parsed['device'])
-                ?? Device::query()->create([
-                    'authenticatable_type' => $user::class,
-                    'authenticatable_id' => $user->id,
-                    'ip_address' => $ipAddress,
-                    'user_agent' => $userAgent,
-                    'browser' => $parsed['browser'],
-                    'device' => $parsed['device'],
-                    'detection' => $user->new_device_detection,
-                    'last_login' => now(),
-                ]);
-
-            $matched[$device->id] = true;
-
-            $rows[] = new DeviceView(
-                deviceId: $device->id,
-                sessionId: $sessionId,
-                ipAddress: $ipAddress,
-                browser: $parsed['browser'],
-                device: $parsed['device'],
-                lastLogin: $device->last_login?->diffForHumans(),
-                current: $sessionId === $currentSessionId,
-            );
-        }
-
-        // Remembered devices without a live session are listed too, as in 1.x.
         foreach ($devices as $device) {
-            if (isset($matched[$device->id])) {
+            if (in_array($device->id, $listed, true)) {
                 continue;
             }
 

@@ -46,6 +46,9 @@ final class SocialAuthController extends Controller
 
     private const NO_EMAIL = 'Your account with this provider gives no confirmed e-mail address.';
 
+    /** A call without the browser's session (curl, a script): the callback could not check its `state`. */
+    private const NO_SESSION = 'Start the sign-in from the login page in your browser.';
+
     /** The callback's `state` is not the one this browser was given: it did not start this sign-in. */
     private const INVALID_STATE = 'This sign-in was not started in this browser. Start it again from the login page.';
 
@@ -58,6 +61,9 @@ final class SocialAuthController extends Controller
     {
         if (! SocialProviders::isEnabled($provider)) {
             abort(404, 'Not found');
+        }
+        if (! $request->hasSession()) {
+            throw ValidationException::withMessages([self::NO_SESSION]);
         }
 
         // Outside the `try`: a refused plan is a 422 on `plan_id`, not the generic provider error.

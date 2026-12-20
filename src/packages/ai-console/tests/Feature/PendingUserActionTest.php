@@ -10,7 +10,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Ai\Agents\ConversationTitleAgent;
-use Laravel\Ai\Jobs\BroadcastAgent;
+use PanelAlpha\AiConsole\Runs\ConsoleTurnJob;
 use Laravel\Ai\Tools\Request as ToolRequest;
 use Laravel\Mcp\Client\Exceptions\AuthorizationRequiredException;
 use PanelAlpha\AiConsole\Agents\ConsoleAgent;
@@ -99,7 +99,7 @@ final class PendingUserActionTest extends TestCase
         }
 
         // Nothing was queued, minted, changed or deleted.
-        Queue::assertNotPushed(BroadcastAgent::class);
+        Queue::assertNotPushed(ConsoleTurnJob::class);
         $this->assertSame(0, ConsoleToken::query()->count());
         $this->assertNotNull(ConsoleConversation::query()->find($state->id));
         $this->assertSame('test-model', config('ai-console.provider.model'));
@@ -227,10 +227,10 @@ final class PendingUserActionTest extends TestCase
 
     private function runQueuedTurn(): void
     {
-        $job = Queue::pushed(BroadcastAgent::class)->last();
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $job = Queue::pushed(ConsoleTurnJob::class)->last();
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
         $job = unserialize(serialize($job));
-        $this->assertInstanceOf(BroadcastAgent::class, $job);
+        $this->assertInstanceOf(ConsoleTurnJob::class, $job);
 
         try {
             $job->handle();

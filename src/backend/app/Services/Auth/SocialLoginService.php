@@ -94,12 +94,14 @@ final class SocialLoginService
     }
 
     /**
+     * The sign-up plan is pulled first, before the provider is asked, so every
+     * outcome leaves no plan behind.
+     *
      * @throws \Symfony\Component\HttpKernel\Exception\NotFoundHttpException the resolver finds no user and may not register one
      * @throws InvalidStateException the `state` is not the one this browser's session was given
      */
     public function callback(string $provider, Request $request): LoginResult
     {
-        // First, before the provider is asked: every outcome below leaves no plan behind.
         $signUpPlan = $request->hasSession() ? Payload::int($request->session()->pull(self::SIGN_UP_PLAN_KEY)) : null;
 
         $remote = $this->provider($provider, $request)
@@ -112,69 +114,103 @@ final class SocialLoginService
             return LoginResult::accountExists();
         }
 
-        $email = $remote->getEmail();
-        $email = is_string($email) && trim($email) !== '' ? trim($email) : null;
-
-        $identity = new SocialIdentity(
-            $provider,
-            $providerId,
-            $email,
-            $email !== null && $this->emailVerified($provider, $remote),
-            Payload::nullableString($remote->getName()),
-        );
-
-        $resolution = $this->resolver->find($identity);
-        $user = null;
-
-        if ($resolution->status === SocialUserResolution::REGISTER) {
-            try {
-                $user = $this->panelUser($this->resolver->register($request, $identity, $signUpPlan));
-            } catch (UniqueConstraintViolationException $e) {
-                // A parallel callback for the same new e-mail won; look again,
-                // never register twice.
-                $resolution = $this->resolver->find($identity);
-
-                if ($resolution->status === SocialUserResolution::REGISTER) {
-                    throw $e;
-                }
-            }
-        }
-
-        if ($user === null) {
-            switch ($resolution->status) {
-                case SocialUserResolution::ACCOUNT_EXISTS:
-                    return LoginResult::accountExists();
-                case SocialUserResolution::REGISTRATION_CLOSED:
-                    return LoginResult::registrationClosed();
-                case SocialUserResolution::NO_EMAIL:
-                    return LoginResult::noEmail();
-            }
-
-            $user = $this->panelUser($resolution->user);
-
-            // Refuse before persisting anything, so a refused 2FA login changes
-            // no `social_auth` key and starts no session.
-            if ($user->hasEnabledTwoFactorAuthentication()) {
-                return LoginResult::twoFactorRefused();
-            }
+        $identity = $this->identity($provider, $providerId, $remote);
+        $user = $this->resolveUser($request, $identity, $signUpPlan);
+        if ($user instanceof LoginResult) {
+            return $user;
         }
 
         $this->guard->login($user);
         $request->session()->regenerate();
 
         $this->resolver->signedIn($user, $identity);
+        $this->link($user, $provider, $providerId, $remote);
 
-        // Persist the link only after the session is established: a failed
-        // login/session must not half-link the account, so the first-link id
-        // is written here, not before the session check.
+        return LoginResult::authenticated($user);
+    }
+
+    private function identity(string $provider, string $providerId, SocialiteUser $remote): SocialIdentity
+    {
+        $email = $remote->getEmail();
+        $email = is_string($email) && trim($email) !== '' ? trim($email) : null;
+
+        return new SocialIdentity(
+            $provider,
+            $providerId,
+            $email,
+            $email !== null && $this->emailVerified($provider, $remote),
+            Payload::nullableString($remote->getName()),
+        );
+    }
+
+    /**
+     * The panel user the identity signs in as (registered first on
+     * `REGISTER`), or the answer that refuses the sign-in.
+     */
+    private function resolveUser(Request $request, SocialIdentity $identity, ?int $signUpPlan): User|LoginResult
+    {
+        $resolution = $this->resolver->find($identity);
+
+        if ($resolution->status === SocialUserResolution::REGISTER) {
+            try {
+                return $this->panelUser($this->resolver->register($request, $identity, $signUpPlan));
+            } catch (UniqueConstraintViolationException $e) {
+                $resolution = $this->foundAfterLostRace($identity, $e);
+            }
+        }
+
+        return $this->existingUser($resolution);
+    }
+
+    /**
+     * A parallel callback for the same new e-mail won; look again, never
+     * register twice.
+     */
+    private function foundAfterLostRace(SocialIdentity $identity, UniqueConstraintViolationException $e): SocialUserResolution
+    {
+        $resolution = $this->resolver->find($identity);
+
+        if ($resolution->status === SocialUserResolution::REGISTER) {
+            throw $e;
+        }
+
+        return $resolution;
+    }
+
+    /**
+     * A 2FA user is refused before anything is persisted, so a refused 2FA
+     * login changes no `social_auth` key and starts no session.
+     */
+    private function existingUser(SocialUserResolution $resolution): User|LoginResult
+    {
+        switch ($resolution->status) {
+            case SocialUserResolution::ACCOUNT_EXISTS:
+                return LoginResult::accountExists();
+            case SocialUserResolution::REGISTRATION_CLOSED:
+                return LoginResult::registrationClosed();
+            case SocialUserResolution::NO_EMAIL:
+                return LoginResult::noEmail();
+        }
+
+        $user = $this->panelUser($resolution->user);
+
+        return $user->hasEnabledTwoFactorAuthentication() ? LoginResult::twoFactorRefused() : $user;
+    }
+
+    /**
+     * Persists the link only after the session is established: a failed
+     * login/session must not half-link the account, so the first-link id is
+     * written here, not before the session check. Every other provider's key
+     * stays: the `<provider>_user` blob is the only entry this callback rewrites.
+     */
+    private function link(User $user, string $provider, string $providerId, SocialiteUser $remote): void
+    {
         $social = Payload::object($user->getAttribute('social_auth'));
 
         if (Payload::string($social[$provider.'_id'] ?? null) === '') {
             $social[$provider.'_id'] = $providerId;
         }
 
-        // Keep every other provider's key: the
-        // `<provider>_user` blob is the only entry this callback rewrites.
         $social[$provider.'_user'] = [
             'id' => $providerId,
             'name' => $remote->getName(),
@@ -184,8 +220,6 @@ final class SocialLoginService
         ];
         $user->setAttribute('social_auth', $social);
         $user->save();
-
-        return LoginResult::authenticated($user);
     }
 
     private function panelUser(?PanelUser $user): User
