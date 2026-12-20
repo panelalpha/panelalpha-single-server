@@ -16,6 +16,7 @@ use PanelAlpha\ClientArea\Hosting\EnginePrimaryDomainSwitch;
 use PanelAlpha\ClientArea\Hosting\PinnedProbe;
 use PanelAlpha\ClientArea\Models\ActivityLog;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
@@ -86,6 +87,19 @@ class DomainChangeTest extends TestCase
     private function application(User $user): Application
     {
         return $this->syncedApplication($user);
+    }
+
+    /**
+     * Fake the Engine's task list: each project in `$busy` has a running task.
+     *
+     * @param  list<string>  $busy
+     */
+    private function fakeTasks(array $busy = []): void
+    {
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+        Http::fake(['engine.example.com/api/tasks*' => fn (HttpRequest $request) => Http::response([
+            'data' => in_array($request['username'] ?? null, $busy, true) ? [['id' => 42, 'status' => 'running']] : [],
+        ])]);
     }
 
     public function test_options_returns_subdomain_bases_and_ips(): void
@@ -296,6 +310,7 @@ class DomainChangeTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
         $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        $this->fakeTasks();
 
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
         Http::fake([
@@ -328,6 +343,7 @@ class DomainChangeTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
         $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        $this->fakeTasks();
 
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
         Http::fake([
@@ -355,6 +371,7 @@ class DomainChangeTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
         $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        $this->fakeTasks();
 
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
         Http::fake([
@@ -386,6 +403,7 @@ class DomainChangeTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
         $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        $this->fakeTasks();
 
         // Engine: core/app/Http/Controllers/SystemController.php:41 -> SystemController::info
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
@@ -414,6 +432,78 @@ class DomainChangeTest extends TestCase
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/wp/search-replace')
             && ($r['search'] ?? null) === 'site1.example.com'
             && ($r['replacement'] ?? null) === 'blog.sites.example.net');
+    }
+
+    /**
+     * The Engine refuses the search-replace while a staging copy of the site
+     * runs (the copy's task is filed under the staging), so the rename is
+     * refused first instead of leaving the links on the removed domain.
+     */
+    public function test_a_wordpress_rename_is_refused_while_a_staging_copy_runs(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        Application::query()->create([
+            'engine_id' => $application->engine_id,
+            'engine_username' => 'site1stg',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'pending',
+            'type' => Application::TYPE_WORDPRESS,
+            'staging_of_id' => $application->id,
+        ]);
+        $this->fakeTasks(['site1stg']);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283 (the alert shows `errors`) via src/apis/Api.js:76-79
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertStatus(409)
+            ->assertJsonPath('errors.domain.0', EngineText::SAFE_REFUSAL);
+
+        Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
+        $this->assertSame('site1.example.com', $application->fresh()->domain);
+    }
+
+    public function test_a_wordpress_rename_is_refused_while_a_task_runs_on_the_project(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        $this->fakeTasks(['site1']);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:283 (the alert shows `errors`) via src/apis/Api.js:76-79
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertStatus(409)
+            ->assertJsonPath('errors.domain.0', EngineText::SAFE_REFUSAL);
+
+        Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
+    }
+
+    /** A staging's rename waits for a push between it and its live project too. */
+    public function test_a_wordpress_staging_rename_is_refused_while_its_live_project_is_busy(): void
+    {
+        $user = User::factory()->create();
+        $live = $this->application($user);
+        $staging = Application::query()->create([
+            'user_id' => $live->user_id,
+            'engine_id' => $live->engine_id,
+            'engine_username' => 'site1stg',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'active',
+            'type' => Application::TYPE_WORDPRESS,
+            'staging_of_id' => $live->id,
+        ]);
+        $this->fakeTasks(['site1']);
+
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+        $this->actingAs($user)
+            ->putJson("/api/projects/{$staging->id}/change-domain/domain", ['domain' => 'shop.example.com'])
+            ->assertStatus(409);
+
+        Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
     }
 
     /**
@@ -628,6 +718,7 @@ class DomainChangeTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
         $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        $this->fakeTasks();
 
         // Engine: core/app/Http/Controllers/UserController.php:1352 -> UserController::update
         // Engine: core/app/Http/Controllers/User/Wp/WpSearchReplaceController.php:68 -> WpSearchReplaceController::run

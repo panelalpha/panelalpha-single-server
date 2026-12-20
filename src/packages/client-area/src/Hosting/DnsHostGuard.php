@@ -276,13 +276,12 @@ final class DnsHostGuard implements HostGuard
         $addresses = [];
         foreach ($this->engines->engineIds() as $engineId) {
             try {
-                $url = $this->engines->forEngine($engineId)->connection()->url;
+                $host = $this->engines->forEngine($engineId)->connection()->publicHost();
             } catch (EngineNotConfiguredException) {
                 continue;
             }
 
-            $host = parse_url($url, PHP_URL_HOST);
-            if (! is_string($host) || $host === '') {
+            if ($host === null) {
                 continue;
             }
             $addresses = array_merge($addresses, $this->addresses($host));

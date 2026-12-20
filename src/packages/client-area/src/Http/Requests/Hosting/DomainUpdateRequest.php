@@ -12,6 +12,24 @@ use PanelAlpha\ClientArea\Support\RedirectUrl;
  */
 final class DomainUpdateRequest extends FormRequest
 {
+    private const array SWITCHES = ['redirect_enabled', 'force_https_redirect'];
+
+    /**
+     * The validated fields, the switches as booleans: the `boolean` rule takes
+     * `"1"` and `"0"`, and the Engine reads a switch with `=== true`.
+     *
+     * @return array<string, mixed>
+     */
+    public function params(): array
+    {
+        $params = $this->validated();
+        foreach (array_intersect(self::SWITCHES, array_keys($params)) as $switch) {
+            $params[$switch] = $this->boolean($switch);
+        }
+
+        return $params;
+    }
+
     protected function prepareForValidation(): void
     {
         if ($this->has('redirect_url')) {

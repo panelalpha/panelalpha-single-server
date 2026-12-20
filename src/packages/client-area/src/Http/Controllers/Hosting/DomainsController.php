@@ -10,7 +10,9 @@ use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\EnginePath;
 use PanelAlpha\ClientArea\Access\Privileges;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
+use PanelAlpha\ClientArea\Hosting\PhpSettingsService;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SslCertificateService;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\DomainStoreRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\DomainUpdateRequest;
@@ -20,6 +22,7 @@ use PanelAlpha\ClientArea\Http\Requests\Hosting\SslCertificateRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\SslOrderRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\SslSettingsRequest;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\DomainName;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\QueryString;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
@@ -39,7 +42,11 @@ final class DomainsController extends Controller
 
     public const string CREATE_RUNNING = 'This domain is already being added. Wait until that finishes.';
 
-    public function __construct(private readonly ServerAccountService $service) {}
+    public function __construct(
+        private readonly ServerAccountService $service,
+        private readonly PhpSettingsService $php,
+        private readonly SslCertificateService $certificates,
+    ) {}
 
     public function index(Request $request, Application $application, AccessResolver $access): JsonResponse
     {
@@ -63,13 +70,13 @@ final class DomainsController extends Controller
         $params = $request->validated();
         // Two identical adds at once would both pass the Engine's duplicate
         // check and the project would get the domain twice.
-        $lock = Cache::lock(self::CREATE_LOCK.$application->id.':'.sha1(strtolower(trim(Payload::string($params['domain'] ?? null)))), self::CREATE_LOCK_SECONDS);
+        $lock = Cache::lock(self::CREATE_LOCK.$application->id.':'.sha1(DomainName::of(Payload::string($params['domain'] ?? null))), self::CREATE_LOCK_SECONDS);
         if (! $lock->get()) {
             throw ValidationException::withMessages(['domain' => [self::CREATE_RUNNING]])->status(409);
         }
 
         try {
-            $created = $this->service->createDomain($application, $params);
+            $created = $this->service->createDomain($application, $params, $this->authenticatedUser($request));
         } finally {
             $lock->release();
         }
@@ -83,7 +90,7 @@ final class DomainsController extends Controller
 
     public function update(DomainUpdateRequest $request, Application $application, string $domain, AccessResolver $access): JsonResponse
     {
-        $params = $request->validated();
+        $params = $request->params();
         // A domain update may also set the forced HTTPS redirect, the switch
         // of the Security page's own route (PUT /ssl/settings/{domain}); it
         // needs what that route needs, so a plan that switches the page off
@@ -95,7 +102,7 @@ final class DomainsController extends Controller
             }
         }
 
-        $this->service->updateDomain($application, $domain, $params);
+        $this->service->updateDomain($application, $domain, $params, $this->authenticatedUser($request));
 
         return response()->json(['success' => true]);
     }
@@ -127,7 +134,7 @@ final class DomainsController extends Controller
     public function installedSslCert(Request $request, Application $application): JsonResponse
     {
         // The Admin Area reads this refusal on key 0; the Client Area keys it by its field.
-        return response()->json($this->service->installedSslCert($application, self::domain(QueryString::from($request, 'domain')), 'domain'));
+        return response()->json($this->certificates->installedSslCert($application, self::domain(QueryString::from($request, 'domain')), 'domain'));
     }
 
     /**
@@ -136,7 +143,7 @@ final class DomainsController extends Controller
      */
     public function sslOffer(): JsonResponse
     {
-        return response()->json(['data' => $this->service->sslOffer()]);
+        return response()->json(['data' => $this->certificates->sslOffer()]);
     }
 
     /**
@@ -146,7 +153,7 @@ final class DomainsController extends Controller
      */
     public function orderSslCert(SslOrderRequest $request, Application $application): JsonResponse
     {
-        $result = $this->service->requestSslCert($application, self::domain(Payload::string($request->validated()['domain'] ?? '')));
+        $result = $this->certificates->requestSslCert($application, self::domain(Payload::string($request->validated()['domain'] ?? '')));
         if (($result['pending'] ?? false) === true) {
             return response()->json(['success' => true, 'pending' => true], 202);
         }
@@ -156,17 +163,17 @@ final class DomainsController extends Controller
 
     /**
      * GET /ssl/certificates/eligibility?domain= – whether a certificate can be
-     * ordered for the domain, and why not ({@see ServerAccountService::sslEligibility()}).
+     * ordered for the domain, and why not ({@see SslCertificateService::sslEligibility()}).
      */
     public function sslEligibility(Request $request, Application $application): JsonResponse
     {
-        return response()->json(['data' => $this->service->sslEligibility($application, self::domain(QueryString::from($request, 'domain')))]);
+        return response()->json(['data' => $this->certificates->sslEligibility($application, self::domain(QueryString::from($request, 'domain')))]);
     }
 
     public function installSslCert(SslCertificateRequest $request, Application $application): JsonResponse
     {
         $params = $request->validated();
-        $this->service->installSslCert($application, self::domain(Payload::string($params['domain'] ?? '')), $params);
+        $this->certificates->installSslCert($application, self::domain(Payload::string($params['domain'] ?? '')), $params);
 
         return response()->json(['success' => true]);
     }
@@ -178,7 +185,7 @@ final class DomainsController extends Controller
      */
     public function removeSslCert(Request $request, Application $application): JsonResponse
     {
-        return response()->json($this->service->removeSslCert($application, self::domain(QueryString::from($request, 'domain'))));
+        return response()->json($this->certificates->removeSslCert($application, self::domain(QueryString::from($request, 'domain'))));
     }
 
     /**
@@ -186,7 +193,7 @@ final class DomainsController extends Controller
      */
     public function sslSettings(Request $request, Application $application, string $domain): JsonResponse
     {
-        return response()->json($this->service->sslSettings($application, $domain, $this->authenticatedUser($request)));
+        return response()->json($this->certificates->sslSettings($application, $domain, $this->authenticatedUser($request)));
     }
 
     public function setSslSettings(SslSettingsRequest $request, Application $application, string $domain): JsonResponse
@@ -194,34 +201,34 @@ final class DomainsController extends Controller
         $force = (bool) $request->validated()['force_https_redirect'];
         $this->service->setSslSettings($application, $domain, $force);
 
-        return response()->json($this->service->sslSettings($application, $domain, $this->authenticatedUser($request)));
+        return response()->json($this->certificates->sslSettings($application, $domain, $this->authenticatedUser($request)));
     }
 
     public function phpVersion(Application $application, string $domain): JsonResponse
     {
-        return response()->json($this->service->phpVersion($application, $domain));
+        return response()->json($this->php->phpVersion($application, $domain));
     }
 
     public function setPhpVersion(PhpVersionRequest $request, Application $application, string $domain): JsonResponse
     {
-        $this->service->setPhpVersion($application, $domain, Payload::string($request->validated()['php_version'] ?? ''));
+        $this->php->setPhpVersion($application, $domain, Payload::string($request->validated()['php_version'] ?? ''));
 
         return response()->json(['success' => true]);
     }
 
     public function phpVersions(Application $application): JsonResponse
     {
-        return response()->json($this->service->phpVersions($application));
+        return response()->json($this->php->phpVersions($application));
     }
 
     public function phpSettings(Application $application, string $domain): JsonResponse
     {
-        return response()->json($this->service->phpSettings($application, $domain));
+        return response()->json($this->php->phpSettings($application, $domain));
     }
 
     public function setPhpSettings(PhpSettingsRequest $request, Application $application, string $domain): JsonResponse
     {
-        $this->service->setPhpSettings($application, $domain, $request->settings());
+        $this->php->setPhpSettings($application, $domain, $request->settings());
 
         return response()->json(['success' => true]);
     }

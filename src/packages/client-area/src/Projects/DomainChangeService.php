@@ -38,6 +38,7 @@ final class DomainChangeService
         private readonly EngineResolver $engines,
         private readonly PreviewTunnelService $previews,
         private readonly DomainValidation $validation,
+        private readonly DomainChangeBusyGuard $busy,
     ) {}
 
     /**
@@ -148,45 +149,53 @@ final class DomainChangeService
 
     private function changeDomainLocked(Application $application, string $domain): void
     {
-        // The Engine renames to the name as given and adds a `www` alias to it,
-        // so a `www.` name would become the main domain with a `www.www.` alias.
-        if (str_starts_with($domain, 'www.')) {
-            throw ValidationException::withMessages(['domain' => ["Domain cannot start with 'www.'"]]);
-        }
-
+        $this->assertRenamable($application, $domain);
         $oldDomain = Payload::nullableString($application->domain);
 
-        // A protected project is refused before any Engine write (the rename
-        // checks too).
-        ProjectProtectedException::throwIfProtected($application->engineProject());
-
-        // The rename goes first: the Engine refuses it with
-        // `domain_has_tunnels` while a preview tunnel forwards to the old main
-        // domain, and only that refusal releases the panel's previews and
-        // retries once, so a rename refused for another reason keeps them.
-        try {
-            $renamed = $this->previews->renameMainDomain($application, $domain, (string) $oldDomain);
-        } catch (EngineUnavailableException $e) {
-            // The Engine may finish a rename after the panel's 30 s timeout. A
-            // project it already shows on the new domain was renamed; anything
-            // else keeps the 503.
-            $renamed = $e->answeredTooSlowly() ? $this->renamedMeanwhile($application, $domain) : null;
-            if ($renamed === null) {
-                throw $e;
-            }
-        }
-
-        // The Engine rename is synchronous and its answer is authoritative.
-        // Persist the new main domain now, so the response and follow-up reads
-        // see it without waiting for the next sync.
+        $renamed = $this->renameOnEngine($application, $domain, (string) $oldDomain);
         $newDomain = Payload::nullableString($renamed['domain'] ?? null) ?? $domain;
         $application->domain = $newDomain;
         $application->save();
 
-        // The rename is committed; for a WordPress project the controller's
-        // listener runs the search-replace. The old main domain's tunnels went with its Engine domain
-        // row, so there is no tunnel cleanup.
         ProjectDomainChanged::dispatch($application, $oldDomain, $newDomain);
+    }
+
+    /**
+     * The Engine renames to the name as given and adds a `www` alias to it, so
+     * a `www.` name would become the main domain with a `www.www.` alias. A
+     * protected project, and a WordPress one the Engine is busy with, are
+     * refused before any Engine write.
+     *
+     * @throws ValidationException
+     */
+    private function assertRenamable(Application $application, string $domain): void
+    {
+        if (str_starts_with($domain, 'www.')) {
+            throw ValidationException::withMessages(['domain' => ["Domain cannot start with 'www.'"]]);
+        }
+        ProjectProtectedException::throwIfProtected($application->engineProject());
+        $this->busy->refuseWhileBusy($application);
+    }
+
+    /**
+     * The Engine's synchronous, authoritative answer to the rename. It refuses
+     * the rename with `domain_has_tunnels` while a preview tunnel forwards to
+     * the old main domain; only that refusal releases the panel's previews and
+     * retries once. The Engine may finish a rename after the panel's 30 s
+     * timeout: a project it already shows on the new domain was renamed,
+     * anything else keeps the 503.
+     *
+     * @return array<string, mixed>
+     */
+    private function renameOnEngine(Application $application, string $domain, string $oldDomain): array
+    {
+        try {
+            return $this->previews->renameMainDomain($application, $domain, $oldDomain);
+        } catch (EngineUnavailableException $e) {
+            $renamed = $e->answeredTooSlowly() ? $this->renamedMeanwhile($application, $domain) : null;
+
+            return $renamed ?? throw $e;
+        }
     }
 
     /**

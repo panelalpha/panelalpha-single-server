@@ -2,18 +2,19 @@
 
 namespace PanelAlpha\ClientArea\Hosting;
 
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\PrimaryDomainSwitcher;
 use PanelAlpha\ClientArea\Events\ProjectDomainChanged;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\DeployState;
+use PanelAlpha\ClientArea\Projects\DomainChangeBusyGuard;
 use PanelAlpha\ClientArea\Projects\DeployWatch;
+use PanelAlpha\ClientArea\Support\DomainName;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\DomainsApi;
 use PanelAlpha\EngineClient\Api\SystemApi;
-use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
@@ -26,8 +27,8 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  */
 final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
 {
-    /** The Engine serves a PanelAlpha Online name only as a tunnel. */
-    public const string ONLINE_TARGET_REFUSAL = 'A PanelAlpha Online address is served through the proxy as a tunnel, so it cannot be the project\'s main domain. Use Change Domain to move the project to a domain of your own.';
+    /** The Engine serves a PanelAlpha Online name only through its tunnel. */
+    public const string ONLINE_TARGET_REFUSAL = 'A PanelAlpha Online address is served only through its tunnel, and this one has none, so it cannot be the project\'s main domain. Use Change Domain to move the project to a domain of your own.';
 
     public const string CONTAINER_ONLY_REFUSAL = 'This server cannot make another domain the primary domain of this project yet. Use Change Domain to move the project to the new domain.';
 
@@ -48,7 +49,10 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
 
     private const string NOTIFY_FAILED = 'user.instance.redeploy_failed';
 
-    public function __construct(private readonly DeployState $deploys) {}
+    public function __construct(
+        private readonly DeployState $deploys,
+        private readonly DomainChangeBusyGuard $busy,
+    ) {}
 
     /**
      * @throws ValidationException
@@ -63,6 +67,7 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
         }
 
         try {
+            $this->busy->refuseWhileBusy($application);
             $this->switchLocked($application, $domain);
         } finally {
             $lock->release();
@@ -77,20 +82,22 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
     private static function listedAsMain(Application $application, string $domain): bool
     {
         $lookup = new DomainsApi($application->engine()->withTimeout(ServerAccountService::ACCOUNT_LOOKUP_TIMEOUT_SECONDS));
-        for ($look = 1; $look <= ServerAccountService::ACCOUNT_LOOKUPS; $look++) {
-            try {
-                foreach ($lookup->domains($application->engineProject()) as $row) {
-                    if (strcasecmp(Payload::string($row['domain'] ?? null), $domain) === 0) {
-                        return ($row['type'] ?? null) === 'main';
-                    }
-                }
 
-                return false;
-            } catch (EngineException) {
-                // As busy as the write was: the next look may get through.
-            }
-            if ($look < ServerAccountService::ACCOUNT_LOOKUPS) {
-                Sleep::sleep(ServerAccountService::ACCOUNT_LOOKUP_PAUSE_SECONDS);
+        return EngineLookups::first(
+            static fn (): bool => self::isMainIn($lookup->domains($application->engineProject()), $domain),
+            ServerAccountService::ACCOUNT_LOOKUPS,
+            ServerAccountService::ACCOUNT_LOOKUP_PAUSE_SECONDS,
+        ) ?? false;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $domains
+     */
+    private static function isMainIn(array $domains, string $domain): bool
+    {
+        foreach ($domains as $row) {
+            if (strcasecmp(Payload::string($row['domain'] ?? null), $domain) === 0) {
+                return ($row['type'] ?? null) === 'main';
             }
         }
 
@@ -108,11 +115,32 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
     private function switchLocked(Application $application, string $domain): void
     {
         $api = new DomainsApi($application->engine());
+        ['target' => $target, 'main' => $main] = $this->switchableDomains($api->domains($application->engineProject()), $domain);
+        $this->refuseUnservedOnlineTarget($application, $api, $domain);
 
+        $response = $this->requestSwitch($application, $api, $domain, $this->switchParams($application, $target, $main));
+
+        $this->recordMainDomain($application, $domain);
+        $this->followRedeploy($application, $response);
+
+        ProjectDomainChanged::dispatch($application, Payload::string($main['domain'] ?? ''), $domain, oldDomainKept: true);
+    }
+
+    /**
+     * The addon to promote and the current main domain, or the old panel's
+     * refusal when the switch cannot be made.
+     *
+     * @param  list<array<string, mixed>>  $domains
+     * @return array{target: array<string, mixed>, main: array<string, mixed>}
+     *
+     * @throws ValidationException
+     */
+    private function switchableDomains(array $domains, string $domain): array
+    {
         $target = null;
         $main = null;
-        foreach ($api->domains($application->engineProject()) as $candidate) {
-            if (($candidate['domain'] ?? null) === $domain) {
+        foreach ($domains as $candidate) {
+            if (DomainName::of(Payload::string($candidate['domain'] ?? null)) === $domain) {
                 $target = $candidate;
             }
             if (($candidate['type'] ?? null) === 'main') {
@@ -129,35 +157,84 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
         if (($target['type'] ?? null) !== 'addon') {
             throw ValidationException::withMessages(['Invalid domain type.']);
         }
-        if (SystemApi::inOnlineZone($domain)) {
-            throw ValidationException::withMessages(['domain' => [self::ONLINE_TARGET_REFUSAL]]);
-        }
         if ($main === null) {
             throw ValidationException::withMessages(['Main Domain not found on the hosting account.']);
         }
 
-        $oldMain = Payload::string($main['domain'] ?? '');
+        return ['target' => $target, 'main' => $main];
+    }
+
+    /**
+     * A PanelAlpha Online name answers only through a tunnel of its own name:
+     * the project's Online address keeps it when another domain becomes the
+     * main one, so it can be the main domain again. An Online name added as a
+     * plain addon has none and would serve nothing.
+     *
+     * @throws ValidationException
+     */
+    private function refuseUnservedOnlineTarget(Application $application, DomainsApi $api, string $domain): void
+    {
+        if (! SystemApi::inOnlineZone($domain)) {
+            return;
+        }
+
+        foreach ($api->tunnels($application->engineProject(), $domain) as $tunnel) {
+            if (strcasecmp(Payload::string($tunnel['hostname'] ?? null), $domain) === 0) {
+                return;
+            }
+        }
+
+        throw ValidationException::withMessages(['domain' => [self::ONLINE_TARGET_REFUSAL]]);
+    }
+
+    /**
+     * A redirect the addon had (often to the old main domain) would send the
+     * site's own URL away, so the switch turns it off.
+     *
+     * @param  array<string, mixed>  $target
+     * @param  array<string, mixed>  $main
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException
+     */
+    private function switchParams(Application $application, array $target, array $main): array
+    {
         $params = ['main' => true] + $this->siteRoot($application, $target, $main);
 
-        // A redirect the addon had (often to the old main domain) would send the site's own URL away.
-        if ((bool) (Payload::object($target['details'] ?? null)['redirect_enabled'] ?? false)) {
+        $redirects = (bool) (Payload::object($target['details'] ?? null)['redirect_enabled'] ?? false);
+        if ($redirects) {
             $params['redirect_enabled'] = false;
         }
 
+        return $params;
+    }
+
+    /**
+     * The Engine's answer, or null when it took the switch and answered too
+     * slowly: a switch its list already shows is done, so a retry does not
+     * swap the domains back. Otherwise the timeout stands.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function requestSwitch(Application $application, DomainsApi $api, string $domain, array $params): ?Response
+    {
         try {
-            $response = $api->updateDomain($application->engineProject(), $domain, $params);
+            return $api->updateDomain($application->engineProject(), $domain, $params);
         } catch (EngineValidationException $e) {
             throw self::refusal($e) ?? $e;
         } catch (EngineUnavailableException $e) {
-            // The Engine took the switch and answered too slowly: a switch its
-            // list already shows is done, so a retry does not swap the domains
-            // back. Otherwise the timeout stands.
             if (! $e->answeredTooSlowly() || ! self::listedAsMain($application, $domain)) {
                 throw $e;
             }
-            $response = null;
-        }
 
+            return null;
+        }
+    }
+
+    private function recordMainDomain(Application $application, string $domain): void
+    {
         $application->domain = $domain;
         $payload = $application->engine_payload;
         if (is_array($payload) && array_key_exists('domain', $payload)) {
@@ -165,18 +242,21 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
             $application->engine_payload = $payload;
         }
         $application->save();
+    }
 
+    private function followRedeploy(Application $application, ?Response $response): void
+    {
         $task = $response === null ? null : Payload::int($response->json('redeploy_task.id'));
-        if ($task !== null) {
-            $this->deploys->follow(
-                $application,
-                $task,
-                new DeployWatch(self::NOTIFY_FINISHED, self::NOTIFY_FAILED),
-                DeployState::sourceType($application, null),
-            );
+        if ($task === null) {
+            return;
         }
 
-        ProjectDomainChanged::dispatch($application, $oldMain, $domain);
+        $this->deploys->follow(
+            $application,
+            $task,
+            new DeployWatch(self::NOTIFY_FINISHED, self::NOTIFY_FAILED),
+            DeployState::sourceType($application, null),
+        );
     }
 
     /**

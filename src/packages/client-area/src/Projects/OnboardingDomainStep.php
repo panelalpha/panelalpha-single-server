@@ -13,10 +13,12 @@ use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Provisioning\ProvisionResult;
 use PanelAlpha\ClientArea\Services\HostingService;
+use PanelAlpha\ClientArea\Support\DomainName;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\ProjectName;
+use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
@@ -82,16 +84,7 @@ final class OnboardingDomainStep
             return $this->createFiles($user, $service, $params);
         }
 
-        $domain = trim(Payload::string($params['domain'] ?? ''));
-        if ($domain === '') {
-            // A plan that asks needs the domain; any other generates one, or lets
-            // the Engine allocate it.
-            if ($this->onboarding->homeFields($service)['ask_for_domain']) {
-                throw ValidationException::withMessages(['domain' => [self::DOMAIN_REQUIRED]]);
-            }
-            $domain = (string) $this->onboarding->generatedDomain($service, Payload::nullableString($params['name'] ?? null));
-        }
-
+        $domain = $this->stepDomain($service, $params);
         if ($domain === '') {
             return $this->provisionAllocated($user, $service, $params);
         }
@@ -99,30 +92,54 @@ final class OnboardingDomainStep
         $this->validation->assertAvailable($user, $domain);
         $this->assertPlanAllows($service, $domain);
 
-        // The domain step creates a container project only when the CA names
-        // the source as git; every other domain step (the WordPress `createDomain`,
-        // OnboardingModalWrapper.vue:1561-1572, which sends no `source_type`)
-        // creates a classic project, so PHP settings, cron and the push diff
-        // keep their target. A `git_repo` only makes sense for the git
-        // source, so it is read under the same rule (the Engine deploys every
-        // git repo into a container). The files source returned above.
-        $sourceType = Payload::nullableString($params['source_type'] ?? null);
-        $container = $sourceType === 'git';
+        return $this->createOnDomain($user, $service, $params, $domain);
+    }
 
-        // A project created with `git_repo` makes the Engine clone a user URL:
-        // guard the host and send a canonical URL.
-        $gitRepo = null;
-        $repoUrl = Payload::nullableString($params['repo_url'] ?? null);
-        if ($sourceType === 'git' && $repoUrl !== null && $repoUrl !== '') {
-            $parsed = RepositoryUrl::parse($repoUrl);
-            if ($parsed === null) {
-                throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
-            }
-            RepositoryUrl::assertNoCredentials($repoUrl);
-            $this->hosts->assertAllowed($parsed['host']);
-            $gitRepo = $parsed['canonical'];
+    /**
+     * The domain the step creates the project on. A plan that asks needs the
+     * domain; any other generates one, or lets the Engine allocate it (empty).
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function stepDomain(HostingService $service, array $params): string
+    {
+        $domain = trim(Payload::string($params['domain'] ?? ''));
+        if ($domain !== '') {
+            return $domain;
+        }
+        if ($this->onboarding->homeFields($service)['ask_for_domain']) {
+            throw ValidationException::withMessages(['domain' => [self::DOMAIN_REQUIRED]]);
         }
 
+        return (string) $this->onboarding->generatedDomain($service, Payload::nullableString($params['name'] ?? null));
+    }
+
+    /**
+     * The project on the step's domain.
+     *
+     * The domain step creates a container project only when the CA names the
+     * source as git; every other domain step (the WordPress `createDomain`,
+     * OnboardingModalWrapper.vue:1561-1572, which sends no `source_type`)
+     * creates a classic project, so PHP settings, cron and the push diff keep
+     * their target. A `git_repo` only makes sense for the git source, so it
+     * is read under the same rule (the Engine deploys every git repo into a
+     * container). The files source is created by {@see self::createFiles()}.
+     *
+     * The git source the Engine just accepted is kept on the row like the
+     * Git card keeps it, so Advanced > Git shows the token and auto-deploy
+     * has its credentials (a provision that throws stores nothing). The plain
+     * domain step creates a classic project that a later git deploy may
+     * replace. The git-source seam records its `onboarding_at` marker (the
+     * controller's default attacher).
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function createOnDomain(Authenticatable $user, HostingService $service, array $params, string $domain): ProvisionResult
+    {
+        $sourceType = Payload::nullableString($params['source_type'] ?? null);
+        $gitRepo = $sourceType === 'git' ? $this->canonicalGitRepo($params) : null;
         $gitToken = Payload::nullableString($params['token'] ?? null);
         $result = $this->provisionOn($user, new ProvisionRequest(
             domain: $domain,
@@ -130,23 +147,40 @@ final class OnboardingDomainStep
             gitRepo: $gitRepo,
             gitBranch: Payload::nullableString($params['branch'] ?? null),
             gitToken: $gitToken,
-            template: $container ? 'dind' : null,
+            template: $sourceType === 'git' ? 'dind' : null,
             serviceId: $service->id,
         ));
 
-        // The git source the Engine just accepted is kept on the row like the
-        // Git card keeps it, so Advanced > Git shows the token and auto-deploy
-        // has its credentials (a provision that throws stores nothing).
         if ($gitRepo !== null) {
             GitSourceRecord::store($result->application, $gitRepo, $gitToken);
         }
-
-        // The plain domain step creates a classic project that a later git
-        // deploy may replace. The git-source seam records its `onboarding_at`
-        // marker (the controller's default attacher).
         $this->attacher->domainStepCreated($result->application, $sourceType);
 
         return $result;
+    }
+
+    /**
+     * A project created with `git_repo` makes the Engine clone a user URL:
+     * guard the host and send a canonical URL; null without one.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function canonicalGitRepo(array $params): ?string
+    {
+        $repoUrl = Payload::nullableString($params['repo_url'] ?? null);
+        if ($repoUrl === null || $repoUrl === '') {
+            return null;
+        }
+        $parsed = RepositoryUrl::parse($repoUrl);
+        if ($parsed === null) {
+            throw ValidationException::withMessages(['repo_url' => ['Invalid repository URL.']]);
+        }
+        RepositoryUrl::assertNoCredentials($repoUrl);
+        $this->hosts->assertAllowed($parsed['host']);
+
+        return $parsed['canonical'];
     }
 
     /**
@@ -241,10 +275,7 @@ final class OnboardingDomainStep
      */
     public function assertPlanAllows(HostingService $service, string $domain): void
     {
-        $name = strtolower(trim($domain));
-        if (str_starts_with($name, 'www.')) {
-            $name = substr($name, 4);
-        }
+        $name = DomainName::withoutWww($domain);
         if (! $this->onboarding->allowsDomain($service, $name)) {
             throw ValidationException::withMessages(['domain' => [self::NOT_AVAILABLE]]);
         }
@@ -280,8 +311,10 @@ final class OnboardingDomainStep
      * The name and the hostname derived from it are the client's only link
      * between the file they sent and the site, so a taken name
      * (`name_taken`/`name_unavailable`, ProjectCreator.php:400-409,
-     * ProvisionChecks.php:40-58) is retried with a random suffix, never without
-     * `name`. When every suffix is taken the step answers 422 on `domain`.
+     * ProvisionChecks.php:40-58) or one whose project is still being deleted
+     * ({@see ProjectsApi::isNameBeingDeleted()}) is retried with a random
+     * suffix, never without `name`. When every suffix is taken the step
+     * answers 422 on `domain`.
      *
      * A create call that cannot reach the Engine (connection error, 5xx) or has
      * no Engine configured answers 422 keyed `domain` with the Engine message,
@@ -304,6 +337,10 @@ final class OnboardingDomainStep
                 if (! $this->isProjectNameProblem($e)) {
                     throw $e;
                 }
+            } catch (EngineRequestException $e) {
+                if (! ProjectsApi::isNameBeingDeleted($e)) {
+                    throw $this->createFailure($e);
+                }
             }
             $name = ProjectName::withSuffix($suggested, random_int(1000, 9999));
         }
@@ -316,7 +353,8 @@ final class OnboardingDomainStep
      * (null lets the Engine generate one).
      *
      * @throws EngineValidationException the Engine refused the request
-     * @throws ValidationException the Engine cannot be reached or is not configured
+     * @throws EngineRequestException a project named `$name` is still being deleted
+     * @throws ValidationException the Engine cannot be reached, is not configured or refused the request
      */
     private function provisionNamed(Authenticatable $user, ?string $name, HostingService $service, ?string $template): ProvisionResult
     {
@@ -327,7 +365,13 @@ final class OnboardingDomainStep
                 extra: $name === null ? [] : ['name' => $name],
                 serviceId: $service->id,
             ));
-        } catch (EngineUnavailableException|EngineRequestException|EngineNotConfiguredException $e) {
+        } catch (EngineRequestException $e) {
+            if ($name !== null && ProjectsApi::isNameBeingDeleted($e)) {
+                throw $e;
+            }
+
+            throw $this->createFailure($e);
+        } catch (EngineUnavailableException|EngineNotConfiguredException $e) {
             throw $this->createFailure($e);
         }
     }

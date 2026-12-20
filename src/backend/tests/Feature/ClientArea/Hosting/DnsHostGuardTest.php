@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientArea\Hosting;
 
+use App\Models\Setting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PanelAlpha\ClientArea\Hosting\DnsHostGuard;
 use PanelAlpha\ClientArea\Hosting\HostResolver;
@@ -115,6 +116,28 @@ class DnsHostGuardTest extends TestCase
 
         $this->assertFalse($guard->allows('engine.example.com'));
         $this->assertFalse($guard->allows('rebind.example.com'));
+    }
+
+    public function test_the_engine_public_address_is_blocked_when_the_api_is_reached_by_an_internal_name(): void
+    {
+        Setting::set('engine-api-url', 'https://engine.panelalpha.internal:2011/api');
+        Setting::set('engine-public-url', 'https://engine.example.com:2011/api');
+        $guard = $this->guard([
+            'engine.panelalpha.internal' => [TestNetwork::PRIVATE_10],
+            'rebind.example.com' => [TestNetwork::public(5)],
+        ]);
+
+        $this->assertFalse($guard->allows(TestNetwork::public(5)));
+        $this->assertFalse($guard->allows('engine.example.com'));
+        $this->assertFalse($guard->allows('rebind.example.com'));
+    }
+
+    public function test_an_engine_public_url_with_an_ip_literal_blocks_that_address(): void
+    {
+        Setting::set('engine-api-url', 'https://engine.panelalpha.internal:2011/api');
+        Setting::set('engine-public-url', 'https://'.TestNetwork::public(6).':2011/api');
+
+        $this->assertFalse($this->guard()->allows(TestNetwork::public(6)));
     }
 
     public function test_an_ipv6_public_address_is_allowed_and_a_private_one_is_not(): void

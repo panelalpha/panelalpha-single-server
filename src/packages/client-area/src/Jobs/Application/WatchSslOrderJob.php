@@ -6,13 +6,13 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
-use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SslCertificateService;
 use PanelAlpha\ClientArea\Models\Application;
 use Throwable;
 
 /**
  * Follows a certificate order whose Engine call did not answer in time
- * ({@see ServerAccountService::requestSslCert()}): the Engine goes on with the
+ * ({@see SslCertificateService::requestSslCert()}): the Engine goes on with the
  * HTTP-01 validation and the issuance. Every {@see POLL_SECONDS} it reads the
  * domain's installed certificate; once there is one, the open pages hear
  * `ssl-certificate-installed`, as after an order that finished in its call.
@@ -40,7 +40,7 @@ final class WatchSslOrderJob implements ShouldQueue
         $this->onQueue('engine-tasks');
     }
 
-    public function handle(ServerAccountService $accounts): void
+    public function handle(SslCertificateService $certificates): void
     {
         $application = Application::query()->find($this->applicationId);
         if ($application === null) {
@@ -48,7 +48,7 @@ final class WatchSslOrderJob implements ShouldQueue
         }
 
         try {
-            if ($accounts->announceInstalledCertificate($application, $this->engineDomain)) {
+            if ($certificates->announceInstalledCertificate($application, $this->engineDomain)) {
                 return;
             }
         } catch (Throwable $e) {

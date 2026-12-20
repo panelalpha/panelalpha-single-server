@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
+use PanelAlpha\ClientArea\Support\DomainName;
 
 /**
  * POST /server-accounts/{id}/domains – the old ServerAccount\DomainStoreRequest.
@@ -16,11 +17,20 @@ final class DomainStoreRequest extends FormRequest
     /** The longest addon domain whose `www.` alias still fits DomainValidation::NAME (229). */
     private const int MAX_WITH_WWW_ALIAS = 225;
 
-    /** `subdomain` is the Engine's documented name for its `sub` type, so a client sending it is not refused. */
+    /**
+     * `subdomain` is the Engine's documented name for its `sub` type, so a client sending it is not refused.
+     * The names are the lower-case ones the Engine stores, so the DNS zone and e-mail domain made for the new
+     * domain carry the name its delete looks for.
+     */
     protected function prepareForValidation(): void
     {
         if ($this->input('type') === 'subdomain') {
             $this->merge(['type' => 'sub']);
+        }
+        foreach (['domain', 'parent_domain'] as $field) {
+            if (is_string($this->input($field))) {
+                $this->merge([$field => DomainName::of($this->string($field)->value())]);
+            }
         }
     }
 
@@ -31,7 +41,7 @@ final class DomainStoreRequest extends FormRequest
 
         return $this->input('type') === 'addon'
             && is_string($domain)
-            && ! str_starts_with(strtolower(trim($domain)), 'www.');
+            && ! str_starts_with($domain, 'www.');
     }
 
     /**

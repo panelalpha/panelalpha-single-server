@@ -12,6 +12,7 @@ use PanelAlpha\EngineClient\Api\SystemApi;
 use PanelAlpha\EngineClient\EngineHealth;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\DomainName;
 use PanelAlpha\ClientArea\Support\Payload;
 use Throwable;
 
@@ -259,11 +260,6 @@ final class DomainValidation
 
     private function normalize(string $domain): string
     {
-        $name = strtolower(trim($domain));
-        if (str_starts_with($name, 'www.')) {
-            $name = substr($name, 4);
-        }
-
-        return $name;
+        return DomainName::withoutWww($domain);
     }
 }

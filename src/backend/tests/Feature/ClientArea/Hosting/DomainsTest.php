@@ -23,6 +23,7 @@ use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\EnginePrimaryDomainSwitch;
 use PanelAlpha\ClientArea\Hosting\ProxiedDomains;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SslCertificateService;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchSslOrderJob;
 use PanelAlpha\ClientArea\Models\Application;
@@ -201,6 +202,32 @@ class DomainsTest extends TestCase
         $this->assertStringNotContainsString(EngineText::SAFE_REFUSAL, (string) $response->getContent());
     }
 
+    /**
+     * The Engine reads its switches with `=== true`, so a `"1"` or `"0"` the
+     * boolean rule takes is sent as the boolean it means.
+     */
+    public function test_domain_switches_are_sent_as_booleans(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:370 -> DomainController::update
+            'engine.example.com/api/projects/site1/domains/shop.example.com' => Http::response(['data' => ['domain' => 'shop.example.com']]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:69 -> domains index (the names kept after the change)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => []]),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:80
+            ->putJson("/api/server-accounts/{$application->id}/domains/shop.example.com", ['force_https_redirect' => '1', 'redirect_enabled' => '0'])
+            ->assertOk();
+
+        Http::assertSent(fn (HttpRequest $request): bool => $request->method() === 'PUT'
+            && $request['force_https_redirect'] === true
+            && $request['redirect_enabled'] === false);
+    }
+
     public function test_an_enabled_redirect_needs_a_url_the_engine_would_refuse(): void
     {
         $user = User::factory()->create();
@@ -375,6 +402,50 @@ class DomainsTest extends TestCase
             ->assertOk();
     }
 
+    /**
+     * The Engine resolves a name with a trailing dot to the same domain, so the
+     * fully qualified spelling of a main domain is refused as the plain one is.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function mainDomainsWithATrailingDot(): array
+    {
+        return [
+            'the mirror\'s main domain' => ['site1.example.com.'],
+            'the mirror\'s main domain in another case' => ['Site1.Example.com.'],
+            'a domain the Engine lists as main' => ['stale-main.example.com.'],
+        ];
+    }
+
+    #[DataProvider('mainDomainsWithATrailingDot')]
+    public function test_a_main_domain_spelled_with_a_trailing_dot_cannot_be_redirected(string $domain): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'site1.example.com', 'type' => 'main', 'details' => []],
+                ['id' => 2, 'domain' => 'stale-main.example.com', 'type' => 'main', 'details' => []],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:319 -> Engine HTTP handler
+            'engine.example.com/*' => Http::response(['data' => ['id' => 1]]),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:80
+            ->putJson("/api/server-accounts/{$application->id}/domains/{$domain}", [
+                'redirect_enabled' => true,
+                'redirect_url' => 'https://example.com/',
+            ])
+            ->assertStatus(422)
+// CA reads: src/frontend/client-area/src/views/hosting/domains/TransferDomainModal.vue:152
+            ->assertJsonPath('errors.redirect_enabled.0', ServerAccountService::MAIN_DOMAIN_REDIRECT);
+
+        Http::assertNotSent(fn ($request) => $request->method() === 'PUT');
+    }
+
     public function test_the_main_domain_cannot_be_redirected_but_an_old_redirect_can_be_switched_off(): void
     {
         $user = User::factory()->create();
@@ -516,6 +587,36 @@ class DomainsTest extends TestCase
         }
     }
 
+    /**
+     * A name typed in upper case is the lower-case name the Engine stores, for
+     * the Engine and for the DNS zone and e-mail domain the event makes.
+     */
+    public function test_an_addon_domain_in_upper_case_is_created_lower_case(): void
+    {
+        Event::fake([ProjectDomainCreated::class]);
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake(function (HttpRequest $request) {
+            if ($request->method() === 'POST') {
+                // Engine: core/app/Http/Controllers/User/DomainController.php:249 -> domains store
+                return Http::response(['data' => ['id' => 3]]);
+            }
+
+            // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list
+            return Http::response(['data' => [['id' => 1, 'domain' => 'site1.example.com', 'type' => 'main', 'details' => []]]]);
+        });
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:71
+            ->postJson("/api/server-accounts/{$application->id}/domains", ['domain' => 'UPPER2.Example.ORG', 'type' => 'addon'])
+            ->assertOk();
+
+        Http::assertSent(fn (HttpRequest $request): bool => $request->method() === 'POST'
+            && $request['domain'] === 'upper2.example.org'
+            && $request['aliases'] === ['www.upper2.example.org']);
+        Event::assertDispatched(ProjectDomainCreated::class, fn (ProjectDomainCreated $event): bool => $event->domain === 'upper2.example.org');
+    }
+
     public function test_the_main_domain_cannot_be_deleted(): void
     {
         $user = User::factory()->create();
@@ -540,8 +641,12 @@ class DomainsTest extends TestCase
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/User/DomainController.php:249 -> domains destroy
-        Http::fake(['engine.example.com/api/projects/site1/domains/shop.example.com' => Http::response(['data' => ['id' => 1]])]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:249 -> domains destroy
+            'engine.example.com/api/projects/site1/domains/shop.example.com' => Http::response(['data' => ['id' => 1]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:69 -> domains index (the names kept after the change)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => []]),
+        ]);
 
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:85
@@ -1034,7 +1139,7 @@ PEM;
             ->assertStatus(202)
         // CA reads: src/frontend/client-area/src/entities/ssl/ssl-certificates.api.ts:126 (any 2xx: the order is under way)
             ->assertExactJson(['success' => true, 'pending' => true]);
-        $this->assertSame([ServerAccountService::SSL_ORDER_TIMEOUT_SECONDS], $timeouts);
+        $this->assertSame([SslCertificateService::SSL_ORDER_TIMEOUT_SECONDS], $timeouts);
 
         $watch = null;
         Queue::assertPushed(WatchSslOrderJob::class, function (WatchSslOrderJob $job) use ($application, &$watch): bool {
@@ -1045,19 +1150,19 @@ PEM;
         $this->assertInstanceOf(WatchSslOrderJob::class, $watch);
 
         // Not there yet: the watch looks again later, and nothing is announced.
-        $watch->handle(app(ServerAccountService::class));
+        $watch->handle(app(SslCertificateService::class));
         Event::assertNotDispatched(SslCertificateInstalled::class);
         Queue::assertPushed(WatchSslOrderJob::class, fn (WatchSslOrderJob $job): bool => $job->check === 2);
 
         // Installed: the open pages are told, and the watch ends.
         $installed = true;
-        (new WatchSslOrderJob($application->id, 'site1.example.com', 2))->handle(app(ServerAccountService::class));
+        (new WatchSslOrderJob($application->id, 'site1.example.com', 2))->handle(app(SslCertificateService::class));
         Event::assertDispatched(SslCertificateInstalled::class, fn (SslCertificateInstalled $e): bool => $e->application['id'] === $application->id);
         Queue::assertNotPushed(WatchSslOrderJob::class, fn (WatchSslOrderJob $job): bool => $job->check === 3);
 
         // The last check gives up quietly.
         $installed = false;
-        (new WatchSslOrderJob($application->id, 'site1.example.com', WatchSslOrderJob::MAX_CHECKS))->handle(app(ServerAccountService::class));
+        (new WatchSslOrderJob($application->id, 'site1.example.com', WatchSslOrderJob::MAX_CHECKS))->handle(app(SslCertificateService::class));
         Queue::assertNotPushed(WatchSslOrderJob::class, fn (WatchSslOrderJob $job): bool => $job->check > WatchSslOrderJob::MAX_CHECKS);
     }
 
@@ -1706,6 +1811,29 @@ PEM;
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/domains/site1.example.com/installed-ssl-cert'));
     }
 
+    public function test_the_detected_ssl_certificate_takes_the_domain_in_any_case_as_the_installed_one(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:140 -> ssl-check
+            'engine.example.com/api/projects/site1/domains/site1.example.com/ssl-check' => Http::response(['data' => $this->engineSslCheck('site1.example.com')]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list (names kept in lower case)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'site1.example.com', 'type' => 'main', 'details' => []],
+            ]]),
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/entities/project/instance-ssl.api.ts:11
+            ->getJson("/api/server-accounts/{$application->id}/ssl/certificate/detected?domain=SITE1.Example.COM")
+            ->assertOk()
+// CA reads: src/frontend/client-area/src/entities/project/instance-ssl.api.ts:11
+            ->assertJsonPath('data.status', 'trusted');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/domains/site1.example.com/ssl-check'));
+    }
+
     public function test_installed_ssl_certificate_rejects_a_foreign_domain_with_the_old_422(): void
     {
         $user = User::factory()->create();
@@ -2263,17 +2391,30 @@ PEM;
     }
 
     /**
-     * A fake Engine for the switch: the domains list, the one domain PUT, the
-     * WordPress search-replace and nothing else.
+     * A fake Engine for the switch: the task list, the domains list, the
+     * tunnels of a domain, the one domain PUT, the WordPress search-replace and
+     * nothing else.
      *
      * @param  list<array<string, mixed>>  $domains
      * @param  list<\Illuminate\Http\Client\Request>  $writes
+     * @param  list<array<string, mixed>>  $tunnels
+     * @param  list<string>  $busy  the projects the Engine has a running task of
      */
-    private function fakeSwitchEngine(array $domains, array &$writes, mixed $answer = null): void
+    private function fakeSwitchEngine(array $domains, array &$writes, mixed $answer = null, array $tunnels = [], array $busy = []): void
     {
-        Http::fake(function (HttpRequest $request) use ($domains, &$writes, $answer) {
+        Http::fake(function (HttpRequest $request) use ($domains, &$writes, $answer, $tunnels, $busy) {
             $path = (string) parse_url($request->url(), PHP_URL_PATH);
             $method = $request->method();
+
+            if (str_ends_with($path, '/tasks') && $method === 'GET') {
+                // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+                return Http::response(['data' => in_array($request['username'] ?? null, $busy, true) ? [['id' => 42, 'status' => 'running']] : []]);
+            }
+
+            if (str_ends_with($path, '/tunnels') && $method === 'GET') {
+                // Engine: core/app/Http/Controllers/User/TunnelController.php:60 -> TunnelController::index
+                return Http::response(['data' => $tunnels]);
+            }
 
             if (str_ends_with($path, '/projects/site1/domains') && $method === 'GET') {
                 // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list
@@ -2345,6 +2486,46 @@ PEM;
             && $e->oldDomain === 'main.example.com'
             && $e->newDomain === 'shop.example.com');
         Queue::assertNotPushed(WatchDeployJob::class);
+    }
+
+    /** The old main domain stays on the project as an addon, so the event says it was kept. */
+    public function test_set_as_primary_keeps_the_old_main_domain(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Queue::fake();
+        Event::fake([ProjectDomainChanged::class]);
+        $writes = [];
+        $this->fakeSwitchEngine(self::switchDomains(), $writes);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
+            ->putJson("/api/server-accounts/{$application->id}/domains/shop.example.com/set-as-primary")
+            ->assertOk();
+
+        Event::assertDispatched(ProjectDomainChanged::class, fn (ProjectDomainChanged $e): bool => $e->oldDomain === 'main.example.com'
+            && $e->oldDomainKept);
+    }
+
+    /** Domain names compare without case: an upper-case spelling names the same addon. */
+    public function test_set_as_primary_takes_an_upper_case_spelling_of_the_addon(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Queue::fake();
+        Event::fake([ProjectDomainChanged::class]);
+        $writes = [];
+        $this->fakeSwitchEngine(self::switchDomains(), $writes);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
+            ->putJson("/api/server-accounts/{$application->id}/domains/SHOP.Example.COM/set-as-primary")
+            ->assertOk();
+
+        $this->assertCount(1, $writes);
+        $this->assertStringEndsWith('/projects/site1/domains/shop.example.com', (string) parse_url($writes[0]->url(), PHP_URL_PATH));
+        $this->assertSame('shop.example.com', $application->refresh()->domain);
+        Event::assertDispatched(ProjectDomainChanged::class, fn (ProjectDomainChanged $e): bool => $e->newDomain === 'shop.example.com');
     }
 
     /**
@@ -2571,23 +2752,56 @@ PEM;
     }
 
     /**
-     * A PanelAlpha Online name is served by the proxy only as a tunnel, so the
-     * panel refuses it before any Engine write.
+     * The Engine refuses the search-replace while a task runs on the project,
+     * so the switch is refused first instead of leaving the links on the old domain.
      */
-    public function test_set_as_primary_refuses_a_panelalpha_online_target(): void
+    public function test_set_as_primary_of_a_wordpress_site_is_refused_while_the_engine_is_busy(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $application->forceFill(['type' => Application::TYPE_WORDPRESS])->save();
+        Event::fake([ProjectDomainChanged::class]);
+
+        $writes = [];
+        $this->fakeSwitchEngine(self::switchDomains(), $writes, busy: ['site1']);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
+            ->putJson("/api/server-accounts/{$application->id}/domains/shop.example.com/set-as-primary")
+            ->assertStatus(409)
+// CA reads: src/frontend/client-area/src/views/hosting/domains/TransferDomainModal.vue:152
+            ->assertJsonPath('errors.domain.0', EngineText::SAFE_REFUSAL);
+
+        $this->assertSame([], $writes);
+        Event::assertNotDispatched(ProjectDomainChanged::class);
+        $this->assertSame('site1.example.com', $application->refresh()->domain);
+    }
+
+    /**
+     * A PanelAlpha Online name is served by the proxy only through a tunnel of
+     * its own name, so one added as a plain addon is refused before any
+     * Engine write.
+     */
+    public function test_set_as_primary_refuses_a_panelalpha_online_target_without_its_tunnel(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list
-        Http::fake(['engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
-            ['id' => 1, 'domain' => 'main.example.com', 'type' => 'main', 'details' => [
-                'document_root' => '/main.example.com/public_html',
-            ]],
-            ['id' => 2, 'domain' => 'site.panelalpha.online', 'type' => 'addon', 'details' => [
-                'document_root' => '/site.panelalpha.online/public_html',
-            ]],
-        ]])]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/TunnelController.php:60 -> TunnelController::index
+            'engine.example.com/api/projects/site1/domains/site.panelalpha.online/tunnels' => Http::response(['data' => [
+                ['id' => 7, 'hostname' => 'preview-1a2b.panelalpha.online', 'provider' => 'panelalpha', 'purpose' => 'preview', 'domain' => 'site.panelalpha.online'],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> domains list
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'main.example.com', 'type' => 'main', 'details' => [
+                    'document_root' => '/main.example.com/public_html',
+                ]],
+                ['id' => 2, 'domain' => 'site.panelalpha.online', 'type' => 'addon', 'details' => [
+                    'document_root' => '/site.panelalpha.online/public_html',
+                ]],
+            ]]),
+        ]);
 
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
@@ -2598,6 +2812,43 @@ PEM;
 
         Http::assertNotSent(fn ($r): bool => in_array($r->method(), ['DELETE', 'POST', 'PUT'], true));
         $this->assertSame('site1.example.com', $application->refresh()->domain);
+    }
+
+    /**
+     * The project's PanelAlpha Online address keeps its tunnel as an addon
+     * after another domain became the main one, so it can be made the main
+     * domain again.
+     */
+    public function test_set_as_primary_makes_the_panelalpha_online_address_main_again(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Queue::fake();
+        Event::fake([ProjectDomainChanged::class]);
+
+        $writes = [];
+        $this->fakeSwitchEngine([
+            ['id' => 1, 'domain' => 'shop.example.com', 'type' => 'main', 'details' => [
+                'document_root' => '/site.panelalpha.online/public_html',
+            ]],
+            ['id' => 2, 'domain' => 'site.panelalpha.online', 'type' => 'addon', 'details' => [
+                'document_root' => '/site.panelalpha.online/public_html',
+            ]],
+        ], $writes, tunnels: [
+            ['id' => 7, 'hostname' => 'site.panelalpha.online', 'provider' => 'panelalpha', 'purpose' => 'default', 'domain' => 'site.panelalpha.online'],
+        ]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
+            ->putJson("/api/server-accounts/{$application->id}/domains/site.panelalpha.online/set-as-primary")
+            ->assertOk();
+
+        $this->assertCount(1, $writes);
+        $this->assertStringEndsWith('/projects/site1/domains/site.panelalpha.online', (string) parse_url($writes[0]->url(), PHP_URL_PATH));
+        $this->assertSame(['main' => true], $writes[0]->data());
+        $this->assertSame('site.panelalpha.online', $application->refresh()->domain);
+        Event::assertDispatched(ProjectDomainChanged::class, fn (ProjectDomainChanged $e): bool => $e->oldDomain === 'shop.example.com'
+            && $e->newDomain === 'site.panelalpha.online');
     }
 
     public function test_set_as_primary_rejects_a_non_addon_domain(): void
@@ -3351,9 +3602,9 @@ PEM;
             ->deleteJson("/api/server-accounts/{$application->id}/ssl/certificates/installed?domain=site1.example.com")
             ->assertStatus(422)
 // CA reads: src/frontend/client-area/src/entities/ssl/ui/SslEditModal.vue:406 (`getErrorMessage` of the refusal)
-            ->assertJsonPath('message', ServerAccountService::SSL_REMOVE_UNAVAILABLE)
+            ->assertJsonPath('message', SslCertificateService::SSL_REMOVE_UNAVAILABLE)
 // CA reads: src/frontend/client-area/src/entities/ssl/ui/SslEditModal.vue:406 (`getErrorMessage` of the refusal)
-            ->assertJsonPath('errors.domain.0', ServerAccountService::SSL_REMOVE_UNAVAILABLE);
+            ->assertJsonPath('errors.domain.0', SslCertificateService::SSL_REMOVE_UNAVAILABLE);
     }
 
     public function test_removing_a_certificate_of_a_domain_that_is_not_the_projects_is_refused(): void
@@ -3480,7 +3731,7 @@ PEM;
     public function test_the_ssl_check_of_a_name_with_a_trailing_dot_is_the_plain_names(): void
     {
         $application = $this->application(User::factory()->create());
-        $key = new \ReflectionMethod(ServerAccountService::class, 'sslCheckKey');
+        $key = new \ReflectionMethod(SslCertificateService::class, 'sslCheckKey');
 
         $this->assertSame($key->invoke(null, $application, 'shop.example.com'), $key->invoke(null, $application, 'Shop.Example.com.'));
     }

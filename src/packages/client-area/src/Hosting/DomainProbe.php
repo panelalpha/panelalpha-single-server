@@ -5,11 +5,9 @@ namespace PanelAlpha\ClientArea\Hosting;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
-use PanelAlpha\EngineClient\Api\DomainsApi;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\HostResolver;
-use PanelAlpha\ClientArea\Hosting\ServerAccountService;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -19,7 +17,7 @@ use PanelAlpha\ClientArea\Support\Payload;
  *
  * Certificates are not probed by the panel: the reads return the Engine's live
  * `ssl-check` and its validity verdict through
- * {@see ServerAccountService::servedCertificate()}, so the panel never opens a
+ * {@see SslCertificateService::servedCertificate()}, so the panel never opens a
  * TLS socket or judges a certificate itself.
  *
  * `resolves()` answers "does the domain answer on the Engine" as the old panel
@@ -34,7 +32,8 @@ final class DomainProbe
         private readonly PinnedProbe $probe,
         private readonly EngineResolver $engines,
         private readonly HostResolver $resolver,
-        private readonly ServerAccountService $accounts,
+        private readonly SslCertificateService $certificates,
+        private readonly ProjectDomains $projectDomains,
     ) {}
 
     /**
@@ -90,12 +89,15 @@ final class DomainProbe
      */
     public function certificate(string $host, ?Application $owner): ?array
     {
-        return $owner === null ? null : $this->accounts->servedCertificate($owner, $owner->engineDomainName($host));
+        return $owner === null ? null : $this->certificates->servedCertificate($owner, $owner->engineDomainName($host));
     }
 
     /**
-     * The certificate one of the project's Engine domains serves. A domain that
-     * is not one of the project's is rejected before the Engine is asked.
+     * The certificate one of the project's Engine domains serves. The domain
+     * is found as the installed certificate's read finds it
+     * ({@see ProjectDomains::find()}: in any case, the presented main domain
+     * too); one that is not the project's is rejected before the Engine is
+     * asked.
      *
      * @return array<string, mixed>|null
      *
@@ -103,25 +105,23 @@ final class DomainProbe
      */
     public function certificateForDomain(Application $application, string $domain): ?array
     {
-        $domains = (new DomainsApi($application->engine()))->domains($application->engineProject());
-
-        // The CA sends the project's domain as shown, without `www.`: an exact
-        // name wins, otherwise the presented main domain is the mirrored one.
-        foreach ([$domain, $application->engineDomainName($domain)] as $name) {
-            foreach ($domains as $candidate) {
-                if (($candidate['domain'] ?? null) === $name) {
-                    // A domain with SSL off has no HTTPS site: port 443 answers
-                    // with the host's fallback certificate, not this domain's.
-                    if ((bool) (Payload::object($candidate['details'] ?? null)['ssl_disabled'] ?? false)) {
-                        return null;
-                    }
-
-                    return $this->accounts->servedCertificate($application, $name);
-                }
-            }
+        $match = $this->projectDomains->find($application, $domain);
+        if ($match === null) {
+            throw ValidationException::withMessages(['domain' => ['Invalid domain.']]);
         }
 
-        throw ValidationException::withMessages(['domain' => ['Invalid domain.']]);
+        return self::servesHttps($match) ? $this->certificates->servedCertificate($application, Payload::string($match['domain'] ?? '')) : null;
+    }
+
+    /**
+     * A domain with SSL off has no HTTPS site: port 443 answers with the
+     * host's fallback certificate, not this domain's.
+     *
+     * @param  array<string, mixed>  $domain  a row of the Engine's `GET domains`
+     */
+    private static function servesHttps(array $domain): bool
+    {
+        return ! (bool) (Payload::object($domain['details'] ?? null)['ssl_disabled'] ?? false);
     }
 
     /**
@@ -134,7 +134,7 @@ final class DomainProbe
     {
         $domain = (string) ($application->domain ?? '');
 
-        return $domain === '' ? null : $this->accounts->servedCertificate($application, $domain);
+        return $domain === '' ? null : $this->certificates->servedCertificate($application, $domain);
     }
 
     /**
@@ -148,9 +148,9 @@ final class DomainProbe
 
     /**
      * The Engine's IP the pinned probes connect to: the first address the
-     * application's own Engine host resolves to (the default Engine when no
-     * application is given), or the literal when the URL already uses one;
-     * null when the Engine is not configured or its host does not resolve.
+     * public host of the application's own Engine resolves to (the default
+     * Engine when no application is given), or the literal when the host is
+     * one; null when the Engine is not configured or its host does not resolve.
      */
     public function engineAddress(?Application $application = null): ?string
     {
@@ -158,13 +158,12 @@ final class DomainProbe
             $client = $application === null
                 ? $this->engines->forEngine($this->engines->defaultEngineId())
                 : $this->engines->forEngine($application->engine_id);
-            $url = $client->connection()->url;
+            $host = $client->connection()->publicHost();
         } catch (EngineNotConfiguredException) {
             return null;
         }
 
-        $host = parse_url($url, PHP_URL_HOST);
-        if (! is_string($host) || $host === '') {
+        if ($host === null) {
             return null;
         }
 

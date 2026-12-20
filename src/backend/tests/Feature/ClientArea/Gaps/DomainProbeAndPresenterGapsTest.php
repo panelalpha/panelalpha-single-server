@@ -65,6 +65,31 @@ class DomainProbeAndPresenterGapsTest extends TestCase
         $this->assertSame(TestNetwork::public(30), $this->probe()->engineAddress());
     }
 
+    public function test_the_engine_address_is_the_public_one_when_the_api_is_reached_by_an_internal_name(): void
+    {
+        Setting::set('engine-api-url', 'https://engine.panelalpha.internal:2011/api');
+        Setting::set('engine-api-token', '1|test-token');
+        Setting::set('engine-public-url', 'https://'.TestNetwork::public(32).':2011/api');
+
+        $this->assertSame(TestNetwork::public(32), $this->probe([TestNetwork::PRIVATE_10])->engineAddress());
+    }
+
+    public function test_the_engine_address_resolves_the_public_name(): void
+    {
+        Setting::set('engine-api-url', 'https://engine.panelalpha.internal:2011/api');
+        Setting::set('engine-api-token', '1|test-token');
+        Setting::set('engine-public-url', 'https://engine.example.com:2011/api');
+        $this->app->instance(HostResolver::class, new class implements HostResolver
+        {
+            public function addresses(string $host): array
+            {
+                return $host === 'engine.example.com' ? [TestNetwork::public(33)] : [TestNetwork::PRIVATE_10];
+            }
+        });
+
+        $this->assertSame(TestNetwork::public(33), app(DomainProbe::class)->engineAddress());
+    }
+
     public function test_the_engine_address_skips_blank_answers_of_the_resolver(): void
     {
         $this->configureEngine();

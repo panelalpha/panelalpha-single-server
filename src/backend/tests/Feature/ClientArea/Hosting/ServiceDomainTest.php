@@ -23,6 +23,7 @@ use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\ProjectName;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -1163,6 +1164,75 @@ class ServiceDomainTest extends TestCase
             'name_taken' => ['name_taken'],
             'name_unavailable' => ['name_unavailable'],
         ];
+    }
+
+    public function test_store_retries_a_files_source_name_whose_project_is_still_being_deleted(): void
+    {
+        $this->configureEngine();
+
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll; :283 -> projects storeAsync
+        $this->fakeFilesCreate(
+            Http::sequence()
+                // Engine: core/app/Exceptions/ProjectBusyException.php:93 -> deleting (409 `project_busy`, thrown by Lib/Project/NameBeingDeleted.php)
+                ->push([
+                    'message' => "Project 'readmemd' is being deleted. Wait for it to finish.",
+                    'problems' => [['code' => 'project_busy']],
+                ], 409)
+                // Engine: core/app/Http/Controllers/UserController.php:300 -> projects storeAsync (202 + TaskResource)
+                ->push(['data' => [
+                    'id' => 77,
+                    'username' => 'readmemd1',
+                    'details' => ['username' => 'readmemd1', 'domain' => 'readmemd1.panelalpha.online'],
+                ]], 202),
+            'readmemd1',
+        );
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:163
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'source_type' => 'files',
+                'name' => 'readmemd',
+            ])
+            ->assertStatus(202)
+            ->assertJsonPath('data.domain', 'readmemd1.panelalpha.online');
+
+        $attempts = collect(Http::recorded())
+            ->map(fn ($pair) => $pair[0])
+            ->filter(fn ($request) => $request->method() === 'POST' && str_ends_with($request->url(), '/api/projects'))
+            ->values();
+
+        $this->assertCount(2, $attempts);
+        $this->assertSame('readmemd', $attempts[0]['name']);
+        $this->assertMatchesRegularExpression('/^readmemd\d{4}$/', (string) ($attempts[1]->data()['name'] ?? ''));
+    }
+
+    public function test_store_answers_other_busy_refusals_of_a_files_source_create_without_a_retry(): void
+    {
+        $this->configureEngine();
+
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll; :283 -> projects storeAsync
+        $this->fakeFilesCreate(
+            // Engine: core/app/Exceptions/ProjectBusyException.php:47-49 (409 `project_busy`, any other busy text)
+            Http::response([
+                'message' => "Project 'readmemd' is busy: a push is running.",
+                'problems' => [['code' => 'project_busy']],
+            ], 409),
+            'readmemd',
+        );
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:310
+        $this->actingAs(User::factory()->create())
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', [
+                'source_type' => 'files',
+                'name' => 'readmemd',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain.0', EngineText::SAFE_REFUSAL);
+
+        $this->assertCount(1, collect(Http::recorded())
+            ->filter(fn ($pair) => $pair[0]->method() === 'POST' && str_ends_with($pair[0]->url(), '/api/projects')));
     }
 
     public function test_store_follows_the_files_create_task_and_mirrors_the_finished_project(): void

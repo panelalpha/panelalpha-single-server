@@ -9,6 +9,7 @@ use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Services\HostingService;
+use PanelAlpha\ClientArea\Support\DomainName;
 
 /**
  * The plan's domain and subdomain blacklists ({@see ServiceOnboarding::allowsDomain()})
@@ -28,10 +29,7 @@ final class PlanDomainGuard
      */
     public function assertAllows(HostingService $service, string $domain, string $field = 'domain'): void
     {
-        $name = strtolower(trim($domain));
-        if (str_starts_with($name, 'www.')) {
-            $name = substr($name, 4);
-        }
+        $name = DomainName::withoutWww($domain);
         if ($name !== '' && ! $this->onboarding->allowsDomain($service, $name)) {
             throw ValidationException::withMessages([$field => [OnboardingDomainStep::NOT_AVAILABLE]]);
         }
