@@ -9,7 +9,7 @@ use PanelAlpha\ClientArea\Access\Capability;
 use PanelAlpha\ClientArea\Access\EditionMode;
 use PanelAlpha\ClientArea\Contracts\ClientAreaCapabilities;
 use PanelAlpha\ClientArea\Contracts\PanelEdition;
-use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SslCertificateService;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\EngineClient\Api\ServerApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -23,7 +23,7 @@ final class HostingInfoController extends Controller
     use ResolvesAuthenticatedUser;
 
     public function __construct(
-        private readonly ServerAccountService $service,
+        private readonly SslCertificateService $certificates,
         private readonly EngineResolver $engines,
         private readonly PanelEdition $edition,
         private readonly ClientAreaCapabilities $capabilities,
@@ -31,7 +31,7 @@ final class HostingInfoController extends Controller
 
     public function sslOffer(): JsonResponse
     {
-        return response()->json(['data' => $this->service->sslOffer()]);
+        return response()->json(['data' => $this->certificates->sslOffer()]);
     }
 
     /**

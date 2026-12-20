@@ -44,7 +44,7 @@ final class PhpSettingsRequest extends FormRequest
 
     /**
      * The panel's own words for a value it cannot send on, as
-     * `ServerAccountService::setPhpSettings` answers a caller that gets past the rules.
+     * `PhpSettingsService::setPhpSettings` answers a caller that gets past the rules.
      *
      * @return array<string, string>
      */

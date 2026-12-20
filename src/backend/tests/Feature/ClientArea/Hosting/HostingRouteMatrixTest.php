@@ -569,10 +569,12 @@ class HostingRouteMatrixTest extends TestCase
             'unzip' => ['path' => 'project/archive.zip', 'disk' => 'home'],
             'containerAction', 'serviceAction' => ['action' => 'restart'],
             // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:119 (`{transport, listen_port, server_name, username, upstream_host, upstream_port}`)
-            'createProxyRule', 'updateProxyRule' => [
+            'createProxyRule' => [
                 'transport' => 'http', 'listen_port' => 8080, 'server_name' => 'site1.example.com',
                 'username' => 'site1', 'upstream_host' => 'site1', 'upstream_port' => 80,
             ],
+            // CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132 (`{upstream_host, upstream_port, upstream_protocol, enabled}`)
+            'updateProxyRule' => ['upstream_host' => 'site1', 'upstream_port' => 80, 'upstream_protocol' => null, 'enabled' => true],
             default => [],
         };
     }

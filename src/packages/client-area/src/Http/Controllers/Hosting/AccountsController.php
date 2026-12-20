@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Hosting;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
+use PanelAlpha\ClientArea\Hosting\CronJobService;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\CronJobRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FtpAccountStoreRequest;
@@ -21,7 +22,10 @@ use PanelAlpha\ClientArea\Support\Payload;
  */
 final class AccountsController extends Controller
 {
-    public function __construct(private readonly ServerAccountService $service) {}
+    public function __construct(
+        private readonly ServerAccountService $service,
+        private readonly CronJobService $cronJobs,
+    ) {}
 
     public function ftpAccounts(Application $application): JsonResponse
     {
@@ -114,26 +118,26 @@ final class AccountsController extends Controller
 
     public function cronJobs(Application $application): JsonResponse
     {
-        return response()->json($this->service->cronJobs($application));
+        return response()->json($this->cronJobs->cronJobs($application));
     }
 
     public function createCronJob(CronJobRequest $request, Application $application): JsonResponse
     {
         self::nameCronJob($request);
         // `data`: the new job with its `hash`, for a client that edits or deletes it next.
-        return self::withJob($this->service->createCronJob($application, $request->validated()));
+        return self::withJob($this->cronJobs->createCronJob($application, $request->validated()));
     }
 
     public function updateCronJob(CronJobRequest $request, Application $application, string $hash): JsonResponse
     {
         self::nameCronJob($request);
         // `data`: the job as it is now; its `hash` follows the job's line, so an update changes it.
-        return self::withJob($this->service->updateCronJob($application, $hash, $request->validated()));
+        return self::withJob($this->cronJobs->updateCronJob($application, $hash, $request->validated()));
     }
 
     public function deleteCronJob(Application $application, string $hash): JsonResponse
     {
-        $this->service->deleteCronJob($application, $hash);
+        $this->cronJobs->deleteCronJob($application, $hash);
 
         return response()->json(['success' => true]);
     }

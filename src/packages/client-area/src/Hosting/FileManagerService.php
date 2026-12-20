@@ -454,28 +454,55 @@ final class FileManagerService
      */
     public function delete(Application $application, array $items, bool $reportMissing = false): array
     {
-        // `.`, `./` or an empty path is the home itself, which the Engine never
-        // removes; refused before anything is removed.
-        foreach ($items as $item) {
-            if ($this->normalizePath(Payload::string($item['path'] ?? '')) === '') {
-                return $this->error(self::TEXT_DELETE_FILE);
-            }
-        }
-        $served = $this->servedFolder($application, $items);
-        if ($served !== null) {
-            return $this->error(sprintf(self::TEXT_DELETE_SERVED, $served));
-        }
+        $paths = $this->itemPaths($items);
 
+        return $this->deleteRefusal($application, $paths) ?? $this->removeEach($application, $paths, $reportMissing);
+    }
+
+    /**
+     * Every item's path, normalized.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return list<string>
+     */
+    private function itemPaths(array $items): array
+    {
+        return array_map(fn (mixed $item): string => $this->normalizePath(Payload::string($item['path'] ?? '')), $items);
+    }
+
+    /**
+     * The refusal of a delete that would take more than files: an empty path is the home itself, which the Engine
+     * never removes, and a folder a domain serves takes the site down. Every path is guarded, whatever `type` the
+     * caller gave it: the Engine remove is recursive. Null when nothing is refused.
+     *
+     * @param  list<string>  $paths
+     * @return array<string, mixed>|null
+     */
+    private function deleteRefusal(Application $application, array $paths): ?array
+    {
+        if (in_array('', $paths, true)) {
+            return $this->error(self::TEXT_DELETE_FILE);
+        }
+        $served = $this->servedFolder($application, $paths);
+
+        return $served === null ? null : $this->error(sprintf(self::TEXT_DELETE_SERVED, $served));
+    }
+
+    /**
+     * Removes each path. The browser deletes what its listing shows, so a path gone since is deleted already; an API
+     * client names the paths itself and is told which were not there (`$reportMissing`).
+     *
+     * @param  list<string>  $paths
+     * @return array<string, mixed>
+     */
+    private function removeEach(Application $application, array $paths, bool $reportMissing): array
+    {
         $api = $this->files($application);
         $deadline = $this->bulkDeadline();
         $deleted = [];
         $missing = [];
 
-        foreach ($items as $index => $item) {
-            $path = $this->normalizePath(Payload::string($item['path'] ?? ''));
-            if ($path === '') {
-                continue;
-            }
+        foreach ($paths as $index => $path) {
             if ($index > 0 && $this->pastDeadline($deadline)) {
                 return $this->error(self::TEXT_DELETE_FILE);
             }
@@ -484,74 +511,112 @@ final class FileManagerService
                 $api->remove($application->engineProject(), $this->enginePath($path));
                 $deleted[] = $path;
             } catch (EngineRequestException $e) {
-                // A path that no longer exists is already deleted, as with the
-                // old `rm -rf`. Only the Engine's per-path 404 ('Invalid path')
-                // means that, and not for a name listed with U+FFFD (a non-UTF-8
-                // name whose file is still there).
-                if ($e->engineStatus === 404 && $e->response?->json('message') === 'Invalid path') {
-                    if (str_contains($path, self::REPLACEMENT_CHARACTER)) {
-                        return $this->error(self::TEXT_DELETE_FILE);
-                    }
-                    $missing[] = $path;
-
-                    continue;
+                if (! self::isMissingPath($e)) {
+                    return $this->errorOnBadRequest($e, self::TEXT_DELETE_FILE);
                 }
-
-                return $this->errorOnBadRequest($e, self::TEXT_DELETE_FILE);
+                if (str_contains($path, self::REPLACEMENT_CHARACTER)) {
+                    return $this->error(self::TEXT_DELETE_FILE);
+                }
+                $missing[] = $path;
             }
         }
 
-        // The browser deletes what its listing shows, so a path gone since is
-        // deleted already. An API client names the paths itself and is told
-        // which were not there.
-        if ($reportMissing && $missing !== []) {
-            return $this->error('Not found, so not deleted: '.implode(', ', $missing).'. '
-                .($deleted === [] ? 'Nothing was deleted.' : 'Deleted: '.implode(', ', $deleted).'.'));
-        }
-
-        return $this->success('deleted');
+        return $reportMissing && $missing !== [] ? $this->error(self::missingSentence($missing, $deleted)) : $this->success('deleted');
     }
 
     /**
-     * The first item that is a domain's document root or a folder above one, or null. The roots come from the
-     * project's domains; a lookup that fails leaves the Engine's default layout (`{domain}/public_html`).
-     *
-     * @param  list<array<string, mixed>>  $items
+     * The Engine's per-path 404 (`Invalid path`): the path no longer exists, so it is deleted already, as with the old
+     * `rm -rf`. Not for a name listed with U+FFFD, a non-UTF-8 name whose file is still there.
      */
-    private function servedFolder(Application $application, array $items): ?string
+    private static function isMissingPath(EngineRequestException $e): bool
     {
-        // A file is never a document root: a delete of files only asks the Engine nothing more.
-        $folders = array_values(array_filter($items, static fn (mixed $item): bool => is_array($item) && ($item['type'] ?? null) !== 'file'));
-        if ($folders === []) {
+        return $e->engineStatus === 404 && $e->response?->json('message') === 'Invalid path';
+    }
+
+    /**
+     * @param  list<string>  $missing
+     * @param  list<string>  $deleted
+     */
+    private static function missingSentence(array $missing, array $deleted): string
+    {
+        return 'Not found, so not deleted: '.implode(', ', $missing).'. '
+            .($deleted === [] ? 'Nothing was deleted.' : 'Deleted: '.implode(', ', $deleted).'.');
+    }
+
+    /**
+     * The first path that is a domain's document root or a folder above one, or null.
+     *
+     * @param  list<string>  $paths  normalized
+     */
+    private function servedFolder(Application $application, array $paths): ?string
+    {
+        if ($paths === []) {
             return null;
         }
-
-        $roots = [];
-        try {
-            foreach ((new DomainsApi($application->engine()))->domains($application->engineProject()) as $domain) {
-                $root = $this->documentRootPath(Payload::string(Payload::object($domain['details'] ?? null)['document_root'] ?? null));
-                $name = Payload::string($domain['domain'] ?? null);
-                $roots[] = $root !== '' ? $root : ($name === '' ? '' : $name.'/public_html');
-            }
-        } catch (Throwable) {
-            $roots = [];
-        }
-        $domain = (string) ($application->domain ?? '');
-        if ($domain !== '') {
-            $roots[] = $domain.'/public_html';
-        }
-        $roots = array_values(array_filter(array_unique($roots), static fn (string $root): bool => $root !== ''));
-
-        foreach ($folders as $item) {
-            $path = $this->normalizePath(Payload::string($item['path'] ?? ''));
-            foreach ($roots as $root) {
-                if ($path === $root || str_starts_with($root.'/', $path.'/')) {
-                    return $path;
-                }
+        $roots = $this->documentRoots($application);
+        foreach ($paths as $path) {
+            if (self::holdsDocumentRoot($path, $roots)) {
+                return $path;
             }
         }
 
         return null;
+    }
+
+    /**
+     * @param  list<string>  $roots
+     */
+    private static function holdsDocumentRoot(string $path, array $roots): bool
+    {
+        foreach ($roots as $root) {
+            if ($path === $root || str_starts_with($root.'/', $path.'/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The project's document roots: its domains' roots and its own domain's default one. A lookup that fails leaves
+     * the Engine's default layout (`{domain}/public_html`).
+     *
+     * @return list<string>
+     */
+    private function documentRoots(Application $application): array
+    {
+        $roots = [...$this->engineDocumentRoots($application), self::defaultDocumentRoot((string) ($application->domain ?? ''))];
+
+        return array_values(array_filter(array_unique($roots), static fn (string $root): bool => $root !== ''));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function engineDocumentRoots(Application $application): array
+    {
+        try {
+            $domains = (new DomainsApi($application->engine()))->domains($application->engineProject());
+
+            return array_map($this->domainDocumentRoot(...), $domains);
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $domain  an Engine domain row
+     */
+    private function domainDocumentRoot(array $domain): string
+    {
+        $root = $this->documentRootPath(Payload::string(Payload::object($domain['details'] ?? null)['document_root'] ?? null));
+
+        return $root !== '' ? $root : self::defaultDocumentRoot(Payload::string($domain['domain'] ?? null));
+    }
+
+    private static function defaultDocumentRoot(string $domain): string
+    {
+        return $domain === '' ? '' : $domain.'/public_html';
     }
 
     /** A document root spelled as {@see normalizePath()} spells an item's path, so the two compare as equal strings. */
@@ -586,7 +651,7 @@ final class FileManagerService
         }
 
         if ($destination !== $source) {
-            $served = $this->servedFolder($application, [['path' => $source, 'type' => 'dir']]);
+            $served = $this->servedFolder($application, [$source]);
             if ($served !== null) {
                 return $this->error(sprintf(self::TEXT_RENAME_SERVED, $served));
             }
@@ -617,108 +682,196 @@ final class FileManagerService
     }
 
     /**
-     * Paste the clipboard (`{type, directories[], files[]}`) into `path`.
+     * Paste the clipboard (`{type, directories[], files[]}`) into `path`. The
+     * fm SPA has no `moved` key, so it shows the moved text verbatim.
      *
      * @param  array<string, mixed>  $clipboard
      * @return array<string, mixed>
      */
     public function paste(Application $application, string $path, array $clipboard): array
     {
-        $type = Payload::string($clipboard['type'] ?? '');
-        if (! in_array($type, ['copy', 'cut'], true)) {
-            throw ValidationException::withMessages(['clipboard' => ['Invalid clipboard.']]);
-        }
-
+        $type = self::clipboardType($clipboard);
         $destination = $this->normalizePath($path);
-        $sources = array_merge(
-            Payload::strings($clipboard['directories'] ?? null),
-            Payload::strings($clipboard['files'] ?? null),
-        );
+        $sources = $this->clipboardSources($clipboard);
 
-        $sources = array_values(array_filter(array_map($this->normalizePath(...), $sources), static fn (string $source): bool => $source !== ''));
-        if ($sources === []) {
-            // An empty clipboard pastes nothing.
-            return $this->error($type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+        $refusal = $this->pasteRefusal($application, $type, $destination, $sources);
+        if ($refusal !== null) {
+            return $refusal;
         }
-        // A folder pasted into itself or a folder below it: an Engine whose cp
-        // does not refuse it copies a level or more before it fails, leaving a
-        // half-copied tree behind the error. Refused before anything is sent.
-        foreach ($sources as $source) {
-            if (str_starts_with($destination.'/', $source.'/')) {
-                return $this->error(self::TEXT_PASTE_INTO_ITSELF);
-            }
-        }
-        // A folder can come in `files` too, so every source of a cut is checked.
-        if ($type === 'cut') {
-            $served = $this->servedFolder($application, array_map(static fn (string $source): array => ['path' => $source, 'type' => 'dir'], $sources));
-            if ($served !== null) {
-                return $this->error(sprintf(self::TEXT_MOVE_SERVED, $served));
-            }
-        }
+
         $api = $this->files($application);
         $locks = [];
         $done = [];
 
         try {
-            // The Engine's cp/mv replace an entry of the same name in the
-            // destination (and a cut then removes the source), so every name is
-            // checked before anything is copied or moved and a refused paste
-            // changes nothing. Each name is locked from its check until the
-            // paste is done; a name another request is writing is refused as an
-            // existing one. While the Engines are read-only the copy or move is
-            // refused before it is sent, so nothing is checked first.
-            $writable = ! app(EngineWriteGuard::class)->isReadOnly();
-            foreach ($writable ? $sources : [] as $source) {
-                $slash = strrpos($source, '/');
-                $name = $slash === false ? $source : substr($source, $slash + 1);
-                $target = $this->childPath($destination, $name);
-                $lock = $this->nameLock($application, $target);
-                if (! $lock->get()) {
-                    return $this->error(self::TEXT_PASTE_EXISTS);
-                }
-                $locks[] = $lock;
-                if ($this->exists($api, $application, $target)) {
-                    return $this->error(self::TEXT_PASTE_EXISTS);
-                }
-            }
-            // The destination must be a folder: the Engine's cp/mv onto a file
-            // replace it, and onto a missing path they create the copy under
-            // that name. The home root is always a folder.
-            if ($writable && $destination !== '' && ! $this->isDirectory($api, $application, $destination)) {
-                return $this->error($type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+            $refusal = $this->claimPasteTargets($api, $application, $type, $destination, $sources, $locks);
+            if ($refusal !== null) {
+                return $refusal;
             }
             foreach ($sources as $source) {
-                // The Engine's cp/mv take the destination directory, never
-                // `<dir>/<basename>`, which the Engine nests into an existing directory.
-                $type === 'cut'
-                    ? $api->move($application->engineProject(), $this->enginePath($source), $this->enginePath($destination))
-                    : $api->copy($application->engineProject(), $this->enginePath($source), $this->enginePath($destination));
+                $this->pasteOne($api, $application, $type, $source, $destination);
                 $done[] = $source;
             }
         } catch (EngineRequestException|EngineValidationException $e) {
-            // One Engine call per item with no undo, so after a partial failure
-            // the answer names what was moved or copied.
-            if ($done !== []) {
-                if ($e instanceof EngineRequestException && $e->engineStatus !== 400) {
-                    report($e);
-                }
-
-                return $this->error(($type === 'cut' ? self::TEXT_MOVE_FILE.' Moved before the error: ' : self::TEXT_COPY_FILE.' Copied before the error: ')
-                    .implode(', ', $done).'.');
-            }
-            if ($e instanceof EngineValidationException) {
-                throw $e;
-            }
-
-            return $this->errorOnBadRequest($e, $type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE);
+            return $this->pasteFailure($e, $type, $done);
         } finally {
             foreach ($locks as $lock) {
                 $lock->release();
             }
         }
 
-        // The fm SPA has no `moved` key, so it shows this text verbatim.
         return $this->success($type === 'cut' ? self::TEXT_FILE_MOVED : 'copied');
+    }
+
+    /**
+     * @param  array<string, mixed>  $clipboard
+     * @return 'copy'|'cut'
+     *
+     * @throws ValidationException
+     */
+    private static function clipboardType(array $clipboard): string
+    {
+        $type = Payload::string($clipboard['type'] ?? '');
+        if ($type !== 'copy' && $type !== 'cut') {
+            throw ValidationException::withMessages(['clipboard' => ['Invalid clipboard.']]);
+        }
+
+        return $type;
+    }
+
+    /**
+     * The clipboard's folders and files, normalized, without the empty ones.
+     *
+     * @param  array<string, mixed>  $clipboard
+     * @return list<string>
+     */
+    private function clipboardSources(array $clipboard): array
+    {
+        $sources = array_merge(
+            Payload::strings($clipboard['directories'] ?? null),
+            Payload::strings($clipboard['files'] ?? null),
+        );
+
+        return array_values(array_filter(array_map($this->normalizePath(...), $sources), static fn (string $source): bool => $source !== ''));
+    }
+
+    /**
+     * Why the paste is refused before the Engine is asked anything, or null.
+     * An empty clipboard pastes nothing. A folder pasted into itself or a
+     * folder below it is refused: an Engine whose cp does not refuse it copies
+     * a level or more before it fails, leaving a half-copied tree behind the
+     * error. A folder can come in `files` too, so every source of a cut is
+     * checked for a served folder.
+     *
+     * @param  list<string>  $sources
+     * @return array<string, mixed>|null
+     */
+    private function pasteRefusal(Application $application, string $type, string $destination, array $sources): ?array
+    {
+        if ($sources === []) {
+            return $this->error(self::pasteFailedText($type));
+        }
+        foreach ($sources as $source) {
+            if (str_starts_with($destination.'/', $source.'/')) {
+                return $this->error(self::TEXT_PASTE_INTO_ITSELF);
+            }
+        }
+        if ($type === 'cut') {
+            $served = $this->servedFolder($application, $sources);
+            if ($served !== null) {
+                return $this->error(sprintf(self::TEXT_MOVE_SERVED, $served));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Locks and checks every target name, and the destination; the refusal,
+     * or null. The Engine's cp/mv replace an entry of the same name in the
+     * destination (and a cut then removes the source), so every name is
+     * checked before anything is copied or moved and a refused paste changes
+     * nothing. Each name is locked from its check until the paste is done; a
+     * name another request is writing is refused as an existing one. While the
+     * Engines are read-only the copy or move is refused before it is sent, so
+     * nothing is checked first.
+     *
+     * The destination must be a folder: the Engine's cp/mv onto a file replace
+     * it, and onto a missing path they create the copy under that name. The
+     * home root is always a folder.
+     *
+     * @param  list<string>  $sources
+     * @param  list<\Illuminate\Contracts\Cache\Lock>  $locks  the locks taken, for the caller to release
+     * @return array<string, mixed>|null
+     */
+    private function claimPasteTargets(FilesApi $api, Application $application, string $type, string $destination, array $sources, array &$locks): ?array
+    {
+        $writable = ! app(EngineWriteGuard::class)->isReadOnly();
+        foreach ($writable ? $sources : [] as $source) {
+            $target = $this->childPath($destination, self::baseName($source));
+            $lock = $this->nameLock($application, $target);
+            if (! $lock->get()) {
+                return $this->error(self::TEXT_PASTE_EXISTS);
+            }
+            $locks[] = $lock;
+            if ($this->exists($api, $application, $target)) {
+                return $this->error(self::TEXT_PASTE_EXISTS);
+            }
+        }
+        if ($writable && $destination !== '' && ! $this->isDirectory($api, $application, $destination)) {
+            return $this->error(self::pasteFailedText($type));
+        }
+
+        return null;
+    }
+
+    private static function baseName(string $path): string
+    {
+        $slash = strrpos($path, '/');
+
+        return $slash === false ? $path : substr($path, $slash + 1);
+    }
+
+    /**
+     * The Engine's cp/mv take the destination directory, never
+     * `<dir>/<basename>`, which the Engine nests into an existing directory.
+     */
+    private function pasteOne(FilesApi $api, Application $application, string $type, string $source, string $destination): void
+    {
+        $type === 'cut'
+            ? $api->move($application->engineProject(), $this->enginePath($source), $this->enginePath($destination))
+            : $api->copy($application->engineProject(), $this->enginePath($source), $this->enginePath($destination));
+    }
+
+    /**
+     * One Engine call per item with no undo, so after a partial failure the
+     * answer names what was moved or copied.
+     *
+     * @param  list<string>  $done
+     * @return array<string, mixed>
+     *
+     * @throws EngineValidationException when nothing was pasted yet
+     */
+    private function pasteFailure(EngineRequestException|EngineValidationException $e, string $type, array $done): array
+    {
+        if ($done !== []) {
+            if ($e instanceof EngineRequestException && $e->engineStatus !== 400) {
+                report($e);
+            }
+
+            return $this->error(($type === 'cut' ? self::TEXT_MOVE_FILE.' Moved before the error: ' : self::TEXT_COPY_FILE.' Copied before the error: ')
+                .implode(', ', $done).'.');
+        }
+        if ($e instanceof EngineValidationException) {
+            throw $e;
+        }
+
+        return $this->errorOnBadRequest($e, self::pasteFailedText($type));
+    }
+
+    private static function pasteFailedText(string $type): string
+    {
+        return $type === 'cut' ? self::TEXT_MOVE_FILE : self::TEXT_COPY_FILE;
     }
 
     /**

@@ -8,7 +8,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Hosting\CronJobService;
+use PanelAlpha\ClientArea\Hosting\PhpSettingsService;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SslCertificateService;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -107,7 +110,7 @@ class ServerAccountServiceGapsTest extends TestCase
             'engine.example.com/api/projects/site1/containers' => Http::response(['message' => 'boom'], 500),
         ]);
 
-        $this->assertSame([], $this->service()->cronJobs($application)['meta']['services']);
+        $this->assertSame([], app(CronJobService::class)->cronJobs($application)['meta']['services']);
     }
 
     public function test_an_sftp_name_that_is_too_long_with_the_project_prefix_is_refused(): void
@@ -138,7 +141,7 @@ class ServerAccountServiceGapsTest extends TestCase
 
         $this->expectException(EngineRequestException::class);
 
-        $this->service()->servedCertificate($application, 'site1.example.com');
+        app(SslCertificateService::class)->servedCertificate($application, 'site1.example.com');
     }
 
     public function test_an_installed_certificate_read_that_is_not_a_404_is_rethrown(): void
@@ -150,7 +153,7 @@ class ServerAccountServiceGapsTest extends TestCase
 
         $this->expectException(EngineRequestException::class);
 
-        $this->service()->engineCertificate($application, 'site1.example.com');
+        app(SslCertificateService::class)->engineCertificate($application, 'site1.example.com');
     }
 
     public function test_a_php_directive_value_with_a_line_break_is_refused(): void
@@ -163,7 +166,7 @@ class ServerAccountServiceGapsTest extends TestCase
         ]])]);
 
         try {
-            $this->service()->setPhpSettings($application, 'site1.example.com', ['memory_limit' => "256M\nauto_prepend_file=x"]);
+            app(PhpSettingsService::class)->setPhpSettings($application, 'site1.example.com', ['memory_limit' => "256M\nauto_prepend_file=x"]);
             $this->fail('A directive value with a line break must be refused.');
         } catch (ValidationException $e) {
             $this->assertSame(['Invalid directive value.'], $e->errors()['settings']);

@@ -60,6 +60,8 @@ class ProjectReplaceGuardTest extends TestCase
                     ['id' => 10, 'details' => ['type' => 'database', 'name' => 'site1_wp']],
                 ],
             ]]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index (an earlier restore finished)
+            self::BACKUPS => Http::response(['data' => [$this->engineBackup()]]),
             self::BACKUPS.'/*/restore' => $status === 202
                 // Engine: core/app/Http/Controllers/User/BackupController.php:211 -> BackupController::restore (202)
                 ? Http::response(['data' => ['id' => 4, 'async_status' => ['backup' => 'completed', 'restore' => 'pending', 'task_id' => 8]]], 202)
@@ -186,9 +188,7 @@ class ProjectReplaceGuardTest extends TestCase
         Http::assertNotSent(static fn (HttpRequest $request): bool => str_ends_with($request->url(), '/restore'));
         $this->assertFalse(ProjectReplaceMark::running($application->id));
 
-        // "Restore Latest Backup" goes through the same restore.
-        // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index
-        Http::fake([self::BACKUPS => Http::response(['data' => [$this->engineBackup()]])]);
+        // "Restore Latest Backup" goes through the same restore, on the backups fakeRestore() lists.
         // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:143 (new route: the old CA sent the latest backup's flags here)
         $this->actingAs($user)
             ->putJson("/api/projects/{$application->id}/wordpress/backups/latest/restore", ['backupId' => 5])

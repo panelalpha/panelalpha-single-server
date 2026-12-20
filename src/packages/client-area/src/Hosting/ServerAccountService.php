@@ -5,7 +5,6 @@ namespace PanelAlpha\ClientArea\Hosting;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
@@ -16,9 +15,7 @@ use PanelAlpha\ClientArea\Contracts\ServiceEmailUsage;
 use PanelAlpha\ClientArea\Events\ProjectAccountCreated;
 use PanelAlpha\ClientArea\Events\ProjectDomainCreated;
 use PanelAlpha\ClientArea\Events\ProjectDomainDeleted;
-use PanelAlpha\ClientArea\Events\SslCertificateInstalled;
 use PanelAlpha\EngineClient\Api\AccountsApi;
-use PanelAlpha\EngineClient\Api\ContainersApi;
 use PanelAlpha\EngineClient\Api\DomainsApi;
 use PanelAlpha\EngineClient\Api\MysqlApi;
 use PanelAlpha\EngineClient\Api\UsageApi;
@@ -31,23 +28,19 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Http\Presenters\AccountPresenter;
 use PanelAlpha\ClientArea\Http\Presenters\DomainPresenter;
 use PanelAlpha\ClientArea\Http\Presenters\MysqlPresenter;
-use PanelAlpha\ClientArea\Http\Presenters\SslCertificatePresenter;
 use PanelAlpha\ClientArea\Http\Presenters\UsagePresenter;
-use PanelAlpha\ClientArea\Jobs\Application\WatchSslOrderJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\PointWordPressAtRenamedDatabaseJob;
 use PanelAlpha\ClientArea\Models\Application;
-use PanelAlpha\ClientArea\Projects\PlanDomainGuard;
-use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Support\AddonDomain;
+use PanelAlpha\ClientArea\Support\DomainName;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Tasks\EngineTaskError;
 use PanelAlpha\ClientArea\Support\ProtectedProject;
-use Throwable;
 
 /**
- * The hosting sections of one server account: databases, FTP, SFTP, cron,
- * domains, SSL and PHP. The CA's "server account" is the Engine project in
+ * The hosting sections of one server account: databases, FTP, SFTP, domains
+ * and usage. The CA's "server account" is the Engine project in
  * single-server mode, so the {application} route binding resolves it – this
  * service only orchestrates Engine calls and shaping.
  */
@@ -58,13 +51,13 @@ final class ServerAccountService
         private readonly AccountPresenter $accounts,
         private readonly DomainPresenter $domains,
         private readonly UsagePresenter $usagePresenter,
-        private readonly SslCertificatePresenter $certificates,
         private readonly ApplicationRepository $applications,
         private readonly PrimaryDomainSwitcher $domainSwitcher,
-        private readonly PlanPhpVersions $phpVersions,
         private readonly ServiceDirectory $services,
         private readonly ServiceEmailUsage $emailUsage,
         private readonly ServerAddress $serverAddress,
+        private readonly ProjectDomains $projectDomains,
+        private readonly AddedDomainGuard $addedDomains,
     ) {}
 
     /**
@@ -152,28 +145,7 @@ final class ServerAccountService
             return;
         }
 
-        self::pointWordPressAt($application, $to);
-    }
-
-    /**
-     * Set the WordPress install's `DB_NAME` to the renamed database (a string
-     * constant, `PUT wp/config/{constant}`, Engine `WpConfigSetRequest`).
-     */
-    public static function pointWordPressAt(Application $application, string $database): void
-    {
-        self::setWordPressConstant($application, 'DB_NAME', $database);
-    }
-
-    /**
-     * Set one string constant of the WordPress install's wp-config.php
-     * (`PUT wp/config/{constant}`, Engine `WpConfigSetRequest`).
-     */
-    public static function setWordPressConstant(Application $application, string $constant, string $value): void
-    {
-        (new WordPressApi($application->engine(), $application->wordpressInstallPath()))->setConfig($application->engineProject(), $constant, [
-            'value' => $value,
-            'type' => 'constant',
-        ]);
+        WordPressConstants::pointDatabaseAt($application, $to);
     }
 
     /**
@@ -184,25 +156,10 @@ final class ServerAccountService
     private function wordPressDatabaseName(Application $application): ?string
     {
         try {
-            return self::wordPressConstant($application, 'DB_NAME');
+            return WordPressConstants::get($application, 'DB_NAME');
         } catch (EngineValidationException) {
             return null;
         }
-    }
-
-    /**
-     * One constant of the WordPress install's wp-config.php (one `GET wp/config`
-     * list), or null when it has none.
-     */
-    public static function wordPressConstant(Application $application, string $constant): ?string
-    {
-        foreach (Payload::objects((new WordPressApi($application->engine(), $application->wordpressInstallPath()))->config($application->engineProject())) as $row) {
-            if (Payload::nullableString($row['name'] ?? null) === $constant) {
-                return Payload::nullableString($row['value'] ?? null);
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -315,43 +272,67 @@ final class ServerAccountService
      */
     public function updateUser(Application $application, string $name, array $params): void
     {
-        $api = new MysqlApi($application->engine());
+        $current = $this->qualifiedUserName($application, $name);
+        $newName = self::filled($params['name'] ?? null);
+        $desired = $newName === null ? $current : $this->qualifiedUserName($application, $newName);
+        $password = self::filled($params['password'] ?? null);
+        $siteUses = ($desired !== $current || $password !== null) && $this->siteConnectsAs($application, $current);
 
-        // The route name is the Engine's stored (prefixed) name and the CA body
-        // carries the unprefixed one; normalise both through the account prefix,
-        // or an unchanged name renames to itself. The Engine takes the route
-        // name either way, so both spellings are the same user.
-        $prefix = $application->mysqlPrefix();
-        $current = $prefix !== '' && ! str_starts_with($name, $prefix) ? $prefix.$name : $name;
-
-        $unprefixed = Payload::nullableString($params['name'] ?? null);
-        $desired = $unprefixed !== null && $unprefixed !== '' ? $prefix.$unprefixed : $current;
-        $password = Payload::nullableString($params['password'] ?? null);
-        $password = $password !== null && $password !== '' ? $password : null;
-
-        // The Engine does not rewrite wp-config.php, so a renamed user or new
-        // password must be written to DB_USER / DB_PASSWORD. Read before the
-        // change, as the database rename does.
-        $siteUser = ($desired !== $current || $password !== null) && $application->type === Application::TYPE_WORDPRESS
-            ? self::wordPressConstant($application, 'DB_USER')
-            : null;
-
-        if ($desired !== $current) {
-            $api->renameUser($application->engineProject(), $current, $unprefixed ?? '');
-            if ($siteUser === $current) {
-                self::setWordPressConstant($application, 'DB_USER', $desired);
-                $siteUser = $desired;
-            }
-            $current = $desired;
+        if ($newName !== null && $desired !== $current) {
+            $this->renameUserFollowingSite($application, $current, $newName, $desired, $siteUses);
         }
-
         if ($password !== null) {
-            // The Engine looks the user up by its exact stored name, so the
-            // password change must target the post-rename name.
-            $api->changeUserPassword($application->engineProject(), $current, $password);
-            if ($siteUser === $current) {
-                self::setWordPressConstant($application, 'DB_PASSWORD', $password);
-            }
+            $this->changeUserPasswordFollowingSite($application, $desired, $password, $siteUses);
+        }
+    }
+
+    /**
+     * The route names the user as the Engine stores it (prefixed), the CA body the new name without the prefix, and
+     * a caller may spell either way: the Engine takes both and adds the prefix only when it is missing, so both names
+     * are read the same way here.
+     */
+    private function qualifiedUserName(Application $application, string $name): string
+    {
+        $prefix = $application->mysqlPrefix();
+
+        return $prefix !== '' && ! str_starts_with($name, $prefix) ? $prefix.$name : $name;
+    }
+
+    private static function filled(mixed $value): ?string
+    {
+        $value = Payload::nullableString($value);
+
+        return $value !== null && $value !== '' ? $value : null;
+    }
+
+    /**
+     * The Engine does not rewrite wp-config.php, so a renamed user or a new password of the user the WordPress site
+     * connects as goes to DB_USER / DB_PASSWORD. Read before the change, as the database rename does.
+     */
+    private function siteConnectsAs(Application $application, string $user): bool
+    {
+        return $application->type === Application::TYPE_WORDPRESS && WordPressConstants::get($application, 'DB_USER') === $user;
+    }
+
+    /**
+     * @param  string  $newName  as the caller sent it: the Engine qualifies it with the account prefix itself
+     */
+    private function renameUserFollowingSite(Application $application, string $current, string $newName, string $renamed, bool $siteUses): void
+    {
+        (new MysqlApi($application->engine()))->renameUser($application->engineProject(), $current, $newName);
+        if ($siteUses) {
+            WordPressConstants::set($application, 'DB_USER', $renamed);
+        }
+    }
+
+    /**
+     * The Engine looks the user up by its exact stored name, so after a rename this is the new one.
+     */
+    private function changeUserPasswordFollowingSite(Application $application, string $user, string $password, bool $siteUses): void
+    {
+        (new MysqlApi($application->engine()))->changeUserPassword($application->engineProject(), $user, $password);
+        if ($siteUses) {
+            WordPressConstants::set($application, 'DB_PASSWORD', $password);
         }
     }
 
@@ -466,29 +447,6 @@ final class ServerAccountService
     public const RENAME_WAIT_SECONDS = 30;
 
     /**
-     * A container (dind) project's PHP comes from its own image, so the Engine
-     * refuses the domain PHP version/directives there; the panel answers the
-     * same 422 first so the CA shows the reason.
-     */
-    public const PHP_HOSTING_VERSION_REFUSAL = 'The PHP version applies only to PHP hosting projects. A dind project runs PHP from its own image; set it there.';
-
-    public const PHP_HOSTING_SETTINGS_REFUSAL = 'Custom PHP INI settings apply only to PHP hosting projects. A dind project runs PHP from its own image; set php.ini there.';
-
-    /**
-     * The four PHP settings the panel shows. The Engine keeps only the
-     * directives a domain sets, not the values PHP runs with.
-     *
-     * @var list<string>
-     */
-    private const array SUGGESTED_PHP_DIRECTIVES = [
-        'memory_limit',
-        'upload_max_filesize',
-        'post_max_size',
-        'max_execution_time',
-    ];
-
-
-    /**
      * @return array{data: list<array<string, mixed>>, meta: array{usage: bool}}
      */
     public function ftpAccounts(Application $application): array
@@ -597,20 +555,21 @@ final class ServerAccountService
         }
 
         $lookup = new AccountsApi($application->engine()->withTimeout(self::ACCOUNT_LOOKUP_TIMEOUT_SECONDS));
-        for ($look = 1; $look <= self::ACCOUNT_LOOKUPS; $look++) {
-            try {
-                if ($exists($lookup)) {
-                    return true;
-                }
-            } catch (EngineException) {
-                // As busy as the create was: the next look may get through.
-            }
-            if ($look < self::ACCOUNT_LOOKUPS) {
-                Sleep::sleep(self::ACCOUNT_LOOKUP_PAUSE_SECONDS);
-            }
-        }
 
-        return false;
+        return self::lookFor(static fn (): ?bool => $exists($lookup) ? true : null) ?? false;
+    }
+
+    /**
+     * The first answer of $look over the short lookups after a slow write.
+     *
+     * @template T
+     *
+     * @param  callable(): (T|null)  $look
+     * @return T|null
+     */
+    private static function lookFor(callable $look): mixed
+    {
+        return EngineLookups::first($look, self::ACCOUNT_LOOKUPS, self::ACCOUNT_LOOKUP_PAUSE_SECONDS);
     }
 
     /**
@@ -664,7 +623,6 @@ final class ServerAccountService
     {
         return $this->serverAddress->ipv4($application) ?? (string) $application->domain;
     }
-
 
     /**
      * @return array{data: list<array<string, mixed>>, meta: array<string, mixed>}
@@ -780,258 +738,6 @@ final class ServerAccountService
         return ['data' => $this->serverAddress->sftp($application)];
     }
 
-
-    /**
-     * Prefix of the per-project lock every cron create, update and delete
-     * holds (+ the project id). An older Engine rewrites the whole crontab
-     * per change without a lock, so parallel writes dropped each other's jobs.
-     */
-    public const string CRON_WRITE_LOCK = 'client-area:crontab:';
-
-    /** Longer than a change holding it: the Engine call plus the list looks after a slow answer. */
-    private const int CRON_WRITE_LOCK_SECONDS = 120;
-
-    /** How long a change waits for the one before it, within the request's time. */
-    private const int CRON_WRITE_WAIT_SECONDS = 30;
-
-    public const string CRON_WRITE_BUSY = 'Another change of this project\'s cron jobs is still being saved. Try again in a moment.';
-
-    /**
-     * Runs one change of the project's crontab while no other runs.
-     *
-     * @template T
-     *
-     * @param  callable(): T  $change
-     * @return T
-     */
-    private function cronWrite(Application $application, callable $change): mixed
-    {
-        try {
-            return Cache::lock(self::CRON_WRITE_LOCK.$application->id, self::CRON_WRITE_LOCK_SECONDS)
-                ->block(self::CRON_WRITE_WAIT_SECONDS, $change);
-        } catch (LockTimeoutException) {
-            abort(409, self::CRON_WRITE_BUSY);
-        }
-    }
-
-    /**
-     * `meta.services`: the Compose services a container project's job
-     * can run in, which the Add/Edit dialog offers; null on PHP hosting, whose
-     * jobs name no service.
-     *
-     * @return array{data: list<array<string, mixed>>, meta: array{services: list<string>|null}}
-     */
-    public function cronJobs(Application $application): array
-    {
-        return [
-            'data' => $this->accounts->cronList((new AccountsApi($application->engine()))->cronJobs($application->engineProject())),
-            'meta' => ['services' => $application->isContainer() ? $this->composeServices($application) : null],
-        ];
-    }
-
-    /**
-     * The services of the project's containers (`GET E:/containers`), once
-     * each, in the Engine's order. A project not deployed yet has none, and a
-     * failed read leaves the list empty instead of failing the cron page.
-     *
-     * @return list<string>
-     */
-    private function composeServices(Application $application): array
-    {
-        try {
-            $containers = (new ContainersApi($application->engine()))->list($application->engineProject());
-        } catch (EngineRequestException|EngineUnavailableException) {
-            return [];
-        }
-
-        $services = [];
-        foreach ($containers as $container) {
-            $service = $container['service'];
-            if ($service !== '' && ! in_array($service, $services, true)) {
-                $services[] = $service;
-            }
-        }
-
-        return $services;
-    }
-
-    /**
-     * The new job as the list shows it (the Engine's `CronJobResource`), so a
-     * client has its `hash` without listing again; null when the Engine
-     * answers no job.
-     *
-     * @param  array<string, mixed>  $params
-     * @return array<string, mixed>|null
-     */
-    public function createCronJob(Application $application, array $params): ?array
-    {
-        $params = $this->cronParams($params);
-
-        return $this->cronWrite($application, fn (): ?array => $this->createCronJobNow($application, $params));
-    }
-
-    /**
-     * @param  array<string, mixed>  $params
-     * @return array<string, mixed>|null
-     */
-    private function createCronJobNow(Application $application, array $params): ?array
-    {
-        try {
-            return $this->presentedCronJob((new AccountsApi($application->engine()))->createCronJob($application->engineProject(), $params));
-        } catch (EngineUnavailableException $e) {
-            // The Engine writes one crontab change at a time and a waiting one
-            // may finish after the call timeout. A job the list shows succeeded;
-            // one it does not show keeps the timeout answer.
-            if (! $e->answeredTooSlowly()) {
-                throw $e;
-            }
-
-            return $this->listedCronJob($application, $params) ?? throw $e;
-        } catch (EngineRequestException $e) {
-            if (! self::isEngineFault($e)) {
-                throw $e;
-            }
-
-            return $this->listedCronJob($application, $params, looks: 1) ?? throw $e;
-        }
-    }
-
-    /**
-     * An Engine 5xx on a cron write. An older Engine writes the crontab and
-     * then answers 503 "container … is not running" for a change it kept, so
-     * the list is read once: a change it shows has succeeded, one it does not
-     * keeps the Engine's answer. Otherwise the user would add a duplicate job.
-     */
-    private static function isEngineFault(EngineRequestException $e): bool
-    {
-        return $e->engineStatus >= 500;
-    }
-
-    /**
-     * The job the Engine's list shows with the command, service and five
-     * fields of `$params`, as the list presents it; null when no look finds it.
-     *
-     * @param  array<string, mixed>  $params
-     * @return array<string, mixed>|null
-     */
-    private function listedCronJob(Application $application, array $params, int $looks = self::ACCOUNT_LOOKUPS): ?array
-    {
-        $fields = ['command', 'minute', 'hour', 'day_of_month', 'month', 'day_of_week'];
-        $lookup = new AccountsApi($application->engine()->withTimeout(self::ACCOUNT_LOOKUP_TIMEOUT_SECONDS));
-        for ($look = 1; $look <= $looks; $look++) {
-            try {
-                foreach ($lookup->cronJobs($application->engineProject()) as $job) {
-                    $job = $this->accounts->cron($job);
-                    $same = ($job['service'] ?? null) === ($params['service'] ?? null);
-                    foreach ($fields as $field) {
-                        $same = $same && trim(Payload::string($job[$field] ?? null)) === trim(Payload::string($params[$field] ?? null));
-                    }
-                    if ($same) {
-                        return $job;
-                    }
-                }
-            } catch (EngineException) {
-                // As busy as the create was: the next look may get through.
-            }
-            if ($look < $looks) {
-                Sleep::sleep(self::ACCOUNT_LOOKUP_PAUSE_SECONDS);
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The job as it is now: the Engine derives its `hash` from the job's line,
-     * so an update changes it, and a client that goes on to edit or delete the
-     * job needs the new one.
-     *
-     * @param  array<string, mixed>  $params
-     * @return array<string, mixed>|null
-     */
-    public function updateCronJob(Application $application, string $hash, array $params): ?array
-    {
-        $params = $this->cronParams($params);
-
-        return $this->cronWrite($application, function () use ($application, $hash, $params): ?array {
-            try {
-                return $this->presentedCronJob((new AccountsApi($application->engine()))->updateCronJob($application->engineProject(), $hash, $params));
-            } catch (EngineRequestException $e) {
-                // See isEngineFault(): the edited job the list shows is the answer.
-                if (! self::isEngineFault($e)) {
-                    throw $e;
-                }
-
-                return $this->listedCronJob($application, $params, looks: 1) ?? throw $e;
-            }
-        });
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function presentedCronJob(Response $response): ?array
-    {
-        // `CronJobResource` comes wrapped in `data`; the API annotation documents the bare job, so take either.
-        $job = $response->json('data');
-        if (! is_array($job) || ! isset($job['hash'])) {
-            $job = $response->json();
-        }
-
-        return is_array($job) && isset($job['hash']) ? $this->accounts->cron(Payload::object($job)) : null;
-    }
-
-    /**
-     * A job without a service sends none: the Engine refuses the field on PHP
-     * hosting, and on a container project it answers its own `service` 422.
-     *
-     * @param  array<string, mixed>  $params
-     * @return array<string, mixed>
-     */
-    private function cronParams(array $params): array
-    {
-        if (($params['service'] ?? null) === null) {
-            unset($params['service']);
-        }
-
-        return $params;
-    }
-
-    public function deleteCronJob(Application $application, string $hash): void
-    {
-        $this->cronWrite($application, function () use ($application, $hash): void {
-            try {
-                (new AccountsApi($application->engine()))->deleteCronJob($application->engineProject(), $hash);
-            } catch (EngineRequestException $e) {
-                // See isEngineFault(): a job the list no longer shows is deleted.
-                if (! self::isEngineFault($e) || $this->listsCronJob($application, $hash) !== false) {
-                    throw $e;
-                }
-            }
-        });
-    }
-
-    /**
-     * Whether the Engine's list holds the job with this hash; null when the
-     * list cannot be read.
-     */
-    private function listsCronJob(Application $application, string $hash): ?bool
-    {
-        try {
-            $jobs = (new AccountsApi($application->engine()->withTimeout(self::ACCOUNT_LOOKUP_TIMEOUT_SECONDS)))->cronJobs($application->engineProject());
-        } catch (EngineException) {
-            return null;
-        }
-        foreach ($jobs as $job) {
-            if ($this->accounts->cron($job)['hash'] === $hash) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-
     /**
      * @return array{data: list<array<string, mixed>>, meta: array<string, mixed>}
      */
@@ -1059,24 +765,34 @@ final class ServerAccountService
      *
      * @param  array<string, mixed>  $params
      */
-    public function createDomain(Application $application, array $params): bool
+    public function createDomain(Application $application, array $params, Authenticatable $user): bool
     {
-        // The plan's blacklists, as a new project's domain step checks them.
-        app(PlanDomainGuard::class)->assertProjectAllows($application, [Payload::string($params['domain'] ?? null), ...Payload::strings($params['aliases'] ?? null)]);
-        app(PlanDomainGuard::class)->assertProjectZoneFree($application, Payload::string($params['domain'] ?? null));
+        $this->addedDomains->assertCreateAllowed($user, $application, $params);
         $params = $this->asOwnSubdomain($application, $params);
-        $name = strtolower(trim(Payload::string($params['domain'] ?? null)));
-        // A delete of the same name meanwhile answers 409, not the Engine's
-        // "not found" for a domain that is listed a moment later. A second
-        // create of the name goes on without the lock: the Engine refuses it.
-        $lock = self::domainCreateLock($application, $name);
-        try {
-            $held = $lock->block(2);
-        } catch (LockTimeoutException) {
-            $held = false;
+        $confirmed = $this->sendNewDomain($application, $params);
+        if ($confirmed) {
+            $this->projectDomains->recordHostNames($application);
+            ProjectDomainCreated::dispatch($application, Payload::string($params['domain'] ?? null), Payload::string($params['type'] ?? null));
         }
+
+        return $confirmed;
+    }
+
+    /**
+     * Holds the name's create lock, so a delete of the same name meanwhile
+     * answers 409, not the Engine's "not found" for a domain listed a moment
+     * later. A second create of the name goes on without the lock: the Engine
+     * refuses it.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function sendNewDomain(Application $application, array $params): bool
+    {
+        $name = DomainName::of(Payload::string($params['domain'] ?? null));
+        $lock = self::domainCreateLock($application, $name);
+        $held = self::tryToHold($lock);
         try {
-            $confirmed = $this->writeDomain(
+            return $this->writeDomain(
                 $application,
                 static fn (DomainsApi $domains) => $domains->createDomain($application->engineProject(), AddonDomain::withWwwAlias($params)),
                 static fn (array $listed): bool => self::listedDomain($listed, $name) !== null,
@@ -1089,11 +805,17 @@ final class ServerAccountService
                 $lock->release();
             }
         }
-        if ($confirmed) {
-            ProjectDomainCreated::dispatch($application, Payload::string($params['domain'] ?? null), Payload::string($params['type'] ?? null));
+    }
+
+    private static function tryToHold(Lock $lock): bool
+    {
+        try {
+            $lock->block(2);
+        } catch (LockTimeoutException) {
+            return false;
         }
 
-        return $confirmed;
+        return true;
     }
 
     /**
@@ -1110,9 +832,9 @@ final class ServerAccountService
             return null;
         }
 
-        $inUse = array_flip(array_map(static fn (string $known): string => strtolower(trim($known)), $this->applications->domainsInUse()));
+        $inUse = array_flip(array_map(static fn (string $known): string => DomainName::of($known), $this->applications->domainsInUse()));
         foreach (Payload::strings(AddonDomain::withWwwAlias($params)['aliases'] ?? null) as $alias) {
-            $alias = strtolower(trim($alias));
+            $alias = DomainName::of($alias);
             if (isset($inUse[$alias])) {
                 return ValidationException::withMessages(['aliases' => [sprintf(self::ALIAS_NOT_AVAILABLE, $alias)]]);
             }
@@ -1142,10 +864,10 @@ final class ServerAccountService
             return $params;
         }
 
-        $name = strtolower(trim(Payload::string($params['domain'] ?? null)));
+        $name = DomainName::of(Payload::string($params['domain'] ?? null));
         $parent = null;
         foreach ($listed as $row) {
-            $domain = strtolower(trim(Payload::string($row['domain'] ?? null)));
+            $domain = DomainName::of(Payload::string($row['domain'] ?? null));
             if (in_array($row['type'] ?? null, ['main', 'addon'], true)
                 && $domain !== ''
                 && str_ends_with($name, '.'.$domain)
@@ -1160,28 +882,51 @@ final class ServerAccountService
     /**
      * @param  array<string, mixed>  $params
      */
-    public function updateDomain(Application $application, string $domain, array $params): void
+    public function updateDomain(Application $application, string $domain, array $params, Authenticatable $user): void
     {
-        if (is_array($params['aliases'] ?? null)) {
-            app(PlanDomainGuard::class)->assertProjectAllows($application, Payload::strings($params['aliases']), 'aliases');
-        }
-        if (array_key_exists('document_root', $params)) {
-            app(ProxiedDomains::class)->assertDocumentRootServed($application, $domain, Payload::string($params['document_root']));
-        }
-        // A redirect of the main domain would send the project's own URL away;
-        // refuse it before the Engine is called. Switching an old one off stays
-        // allowed. Names compare without case, and the Engine's own
-        // `type: main` row counts too, in case the mirror names another domain.
-        if (filter_var($params['redirect_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN)
-            && (self::isMainDomain($application, $domain) || $this->isEngineMainDomain($application, $domain))) {
-            throw ValidationException::withMessages(['redirect_enabled' => [self::MAIN_DOMAIN_REDIRECT]]);
-        }
+        $this->assertUpdateAllowed($user, $application, $domain, $params);
 
         $this->writeDomain(
             $application,
             static fn (DomainsApi $domains) => $domains->updateDomain($application->engineProject(), $domain, $params),
             static fn (array $listed): bool => self::showsUpdate(self::listedDomain($listed, $domain), $params),
         );
+        $this->projectDomains->recordHostNames($application);
+    }
+
+    /**
+     * The checks a domain update passes before the Engine is called: the plan's
+     * aliases, a document root the project serves, and no redirect of the main
+     * domain.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function assertUpdateAllowed(Authenticatable $user, Application $application, string $domain, array $params): void
+    {
+        $this->addedDomains->assertAliasesAllowed($user, $application, $params);
+        if (array_key_exists('document_root', $params)) {
+            app(ProxiedDomains::class)->assertDocumentRootServed($application, $domain, Payload::string($params['document_root']));
+        }
+        $this->refuseMainDomainRedirect($application, $domain, $params);
+    }
+
+    /**
+     * A redirect of the main domain would send the project's own URL away.
+     * Switching an old one off stays allowed. The Engine's own `type: main`
+     * row counts too, in case the mirror names another domain.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function refuseMainDomainRedirect(Application $application, string $domain, array $params): void
+    {
+        $enablesRedirect = filter_var($params['redirect_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($enablesRedirect && (self::isMainDomain($application, $domain) || $this->isEngineMainDomain($application, $domain))) {
+            throw ValidationException::withMessages(['redirect_enabled' => [self::MAIN_DOMAIN_REDIRECT]]);
+        }
     }
 
     /**
@@ -1195,12 +940,21 @@ final class ServerAccountService
     }
 
     /**
-     * Whether the route's domain is the project's main domain, in any letter
-     * case.
+     * Whether the route's domain is the project's main domain, in any spelling
+     * the Engine resolves to it ({@see domainKey()}).
      */
     private static function isMainDomain(Application $application, string $domain): bool
     {
-        return strcasecmp($domain, (string) $application->domain) === 0;
+        return self::domainKey($domain) === self::domainKey((string) $application->domain);
+    }
+
+    /**
+     * A domain name as the Engine matches it: without case, and with or without
+     * the trailing dot of a fully qualified name (`shop.example.com.`).
+     */
+    private static function domainKey(string $domain): string
+    {
+        return rtrim(DomainName::of($domain), '.');
     }
 
     /**
@@ -1237,6 +991,7 @@ final class ServerAccountService
         }
         // The DNS and e-mail hooks wait for a delete the Engine confirmed.
         if ($confirmed) {
+            $this->projectDomains->recordHostNames($application);
             ProjectDomainDeleted::dispatch($application, $domain, '');
         }
 
@@ -1248,7 +1003,7 @@ final class ServerAccountService
      */
     public static function domainCreateLock(Application $application, string $domain): Lock
     {
-        return Cache::lock('client-area:domain-create:'.$application->id.':'.sha1(strtolower(trim($domain))), self::DOMAIN_CREATE_LOCK_SECONDS);
+        return Cache::lock('client-area:domain-create:'.$application->id.':'.sha1(DomainName::of($domain)), self::DOMAIN_CREATE_LOCK_SECONDS);
     }
 
     /**
@@ -1293,17 +1048,8 @@ final class ServerAccountService
         }
 
         $lookup = new DomainsApi($application->engine()->withTimeout(self::ACCOUNT_LOOKUP_TIMEOUT_SECONDS));
-        for ($look = 1; $look <= self::ACCOUNT_LOOKUPS; $look++) {
-            try {
-                if ($applied($lookup->domains($application->engineProject()))) {
-                    return $listingConfirms;
-                }
-            } catch (EngineException) {
-                // As busy as the write was: the next look may get through.
-            }
-            if ($look < self::ACCOUNT_LOOKUPS) {
-                Sleep::sleep(self::ACCOUNT_LOOKUP_PAUSE_SECONDS);
-            }
+        if (self::lookFor(static fn (): ?bool => $applied($lookup->domains($application->engineProject())) ? true : null)) {
+            return $listingConfirms;
         }
 
         if ($pendingWhenUnconfirmed) {
@@ -1314,16 +1060,16 @@ final class ServerAccountService
     }
 
     /**
-     * The Engine's row of a domain (names compare without case), or null.
+     * The Engine's row of a domain (names compare as {@see domainKey()}), or null.
      *
      * @param  list<array<string, mixed>>  $listed
      * @return array<string, mixed>|null
      */
     private static function listedDomain(array $listed, string $domain): ?array
     {
-        $domain = strtolower(trim($domain));
+        $key = self::domainKey($domain);
         foreach ($listed as $row) {
-            if (strtolower(Payload::string($row['domain'] ?? null)) === $domain) {
+            if (self::domainKey(Payload::string($row['domain'] ?? null)) === $key) {
                 return $row;
             }
         }
@@ -1351,7 +1097,7 @@ final class ServerAccountService
             $shown = $details[$key];
             if (is_array($sent) || is_array($shown)) {
                 $set = static function (mixed $list): array {
-                    $names = array_map(static fn (string $name): string => strtolower(trim($name)), Payload::strings($list));
+                    $names = array_map(static fn (string $name): string => DomainName::of($name), Payload::strings($list));
                     $names = array_values(array_unique($names));
                     sort($names);
 
@@ -1381,601 +1127,13 @@ final class ServerAccountService
         // A container project is redeployed by the switch, which a protected project refuses.
         ProtectedProject::refuse($application->engineProject());
 
-        $this->domainSwitcher->switch($application, $domain);
-    }
-
-    /**
-     * The SSL providers the CA can order from. The single-server Engine issues
-     * Let's Encrypt itself, so this is a constant.
-     *
-     * @return list<array{id: int, name: string, slug: string}>
-     */
-    public function sslOffer(): array
-    {
-        return [
-            ['id' => 1, 'name' => "Let's Encrypt", 'slug' => 'lets-encrypt'],
-        ];
-    }
-
-    /**
-     * The project's Engine name for the domain, or the old 422 when the domain
-     * is not one of the project's.
-     *
-     * @throws ValidationException
-     */
-    private function assertDomainBelongsTo(Application $application, string $domain): string
-    {
-        $match = $this->projectDomain($application, $domain);
-        if ($match === null) {
-            throw ValidationException::withMessages(['domain' => ['Invalid domain.']]);
-        }
-
-        return Payload::string($match['domain'] ?? '');
-    }
-
-    /**
-     * A container (dind) project runs PHP from its own image, so the Engine
-     * refuses the domain PHP version/directives; refuse before any Engine call,
-     * with the Engine's own field and text.
-     *
-     * @throws ValidationException
-     */
-    private function assertPhpHosting(Application $application, string $field, string $message): void
-    {
-        if ($application->isContainer()) {
-            throw ValidationException::withMessages([$field => [$message]]);
-        }
-    }
-
-    /**
-     * The installed certificate, or null when the Engine has none (404). A
-     * domain that is not the project's answers the old key-0 422 `Invalid domain`.
-     *
-     * A domain added with SSL off has no certificate, while port 443 still
-     * serves the host's fallback one, so it answers null without asking the Engine.
-     *
-     * @return array{data: array<string, mixed>|null}
-     */
-    public function installedSslCert(Application $application, string $domain, ?string $field = null): array
-    {
-        $match = $this->projectDomain($application, $domain);
-        if ($match === null) {
-            throw ValidationException::withMessages($field === null ? ['Invalid domain'] : [$field => ['Invalid domain']]);
-        }
-        if ((bool) (Payload::object($match['details'] ?? null)['ssl_disabled'] ?? false)) {
-            return ['data' => null];
-        }
-
-        return ['data' => $this->serverCertificate($application, Payload::string($match['domain'] ?? ''))];
-    }
-
-    /**
-     * How long one Engine `ssl-check` answer is reused: a check makes two TLS
-     * handshakes and the Domains page reads it twice per domain. Installing or
-     * requesting a certificate forgets it.
-     */
-    private const SSL_CHECK_TTL_SECONDS = 30;
-
-    /**
-     * The Engine runs only a few `ssl-check`s at once and answers one more
-     * 429 with `Retry-After`; a domain add or a certificate install on the
-     * same Engine takes those slots for a few seconds. The read waits once,
-     * at most this long, and then shows the installed certificate instead.
-     */
-    private const int SSL_CHECK_BUSY_WAIT_SECONDS = 5;
-
-    /** The wait when the Engine names none (before 2.5.1). */
-    private const int SSL_CHECK_BUSY_DEFAULT_WAIT_SECONDS = 2;
-
-    /**
-     * The certificate a project domain really serves to visitors, from the
-     * Engine's live `ssl-check`, with its verdict; null when nothing served
-     * one. An Engine without the route falls back to the installed certificate.
-     * `points_here` is also true for a domain served through a tunnel of its
-     * own name ({@see withTunnelVerdict()}).
-     *
-     * @return array<string, mixed>|null
-     */
-    public function servedCertificate(Application $application, string $domain): ?array
-    {
-        $check = $this->sslCheck($application, $domain);
-
-        return $check === null
-            ? $this->engineCertificate($application, $domain)
-            : $this->certificates->presentServed($check);
-    }
-
-    /**
-     * The certificate the project's webserver really serves for the domain
-     * (`ssl-check`'s `engine` side), in the installed route's shape; null
-     * when it served none. The installed file stands in when the Engine has no
-     * `ssl-check` or could not tell where the webserver listens.
-     *
-     * @return array<string, mixed>|null
-     */
-    public function serverCertificate(Application $application, string $domain): ?array
-    {
-        $check = $this->sslCheck($application, $domain);
-        if ($check === null || ! is_array($check['engine'] ?? null)) {
-            return $this->certificates->presentInstalled($this->readInstalledSslCert($application, $domain));
-        }
-
-        $served = $this->certificates->presentServed($check, 'engine');
-
-        return $served === null ? null : ['id' => ''] + $served;
-    }
-
-    /**
-     * The Engine's `ssl-check` for a project domain, reused for
-     * {@see SSL_CHECK_TTL_SECONDS}; null on an Engine without the route (404)
-     * and while the Engine stays too busy to run it (429), which is not kept.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function sslCheck(Application $application, string $domain): ?array
-    {
-        $key = self::sslCheckKey($application, $domain);
-        /** @var mixed $cached */
-        $cached = Cache::get($key);
-        if (is_array($cached)) {
-            return Payload::object($cached);
-        }
-
-        $api = new DomainsApi($application->engine());
-        try {
-            try {
-                $check = $api->sslCheck($application->engineProject(), $domain);
-            } catch (EngineRequestException $e) {
-                if ($e->engineStatus !== 429) {
-                    throw $e;
-                }
-                Sleep::sleep(self::sslCheckBusyWait($e));
-                $check = $api->sslCheck($application->engineProject(), $domain);
-            }
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 404 && $e->engineStatus !== 429) {
-                throw $e;
-            }
-
-            return null;
-        }
-
-        $check = $this->withTunnelVerdict($application, $domain, $check);
-
-        Cache::put($key, $check, self::SSL_CHECK_TTL_SECONDS);
-
-        return $check;
-    }
-
-    /**
-     * The Engine sets `dns.points_here` only by comparing the domain's DNS
-     * with the project's IPs, which a domain served through a tunnel never
-     * matches. Such a domain counts as pointing here when one of its tunnels
-     * has the domain's own name; a failed tunnel read keeps the Engine's verdict.
-     *
-     * @param  array<string, mixed>  $check  Engine `SslCheck` data
-     * @return array<string, mixed>
-     */
-    private function withTunnelVerdict(Application $application, string $domain, array $check): array
-    {
-        $dns = Payload::object($check['dns'] ?? null);
-        if (($dns['points_here'] ?? null) !== false) {
-            return $check;
-        }
-
-        try {
-            $tunnels = (new DomainsApi($application->engine()))->tunnels($application->engineProject(), $domain);
-        } catch (EngineException $e) {
-            if (! $e instanceof EngineRequestException || $e->engineStatus !== 404) {
-                report($e);
-            }
-
-            return $check;
-        }
-
-        foreach ($tunnels as $tunnel) {
-            $hostname = Payload::nullableString($tunnel['hostname'] ?? null);
-            if ($hostname !== null && strtolower($hostname) === strtolower($domain)) {
-                $check['dns'] = ['points_here' => true, 'tunnel' => Payload::nullableString($tunnel['provider'] ?? null)] + $dns;
-
-                return $check;
-            }
-        }
-
-        return $check;
-    }
-
-    /** The Engine's `Retry-After` in seconds, within 1 and {@see SSL_CHECK_BUSY_WAIT_SECONDS}. */
-    private static function sslCheckBusyWait(EngineRequestException $e): int
-    {
-        $header = trim((string) $e->response?->header('Retry-After'));
-        $seconds = ctype_digit($header) ? (int) $header : self::SSL_CHECK_BUSY_DEFAULT_WAIT_SECONDS;
-
-        return max(1, min(self::SSL_CHECK_BUSY_WAIT_SECONDS, $seconds));
-    }
-
-    private function forgetSslCheck(Application $application, string $domain): void
-    {
-        Cache::forget(self::sslCheckKey($application, $domain));
-    }
-
-    private static function sslCheckKey(Application $application, string $domain): string
-    {
-        // `shop.example.com.` is the same name: an install under it must forget the check read under the plain one.
-        return 'client-area.ssl-check:'.$application->engine_id.':'.$application->engineProject()->username.':'.rtrim(strtolower($domain), '.');
-    }
-
-    /**
-     * The certificate the Engine holds for a project domain with its validity
-     * verdict, in the installed route's shape without the empty `id`; null
-     * when the Engine has none (or does not know the domain). The detected
-     * routes read this instead of opening a TLS socket from the panel.
-     *
-     * @return array<string, mixed>|null
-     */
-    public function engineCertificate(Application $application, string $domain): ?array
-    {
-        $presented = $this->certificates->presentInstalled($this->readInstalledSslCert($application, $domain));
-
-        return $presented === null ? null : array_diff_key($presented, ['id' => true]);
-    }
-
-    /**
-     * The Engine's installed certificate for the domain, or null on a 404.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function readInstalledSslCert(Application $application, string $domain): ?array
-    {
-        try {
-            return (new DomainsApi($application->engine()))->installedSslCert($application->engineProject(), $domain);
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 404) {
-                throw $e;
-            }
-
-            return null;
-        }
-    }
-
-    /**
-     * The project's own domain row from `GET domains`, or null. The CA sends
-     * the domain back as shown, without `www.`: an exact name wins, otherwise
-     * the presented main domain matches the mirrored one.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function projectDomain(Application $application, string $domain): ?array
-    {
-        $domains = (new DomainsApi($application->engine()))->domains($application->engineProject());
-
-        // A domain name is case-insensitive: the Engine keeps it in lower case and
-        // the install and order routes accept any case, so the reads do too.
-        foreach ([$domain, $application->engineDomainName($domain)] as $name) {
-            foreach ($domains as $candidate) {
-                if (is_string($candidate['domain'] ?? null) && strcasecmp($candidate['domain'], $name) === 0) {
-                    return $candidate;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The Engine name for a domain the CA sent to a route that does not list
-     * the project's domains: only the presented main domain
-     * costs one `GET domains`, where a domain of exactly that name still wins.
-     */
-    private function engineDomain(Application $application, string $domain): string
-    {
-        if ($application->engineDomainName($domain) === $domain) {
-            return $domain;
-        }
-
-        $match = $this->projectDomain($application, $domain);
-
-        return $match === null ? $domain : Payload::string($match['domain'] ?? '');
-    }
-
-    /**
-     * The certificate order's Engine call may take this long (the HTTP-01
-     * validation and the issuance), under nginx's 60 s for the `/api` request.
-     */
-    public const int SSL_ORDER_TIMEOUT_SECONDS = 50;
-
-    /**
-     * Orders the certificate. An Engine that has not answered within
-     * {@see SSL_ORDER_TIMEOUT_SECONDS} is still working on it: the order is
-     * pending (`pending: true`, no error) and {@see WatchSslOrderJob} tells
-     * the open pages once the certificate is there.
-     *
-     * @return array{data: array<string, mixed>, pending?: true}
-     */
-    public function requestSslCert(Application $application, string $domain): array
-    {
-        $engineDomain = $this->engineDomain($application, $domain);
-        try {
-            $order = (new DomainsApi($application->engine()->withTimeout(self::SSL_ORDER_TIMEOUT_SECONDS)))->requestSslCert($application->engineProject(), $engineDomain);
-        } catch (EngineUnavailableException $e) {
-            if (! $e->answeredTooSlowly()) {
-                throw $e;
-            }
-            $this->forgetSslCheck($application, $engineDomain);
-            WatchSslOrderJob::dispatch($application->id, $engineDomain)->delay(now()->addSeconds(WatchSslOrderJob::POLL_SECONDS));
-
-            return ['data' => [], 'pending' => true];
-        }
-        $this->forgetSslCheck($application, $engineDomain);
-
-        // The Engine issues the requested certificate within the call; broadcast
-        // only when it did, so an open page does not clear a pending order.
-        if ($this->installedCertificateAfterOrder($application, $engineDomain)) {
-            $this->broadcastSslInstalled($application);
-        }
-
-        return ['data' => $order];
-    }
-
-    /**
-     * Whether the Engine would issue a certificate for the domain, asked before
-     * an order so the SSL dialog can say why it will not. The Engine's
-     * `request-ssl-cert` dry run answers without contacting the authority and
-     * does not resolve DNS, so an eligible name can still fail the order. An
-     * Engine that cannot answer leaves both null and the dialog orders as usual.
-     *
-     * @return array{issuable: ?bool, reason: ?string}
-     */
-    public function sslEligibility(Application $application, string $domain): array
-    {
-        $engineDomain = $this->engineDomain($application, $domain);
-        try {
-            $plan = (new DomainsApi($application->engine()))->requestSslCert($application->engineProject(), $engineDomain, true);
-        } catch (EngineRequestException $e) {
-            // A name that is not the project's: the order's own 404, not an unknown answer.
-            if ($e->engineStatus === 404) {
-                throw $e;
-            }
-
-            return ['issuable' => null, 'reason' => null];
-        } catch (EngineException) {
-            return ['issuable' => null, 'reason' => null];
-        }
-
-        $reason = Payload::nullableString($plan['ineligible_reason'] ?? null);
-        $reason = $reason === null || trim($reason) === '' ? null : EngineText::forClient(EngineText::friendly($reason) ?? $reason);
-        $issuable = $plan['issuable'] ?? null;
-
-        return [
-            'issuable' => is_bool($issuable) ? $issuable : $reason === null,
-            'reason' => $reason,
-        ];
-    }
-
-    /**
-     * Tells the project's open pages that a certificate changed. A push that
-     * cannot be delivered is reported, never turned into a failed SSL write.
-     */
-    private function broadcastSslInstalled(Application $application): void
-    {
-        try {
-            SslCertificateInstalled::forEveryone($application);
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    /**
-     * Whether the Engine holds a certificate for the domain now; when it does
-     * the open pages are told, as after an order that finished in its call.
-     */
-    public function announceInstalledCertificate(Application $application, string $engineDomain): bool
-    {
-        $this->forgetSslCheck($application, $engineDomain);
-        if (! $this->installedCertificateAfterOrder($application, $engineDomain)) {
-            return false;
-        }
-        $this->broadcastSslInstalled($application);
-
-        return true;
-    }
-
-    private function installedCertificateAfterOrder(Application $application, string $domain): bool
-    {
-        try {
-            return $this->readInstalledSslCert($application, $domain) !== null;
-        } catch (Throwable $e) {
-            report($e);
-
-            return false;
-        }
-    }
-
-    /** The Engine's install-ssl-cert fields under the names the Client Area sends them. */
-    private const array SSL_INSTALL_FIELDS = ['cert' => 'certificate', 'ca' => 'cabundle'];
-
-    /**
-     * A project still being created (`pending`) refuses the upload as the
-     * onboarding deploy does: the create would write the project's own
-     * certificate over it.
-     *
-     * @param  array<string, mixed>  $params
-     *
-     * @throws ValidationException  keyed `domain` while the project is pending
-     */
-    public function installSslCert(Application $application, string $domain, array $params): void
-    {
-        if ($application->status === 'pending') {
-            throw ValidationException::withMessages(['domain' => [ProvisionWaiter::STILL_CREATING]]);
-        }
-        // `shop.example.com.` is the plain name: the Engine installs it there,
-        // and the reads and the delete only know that form.
-        $engineDomain = $this->engineDomain($application, rtrim($domain, '.'));
-        $certificate = Payload::string($params['certificate'] ?? '');
-        try {
-            (new DomainsApi($application->engine()))->installSslCert($application->engineProject(), $engineDomain, [
-                'cert' => $certificate,
-                'key' => Payload::string($params['key'] ?? ''),
-                'ca' => Payload::string($params['cabundle'] ?? ''),
-            ]);
-        } catch (EngineUnavailableException $e) {
-            // The Engine took the install and did not answer in time (installs
-            // of one project wait for each other there). A domain that carries
-            // the sent certificate now was installed; anything else keeps the 503.
-            if (! $e->answeredTooSlowly() || ! $this->installedMeanwhile($application, $engineDomain, $certificate)) {
-                throw $e;
-            }
-        } catch (EngineValidationException $e) {
-            // The Engine names its own fields (`cert`, `ca`); the dialog marks
-            // the field it sent (`certificate`, `cabundle`), so the refusal
-            // comes back under those names.
-            throw $e->withFieldsRenamed(static fn (string $field): string => self::SSL_INSTALL_FIELDS[$field] ?? $field);
-        }
-        $this->forgetSslCheck($application, $engineDomain);
-
-        // The Engine installed the certificate in this call, so every open page
-        // of the project can show it without a reload.
-        $this->broadcastSslInstalled($application);
-    }
-
-    /** The look at the domain after an install the Engine did not answer in time: well inside the gateway's 60 s. */
-    public const int SSL_INSTALL_LOOKUP_TIMEOUT_SECONDS = 10;
-
-    /**
-     * Whether the domain carries `$certificate` now: the same certificate by
-     * its SHA-256 fingerprint (the same PEM text where one does not parse).
-     * False when the look fails too.
-     */
-    private function installedMeanwhile(Application $application, string $engineDomain, string $certificate): bool
-    {
-        try {
-            // Engine: core/app/Http/Controllers/User/DomainController.php -> DomainController::installedSslCert
-            $installed = (new DomainsApi($application->engine()->withTimeout(self::SSL_INSTALL_LOOKUP_TIMEOUT_SECONDS)))
-                ->installedSslCert($application->engineProject(), $engineDomain);
-        } catch (EngineException) {
-            return false;
-        }
-
-        return self::sameCertificate(Payload::nullableString($installed['certificate'] ?? null) ?? '', $certificate);
-    }
-
-    private static function sameCertificate(string $installed, string $sent): bool
-    {
-        if (trim($installed) === '' || trim($sent) === '') {
-            return false;
-        }
-        $fingerprint = static fn (string $pem): ?string => ($print = @openssl_x509_fingerprint($pem, 'sha256')) === false ? null : $print;
-        $a = $fingerprint($installed);
-        $b = $fingerprint($sent);
-        if ($a !== null && $b !== null) {
-            return hash_equals($a, $b);
-        }
-
-        return preg_replace('/\s+/', '', $installed) === preg_replace('/\s+/', '', $sent);
-    }
-
-    /**
-     * An Engine that predates the certificate removal route answers 405 (the
-     * path serves a GET) or 404 (no such path); the panel says in plain words
-     * that the server cannot do it rather than pass the framework's answer on.
-     */
-    public const SSL_REMOVE_UNAVAILABLE = 'This server\'s Engine cannot remove a certificate yet.';
-
-    /**
-     * Removes the certificate installed on the project's domain and answers the
-     * one the Engine gives it back (the certificate a new domain gets), in the
-     * installed route's shape. The Engine's 404/405 there is the Engine that
-     * predates the route, refused in the panel's own words.
-     *
-     * @return array{data: array<string, mixed>|null}
-     */
-    public function removeSslCert(Application $application, string $domain): array
-    {
-        $match = $this->projectDomain($application, $domain);
-        if ($match === null) {
-            throw ValidationException::withMessages(['Invalid domain']);
-        }
-        $engineDomain = Payload::string($match['domain'] ?? '');
-
-        try {
-            $certificate = (new DomainsApi($application->engine()))->removeSslCert($application->engineProject(), $engineDomain);
-        } catch (EngineRequestException $e) {
-            if (! in_array($e->engineStatus, [404, 405], true)) {
-                throw $e;
-            }
-
-            throw ValidationException::withMessages(['domain' => self::SSL_REMOVE_UNAVAILABLE]);
-        }
-
-        // The served certificate changed: a cached ssl-check would answer the old one.
-        $this->forgetSslCheck($application, $engineDomain);
-        $this->broadcastSslInstalled($application);
-
-        return ['data' => $this->certificates->presentInstalled($certificate)];
-    }
-
-    /**
-     * The forced-HTTPS setting of one domain, shaped as the CA reads it.
-     *
-     * @return array{data: array<string, mixed>}
-     */
-    public function sslSettings(Application $application, string $domain, Authenticatable $user): array
-    {
-        $match = $this->projectDomain($application, $domain);
-
-        if ($match === null) {
-            // A foreign domain is a 404, not a validation error, as in the old panel.
-            abort(404);
-        }
-        $domain = Payload::string($match['domain'] ?? '');
-
-        $details = Payload::object($match['details'] ?? null);
-
-        // Membership was checked by one `GET domains` above. The settings shape
-        // is the full old `getSslInfo` certificate, unlike the installed route's six keys.
-        $certificate = $this->certificates->present($this->readInstalledSslCert($application, $domain));
-        // Judged by what the webserver really serves, not by the file: the file
-        // keeps the PEM and the names.
-        $check = $certificate === null ? null : $this->sslCheck($application, $domain);
-        $served = $check === null ? null : $this->certificates->presentServed($check, 'engine');
-        if ($certificate !== null && $served !== null) {
-            $certificate = $this->certificates->judgedByServed($certificate, $served);
-        }
-
-        return ['data' => [
-            'certificate_installed' => $certificate !== null,
-            'certificate' => $certificate,
-            'can_https_redirect' => $certificate !== null,
-            // The account's other projects on the same domain; the CA filters
-            // out the current one.
-            'domain_shared_instances' => $this->sharedInstances($application, $domain, $user),
-            'force_https_redirect' => (bool) ($details['force_https_redirect'] ?? false),
-        ]];
-    }
-
-    /**
-     * @return list<array{id: int, name: string, url: string}>
-     */
-    private function sharedInstances(Application $application, string $domain, Authenticatable $user): array
-    {
-        /** @var list<array{id: int, name: string, url: string}> $instances */
-        $instances = $this->applications->forUser($user, false)
-            ->filter(fn (Application $item): bool => (string) $item->domain === $domain)
-            ->map(static fn (Application $item): array => [
-                'id' => $item->id,
-                'name' => (string) ($item->name ?? ''),
-                'url' => $item->url(),
-            ])
-            ->values()
-            ->all();
-
-        return $instances;
+        $this->domainSwitcher->switch($application, DomainName::of($domain));
     }
 
     public function setSslSettings(Application $application, string $domain, bool $forceHttps): void
     {
         // A domain that is not the project's answers 404 before any Engine write.
-        $match = $this->projectDomain($application, $domain);
+        $match = $this->projectDomains->find($application, $domain);
         if ($match === null) {
             abort(404);
         }
@@ -1989,175 +1147,6 @@ final class ServerAccountService
             static fn (DomainsApi $domains) => $domains->updateDomain($application->engineProject(), $name, $params),
             static fn (array $listed): bool => self::showsUpdate(self::listedDomain($listed, $name), $params),
         );
-    }
-
-    /**
-     * @return array{data: array<string, mixed>|string}
-     */
-    public function phpVersion(Application $application, string $domain): array
-    {
-        $domain = $this->assertDomainBelongsTo($application, $domain);
-
-        return ['data' => (new DomainsApi($application->engine()))->phpVersion($application->engineProject(), $domain)];
-    }
-
-    public function setPhpVersion(Application $application, string $domain, string $version): void
-    {
-        $domain = $this->assertDomainBelongsTo($application, $domain);
-        $this->assertPhpHosting($application, 'php_version', self::PHP_HOSTING_VERSION_REFUSAL);
-        // The plan's versions only.
-        $this->phpVersions->assertPermitted($application, $version);
-
-        try {
-            (new DomainsApi($application->engine()))->setPhpVersion($application->engineProject(), $domain, ['version' => $version]);
-        } catch (EngineUnavailableException $e) {
-            // The Engine stores the version, then rebuilds the domain's PHP
-            // handler in the same call: a late answer for a version it already
-            // shows is a change made. Otherwise the timeout stands.
-            if (! $e->answeredTooSlowly() || ! $this->showsPhpVersion($application, $domain, $version)) {
-                throw $e;
-            }
-        }
-    }
-
-    /**
-     * Whether the Engine already answers $version for the domain, read with
-     * the short lookups {@see writeDomain()} uses after a slow write.
-     */
-    private function showsPhpVersion(Application $application, string $domain, string $version): bool
-    {
-        $lookup = new DomainsApi($application->engine()->withTimeout(self::ACCOUNT_LOOKUP_TIMEOUT_SECONDS));
-        for ($look = 1; $look <= self::ACCOUNT_LOOKUPS; $look++) {
-            try {
-                if ($lookup->phpVersion($application->engineProject(), $domain) === $version) {
-                    return true;
-                }
-            } catch (EngineException) {
-                // As busy as the write was: the next look may get through.
-            }
-            if ($look < self::ACCOUNT_LOOKUPS) {
-                Sleep::sleep(self::ACCOUNT_LOOKUP_PAUSE_SECONDS);
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The CA's PHP settings modal reads `directives` (a list of
-     * `{directive, value}`), `configurable`, `custom_directives` and
-     * `suggested_directives`. The Engine stores custom ini settings as a
-     * directive => value map.
-     *
-     * @return array<string, mixed>
-     */
-    public function phpSettings(Application $application, string $domain): array
-    {
-        $domain = $this->assertDomainBelongsTo($application, $domain);
-        $this->assertPhpHosting($application, 'project', self::PHP_HOSTING_SETTINGS_REFUSAL);
-
-        $settings = (new DomainsApi($application->engine()))->phpDirectives($application->engineProject(), $domain);
-
-        $directives = [];
-        foreach (array_keys($settings) as $directive) {
-            $directives[] = ['directive' => $directive, 'value' => $settings[$directive]];
-        }
-
-        // The settings the guide names are listed with an empty value until the
-        // domain sets them, so the dialog offers them without a name to type.
-        foreach (self::SUGGESTED_PHP_DIRECTIVES as $directive) {
-            if (! array_key_exists($directive, $settings)) {
-                $directives[] = ['directive' => $directive, 'value' => ''];
-            }
-        }
-
-        return [
-            'configurable' => true,
-            'custom_directives' => true,
-            'directives' => $directives,
-            'suggested_directives' => array_map(
-                static fn (string $directive): array => ['directive' => $directive, 'type' => 'text'],
-                self::SUGGESTED_PHP_DIRECTIVES,
-            ),
-            'modifiable_directives_list' => true,
-        ];
-    }
-
-    /**
-     * @param  array<string, string|null>  $settings  directive => value
-     */
-    public function setPhpSettings(Application $application, string $domain, array $settings): void
-    {
-        $domain = $this->assertDomainBelongsTo($application, $domain);
-        $this->assertPhpHosting($application, 'project', self::PHP_HOSTING_SETTINGS_REFUSAL);
-
-        // Whether a name is a directive is the Engine's to say: it checks it
-        // against the domain's own PHP version (passed on by phpValueRefusal()).
-        // The panel's own PHP lacks the extensions and older versions a domain
-        // runs. Only a name that cannot be a directive at all keeps the key-0
-        // `invalid_php_directive` text.
-        foreach ($settings as $directive => $value) {
-            if (preg_match('/^[A-Za-z_][A-Za-z0-9_.]*$/', (string) $directive) !== 1) {
-                throw ValidationException::withMessages(['Invalid PHP directive: '.$directive.'.']);
-            }
-
-            if (is_string($value) && preg_match("/[\n\x00]/", $value)) {
-                throw ValidationException::withMessages(['settings' => ['Invalid directive value.']]);
-            }
-
-            // A cleared setting stays out of the map, which the Engine replaces whole: its file loses that directive.
-            if ($value === null || $value === '') {
-                unset($settings[$directive]);
-            }
-        }
-
-        try {
-            (new DomainsApi($application->engine()))->setPhpDirectives($application->engineProject(), $domain, ['settings' => $settings]);
-        } catch (EngineValidationException $refusal) {
-            throw $this->phpValueRefusal($refusal, $settings) ?? $refusal;
-        }
-    }
-
-    /**
-     * The Engine's refusal of a directive value names the customer's own value
-     * and, for auto_prepend_file / auto_append_file, an example path as the
-     * project's PHP sees it. Those trip the generic leak check, yet are no
-     * Engine internals, so such a refusal is passed on as the Engine wrote it.
-     *
-     * @param  array<string, string|null>  $settings
-     */
-    private function phpValueRefusal(EngineValidationException $refusal, array $settings): ?ValidationException
-    {
-        $messages = [];
-        foreach ($refusal->errors as $field => $fieldMessages) {
-            $directive = str_starts_with((string) $field, 'settings.') ? substr((string) $field, strlen('settings.')) : null;
-            if ($directive === null || ! array_key_exists($directive, $settings)) {
-                return null;
-            }
-
-            foreach ($fieldMessages as $message) {
-                if (! is_string($message)) {
-                    return null;
-                }
-                $checked = str_replace('"'.(string) $settings[$directive].'"', '""', $message);
-                $checked = (string) preg_replace('#/var/www/[^\s)"\']*#', '', $checked);
-                if (EngineText::leaksInternals($checked)) {
-                    return null;
-                }
-            }
-            $messages[(string) $field] = array_values($fieldMessages);
-        }
-
-        return $messages === [] ? null : ValidationException::withMessages($messages);
-    }
-
-    /**
-     * @return array{data: list<string>}
-     */
-    public function phpVersions(Application $application): array
-    {
-        // Only the versions the plan allows.
-        return ['data' => $this->phpVersions->filter($application, (new DomainsApi($application->engine()))->availablePhpVersions())];
     }
 
     /**

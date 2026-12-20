@@ -10,10 +10,8 @@ use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\Api\ProxyRulesApi;
-use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
-use Illuminate\Support\Sleep;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -244,20 +242,14 @@ final class ProxyRuleService
         }
 
         $lookup = new ProxyRulesApi($application->engine()->withTimeout(self::LOOKUP_TIMEOUT_SECONDS));
-        for ($look = 1; $look <= self::LOOKUPS; $look++) {
-            try {
-                if ($applied($lookup->all())) {
-                    return;
-                }
-            } catch (EngineException) {
-                // As busy as the write was: the next look may get through.
-            }
-            if ($look < self::LOOKUPS) {
-                Sleep::sleep(self::LOOKUP_PAUSE_SECONDS);
-            }
+        $shown = EngineLookups::first(
+            static fn (): ?bool => $applied($lookup->all()) ? true : null,
+            self::LOOKUPS,
+            self::LOOKUP_PAUSE_SECONDS,
+        );
+        if ($shown === null) {
+            throw $slow;
         }
-
-        throw $slow;
     }
 
     /**

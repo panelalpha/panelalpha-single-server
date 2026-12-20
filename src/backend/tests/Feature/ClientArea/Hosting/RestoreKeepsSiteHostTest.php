@@ -62,6 +62,8 @@ class RestoreKeepsSiteHostTest extends TestCase
                     ['id' => 10, 'details' => ['type' => 'database', 'name' => 'site1_wp']],
                 ],
             ]]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:53 -> BackupController::index (no restore of the project runs)
+            self::PROJECT.'/backups' => Http::response(['data' => []]),
             // Engine: core/app/Http/Controllers/User/BackupController.php:211 -> BackupController::restore (202)
             self::PROJECT.'/backups/4/restore' => Http::response(['data' => ['id' => 4, 'async_status' => ['backup' => 'completed', 'restore' => 'pending', 'task_id' => 8]]], 202),
             // Engine: core/app/Http/Controllers/User/Wp/WpOptionController.php:104

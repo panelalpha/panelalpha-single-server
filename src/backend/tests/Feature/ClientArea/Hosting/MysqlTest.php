@@ -902,6 +902,53 @@ class MysqlTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    /**
+     * The users list spells a name with the account prefix, and a caller may send the new name that way too. The
+     * Engine qualifies the name itself, so the password change must target the same, singly prefixed name.
+     */
+    public function test_a_rename_to_a_prefixed_name_changes_the_password_of_the_renamed_user(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
+
+        // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:186 -> rename; :278 -> changePassword
+        Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
+            ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_u2", [
+                'name' => 'site1_abc',
+                'password' => 'New-Password1!',
+            ])
+            ->assertOk();
+
+        $calls = Http::recorded()->map(fn (array $pair): string => parse_url($pair[0]->url(), PHP_URL_PATH))->values()->all();
+        $this->assertSame([
+            '/api/projects/site1/mysql/users/site1_u2/rename',
+            '/api/projects/site1/mysql/users/site1_abc/change-password',
+        ], $calls);
+    }
+
+    public function test_an_unchanged_prefixed_name_only_changes_the_password(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
+
+        // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:278 -> changePassword
+        Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
+            ->putJson("/api/server-accounts/{$application->id}/mysql/users/site1_app", [
+                'name' => 'site1_app',
+                'password' => 'New-Password1!',
+            ])
+            ->assertOk();
+
+        $calls = Http::recorded()->map(fn (array $pair): string => parse_url($pair[0]->url(), PHP_URL_PATH))->values()->all();
+        $this->assertSame(['/api/projects/site1/mysql/users/site1_app/change-password'], $calls);
+    }
+
     public function test_password_only_changes_the_password_on_the_current_name(): void
     {
         $user = User::factory()->create();

@@ -103,7 +103,9 @@ final class ContainerController extends Controller
 
     public function containerLogs(Request $request, int $service, int $accountId, string $container): JsonResponse
     {
-        $application = $this->serviceApplication($request, $this->userService($request, $service), $accountId);
+        // The logs show what the containers print (env values, tokens), so they
+        // need the same `hosting.manage_containers` privilege as the actions.
+        $application = $this->resolvedContainerApplication($request, $this->userService($request, $service), $accountId);
 
         // Old service-name guard and 500-line cap
         // (ServiceContainerController::logs:215-219).

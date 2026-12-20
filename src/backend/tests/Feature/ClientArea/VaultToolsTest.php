@@ -199,7 +199,7 @@ final class VaultToolsTest extends TestCase
     {
         // Engine: core/app/Http/Controllers/SecretVaultController.php:207 -> index(), {data: [entry]}
         Http::fake(['engine.example.com/api/vault/secrets*' => Http::response(['data' => []])]);
-        $limited = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, 'Claude', null, null, ['site1'])['plain_text_token'];
+        $limited = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, uniqid('Claude '), null, null, ['site1'])['plain_text_token'];
 
         $this->assertFalse($this->toolCall($limited, 'vault_secret_list', ['name' => 'site1'])['isError']);
         $refused = $this->toolCall($limited, 'vault_secret_create', ['name' => 'site2', 'type' => 'git_token']);
@@ -296,7 +296,7 @@ final class VaultToolsTest extends TestCase
      */
     private function key(?array $tools = null): string
     {
-        return (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, 'Claude', $tools, null)['plain_text_token'];
+        return (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, uniqid('Claude '), $tools, null)['plain_text_token'];
     }
 
     /**

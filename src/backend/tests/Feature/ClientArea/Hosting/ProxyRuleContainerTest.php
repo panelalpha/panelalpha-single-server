@@ -353,6 +353,33 @@ class ProxyRuleContainerTest extends TestCase
         Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && str_contains($r->url(), '/proxy-rules/1'));
     }
 
+    public function test_update_proxy_rule_refuses_a_changed_listen_address(): void
+    {
+        $user = User::factory()->create();
+        $this->application($user);
+
+        // Engine: core/app/Http/Controllers/User/ProxyRuleController.php:67 -> proxy-rules show
+        Http::fake(['engine.example.com/api/proxy-rules/1' => Http::response(['data' => ['id' => 1, 'username' => 'site1', 'transport' => 'http', 'listen_port' => 18653, 'server_name' => 'site1.example.com']])]);
+
+        // The Engine keeps a rule's transport and listen address: a request
+        // that names them is refused instead of answering 200 unchanged.
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:132 (an API client; the CA sends only the upstream and the on/off state)
+            ->putJson('/api/services/'.VirtualService::ID.'/proxy-rules/1', [
+                'upstream_host' => 'site1',
+                'upstream_port' => 8080,
+                'transport' => 'tcp',
+                'listen_ip' => TestNetwork::PRIVATE_10,
+                'listen_port' => 18654,
+            ])
+            ->assertStatus(422)
+// CA reads: src/frontend/client-area/src/views/hosting/containers/ContainersView.vue:1096
+            ->assertJsonValidationErrors(['transport', 'listen_ip', 'listen_port'])
+            ->assertJsonPath('errors.listen_port.0', 'The listen port of a rule cannot be changed. Delete the rule and create it again.');
+
+        Http::assertNotSent(fn ($r) => $r->method() === 'PUT' && str_contains($r->url(), '/proxy-rules/1'));
+    }
+
     public function test_update_proxy_rule_matches_the_owner_on_the_rules_own_engine(): void
     {
         $user = User::factory()->create();
@@ -806,6 +833,24 @@ class ProxyRuleContainerTest extends TestCase
             ->assertOk()
 // CA reads: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
             ->assertJsonPath('data', 'line1');
+    }
+
+    public function test_container_logs_need_the_manage_containers_privilege(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/User/ContainerController.php:197 -> containers logs
+        Http::fake(['engine.example.com/api/projects/site1/containers/web/logs*' => Http::response(['data' => 'SECRET=1'])]);
+
+        // The logs show what the containers print: the same privilege as the actions.
+        $this->denyPrivilege('hosting.manage_containers');
+
+        $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/containers/containers.api.ts:110
+            ->getJson('/api/services/'.VirtualService::ID.'/containers/'.$application->id.'/web/logs')
+            ->assertForbidden();
+
+        Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/logs'));
     }
 
     /**
