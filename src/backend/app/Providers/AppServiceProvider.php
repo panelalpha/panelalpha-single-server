@@ -74,12 +74,14 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(EventMutex::class, ScheduleOverlapMutex::class);
 
         // The one Engine of this single-engine panel; credentials are set with
-        // `php artisan settings:set engine-api-url|engine-api-token` and the
-        // pinned CA certificate with `settings:set engine-api-ca`.
+        // `php artisan settings:set engine-api-url|engine-api-token`, the
+        // pinned CA certificate with `settings:set engine-api-ca` and the
+        // server's public API address with `settings:set engine-public-url`.
         $this->app->bind(EngineConnection::class, function () {
             $url = rtrim((string) Setting::get('engine-api-url'), '/');
             $token = (string) Setting::get('engine-api-token');
             $ca = Setting::get('engine-api-ca');
+            $publicUrl = rtrim((string) Setting::get('engine-public-url'), '/');
 
             if ($url === '' || $token === '') {
                 throw new EngineNotConfiguredException(
@@ -93,6 +95,7 @@ class AppServiceProvider extends ServiceProvider
                 $token,
                 $ca !== null && trim($ca) !== '' ? $ca : null,
                 timeout: Payload::int(config('client-area.engine_timeout', 30)),
+                publicUrl: $publicUrl !== '' ? $publicUrl : null,
             );
         });
 
