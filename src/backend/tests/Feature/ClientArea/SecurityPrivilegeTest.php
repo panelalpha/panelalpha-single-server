@@ -189,8 +189,12 @@ class SecurityPrivilegeTest extends TestCase
         }
         Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), '/domains'));
 
-        // Engine: core/app/Http/Controllers/User/DomainController.php:361 -> update
-        Http::fake(['engine.example.com/api/projects/site1/domains/site1.example.com' => Http::response(['data' => ['id' => 1]])]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:361 -> update
+            'engine.example.com/api/projects/site1/domains/site1.example.com' => Http::response(['data' => ['id' => 1]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:69 -> domains index (the names kept after the change)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => []]),
+        ]);
         // The rest of the domain stays the Domains page's.
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:80
