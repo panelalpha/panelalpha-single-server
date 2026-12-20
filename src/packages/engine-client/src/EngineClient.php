@@ -472,31 +472,61 @@ class EngineClient
             $response = $this->dispatch($method, $path, $options, $sent);
             $durationMs = self::millisecondsSince($started);
         } catch (ConnectionException $e) {
-            $durationMs = self::millisecondsSince($started);
-            if ($this->isConnectFailure($e)) {
-                app(EngineHealth::class)->open($this->connection->id);
-            }
-            app(EngineHealth::class)->noAnswer($this->connection->id);
-
-            $this->reportUnreachable($method, $path, $e);
-            $this->recordCall($method, $path, $options, $sent, $durationMs, null, $e, $streamed);
-
-            throw EngineUnavailableException::from($this->connection, $e);
+            throw $this->noAnswer($method, $path, $options, $sent, self::millisecondsSince($started), $e, $streamed);
         }
 
-        // A 2xx/4xx answer proves the Engine is reachable again; a 5xx does not.
-        if ($response->status() < 500) {
-            app(EngineHealth::class)->close($this->connection->id);
-            if ($this->connection->transport === null) {
-                // Only a refusal's body is read: a streamed download must stay unread.
-                app(EngineHealth::class)->tokenAnswered($this->connection, $response->status(), $response->status() === 401 ? Payload::nullableString($response->json('message')) : null);
-            }
-        }
-
+        $this->noteAnswer($response);
         $this->reportFailedAnswer($method, $path, $response);
         $this->recordCall($method, $path, $options, $sent, $durationMs, $response, null, $streamed);
 
         return $this->assertSuccessful($response);
+    }
+
+    /**
+     * A call the Engine did not answer: the circuit breaker opens only when nothing was connected, the failure is
+     * reported and logged, and the caller gets the unavailable exception.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    private function noAnswer(string $method, string $path, array $options, ?Request $sent, int $durationMs, ConnectionException $e, bool $streamed): EngineUnavailableException
+    {
+        $waitedOutTimeout = $streamed && $this->waitedOutTimeout($durationMs);
+        if ($this->isConnectFailure($e)) {
+            app(EngineHealth::class)->open($this->connection->id);
+        }
+        app(EngineHealth::class)->noAnswer($this->connection->id);
+
+        $this->reportUnreachable($method, $path, $e, $waitedOutTimeout);
+        $this->recordCall($method, $path, $options, $sent, $durationMs, null, $e, $streamed);
+
+        return EngineUnavailableException::from($this->connection, $e, $waitedOutTimeout);
+    }
+
+    /**
+     * Guzzle sends a streamed call through PHP's stream wrapper, which reports a timeout as "Connection refused"
+     * without cURL's errno or connect time. A refusal comes at once; a failure only after the whole timeout is the
+     * timeout of a call the Engine may still be running (or of an address that never answers, where holding off a
+     * retry is safe too).
+     */
+    private function waitedOutTimeout(int $durationMs): bool
+    {
+        return $durationMs >= $this->timeoutSeconds() * 1000;
+    }
+
+    /**
+     * A 2xx/4xx answer proves the Engine is reachable again; a 5xx does not. Only a refusal's body is read, so a
+     * streamed download stays unread.
+     */
+    private function noteAnswer(Response $response): void
+    {
+        if ($response->status() >= 500) {
+            return;
+        }
+
+        app(EngineHealth::class)->close($this->connection->id);
+        if ($this->connection->transport === null) {
+            app(EngineHealth::class)->tokenAnswered($this->connection, $response->status(), $response->status() === 401 ? Payload::nullableString($response->json('message')) : null);
+        }
     }
 
     /**
@@ -542,16 +572,17 @@ class EngineClient
     }
 
     /**
-     * Tell listeners the Engine could not be reached ({@see EngineCallFailed}).
+     * Tell listeners the Engine could not be reached ({@see EngineCallFailed}); a streamed call that waited out its
+     * timeout ({@see waitedOutTimeout()}) timed out, whatever the stream wrapper called it.
      */
-    private function reportUnreachable(string $method, string $path, ConnectionException $e): void
+    private function reportUnreachable(string $method, string $path, ConnectionException $e, bool $waitedOutTimeout): void
     {
         Event::dispatch(new EngineCallFailed(
             $this->connection->id,
             strtoupper($method),
             ltrim($path, '/'),
             null,
-            TransportFailure::timedOut($e->getPrevious()),
+            $waitedOutTimeout || TransportFailure::timedOut($e->getPrevious()),
             $this->isConnectFailure($e),
             $e->getMessage(),
             QuietEngineFailures::active(),
@@ -705,11 +736,19 @@ class EngineClient
         return Http::baseUrl(rtrim($this->connection->url, '/'))
             ->withToken($this->connection->token)
             ->acceptJson()
-            ->timeout($this->timeout ?? $this->connection->timeout ?? self::DEFAULT_TIMEOUT_SECONDS)
+            ->timeout($this->timeoutSeconds())
             ->withOptions(['verify' => $this->verifyOption()])
             ->beforeSending(static function (Request $request) use (&$sent): void {
                 $sent = $request;
             });
+    }
+
+    /**
+     * The total HTTP timeout of a call: the client's, then the connection's, then the default.
+     */
+    private function timeoutSeconds(): int
+    {
+        return $this->timeout ?? $this->connection->timeout ?? self::DEFAULT_TIMEOUT_SECONDS;
     }
 
     /**

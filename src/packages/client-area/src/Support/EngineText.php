@@ -46,6 +46,15 @@ final class EngineText
     /** SSH connect: every other failure, so the customer sees one sentence. */
     public const string SSH_CONNECT_FAILED = 'Could not connect. Check the address and the key.';
 
+    /**
+     * A write into a suspended project (409 `project_suspended`): the Engine's
+     * own text names the project's internal account.
+     */
+    public const string PROJECT_SUSPENDED = 'This project is suspended, so its files and settings cannot be changed.';
+
+    /** The server could not create a deploy key (503 `deploy_key_keygen_failed`). */
+    public const string DEPLOY_KEY_FAILED = 'This server could not create a deploy key. Please try again later or contact support.';
+
     /** When the Engine does not answer at all; its own text, with its address, stays in the log. */
     public const string SAFE_UNAVAILABLE = 'The server did not answer in time. Please try again in a moment.';
 
@@ -125,6 +134,21 @@ final class EngineText
     public const string NOT_WORDPRESS = 'This project is not a WordPress installation.';
 
     /**
+     * WP-CLI found no `wp-config.php` where it looked (`Error: 'wp-config.php' not found.`), followed by its hint to run
+     * `wp config create`, which a client cannot do.
+     */
+    public const string WP_CONFIG_MISSING = 'The WordPress configuration file wp-config.php is missing on the site.';
+
+    /**
+     * WP-CLI's lookup of a plugin or theme WordPress.org does not have, as the Engine's and a control panel's WP-CLI
+     * word it. The name is what the client typed.
+     */
+    private const array MISSING_EXTENSION = [
+        "/\\bThe '(?<name>[^']+)' (?<kind>plugin|theme) could not be found\\b/",
+        "/\\bCouldn't find '(?<name>[^']+)' in the WordPress\\.org (?<kind>plugin|theme) directory\\b/",
+    ];
+
+    /**
      * WordPress cannot reach the database its wp-config.php names, so a list
      * that reads the database must not read as one with nothing installed.
      */
@@ -181,6 +205,13 @@ final class EngineText
         'project_pending' => self::STILL_PREPARING,
         'engine_address_private' => self::IMPORT_UNREACHABLE,
         'target_pending' => self::STILL_PREPARING,
+        // Engine: core/app/Exceptions/ProjectBusyException.php:47-49 (every busy refusal names the internal account).
+        'project_busy' => self::SAFE_REFUSAL,
+        'project_busy_task' => self::SAFE_REFUSAL,
+        // Engine: core/app/Http/Middleware/HoldProjectFileWrite.php:46-50
+        'project_suspended' => self::PROJECT_SUSPENDED,
+        // Engine: core/app/Lib/Git/DeployKey.php:280-288
+        'deploy_key_keygen_failed' => self::DEPLOY_KEY_FAILED,
         'git_ssh_key_refused' => self::SSH_KEY_REFUSED,
         'backup_container_read_only' => self::READ_ONLY_STORE,
         'container_is_default' => self::DEFAULT_STORE_STAYS_WRITABLE,
@@ -218,6 +249,7 @@ final class EngineText
         '/\bis not a public address, so the source site cannot send the transfer\b|\bPanelAlpha Migrator refused to send the transfer\b/' => self::IMPORT_UNREACHABLE,
         '/Could not read [^\n]+?: the file is empty, damaged or not a (?:\.zip|\.tar\.gz) archive\./' => self::UNREADABLE_ARCHIVE,
         '/This does not seem to be a WordPress installation\b/i' => self::NOT_WORDPRESS,
+        '/\'wp-config\.php\' not found\b/i' => self::WP_CONFIG_MISSING,
         '/\bError establishing a database connection\b/i' => self::DATABASE_UNREACHABLE,
         '/\bImport file missing or not readable\b/i' => self::IMPORT_FILE_MISSING,
         '/\bSomething may be wrong with WordPress\.org\b/i' => self::WORDPRESS_DOWNLOAD_FAILED,
@@ -229,8 +261,9 @@ final class EngineText
      * The friendly sentence for a raw Engine or PHP refusal text, or null when
      * the text is not one of the known refusals (the caller keeps its own rules).
      * Pure: it logs nothing. Known codes are checked first, in the order given,
-     * then the message patterns. No friendly sentence matches a pattern, so
-     * applying this twice changes nothing.
+     * then the message patterns, then a plugin or theme WP-CLI could not find.
+     * No friendly sentence matches a pattern, so applying this twice changes
+     * nothing.
      *
      * @param  list<string>  $codes  the Engine codes of the refusal (`problems[].code`, top-level `code`)
      */
@@ -244,34 +277,63 @@ final class EngineText
 
         $trimmed = trim(self::utf8($message));
 
-        // A PHP error from the customer's plugin or theme is theirs to fix: keep
-        // the name of the plugin or theme and drop the rest. The name comes
-        // only from the error line itself, never from a stack trace frame, where
-        // a plugin is often just one caller of an Engine or WP-CLI error.
-        if (preg_match(self::PHP_ERROR, $trimmed) === 1) {
-            foreach (preg_split('/\R/u', $trimmed) ?: [] as $line) {
-                $line = trim($line);
-                if (str_starts_with($line, '#') || str_starts_with($line, 'Stack trace:')) {
-                    continue;
-                }
-                if (preg_match(self::PHP_ERROR, $line) === 1
-                    && preg_match(self::CLIENT_CODE_PATH, $line, $found) === 1) {
-                    return sprintf(
-                        'The %s "%s" caused an error. Fix or remove it, then try again.',
-                        $found[1] === 'themes' ? 'theme' : 'plugin',
-                        $found[2],
-                    );
-                }
+        return self::clientCodeError($trimmed)
+            ?? self::partialImport($trimmed)
+            ?? self::refusedSqlFile($trimmed)
+            ?? self::knownPattern($trimmed)
+            ?? self::missingExtension($trimmed);
+    }
+
+    /**
+     * WP-CLI's install of a plugin or theme WordPress.org does not have: a
+     * warning per lookup, then `Error: No plugins installed.`.
+     */
+    private static function missingExtension(string $message): ?string
+    {
+        foreach (self::MISSING_EXTENSION as $pattern) {
+            if (preg_match($pattern, $message, $found) === 1) {
+                return sprintf('The %s %s could not be found.', $found['kind'], $found['name']);
             }
         }
 
-        $partial = self::partialImport($trimmed);
-        if ($partial !== null) {
-            return $partial;
+        return null;
+    }
+
+    /**
+     * A PHP error from the customer's plugin or theme is theirs to fix: the
+     * name of the plugin or theme stays and the rest goes. The name comes only
+     * from the error line itself, never from a stack trace frame, where a
+     * plugin is often just one caller of an Engine or WP-CLI error.
+     */
+    private static function clientCodeError(string $message): ?string
+    {
+        if (preg_match(self::PHP_ERROR, $message) !== 1) {
+            return null;
         }
 
+        foreach (preg_split('/\R/u', $message) ?: [] as $line) {
+            $line = trim($line);
+            if (str_starts_with($line, '#') || str_starts_with($line, 'Stack trace:')) {
+                continue;
+            }
+            if (preg_match(self::PHP_ERROR, $line) === 1
+                && preg_match(self::CLIENT_CODE_PATH, $line, $found) === 1) {
+                return sprintf(
+                    'The %s "%s" caused an error. Fix or remove it, then try again.',
+                    $found[1] === 'themes' ? 'theme' : 'plugin',
+                    $found[2],
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /** The sentence of the first {@see self::FRIENDLY_PATTERNS} entry the message matches. */
+    private static function knownPattern(string $message): ?string
+    {
         foreach (self::FRIENDLY_PATTERNS as $pattern => $friendly) {
-            if (preg_match($pattern, $trimmed) === 1) {
+            if (preg_match($pattern, $message) === 1) {
                 return $friendly;
             }
         }
@@ -300,6 +362,29 @@ final class EngineText
 
         return sprintf('MySQL rejected %s statement(s) in the SQL file, so it was not fully imported and the database may hold part of it.', $found[1])
             .($lines === [] ? '' : "\n".implode("\n", $lines));
+    }
+
+    /** What the Engine's SQL pre-check says a file is that is not a SQL dump (Engine `Database::refuseNonSqlCode`). */
+    private const string SQL_FILE_REASONS = 'could not be read'
+        .'|is gzip-compressed: unpack it \\(gunzip\\) and import the \\.sql file inside'
+        .'|is a compressed archive \\(zip, bzip2 or xz\\): unpack it and import the \\.sql file inside'
+        .'|is UTF-16 text: save it as UTF-8 and import it again'
+        .'|holds binary data, not SQL text: export the database as a \\.sql dump and import that'
+        .'|does not start with a SQL statement \\(such as SET, CREATE, DROP or INSERT\\), so it is not a SQL dump';
+
+    /**
+     * The Engine's refusal of a file that is not a SQL dump, checked before
+     * anything is imported (`<file> <what it is>, so it was not imported and
+     * the database is unchanged.`): what to do stays, the file's home path goes.
+     */
+    private static function refusedSqlFile(string $message): ?string
+    {
+        $pattern = '/^(?:Error: )?.+? ('.self::SQL_FILE_REASONS.'), so it was not imported and the database is unchanged\.$/s';
+        if (preg_match($pattern, $message, $found) !== 1) {
+            return null;
+        }
+
+        return 'The SQL file '.$found[1].', so it was not imported and the database is unchanged.';
     }
 
     /**

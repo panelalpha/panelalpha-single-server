@@ -197,6 +197,14 @@ final class EngineFeatures
      */
     public const string ARCHIVE_IMPORT_MODE_SINCE = '2.4.1';
 
+    /**
+     * The first Engine release whose core image has `ssh-keygen` and
+     * `ssh-keyscan`: on an older one every SSH deploy key create fails.
+     *
+     * Engine: dockerfiles/Dockerfile-core (`openssh-client`, develop-2-5-4).
+     */
+    public const string DEPLOY_KEYS_SINCE = '2.5.4';
+
     private const TTL_SECONDS = 600;
 
     /**

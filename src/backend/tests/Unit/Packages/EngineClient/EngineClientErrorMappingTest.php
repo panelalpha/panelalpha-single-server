@@ -351,6 +351,57 @@ final class EngineClientErrorMappingTest extends TestCase
         $this->assertTrue(app(EngineHealth::class)->isDown(EngineConnection::DEFAULT_ID));
     }
 
+    /**
+     * Guzzle sends a streamed call through PHP's stream wrapper, which reports its timeout as a refused connection
+     * without cURL's details. A streamed call that failed only once its whole timeout had passed was taken by the
+     * Engine and may still run there; one refused at once was not.
+     */
+    public function test_a_stream_call_that_fails_after_its_whole_timeout_answered_too_slowly(): void
+    {
+        $delays = [1_050_000, 0];
+        // Defensive (not an Engine shape): Guzzle ConnectException of the stream handler (guzzlehttp/guzzle StreamHandler::createStream), no cURL context
+        Http::fake(function () use (&$delays): never {
+            usleep((int) array_shift($delays));
+
+            throw new ConnectionException('Connection refused for URI', 0, new ConnectException('Connection refused for URI', new PsrRequest('POST', self::URL.'/projects/site1/wp/command')));
+        });
+
+        $this->assertTrue($this->streamFailure()->answeredTooSlowly());
+        $this->assertFalse($this->streamFailure()->answeredTooSlowly());
+    }
+
+    public function test_a_stream_call_that_fails_after_its_whole_timeout_is_told_as_a_timeout_not_a_refusal(): void
+    {
+        Event::fake([EngineCallFailed::class]);
+        $delays = [1_050_000, 0];
+        // Defensive (not an Engine shape): Guzzle ConnectException of the stream handler (guzzlehttp/guzzle StreamHandler::createStream), no cURL context
+        Http::fake(function () use (&$delays): never {
+            usleep((int) array_shift($delays));
+
+            throw new ConnectionException('Connection refused for URI', 0, new ConnectException('Connection refused for URI', new PsrRequest('POST', self::URL.'/projects/site1/wp/command')));
+        });
+
+        $this->streamFailure();
+        $this->streamFailure();
+
+        $failures = Event::dispatched(EngineCallFailed::class);
+        $this->assertCount(2, $failures);
+        $this->assertTrue($failures[0][0]->timedOut);
+        $this->assertFalse($failures[0][0]->connectFailure);
+        $this->assertFalse($failures[1][0]->timedOut);
+    }
+
+    private function streamFailure(): EngineUnavailableException
+    {
+        try {
+            $this->client()->withTimeout(1)->stream('POST', 'projects/site1/wp/command', ['json' => ['args' => ['eval', 'sleep(52);']]]);
+        } catch (EngineUnavailableException $e) {
+            return $e;
+        }
+
+        $this->fail('A transport failure must throw EngineUnavailableException.');
+    }
+
     public function test_an_answer_below_500_closes_the_breaker_and_a_5xx_does_not(): void
     {
         $health = app(EngineHealth::class);

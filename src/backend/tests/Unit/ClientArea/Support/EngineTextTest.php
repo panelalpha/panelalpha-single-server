@@ -31,6 +31,18 @@ class EngineTextTest extends TestCase
             'refused key code with a stderr the pattern does not know' => [
                 'fatal: could not read from remote repository.', ['git_ssh_key_refused'], EngineText::SSH_KEY_REFUSED,
             ],
+            'write into a suspended project' => [
+                "Project 'site1' is suspended: its files, settings and git cannot be changed until it is unsuspended.", ['project_suspended'], EngineText::PROJECT_SUSPENDED,
+            ],
+            'name still being deleted' => [
+                "Project 'site1' is being deleted. Wait for it to finish.", ['project_busy'], EngineText::SAFE_REFUSAL,
+            ],
+            'busy with a task' => [
+                "Project 'site1' is running task 12. Wait for it to finish.", ['project_busy_task'], EngineText::SAFE_REFUSAL,
+            ],
+            'deploy key not created' => [
+                'The engine could not create a deploy key: ssh-keygen failed on this server.', ['deploy_key_keygen_failed'], EngineText::DEPLOY_KEY_FAILED,
+            ],
             'read-only backup store' => [
                 "Backup container 'mirror-of-7' is read-only.", ['backup_container_read_only'], EngineText::READ_ONLY_STORE,
             ],

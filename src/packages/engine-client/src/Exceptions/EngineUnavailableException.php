@@ -14,29 +14,32 @@ class EngineUnavailableException extends EngineException
     /**
      * @param  bool  $transport  the Engine did not answer at all, so the message
      *                           names its address and the transport error
+     * @param  bool  $waitedOutTimeout  a streamed call failed only once its whole timeout had passed
      */
     public function __construct(
         string $message = '',
         int $code = 0,
         ?Throwable $previous = null,
         public readonly bool $transport = false,
+        public readonly bool $waitedOutTimeout = false,
     ) {
         parent::__construct($message, $code, $previous);
     }
 
-    public static function from(EngineConnection $connection, Throwable $previous): self
+    public static function from(EngineConnection $connection, Throwable $previous, bool $waitedOutTimeout = false): self
     {
-        return new self("Engine #{$connection->id} is unreachable: {$previous->getMessage()}", previous: $previous, transport: true);
+        return new self("Engine #{$connection->id} is unreachable: {$previous->getMessage()}", previous: $previous, transport: true, waitedOutTimeout: $waitedOutTimeout);
     }
 
     /**
      * The Engine took the call and did not answer it in time (cURL 28 after
-     * connecting): the work the call started may still be going on there, so
-     * the caller cannot tell it failed.
+     * connecting, or a streamed call that waited out its timeout): the work
+     * the call started may still be going on there, so the caller cannot tell
+     * it failed.
      */
     public function answeredTooSlowly(): bool
     {
-        return TransportFailure::timedOutAfterConnecting($this->getPrevious()?->getPrevious());
+        return $this->waitedOutTimeout || TransportFailure::timedOutAfterConnecting($this->getPrevious()?->getPrevious());
     }
 
     /**

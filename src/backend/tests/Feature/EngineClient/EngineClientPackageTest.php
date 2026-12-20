@@ -51,7 +51,7 @@ final class EngineClientPackageTest extends TestCase
         foreach (['EngineClient', 'EngineConnection', 'EngineHealth', 'EngineProject', 'SingleEngineResolver', 'Contracts/EngineResolver', 'Support/Payload'] as $file) {
             $this->assertFileExists("{$src}/{$file}.php");
         }
-        $this->assertCount(28, glob($src.'/Api/*Api.php') ?: []);
+        $this->assertCount(29, glob($src.'/Api/*Api.php') ?: []);
         // InvalidEnginePathException: a request path refused before it is sent;
         // EngineWriteRefusedException: a change refused while the Engines may only be read.
         $this->assertCount(8, glob($src.'/Exceptions/*Exception.php') ?: []);

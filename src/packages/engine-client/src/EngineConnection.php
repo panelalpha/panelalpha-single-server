@@ -22,6 +22,9 @@ use PanelAlpha\EngineClient\Contracts\EngineTransport;
  * $transport answers the calls instead of HTTP when the server is not an
  * Engine (a control-panel server of edition-multi); null for every Engine.
  *
+ * $publicUrl is the Engine API under the server's public name, when $url
+ * reaches it by an internal one; null when $url is already public.
+ *
  * Single-engine editions bind one instance in the container with
  * id = DEFAULT_ID; Multi-server builds them from its `engines` table.
  */
@@ -37,5 +40,16 @@ final readonly class EngineConnection
         public ?string $name = null,
         public ?int $timeout = null,
         public ?EngineTransport $transport = null,
+        public ?string $publicUrl = null,
     ) {}
+
+    /**
+     * The server's public name or IP, which project domains point at.
+     */
+    public function publicHost(): ?string
+    {
+        $host = parse_url($this->publicUrl ?? $this->url, PHP_URL_HOST);
+
+        return is_string($host) && $host !== '' ? trim($host, '[]') : null;
+    }
 }

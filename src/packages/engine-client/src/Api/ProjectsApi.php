@@ -101,13 +101,20 @@ final class ProjectsApi
      * Engine: `CreateBody::refuseOnCopy` (only `name` and `domain.name` go
      * with a copy), `ProjectCopier::queue`.
      *
+     * `$account` goes only to a control-panel server, whose copy lands in a
+     * hosting account of the service it is made for: the service and the
+     * fields a new account of it is made with (`service_id`,
+     * `account_config`, `email`). An Engine refuses them with a copy.
+     *
      * @param  array{name?: string, domain?: string}  $params
+     * @param  array{service_id?: int, account_config?: array<string, mixed>, email?: string}  $account
      */
-    public function copy(EngineProject $project, bool $copyDatabases = true, array $params = []): Response
+    public function copy(EngineProject $project, bool $copyDatabases = true, array $params = [], array $account = []): Response
     {
         return $this->createWithSource(
             ['source' => ['type' => 'project', 'from' => $project->username, 'copy_databases' => $copyDatabases]]
-            + self::namedFields($params, ['name', 'domain']),
+            + self::namedFields($params, ['name', 'domain'])
+            + $account,
         );
     }
 
@@ -405,6 +412,19 @@ final class ProjectsApi
     {
         return $e->engineStatus === 409
             && array_intersect(RefusalCodes::of($e), ['project_busy', 'project_busy_task', 'deploy_busy', 'deploy_busy_task']) !== [];
+    }
+
+    /**
+     * A create refused because a project of that name is still being deleted:
+     * the name is free again once the delete has finished, so a create can
+     * take another name now.
+     *
+     * Engine: core/app/Lib/Project/NameBeingDeleted.php:91,
+     * core/app/Exceptions/ProjectBusyException.php:93 (409 `project_busy`, "Project '<name>' is being deleted.").
+     */
+    public static function isNameBeingDeleted(EngineRequestException $e): bool
+    {
+        return self::isBusy($e) && preg_match("/^Project '[^']*' is being deleted\\b/", (string) $e->engineMessage) === 1;
     }
 
     /**

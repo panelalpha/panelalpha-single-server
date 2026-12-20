@@ -71,6 +71,7 @@ final class EngineApiErrorPathsTest extends TestCase
         'DomainsApi::phpDirectives' => 'the Engine route is keyed by domain name (core/routes/api.php:503)',
         'DomainsApi::setPhpDirectives' => 'the Engine route is keyed by domain name (core/routes/api.php:504)',
         'ProjectsApi::copy' => 'a copy is a create: POST /projects with the source named in the body',
+        'TasksApi::hasActiveTasksOf' => 'the task list is Engine-wide, filtered by the project name (GET /tasks?username=)',
     ];
 
     /**

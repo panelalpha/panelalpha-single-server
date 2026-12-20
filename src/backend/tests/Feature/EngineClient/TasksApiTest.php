@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Http;
 use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\EngineClient\EngineProject;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -50,5 +51,20 @@ final class TasksApiTest extends TestCase
         Http::fake(['engine.example.com/api/tasks*' => Http::response(['data' => []])]);
 
         $this->assertSame(['tasks' => [], 'last_page' => 1, 'total' => 0], $this->api()->list());
+    }
+
+    public function test_has_active_tasks_of_asks_for_the_projects_queued_or_running_tasks(): void
+    {
+        // Engine: core/app/Http/Controllers/TaskController.php:91 → index(), the `username` filter
+        Http::fake(['engine.example.com/api/tasks*' => Http::sequence()
+            ->push(['data' => [['id' => 42, 'status' => 'running', 'username' => 'site1']]])
+            ->push(['data' => []])]);
+        $project = new EngineProject(EngineConnection::DEFAULT_ID, 'site1');
+
+        $this->assertTrue($this->api()->hasActiveTasksOf($project));
+        $this->assertFalse($this->api()->hasActiveTasksOf($project));
+        Http::assertSent(static fn (Request $request): bool => $request['username'] === 'site1'
+            && $request['status'] === 'active'
+            && $request['scope'] === 'all');
     }
 }

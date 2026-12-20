@@ -3,6 +3,7 @@
 namespace PanelAlpha\EngineClient\Api;
 
 use PanelAlpha\EngineClient\EngineClient;
+use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Support\Payload;
 
 /**
@@ -33,6 +34,23 @@ final class TasksApi
         return Payload::objects($this->engine->get('tasks', [
             'status' => 'active',
             'scope' => 'all',
+            'per_page' => 1,
+        ])->json('data')) !== [];
+    }
+
+    /**
+     * Whether a task of `$project` is queued or running. A task is filed under
+     * the project it writes, so a staging copy is the copy's, not its source's.
+     *
+     * Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+     * (`username` filter, `TaskController::applyFilters`).
+     */
+    public function hasActiveTasksOf(EngineProject $project): bool
+    {
+        return Payload::objects($this->engine->get('tasks', [
+            'status' => 'active',
+            'scope' => 'all',
+            'username' => $project->username,
             'per_page' => 1,
         ])->json('data')) !== [];
     }
