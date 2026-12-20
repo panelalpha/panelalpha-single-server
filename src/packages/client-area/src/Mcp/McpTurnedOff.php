@@ -28,13 +28,14 @@ final class McpTurnedOff
     public const string TOO_MANY_REQUESTS = 'Rate limited: %d requests a minute. Retry after %d seconds.';
 
     /**
-     * The message of a user MCP is off for: a service that is suspended or
-     * not active says so, as the Client Area's REST answer does; any other
-     * reason of the policy (a plan that leaves MCP out) stays the generic one.
+     * The message of a user MCP is off for: the panel's switch, or a service
+     * that is suspended or not active, says so, as the Client Area's REST
+     * answer does; any other reason of the policy (a plan that leaves MCP
+     * out) stays the generic one.
      */
     public static function forUser(?string $refusal): string
     {
-        return in_array($refusal, [ServiceStatusGate::SUSPENDED, ServiceStatusGate::NOT_ACTIVE], true) ? $refusal : self::USER_MESSAGE;
+        return in_array($refusal, [self::MESSAGE, ServiceStatusGate::SUSPENDED, ServiceStatusGate::NOT_ACTIVE], true) ? $refusal : self::USER_MESSAGE;
     }
 
     public static function response(string $message = self::MESSAGE, ?Request $request = null): JsonResponse

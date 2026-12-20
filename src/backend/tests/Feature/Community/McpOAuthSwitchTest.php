@@ -84,4 +84,52 @@ class McpOAuthSwitchTest extends TestCase
         $this->assertSame('MCP is turned off in Settings.', $answer->json('message'));
         $this->assertNull($answer->headers->get('Location'));
     }
+
+    public function test_mcp_turned_off_gives_a_client_approved_before_no_code(): void
+    {
+        $user = User::factory()->create();
+        $clientId = $this->tokens($user)['client_id'];
+        app(ApiAccessSwitches::class)->saveMcpEnabled(false);
+
+        $this->actingAs($user);
+        $answer = $this->mcpClient('GET', $this->authorizeUri((string) $clientId));
+
+        $location = (string) $answer->assertRedirect()->headers->get('Location');
+        $this->assertStringStartsWith(self::REDIRECT.'?', $location);
+        $this->assertSame('access_denied', $this->queryOf($location)['error']);
+        $this->assertArrayNotHasKey('code', $this->queryOf($location));
+    }
+
+    public function test_mcp_turned_off_exchanges_no_code_and_refreshes_no_token(): void
+    {
+        $user = User::factory()->create();
+        $tokens = $this->tokens($user);
+        [$clientId, $code] = $this->approvedCode($user);
+        app(ApiAccessSwitches::class)->saveMcpEnabled(false);
+
+        $exchanged = $this->mcpClient('POST', '/oauth/token', [
+            'grant_type' => 'authorization_code',
+            'client_id' => $clientId,
+            'redirect_uri' => self::REDIRECT,
+            'code_verifier' => self::VERIFIER,
+            'code' => $code,
+        ]);
+        $refreshed = $this->mcpClient('POST', '/oauth/token', [
+            'grant_type' => 'refresh_token',
+            'client_id' => $tokens['client_id'],
+            'refresh_token' => $tokens['refresh_token'],
+        ]);
+
+        foreach ([$exchanged, $refreshed] as $answer) {
+            $this->assertSame('access_denied', $answer->json('error'));
+            $this->assertNull($answer->json('access_token'));
+        }
+
+        app(ApiAccessSwitches::class)->saveMcpEnabled(true);
+        $this->mcpClient('POST', '/oauth/token', [
+            'grant_type' => 'refresh_token',
+            'client_id' => $tokens['client_id'],
+            'refresh_token' => $tokens['refresh_token'],
+        ])->assertOk();
+    }
 }

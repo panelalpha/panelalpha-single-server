@@ -5,7 +5,6 @@ namespace PanelAlpha\ClientArea\Http\Requests\Mcp;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Http\FormRequest;
 use PanelAlpha\ApiKeys\ExpiresIn;
-use PanelAlpha\ClientArea\Contracts\UserApiPolicy;
 use PanelAlpha\ClientArea\Http\Requests\RefusesUnknownFields;
 use PanelAlpha\ClientArea\Http\Requests\UserApi\LimitsToProjects;
 use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiProjectRules;
@@ -13,6 +12,7 @@ use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
 use PanelAlpha\ClientArea\Mcp\McpProjectScope;
 use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\UserApiKind;
 
 /**
@@ -30,22 +30,22 @@ final class McpTokenRequest extends FormRequest
      * `POST /user-api/tokens` with kind `mcp`: while MCP is off for the user
      * (the panel's switch or the plan) no key is made.
      */
-    public function authorize(UserApiPolicy $policy): bool
+    public function authorize(UserApiAccess $access): bool
     {
         $user = $this->panelUser();
 
-        return $user !== null && $policy->enabled($user, UserApiKind::MCP);
+        return $user !== null && $access->issueRefusal($user, UserApiKind::MCP) === null;
     }
 
     /**
-     * A user MCP is off for only because their service is suspended or not
-     * active is told so, as `<panel>/mcp` itself and a REST key answer them;
-     * any other reason keeps the generic message.
+     * A user MCP is off for because the panel's switch is off, or their
+     * service is suspended or not active, is told so, as `<panel>/mcp` itself
+     * and a REST key answer them; any other reason keeps the generic message.
      */
     protected function failedAuthorization(): void
     {
         $user = $this->panelUser();
-        $refusal = $user === null ? null : app(UserApiPolicy::class)->refusal($user, UserApiKind::MCP);
+        $refusal = $user === null ? null : app(UserApiAccess::class)->issueRefusal($user, UserApiKind::MCP);
 
         throw new AuthorizationException(McpTurnedOff::forUser($refusal));
     }

@@ -224,6 +224,60 @@ class McpOAuthTest extends TestCase
     }
 
     /**
+     * A denied request forgets the choice the user saved for it: the next
+     * request starts from nothing and needs a fresh choice before it is approved.
+     */
+    public function test_denying_forgets_the_choice_saved_for_the_request(): void
+    {
+        $clientId = $this->registerClient();
+        $this->actingAs(User::factory()->create());
+        $this->mcpClient('GET', $this->authorizeUri($clientId));
+        $pending = $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertOk();
+        $this->choose((string) $pending->json('data.auth_token'), ['projects' => null, 'access' => 'read', 'areas' => ['projects']])->assertNoContent();
+
+        $this->consent('POST', '/oauth/authorize', [
+            '_method' => 'DELETE',
+            '_token' => (string) $pending->json('data.csrf_token'),
+            'auth_token' => (string) $pending->json('data.auth_token'),
+        ])->assertRedirect();
+        $this->assertSame(0, McpOAuthGrant::query()->count());
+
+        $this->mcpClient('GET', $this->authorizeUri($clientId));
+        $next = $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertOk();
+        $this->assertSame('full', $next->json('data.chosen.access'));
+        $answer = $this->consent('POST', '/oauth/authorize', [
+            '_token' => (string) $next->json('data.csrf_token'),
+            'auth_token' => (string) $next->json('data.auth_token'),
+        ]);
+        $answer->assertForbidden();
+        $this->assertSame(OAuthApproveNeedsChoice::NO_CHOICE, $answer->json('message'));
+    }
+
+    /**
+     * Denying a new request of a client the user connected before, without
+     * a new choice, leaves the connection as it is.
+     */
+    public function test_denying_a_new_request_keeps_a_working_connection(): void
+    {
+        $user = User::factory()->create();
+        $tokens = $this->tokens($user);
+        $this->mcp((string) $tokens['access_token'], self::INITIALIZE)->assertOk();
+
+        $this->actingAs($user);
+        $this->mcpClient('GET', $this->authorizeUri((string) $tokens['client_id']).'&prompt=consent');
+        $pending = $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertOk();
+        $this->consent('POST', '/oauth/authorize', [
+            '_method' => 'DELETE',
+            '_token' => (string) $pending->json('data.csrf_token'),
+            'auth_token' => (string) $pending->json('data.auth_token'),
+        ])->assertRedirect();
+        $this->app['auth']->forgetGuards();
+
+        $this->assertSame(1, McpOAuthGrant::query()->count());
+        $this->mcp((string) $tokens['access_token'], self::INITIALIZE)->assertOk();
+    }
+
+    /**
      * The consent page decides what the key may do: an approve without the
      * user's saved choice gets no code, even with the user's cookie.
      */
@@ -243,6 +297,31 @@ class McpOAuthTest extends TestCase
         $this->assertSame(OAuthApproveNeedsChoice::NO_CHOICE, $answer->json('message'));
         $this->assertNull($answer->headers->get('Location'));
         $this->assertSame(0, McpOAuthGrant::query()->count());
+    }
+
+    /**
+     * The pending request belongs to the user it was made for: another user
+     * signing in to the same browser neither sees it nor approves it.
+     */
+    public function test_a_request_made_for_another_user_is_dropped(): void
+    {
+        $clientId = $this->registerClient();
+        $this->actingAs(User::factory()->create());
+        $this->mcpClient('GET', $this->authorizeUri($clientId));
+        $pending = $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertOk();
+        $this->choose((string) $pending->json('data.auth_token'), ['projects' => null, 'access' => 'full', 'areas' => (array) $pending->json('data.chosen.areas')])
+            ->assertNoContent();
+
+        $this->actingAs(User::factory()->create());
+
+        $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertNotFound();
+        $answer = $this->consent('POST', '/oauth/authorize', [
+            '_token' => (string) $pending->json('data.csrf_token'),
+            'auth_token' => (string) $pending->json('data.auth_token'),
+        ]);
+
+        $this->assertStringNotContainsString('code=', (string) $answer->headers->get('Location'));
+        $this->assertSame(0, UserApiToken::query()->count());
     }
 
     public function test_a_connection_without_a_choice_gets_no_key(): void

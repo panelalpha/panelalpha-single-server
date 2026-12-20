@@ -96,6 +96,25 @@ final class McpOAuthTokens
         );
     }
 
+    /**
+     * Forget the choice the user saved for a request they then denied: a
+     * choice no connection uses yet. A working connection (its key made, or
+     * still on its Engine token) stays.
+     */
+    public function forgetUnusedChoice(string $clientId, int $userId): void
+    {
+        $onEngineToken = McpOAuthEngineToken::query()->where('oauth_client_id', $clientId)->where('user_id', $userId)->exists();
+        if ($onEngineToken) {
+            return;
+        }
+
+        McpOAuthGrant::query()
+            ->where('oauth_client_id', $clientId)
+            ->where('user_id', $userId)
+            ->whereNull('user_api_token_id')
+            ->delete();
+    }
+
     /** What the user last allowed the client, to start the next consent from. */
     public function grantOf(string $clientId, int $userId): ?McpOAuthGrant
     {

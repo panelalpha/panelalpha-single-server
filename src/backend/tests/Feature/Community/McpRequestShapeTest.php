@@ -40,7 +40,7 @@ final class McpRequestShapeTest extends TestCase
 
     private function send(string $body): TestResponse
     {
-        $key = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, 'Claude', null, null)['plain_text_token'];
+        $key = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, uniqid('Claude '), null, null)['plain_text_token'];
 
         // CA: src/frontend/client-area/src/entities/api-access/api-access.api.ts:31 (new: an AI client calls the panel's MCP server with its key)
         return $this->call('POST', '/mcp', [], [], [], [

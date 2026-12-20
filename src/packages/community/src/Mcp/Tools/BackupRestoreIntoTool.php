@@ -5,6 +5,7 @@ namespace PanelAlpha\Community\Mcp\Tools;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
+use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
 use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -15,7 +16,9 @@ use Throwable;
  * `POST /projects/{username}/backups/{id}/restore-into`.
  *
  * The answer's `data.id` is the panel's project id, not the Engine's, so the
- * new project is mirrored right away (a failed mirror leaves `null`).
+ * new project is mirrored right away (a failed mirror leaves `null`). The new
+ * project is outside any project limit, so a token limited to some projects
+ * may not call it, as it may not call `project_create_from_backup`.
  */
 final class BackupRestoreIntoTool extends EngineTool
 {
@@ -44,6 +47,7 @@ final class BackupRestoreIntoTool extends EngineTool
 
     protected function call(McpToolCall $call): NativeAnswer
     {
+        UserApiAccess::assertNotProjectLimited($call->token, self::NAME);
         $answer = parent::call($call);
         $created = Payload::object($answer->data['data'] ?? null);
         if ($answer->status < 200 || $answer->status >= 300 || $call->project === null || $created === []) {

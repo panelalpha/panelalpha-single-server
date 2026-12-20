@@ -52,9 +52,7 @@ final class OAuthApproveNeedsChoice
             return response()->json(['message' => McpTurnedOff::USER_MESSAGE], 403);
         }
 
-        // The code is issued to the user the request was made for.
-        $userId = Payload::int($pending[2]->getUser()?->getIdentifier()) ?? Payload::int($user->getAuthIdentifier()) ?? 0;
-        $grant = $this->connections->grantOf($pending[2]->getClient()->getIdentifier(), $userId);
+        $grant = $this->connections->grantOf($pending[2]->getClient()->getIdentifier(), Payload::int($user->getAuthIdentifier()) ?? 0);
         if ($grant === null) {
             return response()->json(['message' => self::NO_CHOICE], 403);
         }

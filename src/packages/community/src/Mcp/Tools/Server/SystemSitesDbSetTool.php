@@ -36,16 +36,25 @@ final class SystemSitesDbSetTool extends AccountEngineTool
             'description' => 'Sets the cache sizes of the shared MariaDB for hosted PHP sites (e.g. 64M) and restarts it: every hosted PHP site loses its database for a few seconds, so ask the operator first. null restores a default. Refused 403 for a project-scoped token.',
             'inputSchema' => self::input([
                 'innodb_buffer_pool_size' => [
-                    'description' => 'At least 8M; default 32M. Example: 64M.',
-                    'type' => 'string',
+                    'description' => 'At least 8M; default 32M. null restores the default. Example: 64M.',
+                    'type' => [
+                        'string',
+                        'null',
+                    ],
                 ],
                 'key_buffer_size' => [
-                    'description' => 'At least 1M; default 8M. Example: 8M.',
-                    'type' => 'string',
+                    'description' => 'At least 1M; default 8M. null restores the default. Example: 8M.',
+                    'type' => [
+                        'string',
+                        'null',
+                    ],
                 ],
                 'aria_pagecache_buffer_size' => [
-                    'description' => 'At least 1M; default 8M. Example: 8M.',
-                    'type' => 'string',
+                    'description' => 'At least 1M; default 8M. null restores the default. Example: 8M.',
+                    'type' => [
+                        'string',
+                        'null',
+                    ],
                 ],
             ], []),
             'annotations' => self::annotations(idempotent: true),
