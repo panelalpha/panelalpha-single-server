@@ -15,6 +15,7 @@ use PanelAlpha\ClientArea\UserApi\Tools\AccountEngineTool;
 use PanelAlpha\ClientArea\UserApi\Tools\McpTool;
 use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
 use PanelAlpha\ClientArea\UserApi\Tools\ProjectToolRoutes;
+use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\UserApiRefusal;
 
 /**
@@ -37,7 +38,7 @@ final class ServerToolController extends Controller
         $call = ApiKeyGate::callOf($request);
         $token = $call === null ? null : UserApiToken::query()->whereKey($call->key->getKey())->first();
         if ($token?->projects !== null) {
-            return response()->json(['message' => 'This token is limited to some projects, so it may not call '.Payload::string($class::NAME).'.'], 403);
+            return response()->json(['message' => sprintf(UserApiAccess::PROJECT_LIMITED, Payload::string($class::NAME))], 403);
         }
 
         $body = ProjectToolRoutes::body($request);

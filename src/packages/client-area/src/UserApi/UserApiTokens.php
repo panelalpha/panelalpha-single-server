@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\UserApi;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Carbon;
@@ -71,7 +72,7 @@ final class UserApiTokens
      * @param  list<string>|null  $projects  null: every project the user reaches
      * @return array<string, mixed> the presented key with its `plain_text_token`
      *
-     * @throws ValidationException when the user already holds the most keys of the kind
+     * @throws ValidationException when the user already holds the most keys of the kind, or a working key of that name
      */
     public function create(PanelUser $user, string $kind, string $name, ?array $permissions, ?string $expiresIn, ?array $projects = null, ?string $oauthClientId = null): array
     {
@@ -100,12 +101,12 @@ final class UserApiTokens
      */
     private function issueCounted(PanelUser $user, string $kind, string $name, ?array $permissions, ?string $expiresIn, ?array $projects, ?string $oauthClientId): array
     {
-        // An expired key no longer works, so it does not hold a place either.
-        $live = UserApiToken::query()->ofUser($user->getAuthIdentifier())->ofKind($kind)->whereNull('revoked_at')->madeByOAuth(false)
-            ->where(static fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
-            ->count();
+        $live = self::live($user, $kind)->madeByOAuth(false)->count();
         if ($oauthClientId === null && $live >= self::MAX_PER_KIND) {
             throw ValidationException::withMessages(['name' => ['You already have '.self::MAX_PER_KIND.' tokens of this kind; revoke or delete one first.']]);
+        }
+        if ($oauthClientId === null) {
+            self::refuseTakenName($user, $kind, $name);
         }
         if (! $user instanceof Model) {
             throw new \LogicException('A user API key belongs to the panel\'s user model.');
@@ -122,13 +123,43 @@ final class UserApiTokens
     }
 
     /**
+     * A name one of the user's working keys of the kind has, compared trimmed
+     * and in any case: the name is the only handle the key list, the revoke
+     * picker and the activity log show. A key an OAuth client's approval
+     * makes is named after the client, so it is not refused.
+     *
+     * @throws ValidationException
+     */
+    private static function refuseTakenName(PanelUser $user, string $kind, string $name): void
+    {
+        $wanted = mb_strtolower(trim($name));
+        $taken = self::live($user, $kind)->pluck('name')
+            ->contains(static fn (mixed $other): bool => mb_strtolower(trim(Payload::string($other))) === $wanted);
+        if ($taken) {
+            throw ValidationException::withMessages(['name' => [Payload::string(__('client-area::general.api_key_name_taken', ['name' => trim($name)]))]]);
+        }
+    }
+
+    /**
+     * The user's keys of a kind that still work: an expired or revoked key
+     * holds no place.
+     *
+     * @return Builder<UserApiToken>
+     */
+    private static function live(PanelUser $user, string $kind): Builder
+    {
+        return UserApiToken::query()->ofUser($user->getAuthIdentifier())->ofKind($kind)->whereNull('revoked_at')
+            ->where(static fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()));
+    }
+
+    /**
      * @param  list<string>|null  $permissions
      * @return array<string, mixed>
      */
     public function updatePermissions(PanelUser $user, int $id, ?array $permissions): array
     {
         $token = $this->changeable($user, $id);
-        $this->keys->changeAbilities($token, self::limited(Abilities::of($token), $token->kind, $permissions));
+        $this->keys->updateAbilities($token, static fn (Abilities $abilities): Abilities => self::limited($abilities, $token->kind, $permissions));
 
         return self::present($token->refresh());
     }
@@ -150,7 +181,7 @@ final class UserApiTokens
         if ($token->oauth_client_id !== null) {
             throw ValidationException::withMessages(['projects' => ['This token belongs to an OAuth connection: choose its projects when you connect the client again.']]);
         }
-        $this->keys->changeAbilities($token, Abilities::of($token)->withProjects($projects === null ? null : array_values(array_unique($projects))));
+        $this->keys->updateAbilities($token, static fn (Abilities $abilities): Abilities => $abilities->withProjects($projects === null ? null : array_values(array_unique($projects))));
 
         return self::present($token->refresh());
     }

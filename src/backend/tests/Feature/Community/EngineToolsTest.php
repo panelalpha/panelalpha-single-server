@@ -233,7 +233,7 @@ final class EngineToolsTest extends TestCase
 
     public function test_a_bad_or_expired_user_api_key_is_still_refused_with_401(): void
     {
-        $expired = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, 'CI', null, '1h')['plain_text_token'];
+        $expired = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, uniqid('CI '), null, '1h')['plain_text_token'];
         $this->travel(2)->hours();
 
         foreach (['Bearer 1|not-a-key', 'Bearer '.$expired] as $authorization) {
@@ -496,6 +496,27 @@ final class EngineToolsTest extends TestCase
         $response->assertStatus(202)->assertJsonPath('data.id', $created->id)->assertJsonPath('data.username', 'shop2');
     }
 
+    public function test_a_token_limited_to_some_projects_makes_no_project_from_a_backup(): void
+    {
+        Http::fake();
+        $mcp = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, uniqid('Claude '), null, null, ['site1'])['plain_text_token'];
+        $rest = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, uniqid('CI '), null, null, ['site1'])['plain_text_token'];
+        $refusal = 'This token is limited to some projects, so it may not call backup_restore_into.';
+
+        $result = $this->toolCall($mcp, 'backup_restore_into', ['name' => 'site1', 'id' => 5, 'new_name' => 'shop2']);
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString($refusal, $this->text($result));
+        $this->app['auth']->forgetGuards();
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:142 (new: an API or MCP caller restores into a new project; the SPA restores in place only)
+        $this->postJson('/api/projects/1/backups/5/restore-into', ['new_name' => 'shop2'], ['Authorization' => 'Bearer '.$rest])
+            ->assertForbidden()
+            // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:56-57 (new: the refusal's message, as the MCP tool answers it)
+            ->assertJsonPath('message', $refusal);
+
+        Http::assertNothingSent();
+        $this->assertNull(Application::query()->where('engine_username', 'shop2')->first());
+    }
+
     public function test_a_failed_mirror_refresh_does_not_turn_the_password_write_into_an_error(): void
     {
         Http::fake([
@@ -644,6 +665,62 @@ final class EngineToolsTest extends TestCase
     }
 
     /**
+     * A field the tool declares nullable (`null switches it off`, `null for the
+     * default`) reaches the Engine as null, over REST and MCP alike.
+     */
+    public function test_a_nullable_field_sent_as_null_reaches_the_engine_as_null(): void
+    {
+        Http::fake([
+            // Engine: core/app/Http/Controllers/SystemBackupSettingsController.php:77 -> update(), the settings as stored
+            'engine.example.com/api/system/backup-settings' => Http::response(['data' => ['nice' => null, 'ionice_class' => null]]),
+            // Engine: core/app/Http/Controllers/SystemEngineAddressController.php:79 -> answer(), the address settings now
+            'engine.example.com/api/system/engine-address' => Http::response(['data' => ['cert_domain' => null, 'cert_email' => null, 'default_tunnel' => null]]),
+            // Engine: core/app/Http/Controllers/SystemPrewarmController.php:78 -> answer(), the prewarm settings now
+            'engine.example.com/api/system/prewarm' => Http::response(['data' => ['images' => []]]),
+            // Engine: core/app/Http/Controllers/SystemSitesDbController.php:80 -> answer(), the cache sizes now
+            'engine.example.com/api/system/sites-db' => Http::response(['data' => [], 'recreated' => true]),
+        ]);
+        $rest = ['Authorization' => 'Bearer '.$this->restKey()];
+
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->putJson('/api/server/system/backup-settings', ['ionice_class' => null], $rest)->assertOk();
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->putJson('/api/server/system/prewarm', ['images' => null], $rest)->assertOk();
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->putJson('/api/server/system/sites-db', ['innodb_buffer_pool_size' => null], $rest)->assertOk();
+        $result = $this->toolCall($this->key(), 'system_engine_address_set', ['cert_domain' => null]);
+
+        $this->assertFalse($result['isError'], $this->text($result));
+        foreach ([
+            'backup-settings' => ['ionice_class' => null],
+            'prewarm' => ['images' => null],
+            'sites-db' => ['innodb_buffer_pool_size' => null],
+            'engine-address' => ['cert_domain' => null],
+        ] as $setting => $body) {
+            Http::assertSent(static fn (Request $request): bool => $request->url() === self::ENGINE.'/system/'.$setting
+                && $request->method() === 'PUT'
+                && $request->data() === $body);
+        }
+    }
+
+    /**
+     * An optional field the tool does not declare nullable, sent as null, is
+     * left out as if not sent, so the tool's default still applies.
+     */
+    public function test_a_field_that_takes_no_null_sent_as_null_keeps_its_default(): void
+    {
+        Http::fake([
+            // Engine: core/app/Http/Controllers/ModsecController.php:354 -> tailAuditLogFile(), the newest entries
+            'engine.example.com/api/modsec/audit-log/files/*' => Http::response(['data' => []]),
+        ]);
+
+        $result = $this->toolCall($this->key(), 'modsec_audit_log_tail', ['filename' => 'audit.log', 'limit' => null]);
+
+        $this->assertFalse($result['isError'], $this->text($result));
+        Http::assertSent(static fn (Request $request): bool => $request->url() === self::ENGINE.'/modsec/audit-log/files/audit.log/tail?limit=10');
+    }
+
+    /**
      * A server tool's `name` is its own field (`backup_container_create`: the
      * new store's name), never asked for as the project's username.
      */
@@ -664,8 +741,8 @@ final class EngineToolsTest extends TestCase
 
     public function test_a_key_limited_to_some_projects_reaches_no_server_tool(): void
     {
-        $rest = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, 'CI', null, null, ['site1'])['plain_text_token'];
-        $mcp = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, 'Claude', null, null, ['site1'])['plain_text_token'];
+        $rest = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, uniqid('CI '), null, null, ['site1'])['plain_text_token'];
+        $mcp = (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, uniqid('Claude '), null, null, ['site1'])['plain_text_token'];
 
         $this->getJson('/api/server/firewall/status', ['Authorization' => 'Bearer '.$rest])->assertForbidden();
         $this->assertStringContainsString('limited to some projects', $this->text($this->toolCall($mcp, 'firewall_status', [])));
@@ -955,7 +1032,7 @@ final class EngineToolsTest extends TestCase
      */
     private function restKey(?array $operations = null): string
     {
-        return (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, 'CI', $operations, null)['plain_text_token'];
+        return (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::REST, uniqid('CI '), $operations, null)['plain_text_token'];
     }
 
     /**
@@ -965,7 +1042,7 @@ final class EngineToolsTest extends TestCase
      */
     private function key(?array $tools = null): string
     {
-        return (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, 'Claude', $tools, null)['plain_text_token'];
+        return (string) app(UserApiTokens::class)->create($this->owner, UserApiKind::MCP, uniqid('Claude '), $tools, null)['plain_text_token'];
     }
 
     /**

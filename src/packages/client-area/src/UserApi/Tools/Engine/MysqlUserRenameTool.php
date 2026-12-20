@@ -2,7 +2,7 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
-use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\WordPressConstants;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
@@ -72,6 +72,6 @@ final class MysqlUserRenameTool extends EngineTool
             $name = $prefix !== '' && str_starts_with($given, $prefix) ? $given : $prefix.$given;
         }
 
-        ServerAccountService::setWordPressConstant($project, 'DB_USER', $name);
+        WordPressConstants::set($project, 'DB_USER', $name);
     }
 }

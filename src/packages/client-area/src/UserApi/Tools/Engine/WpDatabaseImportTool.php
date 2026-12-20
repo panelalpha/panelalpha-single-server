@@ -20,6 +20,9 @@ final class WpDatabaseImportTool extends EngineTool
 
     public const bool DELETES = true;
 
+    /** It throws away for good what it replaces or removes: `confirm` is required ({@see McpTool::requiresConfirmation()}). */
+    public const bool CONFIRMS = true;
+
     public const string ENGINE_PATH = '/projects/{username}/wp/database/import';
 
     public const int ENGINE_TIMEOUT_SECONDS = 50;

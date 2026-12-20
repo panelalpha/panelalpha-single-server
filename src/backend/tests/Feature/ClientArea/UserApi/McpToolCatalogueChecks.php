@@ -63,7 +63,7 @@ trait McpToolCatalogueChecks
             $removes = $class::DELETES && ($class::METHOD === 'DELETE' || (\defined($class.'::CONFIRMS') && \constant($class.'::CONFIRMS') === true));
             $this->assertSame($removes, $confirms($class::NAME), $class::NAME);
         }
-        foreach (['project_delete', 'backup_delete', 'backup_restore', 'file_delete', 'label_delete'] as $name) {
+        foreach (['project_delete', 'backup_delete', 'backup_restore', 'file_delete', 'label_delete', 'wp_database_import', 'service_cancel'] as $name) {
             if ($catalogue->classOf($name) !== null) {
                 $this->assertTrue($confirms($name), $name);
             }

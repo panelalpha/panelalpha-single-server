@@ -71,7 +71,7 @@ final class PanelToolRunner
             $this->access->assertProjectAllowed($token, $project);
             $this->access->assertProjectOperation($user, $project, $kind, $tool, $class::area(), Payload::string($class::ACCESS));
         } elseif ($token->projects !== null && ! in_array($tool, self::LIMITED_ACCOUNT_TOOLS, true)) {
-            throw UserApiRefusal::forbidden("This token is limited to some projects, so it may not call {$tool}.");
+            throw UserApiRefusal::forbidden(sprintf(UserApiAccess::PROJECT_LIMITED, $tool));
         } else {
             // Another user's service is the route's to refuse, as it is the browser's.
             $service = Payload::int($arguments['service_id'] ?? null);

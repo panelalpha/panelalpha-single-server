@@ -16,7 +16,7 @@ final class DomainLogListTool extends EngineTool
 
     public const string METHOD = 'GET';
 
-    public const string ACCESS = 'read';
+    public const string ACCESS = 'secret';
 
     public const string ENGINE_PATH = '/projects/{username}/domains/{domain}/log-files';
 

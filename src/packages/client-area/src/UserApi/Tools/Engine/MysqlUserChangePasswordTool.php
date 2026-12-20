@@ -2,7 +2,7 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
-use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\WordPressConstants;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
@@ -63,6 +63,6 @@ final class MysqlUserChangePasswordTool extends EngineTool
 
     protected function followInWordPress(Application $project, McpToolCall $call, NativeAnswer $answer): void
     {
-        ServerAccountService::setWordPressConstant($project, 'DB_PASSWORD', Payload::string($call->arguments['password'] ?? ''));
+        WordPressConstants::set($project, 'DB_PASSWORD', Payload::string($call->arguments['password'] ?? ''));
     }
 }

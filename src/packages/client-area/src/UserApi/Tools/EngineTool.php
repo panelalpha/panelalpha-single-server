@@ -209,7 +209,9 @@ abstract class EngineTool extends McpTool
 
     /**
      * The Engine's fields of the arguments given, with the defaults of those
-     * left out.
+     * left out. A null given is sent as null: {@see ToolArguments} has already
+     * left out every null the tool's schema does not take, so the ones left
+     * are a field's documented "null switches it off".
      *
      * @param  array<string, string>  $map  Engine name => argument
      * @param  array<string, mixed>  $arguments
@@ -219,7 +221,7 @@ abstract class EngineTool extends McpTool
     {
         /** @var array<string, mixed> $defaults */
         $defaults = static::DEFAULTS;
-        $given = array_filter(array_intersect_key($arguments, array_flip($map)), static fn (mixed $value): bool => $value !== null);
+        $given = array_intersect_key($arguments, array_flip($map));
         $engineNameOf = array_flip($map);
         $fields = array_combine(array_map(static fn (string $argument): string => $engineNameOf[$argument], array_keys($given)), array_values($given));
 

@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\WordPressConstants;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
@@ -27,7 +28,7 @@ trait FollowsWordPressDatabaseUser
         $siteUser = null;
         if ($project !== null && $user !== null && $project->type === Application::TYPE_WORDPRESS) {
             try {
-                $siteUser = ServerAccountService::wordPressConstant($project, 'DB_USER');
+                $siteUser = WordPressConstants::get($project, 'DB_USER');
             } catch (Throwable $e) {
                 // No readable wp-config.php (WordPress not installed, or
                 // broken): the user is changed alone, as before.

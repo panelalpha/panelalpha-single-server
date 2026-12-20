@@ -111,7 +111,7 @@ final class FreeUserApiTest extends TestCase
     {
         $this->actingAs($this->owner);
 
-        foreach (["CI\u{0}byte", "\u{1B}[31mred", "\u{202E}", "a\u{2066}b", "tab\there"] as $name) {
+        foreach (["CI\u{0}byte", "\u{1B}[31mred", "\u{202E}", "a\u{2066}b", "tab\there", "\u{200C}", "d\u{200B}up", "du\u{200C}p", "du\u{200D}p", "d\u{2060}up", "d\u{FEFF}up", "du\u{00AD}p", "a\u{061C}b", "\u{180E}", "d\u{206A}up", "du\u{FFF9}p", "d\u{E0041}up", "d\u{034F}up", "\u{115F}", "du\u{1160}p", "\u{3164}", "d\u{FFA0}up"] as $name) {
             foreach (['rest', 'mcp'] as $kind) {
                 // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
                 $this->postJson('/api/user-api/tokens', ['kind' => $kind, 'name' => $name])
@@ -124,7 +124,52 @@ final class FreeUserApiTest extends TestCase
         // Letters of any script, emoji and plain punctuation are names as before.
         // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
         $this->postJson('/api/user-api/tokens', ['kind' => 'mcp', 'name' => "Zażółć – עברית 🚀 (CI/CD)"])->assertCreated();
-        $this->assertSame(1, UserApiToken::query()->count());
+        // An emoji joined with a zero-width joiner is one picture.
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+        $this->postJson('/api/user-api/tokens', ['kind' => 'mcp', 'name' => "Dev \u{1F469}\u{200D}\u{1F4BB}"])->assertCreated();
+        // A subdivision flag is a black flag followed by tag characters.
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+        $this->postJson('/api/user-api/tokens', ['kind' => 'mcp', 'name' => "Glasgow \u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"])->assertCreated();
+        $this->assertSame(3, UserApiToken::query()->count());
+    }
+
+    /**
+     * Two working keys of one kind with the same name could not be told apart in the key list, the revoke picker
+     * or the activity log.
+     */
+    public function test_a_key_name_the_user_already_has_for_a_working_key_of_the_kind_is_refused(): void
+    {
+        $this->actingAs($this->owner);
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+        $first = $this->postJson('/api/user-api/tokens', ['kind' => 'rest', 'name' => 'Deploy CI'])->assertCreated()->json('data.id');
+
+        foreach (['Deploy CI', 'deploy ci', '  DEPLOY CI '] as $name) {
+            // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+            $this->postJson('/api/user-api/tokens', ['kind' => 'rest', 'name' => $name])
+                ->assertStatus(422)
+                // CA reads: src/frontend/client-area/src/entities/api-access/ui/ApiTokenModal.vue:82 (the error under the name field)
+                ->assertJsonPath('errors.name.0', 'You already have a key named "'.trim($name).'". Choose another name.');
+        }
+
+        // Another user, or the other kind, may use the name.
+        $this->actingAs(User::factory()->create());
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+        $this->postJson('/api/user-api/tokens', ['kind' => 'rest', 'name' => 'Deploy CI'])->assertCreated();
+        $this->actingAs($this->owner);
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+        $this->postJson('/api/user-api/tokens', ['kind' => 'mcp', 'name' => 'Deploy CI'])->assertCreated();
+        // The Connect AI route makes MCP keys of the same list.
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77 (new: the Connect AI route)
+        $this->postJson('/api/mcp-tokens', ['name' => 'deploy ci'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/api-access/ui/ApiTokenModal.vue:82 (the error under the name field)
+            ->assertJsonValidationErrors('name');
+
+        // A revoked key no longer holds its name.
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:174 (new: Revoke)
+        $this->putJson("/api/user-api/tokens/{$first}/revoke")->assertOk();
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
+        $this->postJson('/api/user-api/tokens', ['kind' => 'rest', 'name' => 'Deploy CI'])->assertCreated();
     }
 
     public function test_a_rest_key_calls_the_client_areas_own_routes_as_its_user(): void
@@ -448,14 +493,15 @@ final class FreeUserApiTest extends TestCase
     }
 
     /**
-     * A key of the owner; its plain text.
+     * A key of the owner, under a name of its own; its plain text.
      *
      * @param  list<string>|null  $permissions
      */
     private function key(string $kind, ?array $permissions = null): string
     {
+        $name = 'CI '.(UserApiToken::query()->count() + 1);
         // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: Settings → API calls the user token routes; its SPA is built against them)
-        $created = $this->actingAs($this->owner)->postJson('/api/user-api/tokens', ['kind' => $kind, 'name' => 'CI', ...($permissions === null ? [] : ['permissions' => $permissions])])->assertCreated();
+        $created = $this->actingAs($this->owner)->postJson('/api/user-api/tokens', ['kind' => $kind, 'name' => $name, ...($permissions === null ? [] : ['permissions' => $permissions])])->assertCreated();
         $this->app['auth']->forgetGuards();
 
         // CA reads: src/frontend/client-area/src/entities/user-api/user-api.api.ts:147 (new: the API tab shows the key once)

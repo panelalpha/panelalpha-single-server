@@ -99,6 +99,7 @@ final class ApiPrivilegeMap
         'wp-cache' => 'wordpress.clear_cache',
         'wp-core' => 'wordpress.update',
         'wp-debug' => 'wordpress.manage_debug_mode',
+        'wp-edge-cache' => 'wordpress.manage_edge_cache',
         'wp-indexing' => 'wordpress.manage_search_engine_indexing',
         'wp-logs' => 'wordpress.view_logs',
         'wp-maintenance' => 'wordpress.manage_maintenance_mode',
