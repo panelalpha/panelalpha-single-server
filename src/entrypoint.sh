@@ -415,6 +415,17 @@ fi
 if [[ -n "${PANELALPHA_ENGINE_TOKEN:-}" ]]; then
     follow_engine_setting engine-api-token PANELALPHA_ENGINE_TOKEN "$PANELALPHA_ENGINE_TOKEN"
 fi
+# An Engine that delivers PANELALPHA_ENGINE_URL without PANELALPHA_ENGINE_PUBLIC_URL
+# hands out its public address, so a stored public URL is cleared.
+if [[ -n "${PANELALPHA_ENGINE_PUBLIC_URL:-}" ]]; then
+    follow_engine_setting engine-public-url PANELALPHA_ENGINE_PUBLIC_URL "$PANELALPHA_ENGINE_PUBLIC_URL"
+elif [[ -n "${PANELALPHA_ENGINE_URL:-}" ]] && (cd "$BACKEND_ROOT" && php artisan settings:get engine-public-url >/dev/null 2>&1); then
+    if (cd "$BACKEND_ROOT" && php artisan settings:unset engine-public-url >/dev/null); then
+        echo "[bootstrap] engine-public-url cleared - PANELALPHA_ENGINE_URL is delivered without PANELALPHA_ENGINE_PUBLIC_URL"
+    else
+        echo "[bootstrap] engine-public-url clear failed - check the settings table" >&2
+    fi
+fi
 # --- engine credentials: end ---
 
 # --- engine certificate: start ---

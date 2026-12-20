@@ -78,6 +78,7 @@ if [[ "$1" == "artisan" && "$2" == "settings:get" ]]; then
         engine-api-url) value="${PANELALPHA_TEST_SETTING_ENGINE_URL:-}" ;;
         engine-api-token) value="${PANELALPHA_TEST_SETTING_ENGINE_TOKEN:-}" ;;
         engine-api-ca) value="${PANELALPHA_TEST_SETTING_ENGINE_CA:-}" ;;
+        engine-public-url) value="${PANELALPHA_TEST_SETTING_ENGINE_PUBLIC_URL:-}" ;;
         *) value="" ;;
     esac
     # Mirror the real `settings:get`: a missing key prints the message on
@@ -788,6 +789,42 @@ SH);
         $this->assertStringContainsString('[bootstrap] engine-api-url kept - matches PANELALPHA_ENGINE_URL', $run['output']);
         $this->assertStringContainsString('[bootstrap] engine-api-token kept - matches PANELALPHA_ENGINE_TOKEN', $run['output']);
         $this->assertStringNotContainsString('kept-token', $run['output'], 'the stored token must never be logged');
+    }
+
+    public function test_the_engine_public_url_is_followed(): void
+    {
+        $run = $this->runFragment($this->credentialsBlock(), [
+            'PANELALPHA_ENGINE_URL' => 'https://engine.panelalpha.internal:2011/api',
+            'PANELALPHA_ENGINE_PUBLIC_URL' => 'https://engine.example.com:2011/api',
+            'PANELALPHA_TEST_SETTING_ENGINE_PUBLIC_URL' => 'https://old.example.com:2011/api',
+        ]);
+
+        $this->assertSame(0, $run['code'], $run['output']);
+        $this->assertStringContainsString('artisan settings:set engine-public-url https://engine.example.com:2011/api', $run['calls']);
+        $this->assertStringContainsString('[bootstrap] engine-public-url updated from PANELALPHA_ENGINE_PUBLIC_URL', $run['output']);
+    }
+
+    public function test_the_engine_public_url_is_cleared_when_the_engine_delivers_only_its_url(): void
+    {
+        $run = $this->runFragment($this->credentialsBlock(), [
+            'PANELALPHA_ENGINE_URL' => 'https://engine.example.com:2011/api',
+            'PANELALPHA_TEST_SETTING_ENGINE_URL' => 'https://engine.example.com:2011/api',
+            'PANELALPHA_TEST_SETTING_ENGINE_PUBLIC_URL' => 'https://engine.example.com:2011/api',
+        ]);
+
+        $this->assertSame(0, $run['code'], $run['output']);
+        $this->assertStringContainsString('artisan settings:unset engine-public-url', $run['calls']);
+        $this->assertStringContainsString('[bootstrap] engine-public-url cleared', $run['output']);
+    }
+
+    public function test_a_hand_set_engine_public_url_stays_without_engine_credentials(): void
+    {
+        $run = $this->runFragment($this->credentialsBlock(), [
+            'PANELALPHA_TEST_SETTING_ENGINE_PUBLIC_URL' => 'https://engine.example.com:2011/api',
+        ]);
+
+        $this->assertSame(0, $run['code'], $run['output']);
+        $this->assertStringNotContainsString('engine-public-url', $run['calls'].$run['output']);
     }
 
     public function test_the_first_user_is_created_on_an_empty_database_without_logging_the_password(): void
