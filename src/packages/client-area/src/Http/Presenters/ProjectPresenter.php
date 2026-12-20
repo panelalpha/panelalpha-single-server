@@ -12,6 +12,7 @@ use PanelAlpha\ClientArea\DiskLimits\DiskLimitEnforcer;
 use PanelAlpha\ClientArea\DiskLimits\DiskUse;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Contracts\DiagnosticMode;
+use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Contracts\PanelEdition;
 use PanelAlpha\ClientArea\Contracts\SslOrderStatuses;
 use PanelAlpha\ClientArea\Events\ProjectListPresented;
@@ -178,81 +179,139 @@ final class ProjectPresenter
      */
     public function present(Application $app, Authenticatable $user, ?Collection $stagings = null, int $depth = 0): array
     {
-        /** @var Collection<int, Application> $noStagings */
-        $noStagings = new Collection;
-
         $payload = $app->engine_payload ?? [];
-        $details = Payload::object($payload['details'] ?? null);
-        // The Engine's error text names home/system paths; the detail page must
-        // not leak the raw `/home/…` text either, nor a control panel's own
-        // words (its error ids, the server's login).
-        if (isset($details['error']) && is_string($details['error'])) {
-            $details['error'] = EngineText::forClient(EngineText::sanitize($details['error']));
-        }
-        // The DNS badge's dismiss flag is the panel's (old
-        // `details.dns_alerts_enabled`, default true; `Instances.js:441`).
-        $details['dns_alerts_enabled'] = $app->dns_alerts_enabled !== false;
-        // The site password switch reads a bool, whatever the Engine sent
-        // (Engine `UserResource.php:191`).
-        $details['password_protection'] = ($details['password_protection'] ?? null) === true;
+        $details = $this->clientDetails($app, $payload);
         $config = Payload::object($payload['config'] ?? null);
         $service = $this->services->ofApplication($app);
         // The service's DNS and e-mail servers and the project's zone (none
         // in Community).
         $servers = $this->dnsEmail->projectFields($app, $service);
+        $stagings = $this->presentedStagings($app, $stagings);
+        $this->loadPresentedRelations($app);
 
-        $stagings ??= $app->isStaging() ? $noStagings : $app->stagings;
-        if ($stagings instanceof EloquentCollection) {
-            $stagings->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport']);
-
-            // Hand the parent down so a staging's push mapping needs no query.
-            if (! $app->isStaging()) {
-                $stagings->each->setRelation('stagingOf', $app);
-            }
-        }
-
-        // A detail page must not query per app or staging: load everything the
-        // presenter reads up front. The installation state is
-        // the Engine's and queries nothing.
-        $app->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport']);
-
-        // A staging's push state is derived from its parent; one query is
-        // fine on a detail page, and lists loaded the relation up front.
-        if ($app->isStaging()) {
-            $app->loadMissing('stagingOf');
-        }
-
-        $domain = (string) ($app->domain ?? '');
-        $name = StagingService::displayName($app);
-        $status = $app->status;
         $createdAt = $app->engine_created_at?->toJSON() ?? Payload::nullableString($payload['created_at'] ?? null);
-
-        $domainNames = Payload::strings($payload['domain_names'] ?? null);
         $ipv4 = $this->ipv4($config);
         $git = $this->gitRepository($app, $details);
         // Raw Engine details (before the sanitised `error` / dns flag) feed the
         // shared homedir / mysql prefix / ip derivation.
         $accountDerived = $this->accountDerived($app, $config, Payload::object($payload['details'] ?? null), $ipv4);
-
-        $appType = $this->appType($app, Payload::object($payload));
+        $appType = $app->presentedType();
         $credentials = AppCredentials::pointer($app);
         $sharing = $this->sharing->describe($app, $user);
         $privileges = $this->access->privileges($user, $app);
-        // The records and the verification the domain dialogs show are the
-        // service's (old `InstanceResource::getDnsVerificationSettings()`): the
-        // plan's in the paid editions, the single server's A record here.
-        $dnsSettings = Payload::object(Payload::object($this->onboarding->homeFields($service)['onboarding'] ?? null)['dns_settings'] ?? null);
+        $dnsSettings = $this->dnsSettings($service);
+
+        return [
+            ...$this->identityFields($app, $user, $appType, $details, $createdAt, $stagings, $depth),
+            ...$this->ownershipFields($app, $sharing, $servers),
+            ...$this->accountFields($app, $service, $privileges, $createdAt, array_merge($details, $accountDerived)),
+            ...$this->usageFields($app, $payload, $details, $service),
+            ...$this->stateFields($app, $details, $stagings, $servers),
+            'server_settings' => $this->serverSettings($app),
+            'plan_settings' => $this->planSettings($service, $servers),
+            ...$this->hostFields($service, $dnsSettings, $ipv4, Payload::strings($payload['domain_names'] ?? null), $servers),
+            ...$this->appFields($app, $user, $payload, $appType, $git, $credentials, $sharing, $privileges),
+        ];
+    }
+
+    /**
+     * The Engine details as the Client Area may see them.
+     *
+     * The Engine's error text names home/system paths; the detail page must
+     * not leak the raw `/home/…` text either, nor a control panel's own
+     * words (its error ids, the server's login). The DNS badge's dismiss flag
+     * is the panel's (old `details.dns_alerts_enabled`, default true;
+     * `Instances.js:441`). The site password switch reads a bool, whatever
+     * the Engine sent (Engine `UserResource.php:191`).
+     *
+     * @param  array<string, mixed>  $payload  the mirrored Engine project
+     * @return array<string, mixed>
+     */
+    private function clientDetails(Application $app, array $payload): array
+    {
+        $details = Payload::object($payload['details'] ?? null);
+        if (isset($details['error']) && is_string($details['error'])) {
+            $details['error'] = EngineText::forClient(EngineText::sanitize($details['error']));
+        }
+        $details['dns_alerts_enabled'] = $app->dns_alerts_enabled !== false;
+        $details['password_protection'] = ($details['password_protection'] ?? null) === true;
+
+        return $details;
+    }
+
+    /**
+     * The stagings to present inside the project, with what the presenter
+     * reads loaded; the parent is handed down so a staging's push mapping
+     * needs no query.
+     *
+     * @param  Collection<int, Application>|null  $stagings  null = load from the relation
+     * @return Collection<int, Application>
+     */
+    private function presentedStagings(Application $app, ?Collection $stagings): Collection
+    {
+        /** @var Collection<int, Application> $noStagings */
+        $noStagings = new Collection;
+        $stagings ??= $app->isStaging() ? $noStagings : $app->stagings;
+        if ($stagings instanceof EloquentCollection) {
+            $stagings->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport']);
+            if (! $app->isStaging()) {
+                $stagings->each->setRelation('stagingOf', $app);
+            }
+        }
+
+        return $stagings;
+    }
+
+    /**
+     * A detail page must not query per app or staging: load everything the
+     * presenter reads up front. The installation state is the Engine's and
+     * queries nothing. A staging's push state is derived from its parent;
+     * one query is fine on a detail page, and lists loaded the relation up
+     * front.
+     */
+    private function loadPresentedRelations(Application $app): void
+    {
+        $app->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport']);
+        if ($app->isStaging()) {
+            $app->loadMissing('stagingOf');
+        }
+    }
+
+    /**
+     * The records and the verification the domain dialogs show are the
+     * service's (old `InstanceResource::getDnsVerificationSettings()`): the
+     * plan's in the paid editions, the single server's A record here.
+     *
+     * @return array<string, mixed>
+     */
+    private function dnsSettings(HostingService $service): array
+    {
+        return Payload::object(Payload::object($this->onboarding->homeFields($service)['onboarding'] ?? null)['dns_settings'] ?? null);
+    }
+
+    /**
+     * What the project is and where it stands: `id` to `version`.
+     *
+     * @param  array<string, mixed>  $details
+     * @param  Collection<int, Application>  $stagings
+     * @return array<string, mixed>
+     */
+    private function identityFields(Application $app, Authenticatable $user, string $appType, array $details, ?string $createdAt, Collection $stagings, int $depth): array
+    {
+        $domain = (string) ($app->domain ?? '');
+        /** @var Collection<int, Application> $noStagings */
+        $noStagings = new Collection;
 
         return [
             'id' => $app->id,
             'type' => $appType,
             'app_type' => $appType,
-            'source' => $this->source($app, $details),
-            'name' => $name,
+            'source' => $this->source($app),
+            'name' => StagingService::displayName($app),
             // The old `www.`-less domain; `url` keeps the host the Engine serves.
             'domain' => (string) ($app->presentedDomain() ?? ''),
             'url' => $domain !== '' ? 'https://'.$domain : '',
-            'status' => $status,
+            'status' => $app->status,
             // The label to show: `status`, or `running_with_errors` with the
             // Engine's warnings for an active project whose app did not come
             // up cleanly; a `failed` project lists why it failed. `status`
@@ -268,8 +327,23 @@ final class ProjectPresenter
             // The WordPress version the panel last read; the single project
             // answer queues a fresh read ({@see ProjectWordPressDetails}).
             'version' => $appType === Application::TYPE_WORDPRESS ? ProjectWordPressDetails::knownVersion($app) : null,
-            // Who owns it and who it is shared with: the
-            // edition's answer; Community's is `true`, `null`, `[]`.
+        ];
+    }
+
+    /**
+     * Who owns the project, its labels and its main domain's SSL and zone:
+     * `owned` to `dir`. Who owns it and who it is shared with is the
+     * edition's answer; Community's is `true`, `null`, `[]`.
+     *
+     * @param  array{owned: bool, owner: array{name: string|null, email: string|null}|null, shared_access: list<array<string, mixed>>}  $sharing
+     * @param  array<string, mixed>  $servers
+     * @return array<string, mixed>
+     */
+    private function ownershipFields(Application $app, array $sharing, array $servers): array
+    {
+        $domain = (string) ($app->domain ?? '');
+
+        return [
             'owned' => $sharing['owned'],
             'owner' => $sharing['owner'],
             'shared_access' => $sharing['shared_access'],
@@ -295,20 +369,47 @@ final class ProjectPresenter
             // The document root is a **domain** detail on the Engine, not a
             // project one; no Engine key invents it here.
             'dir' => null,
+        ];
+    }
+
+    /**
+     * The user's privileges, the service and the server account: `privileges`
+     * to `screenshot_time`.
+     *
+     * @param  list<string>  $privileges
+     * @param  array<string, mixed>  $accountDetails
+     * @return array<string, mixed>
+     */
+    private function accountFields(Application $app, HostingService $service, array $privileges, ?string $createdAt, array $accountDetails): array
+    {
+        return [
             'privileges' => Privileges::forProject($privileges, $app),
             'service_id' => $service->id,
             // A suspended or cancelled service names its own state: its projects are all `suspended` on the
             // Engine either way, and the Client Area words a cancelled service differently.
-            'service_status' => in_array($service->status, ['suspended', 'cancelled'], true) ? $service->status : $status,
+            'service_status' => in_array($service->status, ['suspended', 'cancelled'], true) ? $service->status : $app->status,
             'service_is_trial' => $service->isTrial,
             'service_trial_expiry_at' => $service->trialExpiresAt,
             'service_created_at' => $createdAt,
             'server_account_id' => $app->id,
-            'server_account_status' => $status,
-            'server_account_details' => array_merge($details, $accountDerived),
+            'server_account_status' => $app->status,
+            'server_account_details' => $accountDetails,
             'plans.name' => $service->planName,
             'hosting_server_type' => $this->serverTypes->ofServer($app->engine_id),
             'screenshot_time' => $app->screenshotTime(),
+        ];
+    }
+
+    /**
+     * Usage, limits, scores and backups: `stats` to `automatic_backups_editable`.
+     *
+     * @param  array<string, mixed>  $payload  the mirrored Engine project
+     * @param  array<string, mixed>  $details
+     * @return array<string, mixed>
+     */
+    private function usageFields(Application $app, array $payload, array $details, HostingService $service): array
+    {
+        return [
             // Storage and bandwidth from the synced project's `disk` and
             // `bandwidth`, the visitors from a report provider.
             'stats' => $this->stats($app, $payload),
@@ -334,6 +435,22 @@ final class ProjectPresenter
             'needs_recent_backup_warning' => false,
             'needs_backup_attention' => false,
             'automatic_backups_editable' => $service->automaticBackupsEditable,
+        ];
+    }
+
+    /**
+     * The service's DNS and e-mail, the install, import and diagnostic state,
+     * whether the Engine answers and the async jobs: `service_has_dns` to
+     * `async_status`.
+     *
+     * @param  array<string, mixed>  $details
+     * @param  Collection<int, Application>  $stagings
+     * @param  array<string, mixed>  $servers
+     * @return array<string, mixed>
+     */
+    private function stateFields(Application $app, array $details, Collection $stagings, array $servers): array
+    {
+        return [
             'service_has_dns' => $servers['service_has_dns'],
             // The Cloudflare page's gate
             // (CA: components/AdvancedPagesSidebar.vue:36-41).
@@ -357,39 +474,72 @@ final class ProjectPresenter
             // is not answering instead of showing it as up to date.
             'engine_answering' => $this->engineAnswering($app->engine_id),
             'async_status' => $this->asyncStatus($app, $details, $stagings),
-            'server_settings' => [
-                'domain_transfer_allowed' => false,
-                // The panel runs the schedule itself (Engine `backup-schedule`)
-                // unless the server makes its own backups: true hides the
-                // Automatic Backups switch (CA: views/instance/Backups.vue:24).
-                'uses_own_backup_system' => $this->backupSystems->usesOwnBackupSystem($app->engine_id),
-                'is_staging_billable' => false,
-                'force_separate_accounts' => false,
-            ],
-            'plan_settings' => [
-                'dns_management_enabled' => $servers['dns_management_enabled'],
-                // The plan's project rules (old `InstanceResource` plan_settings):
-                // the "Copy project" entries (CA: components/AdvancedPagesSidebar.vue:25,
-                // components/instances/InstanceItemMenu.vue:64), the staging
-                // copy's domain and name (components/modal/CreateStagingModal.vue:257-269)
-                // and the "Set your domain" DNS check
-                // (components/modal/SetYourDomainModal.vue:684). The Community
-                // panel refuses the copy
-                // ({@see \PanelAlpha\ClientArea\Http\Controllers\Project\ProjectController::COPY_REFUSAL}),
-                // so it never offers it.
-                'copy_instance_allowed' => $service->copyAllowed && $this->editionCopies(),
-                'domain_transfer_enabled' => false,
-                'cdn' => ['provider_slug' => 'none'],
-                'domain_for_staging' => ['type' => $service->stagingDomainType, 'fixed_domain' => $service->stagingFixedDomain],
-                // The plan's site builder (Extendify, 10Web) takes the new
-                // site over (CA: views/onboarding/super-quick.ts:162-165).
-                'onboarding' => ['has_external_wordpress_builder' => $this->onboarding->hasExternalWordPressBuilder($service)],
-                'eager_domain_dns_verification_enabled' => $service->eagerDomainDnsVerification,
-                'convert_nested_subdomains_for_staging' => $servers['convert_nested_subdomains_for_staging'],
-                // The plan's WordPress MCP switch: the Client Area offers the
-                // WordPress MCP page only with it (AdvancedPagesSidebar.vue:101-103).
-                'wordpress_mcp_enabled' => $service->wordpressMcpEnabled,
-            ],
+        ];
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function serverSettings(Application $app): array
+    {
+        return [
+            'domain_transfer_allowed' => false,
+            // The panel runs the schedule itself (Engine `backup-schedule`)
+            // unless the server makes its own backups: true hides the
+            // Automatic Backups switch (CA: views/instance/Backups.vue:24).
+            'uses_own_backup_system' => $this->backupSystems->usesOwnBackupSystem($app->engine_id),
+            'is_staging_billable' => false,
+            'force_separate_accounts' => false,
+        ];
+    }
+
+    /**
+     * The plan's project rules (old `InstanceResource` plan_settings): the
+     * "Copy project" entries (CA: components/AdvancedPagesSidebar.vue:25,
+     * components/instances/InstanceItemMenu.vue:64), the staging copy's
+     * domain and name (components/modal/CreateStagingModal.vue:257-269) and
+     * the "Set your domain" DNS check (components/modal/SetYourDomainModal.vue:684).
+     * The Community panel refuses the copy
+     * ({@see \PanelAlpha\ClientArea\Http\Controllers\Project\ProjectController::COPY_REFUSAL}),
+     * so it never offers it.
+     *
+     * @param  array<string, mixed>  $servers
+     * @return array<string, mixed>
+     */
+    private function planSettings(HostingService $service, array $servers): array
+    {
+        return [
+            'dns_management_enabled' => $servers['dns_management_enabled'],
+            'copy_instance_allowed' => $service->copyAllowed && $this->editionCopies(),
+            'domain_transfer_enabled' => false,
+            'cdn' => ['provider_slug' => 'none'],
+            'domain_for_staging' => ['type' => $service->stagingDomainType, 'fixed_domain' => $service->stagingFixedDomain],
+            // The plan's site builder (Extendify, 10Web) takes the new
+            // site over (CA: views/onboarding/super-quick.ts:162-165).
+            'onboarding' => ['has_external_wordpress_builder' => $this->onboarding->hasExternalWordPressBuilder($service)],
+            'eager_domain_dns_verification_enabled' => $service->eagerDomainDnsVerification,
+            'convert_nested_subdomains_for_staging' => $servers['convert_nested_subdomains_for_staging'],
+            // The plan's WordPress MCP switch: the Client Area offers the
+            // WordPress MCP page only with it (AdvancedPagesSidebar.vue:101-103).
+            'wordpress_mcp_enabled' => $service->wordpressMcpEnabled,
+        ];
+    }
+
+    /**
+     * The plan, the DNS records and the host's addresses and nameservers:
+     * `plan_name` to `service_nameservers`. The Engine names the project's
+     * host names `domain_names` and has no nameservers of its own: the
+     * nameservers are the service's DNS server's (none in Community).
+     *
+     * @param  array<string, mixed>  $dnsSettings
+     * @param  list<string>  $ipv4
+     * @param  list<string>  $domainNames
+     * @param  array<string, mixed>  $servers
+     * @return array<string, mixed>
+     */
+    private function hostFields(HostingService $service, array $dnsSettings, array $ipv4, array $domainNames, array $servers): array
+    {
+        return [
             'plan_name' => $service->planName,
             // Old `InstanceResource:151` (CA: components/cards/details/SiteDetailsCard.vue:173).
             'plan_upgrade_link' => $service->upgradeLink,
@@ -397,12 +547,26 @@ final class ProjectPresenter
             'onboarding_subdomain' => null,
             'host_ip_address' => $ipv4[0] ?? null,
             'host_ipv4_addresses' => $ipv4,
-            // The Engine names the project's host names `domain_names` and has
-            // no nameservers of its own: the nameservers are the
-            // service's DNS server's (none in Community).
             'host_c_names' => $domainNames,
             'dns_nameservers' => $servers['dns_nameservers'],
             'service_nameservers' => $servers['service_nameservers'],
+        ];
+    }
+
+    /**
+     * Reporting, git, sign-in, previews and the app's generated login:
+     * `health_checks` to `app_credentials`.
+     *
+     * @param  array<string, mixed>  $payload  the mirrored Engine project
+     * @param  array<string, mixed>  $git
+     * @param  array{available: bool, login_url: string|null, fields: list<array{kind: string}>}  $credentials
+     * @param  array{owned: bool, owner: array{name: string|null, email: string|null}|null, shared_access: list<array<string, mixed>>}  $sharing
+     * @param  list<string>  $privileges
+     * @return array<string, mixed>
+     */
+    private function appFields(Application $app, Authenticatable $user, array $payload, string $appType, array $git, array $credentials, array $sharing, array $privileges): array
+    {
+        return [
             // CA: InstanceTopBarTabs.vue:208-213 reads `report_provider.status` on
             // every project with the Monitoring tab, so a null here throws and
             // drops the whole tab bar. The panel's reports come from the Engine,
@@ -421,17 +585,29 @@ final class ProjectPresenter
                 || (Payload::object($payload['app'] ?? null)['admin_sso'] ?? null) === true,
             'temp_url' => null,
             'preview_site' => PreviewTunnelService::remembered($app),
-            // The login the app's recipe had the Engine generate: whether there
-            // is one, its login page and its field kinds, from the mirror – never
-            // a value. `revealable`: this user may read the values
-            // (`GET /projects/{id}/app-credentials`; the owner, or a share with
-            // the environment file's privilege). `dismissed`: this user ticked
-            // "Do not show again" in the popup the Client Area shows when the
-            // project is opened, so the popup is not offered any more.
-            'app_credentials' => $credentials + [
-                'revealable' => $sharing['owned'] || in_array(AppCredentials::PRIVILEGE, $privileges, true),
-                'dismissed' => $credentials['available'] && $this->credentialsDismissed($app, $user),
-            ],
+            'app_credentials' => $this->appCredentials($app, $user, $credentials, $sharing, $privileges),
+        ];
+    }
+
+    /**
+     * The login the app's recipe had the Engine generate: whether there is
+     * one, its login page and its field kinds, from the mirror – never a
+     * value. `revealable`: this user may read the values
+     * (`GET /projects/{id}/app-credentials`; the owner, or a share with the
+     * environment file's privilege). `dismissed`: this user ticked "Do not
+     * show again" in the popup the Client Area shows when the project is
+     * opened, so the popup is not offered any more.
+     *
+     * @param  array{available: bool, login_url: string|null, fields: list<array{kind: string}>}  $credentials
+     * @param  array{owned: bool, owner: array{name: string|null, email: string|null}|null, shared_access: list<array<string, mixed>>}  $sharing
+     * @param  list<string>  $privileges
+     * @return array<string, mixed>
+     */
+    private function appCredentials(Application $app, Authenticatable $user, array $credentials, array $sharing, array $privileges): array
+    {
+        return $credentials + [
+            'revealable' => $sharing['owned'] || in_array(AppCredentials::PRIVILEGE, $privileges, true),
+            'dismissed' => $credentials['available'] && $this->credentialsDismissed($app, $user),
         ];
     }
 
@@ -676,37 +852,6 @@ final class ProjectPresenter
     }
 
     /**
-     * What the project is: `wordpress` once detected, else `custom`.
-     *
-     * Two projects are WordPress before the detection says so:
-     * - one the panel installs WordPress on, whatever the install came to, so
-     *   a failed install shows "Install failed" and its retry, not the
-     *   container "Deploy failed" card;
-     * - one not checked yet whose Engine deploy is WordPress (Engine:
-     *   core/app/Lib/Project/ProjectOverview.php:68-80, `app.type`).
-     * The privileges keep following the detected type
-     * (Privileges::forProject()).
-     *
-     * @param  array<string, mixed>  $payload
-     */
-    private function appType(Application $app, array $payload): string
-    {
-        $type = $app->type;
-        if ($type !== null && $type !== '' && $type !== Application::TYPE_CUSTOM) {
-            return $type;
-        }
-        if ($app->wordpressInstall !== null) {
-            return Application::TYPE_WORDPRESS;
-        }
-        if (($type === null || $type === '')
-            && (Payload::object($payload['app'] ?? null)['type'] ?? null) === Application::TYPE_WORDPRESS) {
-            return Application::TYPE_WORDPRESS;
-        }
-
-        return Application::TYPE_CUSTOM;
-    }
-
-    /**
      * A staging instance carries its parent (with the parent's other stagings),
      * recursion-guarded by depth.
      *
@@ -734,10 +879,9 @@ final class ProjectPresenter
     }
 
     /**
-     * @param  array<string, mixed>  $details
      * @return array<string, mixed>|null
      */
-    private function source(Application $app, array $details): ?array
+    private function source(Application $app): ?array
     {
         // Source card is a custom (deploy) project concept; WordPress projects
         // do not show it, nor does a classic site with no git source (old
@@ -756,7 +900,7 @@ final class ProjectPresenter
             'type' => $sourceType,
             'repo_url' => is_string($gitRepo) && $gitRepo !== '' ? $gitRepo : null,
             'repo_name' => is_string($gitRepo) && $gitRepo !== '' ? basename(self::repoPath($gitRepo)) : null,
-            'branch' => Payload::nullableString($details['git_branch'] ?? null),
+            'branch' => $app->gitBranch(),
             'last_deploy' => null,
             'database' => ['present' => false, 'label' => null],
         ];
@@ -774,72 +918,89 @@ final class ProjectPresenter
     private function asyncStatus(Application $app, array $details, Collection $stagings): array
     {
         $engine = Payload::object($details['async_status'] ?? null);
-        $map = static function (?string $value): ?string {
-            return match ($value) {
-                'completed', 'success' => 'finished',
-                'in_progress', 'running' => 'in_progress',
-                'failed', 'error' => 'failed',
-                'pending', 'queued' => 'pending',
-                default => null,
-            };
-        };
-        $ownPush = $map(Payload::nullableString($engine['push'] ?? null));
-
-        // The Engine keeps one `push` status, on the **target**. Each side maps
-        // the target's status, so a reload during a push keeps the source's
-        // buttons disabled: a staging source reads its live parent, a live
-        // source its newest staging, and the live target its own status
-        // (Instances.js:249-260).
-        $parentPush = null;
-        if ($app->isStaging()) {
-            $parent = $app->stagingOf;
-            $parentPush = $parent instanceof Application ? $map($this->pushOf($parent)) : null;
-            // The parent keeps the outcome of the last push onto it for ever and
-            // does not name the staging it came from, so only a push still
-            // running says something about this staging's buttons; its end
-            // reaches the CA as a notification.
-            if ($parentPush !== 'pending' && $parentPush !== 'in_progress') {
-                $parentPush = null;
-            }
-        }
-
-        $stagingPush = null;
-        if (! $app->isStaging()) {
-            $newestStaging = $stagings->sortByDesc('id')->first();
-            $stagingPush = $newestStaging instanceof Application ? $map($this->pushOf($newestStaging)) : null;
-        }
-
-        // The Engine has **no** `async_status.installation` (Models/User.php::
-        // mergeAsyncStatus only writes staging/push/source): a live project's
-        // installation is its deploys' outcome (`DeployState`). A
-        // staging keeps the Engine's staging-creation status. A list (the
-        // per-Engine answers are only collected then) may reuse a deploy read
-        // a moment ago instead of one Engine call per installing row.
-        $installation = $app->isStaging() ? null : $this->deploys->installation($app, $this->listAnswering !== null);
-
-        if ($app->isStaging() && $app->staging_create_failed_at !== null) {
-            // The Engine dropped the failed destination; the panel-owned marker
-            // keeps the retry/delete menu.
-            $installation = 'failed';
-        } elseif ($app->isStaging()) {
-            // A staging shows the Engine's staging-creation status. Until
-            // the Engine has one, a copy the panel still watches is running.
-            $installation = $map(Payload::nullableString($engine['staging'] ?? null))
-                ?? ($app->isStagingCreating() ? 'in_progress' : null);
-        }
-
+        $installation = $this->installationStatus($app, $engine);
         // A core update is panel-owned (the Engine's async_status has no
-        // `update` key): pending/finished/failed are already
-        // CA values.
+        // `update` key): pending/finished/failed are already CA values.
         $update = $this->panelAsyncStatus($app, WordPressAsyncStatus::CORE);
 
         return [
             'installation' => $installation,
             'update' => $update,
-            'push_to_live' => $app->isStaging() ? $parentPush : null,
-            'pull_from_staging' => $app->isStaging() ? null : $ownPush,
-            'push_to_staging' => $app->isStaging() ? null : $stagingPush,
+            'push_to_live' => $app->isStaging() ? $this->parentPush($app) : null,
+            'pull_from_staging' => $app->isStaging() ? null : self::caStatus(Payload::nullableString($engine['push'] ?? null)),
+            'push_to_staging' => $app->isStaging() ? null : $this->newestStagingPush($stagings),
         ];
+    }
+
+    /**
+     * An Engine async status in the CA's words.
+     */
+    private static function caStatus(?string $value): ?string
+    {
+        return match ($value) {
+            'completed', 'success' => 'finished',
+            'in_progress', 'running' => 'in_progress',
+            'failed', 'error' => 'failed',
+            'pending', 'queued' => 'pending',
+            default => null,
+        };
+    }
+
+    /**
+     * The Engine has **no** `async_status.installation` (Models/User.php::
+     * mergeAsyncStatus only writes staging/push/source): a live project's
+     * installation is its deploys' outcome (`DeployState`). A list (the
+     * per-Engine answers are only collected then) may reuse a deploy read a
+     * moment ago instead of one Engine call per installing row.
+     *
+     * A staging shows the Engine's staging-creation status; until the Engine
+     * has one, a copy the panel still watches is running. When the Engine
+     * dropped the failed destination, the panel-owned marker keeps the
+     * retry/delete menu.
+     *
+     * @param  array<string, mixed>  $engine  the Engine's `details.async_status`
+     */
+    private function installationStatus(Application $app, array $engine): ?string
+    {
+        if (! $app->isStaging()) {
+            return $this->deploys->installation($app, $this->listAnswering !== null);
+        }
+        if ($app->staging_create_failed_at !== null) {
+            return 'failed';
+        }
+
+        return self::caStatus(Payload::nullableString($engine['staging'] ?? null))
+            ?? ($app->isStagingCreating() ? 'in_progress' : null);
+    }
+
+    /**
+     * The Engine keeps one `push` status, on the **target**. Each side maps
+     * the target's status, so a reload during a push keeps the source's
+     * buttons disabled: a staging source reads its live parent, a live source
+     * its newest staging, and the live target its own status
+     * (Instances.js:249-260).
+     *
+     * The parent keeps the outcome of the last push onto it for ever and does
+     * not name the staging it came from, so only a push still running says
+     * something about this staging's buttons; its end reaches the CA as a
+     * notification.
+     */
+    private function parentPush(Application $staging): ?string
+    {
+        $parent = $staging->stagingOf;
+        $parentPush = $parent instanceof Application ? self::caStatus($this->pushOf($parent)) : null;
+
+        return $parentPush === 'pending' || $parentPush === 'in_progress' ? $parentPush : null;
+    }
+
+    /**
+     * @param  Collection<int, Application>  $stagings
+     */
+    private function newestStagingPush(Collection $stagings): ?string
+    {
+        $newestStaging = $stagings->sortByDesc('id')->first();
+
+        return $newestStaging instanceof Application ? self::caStatus($this->pushOf($newestStaging)) : null;
     }
 
     /**

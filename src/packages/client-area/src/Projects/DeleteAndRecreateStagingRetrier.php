@@ -20,81 +20,120 @@ use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
  */
 final class DeleteAndRecreateStagingRetrier implements StagingRetrier
 {
-    public function __construct(private readonly ApplicationSynchronizer $synchronizer) {}
+    public function __construct(
+        private readonly ApplicationSynchronizer $synchronizer,
+        private readonly StagingDomainRule $domainRule,
+    ) {}
 
     /**
+     * Destroying the destination account is a synchronous Engine teardown
+     * like the project delete: it must not be cut off by the default 30 s
+     * client timeout.
+     *
      * @param  array<string, mixed>  $params
      *
      * @throws ValidationException
      */
     public function retry(Application $parent, Application $staging, array $params): Application
     {
-        // A copy that is still running has a live destination the retry would
-        // destroy; refuse before any Engine call so no second watcher starts.
-        // A stale marker is ignored (Application::isStagingCreating).
+        $requested = $this->assertRetryable($parent, $staging, $params);
+        try {
+            (new ProjectsApi($parent->engine()->withTimeout(EngineClient::LONG_TIMEOUT_SECONDS)))
+                ->delete($staging->engineProject());
+        } catch (EngineRequestException $e) {
+            self::rethrowUnlessGone($e);
+        }
+
+        $created = (new ProjectsApi($parent->engine()))->createStaging($parent->engineProject(), self::engineParams($staging, $requested));
+        $application = $this->synchronizer->mirror($parent->engine_id, $created['project']);
+        if ($application === null) {
+            throw new EngineRequestException(502, 'The Engine did not return the staging project.');
+        }
+
+        self::markCreating($parent, $staging, $application);
+        // A retry re-creates the project, so the CA gets the same watcher as a
+        // fresh staging.
+        WatchStagingJob::dispatch($application->id, $created['task_id'] ?? 0, startedAt: (int) $application->staging_creating_at?->getTimestamp(), parentId: $parent->id, stagingUsername: (string) $application->engine_username)->onConnection('database');
+
+        return $application;
+    }
+
+    /**
+     * The refusals of a retry; the domain asked for, if any.
+     *
+     * A copy that is still running has a live destination the retry would
+     * destroy; it is refused before any Engine call so no second watcher
+     * starts. A stale marker is ignored (Application::isStagingCreating).
+     * Re-running the copy deletes the destination; only a failed install (or
+     * a destination the Engine already dropped) may be retried.
+     *
+     * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException
+     */
+    private function assertRetryable(Application $parent, Application $staging, array $params): ?string
+    {
         if ($staging->isStagingCreating()) {
             throw ValidationException::withMessages([StagingService::CANNOT_RETRY]);
         }
-
-        // Re-running the copy deletes the destination; only a failed install
-        // (or a destination the Engine already dropped) may be retried.
         if (! $this->stagingIsRetryable($staging)) {
             throw ValidationException::withMessages([StagingService::CANNOT_RETRY]);
         }
 
         $requested = $this->nonEmptyString($params['domain'] ?? null);
-        if ($requested !== null && StagingService::inOnlineZone($requested)) {
-            throw ValidationException::withMessages(['domain' => [StagingService::ONLINE_DOMAIN_REFUSED]]);
+        if ($requested !== null) {
+            $this->domainRule->assertAllowed($parent, $requested);
         }
 
-        try {
-            // Destroying the destination account is a synchronous Engine
-            // teardown like the project delete: it must not be cut off by the
-            // default 30 s client timeout.
-            (new ProjectsApi($parent->engine()->withTimeout(EngineClient::LONG_TIMEOUT_SECONDS)))
-                ->delete($staging->engineProject());
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus !== 404) {
-                throw $e;
-            }
+        return $requested;
+    }
+
+    /**
+     * A destination already gone (404) is no failure of its teardown.
+     *
+     * @throws EngineRequestException
+     */
+    private static function rethrowUnlessGone(EngineRequestException $e): void
+    {
+        if ($e->engineStatus !== 404) {
+            throw $e;
         }
+    }
 
-        $api = new ProjectsApi($parent->engine());
-
+    /**
+     * The Engine's staging copy of the same account name and domain. A
+     * panelalpha.online name cannot be handed to the Engine: it is stored
+     * without a proxy registration. It is left out and the Engine allocates
+     * (and registers) a new one, as the first create does.
+     *
+     * @return array{new_username?: string, domain?: string, copy_databases: bool}
+     */
+    private static function engineParams(Application $staging, ?string $requested): array
+    {
         /** @var array{new_username?: string, domain?: string, copy_databases: bool} $engineParams */
         $engineParams = [
             'new_username' => $staging->engine_username,
             'copy_databases' => true,
         ];
         $domain = $requested ?? $staging->domain;
-        // A panelalpha.online name cannot be handed to the Engine: it is stored
-        // without a proxy registration. Leave it out and let the Engine allocate
-        // (and register) a new one, as the first create does.
         if ($domain !== null && $domain !== '' && ! StagingService::inOnlineZone($domain)) {
             $engineParams['domain'] = $domain;
         }
 
-        $created = $api->createStaging($parent->engineProject(), $engineParams);
+        return $engineParams;
+    }
 
-        $application = $this->synchronizer->mirror($parent->engine_id, $created['project']);
-        if ($application === null) {
-            throw new EngineRequestException(502, 'The Engine did not return the staging project.');
-        }
-
+    /**
+     * A retry starts a new copy: it is marked creating until the watcher
+     * records the outcome. The row may be a failed staging the synchronizer
+     * kept; a retry that reached the Engine clears the marker and re-links it.
+     */
+    private static function markCreating(Application $parent, Application $staging, Application $application): void
+    {
         $application->forceFill([
-            // A retry starts a new copy: mark it creating until the watcher
-            // records the outcome.
             'staging_creating_at' => now(),
-            // The row may be a failed staging the synchronizer kept; a retry
-            // that reached the Engine clears the marker and re-links it.
             'staging_create_failed_at' => null,
         ] + StagingService::linkFields($parent, StagingService::stagingName($parent, $staging->name, $application->name)))->save();
-
-        // A retry re-creates the project, so the CA gets the same watcher as a
-        // fresh staging.
-        WatchStagingJob::dispatch($application->id, $created['task_id'] ?? 0, startedAt: (int) $application->staging_creating_at?->getTimestamp(), parentId: $parent->id, stagingUsername: (string) $application->engine_username)->onConnection('database');
-
-        return $application;
     }
 
     /**

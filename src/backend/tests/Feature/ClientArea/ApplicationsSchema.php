@@ -37,6 +37,8 @@ final class ApplicationsSchema
             'engine_username' => ['varchar', false, null],
             'git_delivery_imported_at' => ['datetime', true, null],
             'git_delivery_imported_keys' => ['text', true, null],
+            // The Git page's drift banner, ignored until the checkout is clean again (GitDrift).
+            'git_drift_ignored_at' => ['datetime', true, null],
             // The hook-deploy follower marker, a controller column.
             'git_hook_deploy_id' => ['varchar', true, null],
             'git_last_commit_at' => ['datetime', true, null],

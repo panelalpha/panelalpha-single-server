@@ -41,7 +41,7 @@ final class PruneDeletedProjectScopes
             }
             $kept = $this->mirrored->among($projects);
             if (count($kept) !== count($projects)) {
-                $this->keys->changeAbilities($token, Abilities::of($token)->withProjects($kept));
+                $this->keys->updateAbilities($token, $this->pruned(...));
             }
         }
 
@@ -55,5 +55,16 @@ final class PruneDeletedProjectScopes
                 $token->forceFill(['projects' => $kept])->save();
             }
         }
+    }
+
+    /**
+     * The abilities without the projects gone from the mirror, read again
+     * under the key's lock; a limit lifted meanwhile stays lifted.
+     */
+    private function pruned(Abilities $abilities): Abilities
+    {
+        $projects = $abilities->projects();
+
+        return $projects === null ? $abilities : $abilities->withProjects($this->mirrored->among($projects));
     }
 }

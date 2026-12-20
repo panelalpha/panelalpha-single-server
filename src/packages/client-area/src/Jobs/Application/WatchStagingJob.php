@@ -22,6 +22,7 @@ use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Tasks\EngineTaskError;
+use PanelAlpha\ClientArea\Tasks\EngineTaskWarnings;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use Throwable;
 
@@ -97,9 +98,6 @@ final class WatchStagingJob implements ShouldQueue
     {
         $staging = Application::query()->find($this->stagingId);
         if ($staging === null) {
-            // The synchronizer keeps a marked row, but the user can delete it
-            // while the watcher runs; the CA spinner must still end.
-            // Nothing to notify when the parent is gone too.
             $this->notifyParentOfLostStaging();
 
             return;
@@ -107,79 +105,110 @@ final class WatchStagingJob implements ShouldQueue
 
         $startedAt = $this->startedAt > 0 ? $this->startedAt : now()->getTimestamp();
 
-        try {
-            $project = (new ProjectsApi($staging->engine()))->show($staging->engineProject());
-        } catch (EngineUnavailableException) {
-            $this->retryLater($staging, $startedAt, $this->hiccupAttempt + 1);
-
-            return;
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus >= 500) {
-                $this->retryLater($staging, $startedAt, $this->hiccupAttempt + 1);
-
-                return;
-            }
-
-            // 404: the Engine deleted the failed destination (Jobs/CreateStaging),
-            // so the failure is confirmed. Any other sub-500 answer (403/409/…)
-            // did not prove the copy failed: it ends the creating marker but
-            // must not set the failed one, so the delete still reaches the
-            // Engine.
-            $this->finish(
-                $staging,
-                false,
-                $e->engineStatus === 404
-                    ? ($this->failureFromTask($staging) ?? 'The staging project is gone.')
-                    : EngineErrors::message($e),
-                confirmedFailure: $e->engineStatus === 404,
-            );
-
-            return;
-        } catch (EngineValidationException $e) {
-            // A 422 (EngineClient throws this for every Engine 422) did not
-            // prove the copy failed either: end the creating marker, mark the
-            // row failed and leave the failed marker unset, so the delete still
-            // reaches the Engine.
-            $this->finish($staging, false, EngineErrors::message($e));
-
+        $project = $this->readProject($staging, $startedAt);
+        if ($project === null) {
             return;
         }
 
         $details = Payload::object($project['details'] ?? null);
-        $async = Payload::object($details['async_status'] ?? null);
-        $status = Payload::nullableString($async['staging'] ?? null);
+        $status = self::copyStatus($details);
 
         if (! in_array($status, ['completed', 'failed'], true)) {
-            // running / pending / queued / not recorded yet.
             $this->retryLater($staging, $startedAt, 0);
 
             return;
         }
 
+        $staging = $synchronizer->mirror($staging->engine_id, $project) ?? $staging;
+
         if ($status === 'completed') {
-            // The CA copies the notification's `instance` into the sub-instance,
-            // so present the fresh mirror, not the row as the job started with.
-            // The creating marker keeps it `pending` (ApplicationSynchronizer).
-            $staging = $synchronizer->mirror($staging->engine_id, $project) ?? $staging;
-
-            $completedAt = $this->completedAt > 0 ? $this->completedAt : now()->getTimestamp();
-            if (! $this->wordPressAnswers($staging) && now()->getTimestamp() < $completedAt + self::READY_WAIT_SECONDS) {
-                self::dispatch($this->stagingId, $this->taskId, $startedAt, 0, $this->parentId, $this->stagingUsername, $completedAt)
-                    ->delay(now()->addSeconds(self::POLL_SECONDS));
-
-                return;
-            }
-
-            $this->finish($staging, true, null);
+            $this->finishOnceWordPressAnswers($staging, $startedAt);
 
             return;
         }
 
-        // A failed copy also presents the mirror's latest state. The Engine
-        // reported the failure itself, so this is a confirmed failure.
-        $staging = $synchronizer->mirror($staging->engine_id, $project) ?? $staging;
-
         $this->finish($staging, false, Payload::nullableString($details['error'] ?? null), confirmedFailure: true);
+    }
+
+    /**
+     * The staging's Engine project; null when this attempt ends here (retried
+     * or finished). A 422 (EngineClient throws this for every Engine 422) did
+     * not prove the copy failed: it ends the creating marker and marks the row
+     * failed, but leaves the failed marker unset, so the delete still reaches
+     * the Engine.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readProject(Application $staging, int $startedAt): ?array
+    {
+        try {
+            return (new ProjectsApi($staging->engine()))->show($staging->engineProject());
+        } catch (EngineUnavailableException) {
+            $this->retryLater($staging, $startedAt, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            $this->afterRefusedRead($staging, $startedAt, $e);
+        } catch (EngineValidationException $e) {
+            $this->finish($staging, false, EngineErrors::message($e));
+        }
+
+        return null;
+    }
+
+    /**
+     * A 5xx is retried. A 404 means the Engine deleted the failed destination
+     * (Jobs/CreateStaging), so the failure is confirmed. Any other sub-500
+     * answer (403/409/…) did not prove the copy failed: it ends the creating
+     * marker but must not set the failed one, so the delete still reaches the
+     * Engine.
+     */
+    private function afterRefusedRead(Application $staging, int $startedAt, EngineRequestException $e): void
+    {
+        if ($e->engineStatus >= 500) {
+            $this->retryLater($staging, $startedAt, $this->hiccupAttempt + 1);
+
+            return;
+        }
+
+        $this->finish(
+            $staging,
+            false,
+            $e->engineStatus === 404
+                ? ($this->failureFromTask($staging) ?? 'The staging project is gone.')
+                : EngineErrors::message($e),
+            confirmedFailure: $e->engineStatus === 404,
+        );
+    }
+
+    /**
+     * The copy's `details.async_status.staging`: `completed` or `failed` end
+     * it; running / pending / queued or not recorded yet keep it polling.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private static function copyStatus(array $details): ?string
+    {
+        $async = Payload::object($details['async_status'] ?? null);
+
+        return Payload::nullableString($async['staging'] ?? null);
+    }
+
+    /**
+     * The CA copies the notification's `instance` into the sub-instance, so the
+     * fresh mirror is presented, not the row as the job started with; the
+     * creating marker keeps it `pending` (ApplicationSynchronizer). The finish
+     * waits up to READY_WAIT_SECONDS for the copied WordPress to answer.
+     */
+    private function finishOnceWordPressAnswers(Application $staging, int $startedAt): void
+    {
+        $completedAt = $this->completedAt > 0 ? $this->completedAt : now()->getTimestamp();
+        if (! $this->wordPressAnswers($staging) && now()->getTimestamp() < $completedAt + self::READY_WAIT_SECONDS) {
+            self::dispatch($this->stagingId, $this->taskId, $startedAt, 0, $this->parentId, $this->stagingUsername, $completedAt)
+                ->delay(now()->addSeconds(self::POLL_SECONDS));
+
+            return;
+        }
+
+        $this->finish($staging, true, $this->copyWarnings($staging));
     }
 
     /**
@@ -219,19 +248,43 @@ final class WatchStagingJob implements ShouldQueue
      */
     private function failureFromTask(Application $staging): ?string
     {
+        $task = $this->copyTask($staging);
+
+        return $task === null ? null : EngineTaskError::message($task);
+    }
+
+    /**
+     * What the finished copy warns about, for its notification: the source's
+     * cron jobs it got disabled, the domains it did not get. Null when it
+     * warns about nothing or its task cannot be read.
+     */
+    private function copyWarnings(Application $staging): ?string
+    {
+        $task = $this->copyTask($staging);
+        $warnings = $task === null ? [] : EngineTaskWarnings::of($task);
+
+        return $warnings === [] ? null : implode(' ', $warnings);
+    }
+
+    /**
+     * The copy task (`Jobs/CreateStaging`: `details.error` on failure,
+     * `details.warnings` on success); null when it is not known or gone.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function copyTask(Application $staging): ?array
+    {
         if ($this->taskId <= 0) {
             return null;
         }
 
         try {
-            $task = $staging->engine()->task($this->taskId);
+            return $staging->engine()->task($this->taskId);
         } catch (EngineException $e) {
             report($e);
 
             return null;
         }
-
-        return EngineTaskError::message($task);
     }
 
     private function finish(
@@ -241,40 +294,9 @@ final class WatchStagingJob implements ShouldQueue
         bool $confirmedFailure = false,
     ): void {
         if ($ok) {
-            // A finished copy is no longer "creating", and a retry that
-            // worked clears the panel-owned failure marker. The marker held
-            // the row `pending`; it takes the Engine's status now, in the same
-            // write, so it turns `active` with its version already read.
-            $update = [];
-            if ($staging->staging_create_failed_at !== null || $staging->staging_creating_at !== null || $staging->staging_create_error !== null) {
-                $update = ['staging_create_failed_at' => null, 'staging_creating_at' => null, 'staging_create_error' => null];
-            }
-            if ($staging->status === 'pending') {
-                $engineStatus = Payload::nullableString(Payload::object($staging->engine_payload)['status'] ?? null);
-                $update['status'] = $engineStatus !== null && $engineStatus !== '' ? $engineStatus : 'active';
-            }
-            if ($update !== []) {
-                $staging->forceFill($update)->save();
-            }
+            self::recordCopied($staging);
         } else {
-            // The failed marker is panel-owned state the sync reads: it is set
-            // only when the Engine itself confirmed the failure (a 404 or
-            // `async_status.staging = failed`). A cap or any other error ends
-            // the creating marker and marks the row failed without it, so a
-            // delete goes to the Engine instead of being handled locally.
-            // The reason stays with the row: the Engine drops a failed
-            // destination, and the project shows why next to its status
-            // (`RunState::warnings()`), not only in the notification.
-            $staging->forceFill([
-                'status' => 'failed',
-                'staging_create_failed_at' => $confirmedFailure ? now() : null,
-                'staging_creating_at' => null,
-                'staging_create_error' => is_string($message) && trim($message) !== '' ? $message : null,
-                // The Engine dropped the failed destination, so no sync reads
-                // its end: the payload kept from the create says the copy
-                // still runs, which the project must not show next to `failed`.
-                'engine_payload' => self::copyEnded($staging->engine_payload),
-            ])->save();
+            self::recordFailed($staging, $message, $confirmedFailure);
         }
 
         $message = is_string($message) && $message !== '' ? $message : null;
@@ -283,6 +305,50 @@ final class WatchStagingJob implements ShouldQueue
             WordPressSiteCreated::dispatch($staging, WordPressSiteCreated::STAGING);
         }
         ClientAreaNotificationRequested::dispatch($staging, $ok ? self::FINISHED_TYPE : self::FAILED_TYPE, message: $message, isError: ! $ok);
+    }
+
+    /**
+     * A finished copy is no longer "creating", and a retry that worked clears
+     * the panel-owned failure marker. The marker held the row `pending`; it
+     * takes the Engine's status now, in the same write, so it turns `active`
+     * with its version already read.
+     */
+    private static function recordCopied(Application $staging): void
+    {
+        $update = [];
+        if ($staging->staging_create_failed_at !== null || $staging->staging_creating_at !== null || $staging->staging_create_error !== null) {
+            $update = ['staging_create_failed_at' => null, 'staging_creating_at' => null, 'staging_create_error' => null];
+        }
+        if ($staging->status === 'pending') {
+            $engineStatus = Payload::nullableString(Payload::object($staging->engine_payload)['status'] ?? null);
+            $update['status'] = $engineStatus !== null && $engineStatus !== '' ? $engineStatus : 'active';
+        }
+        if ($update !== []) {
+            $staging->forceFill($update)->save();
+        }
+    }
+
+    /**
+     * The failed marker is panel-owned state the sync reads: it is set only
+     * when the Engine itself confirmed the failure (a 404 or
+     * `async_status.staging = failed`). A cap or any other error ends the
+     * creating marker and marks the row failed without it, so a delete goes to
+     * the Engine instead of being handled locally. The reason stays with the
+     * row: the Engine drops a failed destination, and the project shows why
+     * next to its status (`RunState::warnings()`), not only in the
+     * notification. No sync reads the dropped destination's end, so the
+     * payload kept from the create (which says the copy still runs) is ended
+     * too: the project must not show it next to `failed`.
+     */
+    private static function recordFailed(Application $staging, ?string $message, bool $confirmedFailure): void
+    {
+        $staging->forceFill([
+            'status' => 'failed',
+            'staging_create_failed_at' => $confirmedFailure ? now() : null,
+            'staging_creating_at' => null,
+            'staging_create_error' => is_string($message) && trim($message) !== '' ? $message : null,
+            'engine_payload' => self::copyEnded($staging->engine_payload),
+        ])->save();
     }
 
     /**
@@ -355,9 +421,10 @@ final class WatchStagingJob implements ShouldQueue
     }
 
     /**
-     * The staging row is gone (the user deleted it while the copy ran): the
-     * parent's recipients must still get `create_staging_failed` so the CA
-     * spinner ends. When the parent is gone too there is nobody left to notify.
+     * The staging row is gone (the user deleted it while the copy ran; the
+     * synchronizer keeps a marked row, but not a deleted one): the parent's
+     * recipients must still get `create_staging_failed` so the CA spinner
+     * ends. When the parent is gone too there is nobody left to notify.
      */
     private function notifyParentOfLostStaging(): void
     {

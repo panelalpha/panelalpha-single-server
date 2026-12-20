@@ -117,6 +117,10 @@ final class ProjectService
      * ({@see DeleteProjectJob}) does not carry it, so it is for a delete that
      * is not deferred.
      *
+     * The Engine refuses to delete a live project that has a staging with a
+     * 500; it is checked locally and answered with the old 422 (old text
+     * `cannot_remove_with_existing_staging`, messages.php:167).
+     *
      * @return bool false when $deferWhileBusy left a busy Engine's delete to DeleteProjectJob
      *
      * @throws EngineRequestException 409 when the Engine is busy and the delete is not deferred
@@ -125,116 +129,169 @@ final class ProjectService
     {
         // A demo panel makes, deploys or removes no project ({@see DemoMode}).
         DemoMode::refuse();
-        // The Engine refuses to delete a live project that has a staging with a
-        // 500; check locally and answer the old 422.
         if ($application->stagings()->exists()) {
-            // Old text `cannot_remove_with_existing_staging` (messages.php:167).
             throw ValidationException::withMessages([
                 'Cannot remove instance with existing staging instance.',
             ]);
         }
+        self::refuseWhileReplacing($application);
+        if (self::failedStagingGone($application)) {
+            MirrorRow::forget($application);
 
-        // The git onboarding swaps the Engine project behind the row: between
-        // the job's delete of the classic project and its create, an Engine
-        // delete answers 404 and the row would go, and the job's create then
-        // brings the project back under a new row.
-        if (ClassicOnboardingState::isReplacing($application)) {
-            throw ValidationException::withMessages([EngineText::STILL_PREPARING]);
-        }
-
-        // A staging whose creation the Engine confirmed failed is only removed
-        // locally when a `show` answers 404: the Engine marks the failure
-        // before it destroys the destination (`Jobs/CreateStaging.php:99-100`).
-        // A still **creating** staging takes the normal Engine delete; its
-        // 409 while the copy runs bubbles.
-        if ($application->staging_create_failed_at !== null) {
-            try {
-                (new ProjectsApi($application->engine()))->show($application->engineProject());
-            } catch (EngineRequestException $e) {
-                // Only a `show` 404 proves the destination is already gone, so
-                // the row can be dropped without an Engine teardown. Any other
-                // answer (403/409/5xx) does not prove it: fall through to the
-                // Engine DELETE, the authoritative teardown.
-                if ($e->engineStatus === 404) {
-                    MirrorRow::forget($application);
-
-                    return true;
-                }
-            }
+            return true;
         }
 
         // An import into the project is cancelled (or its ended record
         // dropped) first, so the Engine stops filling a project that goes.
         $this->imports->forget($application);
 
-        // The provider webhook is the panel's to remove; the Engine project
-        // delete takes the Engine hook with it. Persist-after-accept: only remove
-        // the third-party hook after the Engine accepted.
-        // A project whose plan keeps a deleted project's backups keeps its
-        // completed backups, for an administrator to restore, where the
-        // Engine can keep them.
         $keeper = $this->keptBackups->keeperOf($application, $service);
-        $kept = [];
-        // An install still running on the project fails while the Engine
-        // tears it down ("Project not found"), before this call answers: that
-        // failure is no news to the user who deletes the project, so it is
-        // held back as for a deferred delete. A delete that does not go
-        // through lifts the mark it set, because the project stays.
+        $kept = $this->deleteMarkedOnEngine($application, $keeper !== null, $deferWhileBusy);
+        if ($kept === null) {
+            return false;
+        }
+
+        $this->forgetDeleted($application, $keeper, $kept);
+
+        return true;
+    }
+
+    /**
+     * The git onboarding swaps the Engine project behind the row: between the
+     * job's delete of the classic project and its create, an Engine delete
+     * answers 404 and the row would go, and the job's create then brings the
+     * project back under a new row.
+     *
+     * @throws ValidationException
+     */
+    private static function refuseWhileReplacing(Application $application): void
+    {
+        if (ClassicOnboardingState::isReplacing($application)) {
+            throw ValidationException::withMessages([EngineText::STILL_PREPARING]);
+        }
+    }
+
+    /**
+     * A staging whose creation the Engine confirmed failed is only removed
+     * locally when a `show` answers 404: the Engine marks the failure before
+     * it destroys the destination (`Jobs/CreateStaging.php:99-100`). A still
+     * **creating** staging takes the normal Engine delete; its 409 while the
+     * copy runs bubbles. Any other `show` answer (403/409/5xx) does not prove
+     * the destination is gone: the Engine DELETE, the authoritative teardown,
+     * follows.
+     */
+    private static function failedStagingGone(Application $application): bool
+    {
+        if ($application->staging_create_failed_at === null) {
+            return false;
+        }
+        try {
+            (new ProjectsApi($application->engine()))->show($application->engineProject());
+        } catch (EngineRequestException $e) {
+            return $e->engineStatus === 404;
+        }
+
+        return false;
+    }
+
+    /**
+     * The Engine delete while the project is marked as being deleted.
+     *
+     * An install still running on the project fails while the Engine tears
+     * it down ("Project not found"), before this call answers: that failure
+     * is no news to the user who deletes the project, so it is held back as
+     * for a deferred delete. A delete that does not go through lifts the mark
+     * it set, because the project stays.
+     *
+     * The Engine tears the project down synchronously; the CA consumes the
+     * result in this response, so the call stays here but must not be cut off
+     * by the default 30 s client timeout.
+     *
+     * @return list<int>|null the ids of the backups the Engine kept; null when the delete was deferred
+     */
+    private function deleteMarkedOnEngine(Application $application, bool $keepBackups, bool $deferWhileBusy): ?array
+    {
         $marked = ! PendingProjectDelete::pending($application->id);
         if ($marked) {
             PendingProjectDelete::mark($application->id);
         }
         try {
-            // The Engine tears the project down synchronously; the CA consumes
-            // the result in this response, so the call stays here but must not
-            // be cut off by the default 30 s client timeout.
             $projects = new ProjectsApi($application->engine()->withTimeout(EngineClient::LONG_TIMEOUT_SECONDS));
-            $kept = self::deleteOnEngine($projects, $application, $keeper !== null);
+
+            return self::deleteOnEngine($projects, $application, $keepBackups);
         } catch (EngineRequestException $e) {
-            // The Engine may keep refusing the delete as busy for a project it no
-            // longer has (every other call answers 404); the row still goes.
-            $busy = $e->engineStatus === 409 && ! ProjectsApi::refusedByReadOnlyStore($e);
-            $gone = $e->engineStatus === 404 || ($busy && self::goneOnEngine($application));
-
-            // A busy project is deleted once it is idle. A project whose
-            // backups sit in a store the Engine only reads is refused for
-            // good: waiting changes nothing, so the refusal is the answer.
-            if (! $gone && $busy && $deferWhileBusy) {
-                PendingProjectDelete::mark($application->id);
-                DeleteProjectJob::dispatch($application->id);
-
-                return false;
-            }
-
-            // Already gone on the Engine: treat as deleted so the CA stops
-            // showing it (the old panel did the same for a 404).
-            if (! $gone) {
-                if ($marked) {
-                    PendingProjectDelete::forget($application->id);
-                }
-                throw $e;
-            }
+            return self::afterRefusedDelete($application, $e, $marked, $deferWhileBusy);
         } catch (Throwable $e) {
-            if ($marked) {
-                PendingProjectDelete::forget($application->id);
-            }
+            self::unmark($application, $marked);
+            throw $e;
+        }
+    }
+
+    /**
+     * The Engine may keep refusing the delete as busy for a project it no
+     * longer has (every other call answers 404); the row still goes. A
+     * project already gone on the Engine is treated as deleted so the CA
+     * stops showing it (the old panel did the same for a 404).
+     *
+     * A busy project is deleted once it is idle. A project whose backups sit
+     * in a store the Engine only reads is refused for good: waiting changes
+     * nothing, so the refusal is the answer.
+     *
+     * @return list<int>|null no kept backups, or null when the delete was deferred
+     *
+     * @throws EngineRequestException when the project stays on the Engine
+     */
+    private static function afterRefusedDelete(Application $application, EngineRequestException $e, bool $marked, bool $deferWhileBusy): ?array
+    {
+        $busy = $e->engineStatus === 409 && ! ProjectsApi::refusedByReadOnlyStore($e);
+        $gone = $e->engineStatus === 404 || ($busy && self::goneOnEngine($application));
+
+        if (! $gone && $busy && $deferWhileBusy) {
+            PendingProjectDelete::mark($application->id);
+            DeleteProjectJob::dispatch($application->id);
+
+            return null;
+        }
+        if (! $gone) {
+            self::unmark($application, $marked);
             throw $e;
         }
 
+        return [];
+    }
+
+    private static function unmark(Application $application, bool $marked): void
+    {
+        if ($marked) {
+            PendingProjectDelete::forget($application->id);
+        }
+    }
+
+    /**
+     * What the panel keeps of a project the Engine deleted.
+     *
+     * A project whose plan keeps a deleted project's backups keeps its
+     * completed backups, for an administrator to restore, where the Engine
+     * can keep them. The provider webhook is the panel's to remove; the
+     * Engine project delete takes the Engine hook with it (persist-after-
+     * accept: the third-party hook goes only after the Engine accepted). Its
+     * main domain went with it on the Engine (the paid edition removes that
+     * domain's DNS as the plan says).
+     *
+     * @param  list<int>  $kept
+     */
+    private function forgetDeleted(Application $application, ?HostingService $keeper, array $kept): void
+    {
         if ($keeper !== null) {
             $this->keptBackups->record($application, $keeper, $kept);
         }
 
         $this->git->deleteProviderWebhook($application);
         MirrorRow::forget($application);
-        // Its main domain went with it on the Engine (the paid edition removes
-        // that domain's DNS as the plan says).
         $domain = (string) $application->domain;
         if ($domain !== '') {
             ProjectDomainDeleted::dispatch($application, $domain, ProjectDomainCreated::MAIN);
         }
-
-        return true;
     }
 
     /**

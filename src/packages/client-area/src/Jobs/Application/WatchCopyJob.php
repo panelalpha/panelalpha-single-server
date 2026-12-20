@@ -84,43 +84,8 @@ final class WatchCopyJob implements ShouldQueue
 
         $startedAt = $this->startedAt > 0 ? $this->startedAt : now()->getTimestamp();
 
-        try {
-            $task = $source->engine()->task($this->taskId);
-        } catch (EngineUnavailableException) {
-            $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
-
-            return;
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus >= 500) {
-                // An Engine hiccup is not a copy failure.
-                $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
-
-                return;
-            }
-
-            if ($e->engineStatus === 404) {
-                // The Engine prunes terminal tasks, so a 404 on the task does
-                // not prove the copy failed. The copy is the truth: read it once;
-                // a 404 there is the failure, a 5xx is retried and any other 4xx
-                // stays a failure (finish()).
-                $this->finish($source, $synchronizer, $startedAt);
-
-                return;
-            }
-
-            $this->copyFailed($source, EngineErrors::message($e));
-
-            return;
-        } catch (EngineValidationException $e) {
-            // Another 4xx on the task read (an Engine 422) is not retried and
-            // does not mean the copy succeeded: report it as a failure.
-            $this->copyFailed($source, EngineErrors::message($e));
-
-            return;
-        } catch (EngineException $e) {
-            report($e);
-            $this->copyFailed($source, EngineErrors::message($e));
-
+        $task = $this->readTask($source, $synchronizer, $startedAt);
+        if ($task === null) {
             return;
         }
 
@@ -138,20 +103,62 @@ final class WatchCopyJob implements ShouldQueue
             return;
         }
 
+        $this->forgetCopy($source);
+        $this->copyFailed($source, self::failureOf($task, $status));
+    }
+
+    /**
+     * The copy task; null when this poll ends here. An Engine hiccup (no
+     * answer, a 5xx) is not a copy failure. The Engine prunes terminal tasks,
+     * so a 404 on the task does not prove the copy failed: the copy is the
+     * truth, read once by finish() (a 404 there is the failure, a 5xx is
+     * retried and any other 4xx stays a failure). Another 4xx on the task read
+     * (an Engine 422 too) is not retried and does not mean the copy succeeded:
+     * it is reported as a failure.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readTask(Application $source, ApplicationSynchronizer $synchronizer, int $startedAt): ?array
+    {
+        try {
+            return $source->engine()->task($this->taskId);
+        } catch (EngineUnavailableException) {
+            $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus >= 500) {
+                $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
+            } elseif ($e->engineStatus === 404) {
+                $this->finish($source, $synchronizer, $startedAt);
+            } else {
+                $this->copyFailed($source, EngineErrors::message($e));
+            }
+        } catch (EngineValidationException $e) {
+            $this->copyFailed($source, EngineErrors::message($e));
+        } catch (EngineException $e) {
+            report($e);
+            $this->copyFailed($source, EngineErrors::message($e));
+        }
+
+        return null;
+    }
+
+    /**
+     * Why a copy ended failed, cancelled or in a terminal status this panel
+     * does not know (the Engine then discards the copy, so the pending row
+     * recorded at the 202 would be a ghost project and is forgotten first).
+     * Its error can name the account's home paths, which the CA must not see.
+     *
+     * @param  array<string, mixed>  $task
+     */
+    private static function failureOf(array $task, ?string $status): string
+    {
         $details = Payload::object($task['details'] ?? null);
         $message = Payload::nullableString($details['error'] ?? null);
         if (($message === null || $message === '') && $status === 'cancelled') {
             $message = 'The copy was cancelled.';
         }
 
-        // failed/cancelled, or a terminal status this panel does not know: the
-        // Engine discards the copy, so the pending row recorded at the 202
-        // would be a ghost project.
-        $this->forgetCopy($source);
-
-        // Its error can name the account's home paths, which the CA must not
-        // see.
-        $this->copyFailed($source, $message !== null && $message !== '' ? EngineText::sanitize($message) : 'The copy did not finish.');
+        return $message !== null && $message !== '' ? EngineText::sanitize($message) : 'The copy did not finish.';
     }
 
     /**
@@ -173,32 +180,8 @@ final class WatchCopyJob implements ShouldQueue
      */
     private function finish(Application $source, ApplicationSynchronizer $synchronizer, int $startedAt): void
     {
-        try {
-            $project = (new ProjectsApi($source->engine()))->show(new EngineProject($source->engine_id, $this->copyUsername));
-        } catch (EngineUnavailableException) {
-            $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
-
-            return;
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus >= 500) {
-                $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
-
-                return;
-            }
-
-            // A 404 proves the copy is gone (a task 404 that led here, or a
-            // completed task whose project the Engine no longer lists), so the
-            // pending row must not stay either.
-            if ($e->engineStatus === 404) {
-                $this->forgetCopy($source);
-            }
-
-            $this->copyFailed($source, EngineErrors::message($e));
-
-            return;
-        } catch (EngineValidationException $e) {
-            $this->copyFailed($source, EngineErrors::message($e));
-
+        $project = $this->readCopy($source, $startedAt);
+        if ($project === null) {
             return;
         }
 
@@ -209,12 +192,52 @@ final class WatchCopyJob implements ShouldQueue
             return;
         }
 
-        // A copy of a WordPress project made for a user (the Client Area's
-        // Copy, an Admin Area clone or template) is a new site; a project
-        // template's own frozen copy is not.
+        $this->announceCopy($source, $application);
+    }
+
+    /**
+     * The copy's Engine project; null when this attempt ends here. A 404
+     * proves the copy is gone (a task 404 that led here, or a completed task
+     * whose project the Engine no longer lists), so the pending row must not
+     * stay either.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readCopy(Application $source, int $startedAt): ?array
+    {
+        try {
+            return (new ProjectsApi($source->engine()))->show(new EngineProject($source->engine_id, $this->copyUsername));
+        } catch (EngineUnavailableException) {
+            $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus >= 500) {
+                $this->retryLater($source, $startedAt, $this->hiccupAttempt + 1);
+
+                return null;
+            }
+
+            if ($e->engineStatus === 404) {
+                $this->forgetCopy($source);
+            }
+
+            $this->copyFailed($source, EngineErrors::message($e));
+        } catch (EngineValidationException $e) {
+            $this->copyFailed($source, EngineErrors::message($e));
+        }
+
+        return null;
+    }
+
+    /**
+     * A copy of a WordPress project made for a user (the Client Area's Copy,
+     * an Admin Area clone or template) is a new site; a project template's own
+     * frozen copy is not. Only the Client Area's Copy tells the user; an Admin
+     * Area clone has nothing to hold.
+     */
+    private function announceCopy(Application $source, Application $application): void
+    {
         $held = false;
         if (($this->purpose === null || $this->purpose === self::PURPOSE_CLONE) && self::isWordPress($source, $application)) {
-            // Only the Client Area's Copy tells the user; an Admin Area clone has nothing to hold.
             $siteCreated = new WordPressSiteCreated($application, WordPressSiteCreated::COPY, $this->purpose === null ? self::FINISHED_TYPE : null);
             event($siteCreated);
             $held = $siteCreated->finishedNotificationHeld();

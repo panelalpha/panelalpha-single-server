@@ -377,6 +377,38 @@ class ProjectStagingTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /**
+     * A retry with a new domain is held to the plan's `domain_for_staging`
+     * rule as the first create is, before the failed copy is deleted.
+     */
+    public function test_a_staging_retry_name_outside_the_site_domain_is_refused_before_the_delete(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $staging = Application::query()->create([
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'failed',
+            'staging_of_id' => $parent->id,
+            'staging_create_failed_at' => now(),
+            'engine_payload' => ['details' => ['async_status' => ['staging' => 'failed']]],
+        ]);
+        Http::fake();
+
+        foreach (['evil.example.com', 'site1.example.com.evil.test', 'xsite1.example.com'] as $domain) {
+            // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:169
+            $this->actingAs($user)
+                ->putJson("/api/projects/{$parent->id}/retry-staging/{$staging->id}", ['domain' => $domain])
+                ->assertUnprocessable()
+                // CA reads: src/frontend/client-area/src/entities/project/ui/CreateStagingModal.vue:335 (`getErrorMessage(error)`, the alert)
+                ->assertJsonPath('errors.domain.0', sprintf(StagingService::STAGING_DOMAIN_REFUSED, 'site1.example.com'));
+        }
+
+        Http::assertNothingSent();
+        $this->assertNotNull($staging->fresh());
+    }
+
     public function test_a_retried_staging_of_an_online_site_lets_the_engine_allocate_a_new_domain(): void
     {
         $user = User::factory()->create();

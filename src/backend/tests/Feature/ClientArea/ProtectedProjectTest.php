@@ -347,8 +347,12 @@ final class ProtectedProjectTest extends TestCase
         $application = $this->protectedApplication($user);
 
         // Only the main domain is guarded (EnsureProjectNotProtected.php:139).
-        // Engine: core/app/Http/Controllers/User/DomainController.php:249 -> domains destroy
-        Http::fake(['engine.example.com/api/projects/site1/domains/shop.example.com' => Http::response(['data' => ['id' => 1]])]);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:249 -> domains destroy
+            'engine.example.com/api/projects/site1/domains/shop.example.com' => Http::response(['data' => ['id' => 1]]),
+            // Engine: core/app/Http/Controllers/User/DomainController.php:69 -> domains index (the names kept after the change)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => []]),
+        ]);
 
         $this->actingAs($user)
         // CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:85

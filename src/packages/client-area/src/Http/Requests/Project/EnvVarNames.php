@@ -22,7 +22,7 @@ final class EnvVarNames implements ValidationRule
      * its API access. Set by the account, they point the Engine at nothing or replace the image's PATH, and the
      * container restart-loops.
      */
-    public const RESERVED = ['HOST', 'HOSTNAME', 'PORT', 'PATH', 'PANELALPHA_ENGINE_URL', 'PANELALPHA_ENGINE_TOKEN', 'PANELALPHA_ENGINE_CA'];
+    public const RESERVED = ['HOST', 'HOSTNAME', 'PORT', 'PATH', 'PANELALPHA_ENGINE_URL', 'PANELALPHA_ENGINE_TOKEN', 'PANELALPHA_ENGINE_CA', 'PANELALPHA_ENGINE_PUBLIC_URL'];
 
     /** The Engine keeps this prefix for what it hands the application. */
     public const RESERVED_PREFIX = 'PA_';

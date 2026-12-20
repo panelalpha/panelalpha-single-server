@@ -74,123 +74,218 @@ final class ApplicationSynchronizer
      */
     public function sync(int $engineId): array
     {
-        // Only rows that existed before the Engine was asked for its list can
-        // be missing from it. A project created while the list is read and
-        // the pending rows are checked gets a row after the list was taken;
-        // deleting it here would lose a client's new project. The next sync
-        // judges such a row.
-        $listedBefore = Payload::int(Application::query()->max('id')) ?? 0;
+        $listedBefore = self::highestRowId();
         $projects = self::customerProjects($engineId, $this->engines->forEngine($engineId)->listProjects());
 
         $now = Carbon::now();
         $stillCreating = $this->stillCreating($engineId);
-        $stillInstalling = self::stillInstalling($engineId);
-        $stillCopying = self::stillCopying($engineId);
+        $stillFinishing = self::stillInstalling($engineId) + self::stillCopying($engineId);
 
-        $result = DB::transaction(function () use ($engineId, $projects, $now, $stillCreating, $stillInstalling, $stillCopying, $listedBefore) {
-            $existing = Application::query()
-                ->where('engine_id', $engineId)
-                ->pluck('engine_username')
-                ->all();
-            $known = array_flip(Payload::strings($existing));
-            $mirroredByAlias = $this->mirroredByAliases($engineId);
+        $result = DB::transaction(fn (): array => $this->mirrorList($engineId, $projects, $now, $stillCreating, $stillFinishing, $listedBefore));
 
-            $rows = [];
-            $types = [];
-            foreach ($projects as $project) {
-                $username = Payload::string($project['username'] ?? '');
-                if ($username === '') {
-                    continue;
-                }
-                // Another server row of the same Engine has this project already:
-                // a second row would be an ownerless copy of it.
-                if (! isset($known[$username]) && isset($mirroredByAlias[$username])) {
-                    continue;
-                }
-                $type = self::engineType($project);
-                if ($type !== null) {
-                    $types[$type][] = $username;
-                }
-                $row = self::row($engineId, $username, $project, $now);
-                // A row the panel created stays `pending` while the Engine
-                // still runs a task for it (see stillCreating()).
-                if (isset($stillCreating[$username])) {
-                    $row['status'] = 'pending';
-                }
-                // Nor is a site whose WordPress the panel still installs
-                // active yet: the Engine's account is up, but it serves
-                // a placeholder until the install ends (settleInstalled()).
-                if (isset($stillInstalling[$username]) && $row['status'] === 'active') {
-                    $row['status'] = 'pending';
-                }
-                // Nor is a staging its watcher has not finished: the copy may
-                // be done while its WordPress does not answer yet.
-                if (isset($stillCopying[$username]) && $row['status'] === 'active') {
-                    $row['status'] = 'pending';
-                }
-                $rows[$username] = $row;
-            }
-
-            if ($rows !== []) {
-                self::refreshOrInsert($engineId, $rows, Payload::strings($existing));
-            }
-
-            foreach ($types as $type => $usernames) {
-                self::storeType(
-                    Application::query()->where('engine_id', $engineId)->whereIn('engine_username', $usernames),
-                    $type,
-                );
-            }
-
-            $delete = self::unlistedRows($engineId, array_keys($rows), $listedBefore);
-
-            // Mirror-deletion scopes: a tagged scope keeps a
-            // row the Engine no longer lists (the classic-onboarding replace).
-            foreach ($this->deletionScopes as $scope) {
-                $scope->apply($delete);
-            }
-
-            $deleted = Payload::int($delete->delete()) ?? 0;
-
-            $this->linkStagings($engineId, $projects);
-
-            // A staging copy is the live project's type (see
-            // inheritStagingType()); after the link, so the Engine's list order
-            // cannot matter.
-            self::stagingCopiesOfWordpress(Application::query()->where('engine_id', $engineId))
-                ->update(['type' => Application::TYPE_WORDPRESS]);
-
-            // A successful sync is recorded even when the Engine has zero
-            // projects – the persistent "never synced" marker.
-            EngineSyncState::query()->updateOrCreate(
-                ['engine_id' => $engineId],
-                ['synced_at' => $now],
-            );
-
-            // `array_keys()` turns a numeric Engine username into an int key;
-            // cast the fresh names back to strings so `announceMirrored()`'s
-            // strict comparison against the string `engine_username` column
-            // still marks the row created.
-            $inserted = array_values(array_map(
-                static fn (mixed $username): string => Payload::string($username),
-                array_diff(array_keys($rows), Payload::strings($existing)),
-            ));
-
-            return ['upserted' => count($rows), 'deleted' => $deleted, 'inserted' => $inserted];
-        });
-
-        // Announce every mirrored row; the Connect AI scopes follow a new one.
-        $this->announceMirrored($engineId, $result['inserted']);
-
-        // Rows the Engine no longer lists leave their owners' Connect AI
-        // scopes, announced after the transaction like the mirror.
-        if ($result['deleted'] > 0) {
-            ProjectsUnmirrored::dispatch($engineId);
-        }
+        $this->announceSync($engineId, $result);
 
         $this->cache->put($this->freshnessKey($engineId), $now->getTimestamp(), $this->ttl());
 
         return $result;
+    }
+
+    /**
+     * The highest row id before the Engine is asked for its list. Only rows
+     * that existed then can be missing from it: a project created while the
+     * list is read and the pending rows are checked gets a row after the list
+     * was taken, and deleting it would lose a client's new project. The next
+     * sync judges such a row.
+     */
+    private static function highestRowId(): int
+    {
+        return Payload::int(Application::query()->max('id')) ?? 0;
+    }
+
+    /**
+     * Writes one Engine list into its rows, in one transaction.
+     *
+     * @param  list<array<string, mixed>>  $projects
+     * @param  array<string, true>  $stillCreating
+     * @param  array<string, true>  $stillFinishing
+     * @return array{upserted: int, deleted: int, inserted: list<string>}
+     */
+    private function mirrorList(int $engineId, array $projects, Carbon $now, array $stillCreating, array $stillFinishing, int $listedBefore): array
+    {
+        $existing = Payload::strings(Application::query()
+            ->where('engine_id', $engineId)
+            ->pluck('engine_username')
+            ->all());
+
+        [$rows, $types] = $this->listedRows($engineId, $projects, $now, array_flip($existing), $stillCreating, $stillFinishing);
+
+        if ($rows !== []) {
+            self::refreshOrInsert($engineId, $rows, $existing);
+        }
+
+        self::storeTypes($engineId, $types);
+
+        $deleted = $this->deleteUnlisted($engineId, array_keys($rows), $listedBefore);
+
+        $this->linkStagings($engineId, $projects);
+        self::inheritStagingTypes($engineId);
+        self::recordSynced($engineId, $now);
+
+        return ['upserted' => count($rows), 'deleted' => $deleted, 'inserted' => self::insertedUsernames($rows, $existing)];
+    }
+
+    /**
+     * The rows of the listed projects by username, and the usernames by the
+     * Engine's type.
+     *
+     * @param  list<array<string, mixed>>  $projects
+     * @param  array<string, int>  $known  the usernames the panel knew before
+     * @param  array<string, true>  $stillCreating
+     * @param  array<string, true>  $stillFinishing
+     * @return array{0: array<int|string, array<string, mixed>>, 1: array<string, list<string>>}
+     */
+    private function listedRows(int $engineId, array $projects, Carbon $now, array $known, array $stillCreating, array $stillFinishing): array
+    {
+        $mirroredByAlias = $this->mirroredByAliases($engineId);
+
+        $rows = [];
+        $types = [];
+        foreach ($projects as $project) {
+            $username = Payload::string($project['username'] ?? '');
+            if ($username === '' || self::mirroredByAnotherRow($username, $known, $mirroredByAlias)) {
+                continue;
+            }
+            $type = self::engineType($project);
+            if ($type !== null) {
+                $types[$type][] = $username;
+            }
+            $rows[$username] = self::holdPending(self::row($engineId, $username, $project, $now), $username, $stillCreating, $stillFinishing);
+        }
+
+        return [$rows, $types];
+    }
+
+    /**
+     * Another server row of the same Engine has this project already: a second
+     * row would be an ownerless copy of it.
+     *
+     * @param  array<string, int>  $known
+     * @param  array<string, true>  $mirroredByAlias
+     */
+    private static function mirroredByAnotherRow(string $username, array $known, array $mirroredByAlias): bool
+    {
+        return ! isset($known[$username]) && isset($mirroredByAlias[$username]);
+    }
+
+    /**
+     * A row the panel created stays `pending` while the Engine still runs a
+     * task for it (see stillCreating()). Nor is a row `active` yet while the
+     * panel still finishes it: a site whose WordPress the panel still installs
+     * (the Engine's account is up, but it serves a placeholder until the
+     * install ends, settleInstalled()), or a staging its watcher has not
+     * finished (the copy may be done while its WordPress does not answer yet).
+     *
+     * @param  array<string, mixed>  $row
+     * @param  array<string, true>  $stillCreating
+     * @param  array<string, true>  $stillFinishing
+     * @return array<string, mixed>
+     */
+    private static function holdPending(array $row, string $username, array $stillCreating, array $stillFinishing): array
+    {
+        if (isset($stillCreating[$username])) {
+            $row['status'] = 'pending';
+        }
+        if (isset($stillFinishing[$username]) && $row['status'] === 'active') {
+            $row['status'] = 'pending';
+        }
+
+        return $row;
+    }
+
+    /**
+     * @param  array<string, list<string>>  $types  the usernames by type
+     */
+    private static function storeTypes(int $engineId, array $types): void
+    {
+        foreach ($types as $type => $usernames) {
+            self::storeType(
+                Application::query()->where('engine_id', $engineId)->whereIn('engine_username', $usernames),
+                $type,
+            );
+        }
+    }
+
+    /**
+     * Deletes the rows the Engine no longer lists, except the ones a tagged
+     * mirror-deletion scope keeps (the classic-onboarding replace).
+     *
+     * @param  list<int|string>  $listed
+     */
+    private function deleteUnlisted(int $engineId, array $listed, int $listedBefore): int
+    {
+        $delete = self::unlistedRows($engineId, $listed, $listedBefore);
+
+        foreach ($this->deletionScopes as $scope) {
+            $scope->apply($delete);
+        }
+
+        return Payload::int($delete->delete()) ?? 0;
+    }
+
+    /**
+     * A staging copy is the live project's type (see inheritStagingType());
+     * run after the link, so the Engine's list order cannot matter.
+     */
+    private static function inheritStagingTypes(int $engineId): void
+    {
+        self::stagingCopiesOfWordpress(Application::query()->where('engine_id', $engineId))
+            ->update(['type' => Application::TYPE_WORDPRESS]);
+    }
+
+    /**
+     * A successful sync is recorded even when the Engine has zero projects –
+     * the persistent "never synced" marker.
+     */
+    private static function recordSynced(int $engineId, Carbon $now): void
+    {
+        EngineSyncState::query()->updateOrCreate(
+            ['engine_id' => $engineId],
+            ['synced_at' => $now],
+        );
+    }
+
+    /**
+     * The usernames this sync saw first. `array_keys()` turns a numeric Engine
+     * username into an int key; the fresh names are cast back to strings so
+     * `announceMirrored()`'s strict comparison against the string
+     * `engine_username` column still marks the row created.
+     *
+     * @param  array<int|string, array<string, mixed>>  $rows
+     * @param  list<string>  $existing
+     * @return list<string>
+     */
+    private static function insertedUsernames(array $rows, array $existing): array
+    {
+        return array_values(array_map(
+            static fn (mixed $username): string => Payload::string($username),
+            array_diff(array_keys($rows), $existing),
+        ));
+    }
+
+    /**
+     * Announces every mirrored row (the Connect AI scopes follow a new one).
+     * Rows the Engine no longer lists leave their owners' Connect AI scopes,
+     * announced after the transaction like the mirror.
+     *
+     * @param  array{upserted: int, deleted: int, inserted: list<string>}  $result
+     */
+    private function announceSync(int $engineId, array $result): void
+    {
+        $this->announceMirrored($engineId, $result['inserted']);
+
+        if ($result['deleted'] > 0) {
+            ProjectsUnmirrored::dispatch($engineId);
+        }
     }
 
     /**

@@ -266,6 +266,43 @@ class WatchStagingJobTest extends TestCase
         $this->assertNull($staging->fresh()?->staging_create_error);
     }
 
+    public function test_a_completed_staging_copy_tells_what_its_copy_task_warns_about(): void
+    {
+        $user = User::factory()->create();
+        $staging = $this->staging($user);
+        $cron = "The source's cron jobs were copied disabled, so the copy does not run them beside its source: "
+            .'*/5 * * * * php artisan schedule:run. Add a job to the copy again to run it there.';
+
+        Notification::fake();
+        Queue::fake();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show
+            'engine.example.com/api/projects/site1-staging' => Http::response(['data' => [
+                'id' => 50,
+                'username' => 'site1-staging',
+                'domain' => 'staging.site1.example.com',
+                'status' => 'active',
+                'details' => ['async_status' => ['staging' => 'completed']],
+            ]]),
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [
+                $this->engineProject(10, 'site1'),
+                $this->engineProject(50, 'site1-staging', ['staging_of' => 'site1']),
+            ]]),
+            // Engine: core/app/Jobs/CreateStaging.php:69-72 (`details.warnings` of the finished copy), core/app/System/Projects.php:2405-2408
+            'engine.example.com/api/tasks/7' => Http::response(['data' => [
+                'id' => 7,
+                'status' => 'completed',
+                'details' => ['databases' => [], 'warnings' => [$cron]],
+            ]]),
+        ]);
+
+        (new WatchStagingJob($staging->id, taskId: 7))->handle(app(ApplicationSynchronizer::class));
+
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $n) => $n->type === 'user.instance.create_staging_finished'
+            && $n->payload['message'] === $cron);
+    }
+
     /**
      * A finished staging of a WordPress project is a new site for the paid
      * edition's plan steps (old `CreateStaging` queued `PostStagingSteps`); a

@@ -67,7 +67,9 @@ final class WatchPushJob implements ShouldQueue
     }
 
     /**
-     * One poll of the push task.
+     * One poll of the push task. The Engine always records the push as a
+     * task; with no id there is no record of when it ended, so it fails
+     * closed.
      *
      * @return bool true when the watcher was re-dispatched to poll again
      */
@@ -81,32 +83,15 @@ final class WatchPushJob implements ShouldQueue
 
         $startedAt = $this->startedAt > 0 ? $this->startedAt : now()->getTimestamp();
 
-        // The Engine always records the push as a task; with no id there is no
-        // record of when it ended, so fail closed.
         if ($this->taskId <= 0) {
-            ClientAreaNotificationRequested::dispatch($source, $this->failedType, message: 'The Engine did not return a push task.', isError: true);
+            $this->notifyFailed($source, 'The Engine did not return a push task.');
 
             return false;
         }
 
-        try {
-            $task = $target->engine()->task($this->taskId);
-        } catch (EngineUnavailableException) {
-            return $this->retryLater($source, $target, $startedAt, $this->hiccupAttempt + 1);
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus >= 500) {
-                // An Engine hiccup is not a push failure.
-                return $this->retryLater($source, $target, $startedAt, $this->hiccupAttempt + 1);
-            }
-
-            ClientAreaNotificationRequested::dispatch($source, $this->failedType, message: EngineErrors::message($e), isError: true);
-
-            return false;
-        } catch (EngineException $e) {
-            report($e);
-            ClientAreaNotificationRequested::dispatch($source, $this->failedType, message: EngineErrors::message($e), isError: true);
-
-            return false;
+        $task = $this->readTask($source, $target, $startedAt);
+        if (is_bool($task)) {
+            return $task;
         }
 
         $status = Payload::nullableString($task['status'] ?? null);
@@ -115,41 +100,94 @@ final class WatchPushJob implements ShouldQueue
             return $this->retryLater($source, $target, $startedAt, 0);
         }
 
-        // The transfer is over: mirror the target so the source's presented push
-        // state is fresh before the CA is notified. A mirror hiccup is reported
-        // but must not re-fail a push the Engine already recorded as terminal.
+        self::mirrorTarget($synchronizer, $target);
+
+        if ($status === 'completed') {
+            $this->announcePushed($source, $target);
+
+            return false;
+        }
+
+        $this->notifyFailed($source, self::failureOf($task, $status));
+
+        return false;
+    }
+
+    /**
+     * The push task, or, when this poll ends here, whether the watcher was
+     * re-dispatched. An Engine hiccup (no answer, a 5xx) is not a push
+     * failure.
+     *
+     * @return array<string, mixed>|bool
+     */
+    private function readTask(Application $source, Application $target, int $startedAt): array|bool
+    {
+        try {
+            return $target->engine()->task($this->taskId);
+        } catch (EngineUnavailableException) {
+            return $this->retryLater($source, $target, $startedAt, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus >= 500) {
+                return $this->retryLater($source, $target, $startedAt, $this->hiccupAttempt + 1);
+            }
+
+            $this->notifyFailed($source, EngineErrors::message($e));
+
+            return false;
+        } catch (EngineException $e) {
+            report($e);
+            $this->notifyFailed($source, EngineErrors::message($e));
+
+            return false;
+        }
+    }
+
+    /**
+     * The transfer is over: the target is mirrored so the source's presented
+     * push state is fresh before the CA is notified. A mirror hiccup is
+     * reported but must not re-fail a push the Engine already recorded as
+     * terminal.
+     */
+    private static function mirrorTarget(ApplicationSynchronizer $synchronizer, Application $target): void
+    {
         try {
             $project = (new ProjectsApi($target->engine()))->show($target->engineProject());
             $synchronizer->mirror($target->engine_id, $project);
         } catch (EngineException $e) {
             report($e);
         }
+    }
 
-        if ($status === 'completed') {
-            // The CA notification names the **source** project.
-            ClientAreaNotificationRequested::dispatch($source, $this->finishedType, includeInstance: true);
-            RefreshProjectScreenshotJob::dispatch($target->id);
-            ProjectPushed::dispatch($source, $target);
+    /**
+     * The CA notification names the **source** project.
+     */
+    private function announcePushed(Application $source, Application $target): void
+    {
+        ClientAreaNotificationRequested::dispatch($source, $this->finishedType, includeInstance: true);
+        RefreshProjectScreenshotJob::dispatch($target->id);
+        ProjectPushed::dispatch($source, $target);
+    }
 
-            return false;
-        }
-
+    /**
+     * Why a push ended failed, cancelled or in a terminal status this panel
+     * does not know; an empty Engine error is dropped.
+     *
+     * @param  array<string, mixed>  $task
+     */
+    private static function failureOf(array $task, ?string $status): ?string
+    {
         $details = Payload::object($task['details'] ?? null);
         $message = Payload::nullableString($details['error'] ?? null);
         if ($message === null && $status === 'cancelled') {
             $message = 'The push was cancelled.';
         }
 
-        // failed/cancelled, or a terminal status this panel does not know. An
-        // empty Engine error is dropped.
-        ClientAreaNotificationRequested::dispatch(
-            $source,
-            $this->failedType,
-            message: $message !== null && $message !== '' ? $message : null,
-            isError: true,
-        );
+        return $message !== null && $message !== '' ? $message : null;
+    }
 
-        return false;
+    private function notifyFailed(Application $source, ?string $message): void
+    {
+        ClientAreaNotificationRequested::dispatch($source, $this->failedType, message: $message, isError: true);
     }
 
     /**

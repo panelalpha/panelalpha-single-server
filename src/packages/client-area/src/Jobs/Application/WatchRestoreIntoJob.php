@@ -88,42 +88,13 @@ final class WatchRestoreIntoJob implements ShouldQueue
 
         $startedAt = $this->startedAt > 0 ? $this->startedAt : now()->getTimestamp();
 
-        try {
-            $project = (new ProjectsApi($application->engine()))->show($application->engineProject());
-        } catch (EngineUnavailableException) {
-            $this->retryLater($application, $startedAt, $this->hiccupAttempt + 1);
-
-            return;
-        } catch (EngineRequestException $e) {
-            if ($e->engineStatus >= 500) {
-                $this->retryLater($application, $startedAt, $this->hiccupAttempt + 1);
-
-                return;
-            }
-            if ($e->engineStatus === 404) {
-                $this->notifyFailed($application, self::GENERIC_FAILURE);
-                MirrorRow::forget($application);
-
-                return;
-            }
-
-            $this->notifyFailed($application, EngineErrors::message($e));
-
-            return;
-        } catch (EngineValidationException|EngineException $e) {
-            $this->notifyFailed($application, EngineErrors::message($e));
-
+        $project = $this->readProject($application, $startedAt);
+        if ($project === null) {
             return;
         }
 
         $details = Payload::object($project['details'] ?? null);
-        $restore = Payload::nullableString(Payload::object($details['async_status'] ?? null)['restore'] ?? null);
-
-        if ($restore !== 'completed' && $restore !== 'failed') {
-            // A restore from a store is also over when its task says so, should
-            // the project not carry the restore's status.
-            $restore = $this->taskStatus($application);
-        }
+        $restore = $this->restoreStatus($application, $details);
         if ($restore !== 'completed' && $restore !== 'failed') {
             $this->retryLater($application, $startedAt, 0);
 
@@ -133,20 +104,78 @@ final class WatchRestoreIntoJob implements ShouldQueue
         $mirrored = $synchronizer->mirror($application->engine_id, $project) ?? $application;
 
         if ($restore === 'completed') {
-            $extra = [];
-            if ($this->stored !== null) {
-                $settled = app(CrossServerRestore::class)->settle($mirrored, $this->stored);
-                $extra = ['restore_note' => $settled['note'], 'not_restored' => $settled['not_restored']];
-            }
-            ClientAreaNotificationRequested::dispatch($mirrored, self::FINISHED_TYPE, extra: $extra, includeInstance: true);
+            $this->announceRestored($mirrored);
 
             return;
         }
 
-        // Its error can name the account's home paths, which the CA must not see.
+        $this->notifyFailed($mirrored, $this->failureOf($mirrored, $details));
+    }
+
+    /**
+     * The project's Engine answer; null when this attempt ends here (retried
+     * or failed). A 404 means the project is gone, so its row goes too.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readProject(Application $application, int $startedAt): ?array
+    {
+        try {
+            return (new ProjectsApi($application->engine()))->show($application->engineProject());
+        } catch (EngineUnavailableException) {
+            $this->retryLater($application, $startedAt, $this->hiccupAttempt + 1);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus >= 500) {
+                $this->retryLater($application, $startedAt, $this->hiccupAttempt + 1);
+            } elseif ($e->engineStatus === 404) {
+                $this->notifyFailed($application, self::GENERIC_FAILURE);
+                MirrorRow::forget($application);
+            } else {
+                $this->notifyFailed($application, EngineErrors::message($e));
+            }
+        } catch (EngineValidationException|EngineException $e) {
+            $this->notifyFailed($application, EngineErrors::message($e));
+        }
+
+        return null;
+    }
+
+    /**
+     * The restore's `async_status.restore`. A restore from a store is also
+     * over when its task says so, should the project not carry the restore's
+     * status.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private function restoreStatus(Application $application, array $details): ?string
+    {
+        $restore = Payload::nullableString(Payload::object($details['async_status'] ?? null)['restore'] ?? null);
+
+        return $restore === 'completed' || $restore === 'failed' ? $restore : $this->taskStatus($application);
+    }
+
+    private function announceRestored(Application $mirrored): void
+    {
+        $extra = [];
+        if ($this->stored !== null) {
+            $settled = app(CrossServerRestore::class)->settle($mirrored, $this->stored);
+            $extra = ['restore_note' => $settled['note'], 'not_restored' => $settled['not_restored']];
+        }
+        ClientAreaNotificationRequested::dispatch($mirrored, self::FINISHED_TYPE, extra: $extra, includeInstance: true);
+    }
+
+    /**
+     * The task's failure, else the project's error. Its error can name the
+     * account's home paths, which the CA must not see.
+     *
+     * @param  array<string, mixed>  $details
+     */
+    private function failureOf(Application $mirrored, array $details): string
+    {
         $error = Payload::nullableString($details['error'] ?? null);
-        $this->notifyFailed($mirrored, $this->taskFailure($mirrored)
-            ?? ($error !== null && $error !== '' ? EngineText::sanitize($error) : self::GENERIC_FAILURE));
+
+        return $this->taskFailure($mirrored)
+            ?? ($error !== null && $error !== '' ? EngineText::sanitize($error) : self::GENERIC_FAILURE);
     }
 
     /** `completed` or `failed` once the task of a restore from a store ended; null without one, while it runs or when it cannot be read. */

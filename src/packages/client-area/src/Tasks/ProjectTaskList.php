@@ -57,8 +57,32 @@ final class ProjectTaskList implements TaskList
     {
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = max(1, (int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE));
-        $wanted = min($page * $perPage, self::PROJECT_WINDOW);
+        $multi = count($this->engines->engineIds()) > 1;
+        $projects = $project !== null ? new Collection([$project]) : $this->applications->forUser($user, false);
+        $projects->load('stagingOf');
 
+        [$tasks, $total] = $this->collect($projects, self::engineQuery($filters), min($page * $perPage, self::PROJECT_WINDOW), $multi);
+
+        return [
+            'data' => self::rows(array_slice(self::newestFirst($tasks), ($page - 1) * $perPage, $perPage), $multi),
+            'meta' => [
+                'current_page' => $page,
+                'last_page' => max(1, (int) ceil($total / $perPage)),
+                'per_page' => $perPage,
+                'total' => $total,
+            ],
+        ];
+    }
+
+    /**
+     * The Engine's task list query: every task, with the page's status and
+     * action filters.
+     *
+     * @param  array<string, int|string>  $filters
+     * @return array<string, int|string>
+     */
+    private static function engineQuery(array $filters): array
+    {
         $query = ['scope' => 'all'];
         foreach (['status', 'action'] as $key) {
             if (isset($filters[$key])) {
@@ -66,47 +90,43 @@ final class ProjectTaskList implements TaskList
             }
         }
 
-        $multi = count($this->engines->engineIds()) > 1;
-        $projects = $project !== null ? new Collection([$project]) : $this->applications->forUser($user, false);
-        $projects->load('stagingOf');
+        return $query;
+    }
 
-        /** @var list<array{task: array<string, mixed>, project: Application, engine_id: int}> $tasks */
+    /**
+     * Every project's newest tasks and the sum of their totals. An Engine
+     * left out once (down or failing) is not asked again for the next
+     * projects; only when no Engine answers is the first failure raised.
+     *
+     * @param  Collection<int, Application>  $projects
+     * @param  array<string, int|string>  $query
+     * @return array{0: list<array{task: array<string, mixed>, project: Application, engine_id: int}>, 1: int}
+     *
+     * @throws EngineException|EngineValidationException
+     */
+    private function collect(Collection $projects, array $query, int $wanted, bool $multi): array
+    {
         $tasks = [];
         $total = 0;
         $leftOut = [];
         $failure = null;
         $answered = false;
         foreach ($projects as $candidate) {
-            $username = $candidate->engine_username;
             $engineId = $candidate->engine_id;
-            if ($username === '' || isset($leftOut[$engineId])) {
+            if ($candidate->engine_username === '' || isset($leftOut[$engineId])) {
                 continue;
             }
-            if ($multi && $this->health->isDown($engineId)) {
+            $read = $this->readProject($candidate, $query, $wanted, $multi);
+            if (! is_array($read)) {
                 $leftOut[$engineId] = true;
-                $failure ??= new EngineUnavailableException("Engine #{$engineId} is down; its tasks are left out.");
-
-                continue;
-            }
-
-            $newest = [];
-            $count = 0;
-            try {
-                [$newest, $count] = $this->newest($engineId, $query + ['username' => $username], $wanted);
-            } catch (EngineException|EngineValidationException $e) {
-                if (! $multi) {
-                    throw $e;
-                }
-                report($e);
-                $leftOut[$engineId] = true;
-                $failure ??= $e;
+                $failure ??= $read;
 
                 continue;
             }
 
             $answered = true;
-            $total += $count;
-            foreach ($newest as $task) {
+            $total += $read[1];
+            foreach ($read[0] as $task) {
                 $tasks[] = ['task' => $task, 'project' => $candidate, 'engine_id' => $engineId];
             }
         }
@@ -115,6 +135,45 @@ final class ProjectTaskList implements TaskList
             throw $failure;
         }
 
+        return [$tasks, $total];
+    }
+
+    /**
+     * One project's newest tasks and its total, or why its Engine is left
+     * out: with more than one Engine, one whose breaker is open is not asked
+     * and one whose call fails is reported. With one Engine its failure is
+     * raised.
+     *
+     * @param  array<string, int|string>  $query
+     * @return array{0: list<array<string, mixed>>, 1: int}|EngineException|EngineValidationException
+     *
+     * @throws EngineException|EngineValidationException
+     */
+    private function readProject(Application $project, array $query, int $wanted, bool $multi): array|EngineException|EngineValidationException
+    {
+        $engineId = $project->engine_id;
+        if ($multi && $this->health->isDown($engineId)) {
+            return new EngineUnavailableException("Engine #{$engineId} is down; its tasks are left out.");
+        }
+
+        try {
+            return $this->newest($engineId, $query + ['username' => $project->engine_username], $wanted);
+        } catch (EngineException|EngineValidationException $e) {
+            if (! $multi) {
+                throw $e;
+            }
+            report($e);
+
+            return $e;
+        }
+    }
+
+    /**
+     * @param  list<array{task: array<string, mixed>, project: Application, engine_id: int}>  $tasks
+     * @return list<array{task: array<string, mixed>, project: Application, engine_id: int}>
+     */
+    private static function newestFirst(array $tasks): array
+    {
         usort($tasks, static fn (array $a, array $b): int => [
             Payload::string($b['task']['queued_at'] ?? ''),
             Payload::int($b['task']['id'] ?? null) ?? 0,
@@ -125,8 +184,19 @@ final class ProjectTaskList implements TaskList
             $a['engine_id'],
         ]);
 
+        return $tasks;
+    }
+
+    /**
+     * The page's rows; with more than one Engine a row's id names its Engine.
+     *
+     * @param  list<array{task: array<string, mixed>, project: Application, engine_id: int}>  $tasks
+     * @return list<array<string, mixed>>
+     */
+    private static function rows(array $tasks, bool $multi): array
+    {
         $rows = [];
-        foreach (array_slice($tasks, ($page - 1) * $perPage, $perPage) as $row) {
+        foreach ($tasks as $row) {
             $taskId = Payload::int($row['task']['id'] ?? null);
             $rows[] = TaskRow::present(
                 $row['task'],
@@ -135,15 +205,7 @@ final class ProjectTaskList implements TaskList
             );
         }
 
-        return [
-            'data' => $rows,
-            'meta' => [
-                'current_page' => $page,
-                'last_page' => max(1, (int) ceil($total / $perPage)),
-                'per_page' => $perPage,
-                'total' => $total,
-            ],
-        ];
+        return $rows;
     }
 
     /**

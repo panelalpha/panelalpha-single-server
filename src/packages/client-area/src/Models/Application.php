@@ -47,6 +47,7 @@ use PanelAlpha\ClientArea\Support\SelfProject;
  * @property string|null $git_provider git | github | gitlab | bitbucket
  * @property string|null $git_token provider token, encrypted at rest (never exposed)
  * @property string|null $git_webhook_id Engine deploy-hook id for auto deploy
+ * @property \Illuminate\Support\Carbon|null $git_drift_ignored_at when the Git page's drift banner was ignored
  * @property \Illuminate\Support\Carbon|null $git_delivery_imported_at watermark of imported hook deliveries
  * @property list<string>|null $git_delivery_imported_keys keys of imported deliveries remembered against a retention prune
  * @property string|null $git_hook_deploy_id hook-deploy follower marker: the newest finished Engine deploy it handled ('' none yet, null never ran; a controller column)
@@ -104,6 +105,7 @@ class Application extends Model
         'git_provider',
         'git_token',
         'git_webhook_id',
+        'git_drift_ignored_at',
         'git_delivery_imported_at',
         'git_delivery_imported_keys',
         'staging_of_id',
@@ -150,6 +152,7 @@ class Application extends Model
             'replacing_at' => 'datetime', // classic onboarding
             'git_delivery_imported_at' => 'datetime',
             'git_last_commit_at' => 'datetime',
+            'git_drift_ignored_at' => 'datetime',
             'git_delivery_imported_keys' => 'array',
             'debug_mode_restore' => 'array',
             // Encrypted at rest with APP_KEY, decrypted on read only.
@@ -195,6 +198,16 @@ class Application extends Model
         $this->forceFill(['debug_mode_restore' => $merged])->syncOriginalAttribute('debug_mode_restore');
 
         return $merged;
+    }
+
+    /**
+     * A files restore replaced wp-config.php: the debug constants it holds are
+     * the site's own now, so the next Debug Mode switch off puts nothing back
+     * (an empty list, not null, which would make it guess by the values).
+     */
+    public function keepRestoredDebugConstants(): void
+    {
+        $this->forceFill(['debug_mode_restore' => []])->save();
     }
 
     /**
@@ -293,6 +306,15 @@ class Application extends Model
     public function isStaging(): bool
     {
         return $this->staging_of_id !== null;
+    }
+
+    /**
+     * Whether the Engine has not made the project: its create still runs
+     * (`pending`) or failed (`failed`), so nothing on it can be read or changed.
+     */
+    public function isUnmade(): bool
+    {
+        return in_array($this->status, ['pending', 'failed'], true);
     }
 
     /**
@@ -419,6 +441,36 @@ class Application extends Model
     public function presentedDomain(): ?string
     {
         return PresentedDomain::of($this->domain);
+    }
+
+    /**
+     * What the panel shows the project as: `wordpress` once detected, else
+     * `custom`.
+     *
+     * Two projects are WordPress before the detection says so:
+     * - one the panel installs WordPress on, whatever the install came to, so
+     *   a failed install shows "Install failed" and its retry, not the
+     *   container "Deploy failed" card;
+     * - one not checked yet whose Engine deploy is WordPress (Engine:
+     *   core/app/Lib/Project/ProjectOverview.php:68-80, `app.type`).
+     * The privileges keep following the detected type
+     * (Privileges::forProject()).
+     */
+    public function presentedType(): string
+    {
+        $type = $this->type;
+        if ($type !== null && $type !== '' && $type !== self::TYPE_CUSTOM) {
+            return $type;
+        }
+        if ($this->wordpressInstall !== null) {
+            return self::TYPE_WORDPRESS;
+        }
+        if (($type === null || $type === '')
+            && (Payload::object(($this->engine_payload ?? [])['app'] ?? null)['type'] ?? null) === self::TYPE_WORDPRESS) {
+            return self::TYPE_WORDPRESS;
+        }
+
+        return self::TYPE_CUSTOM;
     }
 
     /**

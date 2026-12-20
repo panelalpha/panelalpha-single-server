@@ -5,8 +5,6 @@ namespace PanelAlpha\ClientArea\Projects;
 use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
-use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
-use PanelAlpha\ClientArea\Contracts\ServiceDnsEmail;
 use PanelAlpha\ClientArea\Contracts\StagingRetrier;
 use PanelAlpha\EngineClient\Api\MysqlApi;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
@@ -78,6 +76,7 @@ final class StagingService
         private readonly ApplicationSynchronizer $synchronizer,
         private readonly DeployState $deploys,
         private readonly StagingRetrier $retrier,
+        private readonly StagingDomainRule $domainRule,
     ) {}
 
     /**
@@ -108,8 +107,7 @@ final class StagingService
         $engineParams = ['copy_databases' => true];
         $domain = $this->nonEmptyString($params['domain'] ?? null);
         if ($domain !== null) {
-            $this->assertDomainCanBeServed($domain);
-            $this->assertPlanAllowsDomain($parent, $domain);
+            $this->domainRule->assertAllowed($parent, $domain);
             $engineParams['domain'] = $domain;
         }
 
@@ -488,55 +486,6 @@ final class StagingService
         $domain = strtolower(trim((string) $domain, " \t\n\r\0\x0B."));
 
         return $domain === self::ONLINE_ZONE || str_ends_with($domain, '.'.self::ONLINE_ZONE);
-    }
-
-    /**
-     * @throws ValidationException
-     */
-    private function assertDomainCanBeServed(string $domain): void
-    {
-        if (self::inOnlineZone($domain)) {
-            throw ValidationException::withMessages(['domain' => [self::ONLINE_DOMAIN_REFUSED]]);
-        }
-    }
-
-    /**
-     * The plan's staging-domain rule (`domain_for_staging`), as the staging
-     * dialog builds the name (CA: src/entities/project/create-staging.ts:66-102):
-     * `subdomain_of_site_domain` a name below the site's domain,
-     * `fixed_subdomain` one below the plan's fixed domain, `any_domain` any
-     * name. With nested-subdomain conversion the dialog joins the label to a
-     * domain that is itself a subdomain with `-` (`staging-shop.acme.com`).
-     * The API is held to the same rule.
-     *
-     * @throws ValidationException
-     */
-    private function assertPlanAllowsDomain(Application $parent, string $domain): void
-    {
-        $service = app(ServiceDirectory::class)->ofApplication($parent);
-        if ($service->stagingDomainType === 'any_domain') {
-            return;
-        }
-        $base = $service->stagingDomainType === 'fixed_subdomain' ? $service->stagingFixedDomain : (string) $parent->domain;
-        $base = strtolower(trim($base, " \t\n\r\0\x0B."));
-        if ($base === '') {
-            // Nothing to hold the name to (no fixed domain set on the plan).
-            return;
-        }
-
-        $name = strtolower(rtrim(trim($domain), '.'));
-        $label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-        $quoted = preg_quote($base, '/');
-        if (preg_match('/^(?:'.$label.'\.)+'.$quoted.'$/', $name) === 1) {
-            return;
-        }
-        if (substr_count($base, '.') >= 2
-            && preg_match('/^'.$label.'-'.$quoted.'$/', $name) === 1
-            && app(ServiceDnsEmail::class)->projectFields($parent, $service)['convert_nested_subdomains_for_staging']) {
-            return;
-        }
-
-        throw ValidationException::withMessages(['domain' => [sprintf(self::STAGING_DOMAIN_REFUSED, $base)]]);
     }
 
     /**

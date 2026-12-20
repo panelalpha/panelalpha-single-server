@@ -447,6 +447,28 @@ class ProjectRunStateTest extends TestCase
     }
 
     /**
+     * WP-CLI's "wp-config.php not found" of a live site without one reads as
+     * the panel's sentence, without WP-CLI's prefix or hint.
+     */
+    public function test_a_failed_staging_copy_without_wp_config_reads_one_plain_sentence(): void
+    {
+        $this->fakeNoDeploys();
+        $user = User::factory()->create();
+        $parent = $this->syncedApplication($user, 'site1');
+        $staging = Application::query()->create([
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'failed',
+            'staging_of_id' => $parent->id,
+            'staging_create_failed_at' => now(),
+            'staging_create_error' => "Error: 'wp-config.php' not found.\nEither create one manually or use `wp config create`.",
+        ]);
+
+        $this->assertSame(['The staging copy failed: '.EngineText::WP_CONFIG_MISSING], RunState::warnings($staging));
+    }
+
+    /**
      * A failed project whose WordPress install failed names the install's
      * reason; one the panel knows no reason for lists none.
      */
