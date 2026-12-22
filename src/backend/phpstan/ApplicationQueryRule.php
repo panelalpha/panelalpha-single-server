@@ -149,6 +149,9 @@ final class ApplicationQueryRule implements Rule
         // Project monitoring (Pro and up): the projects every uptime and speed
         // run checks and the fleet overview, across every user.
         'PanelAlpha\\AdminAreaController\\Monitoring\\MonitoredProjects',
+        // Community's backup store change: moves the schedules of every project
+        // on the Engine to the new store, for no user in particular.
+        'PanelAlpha\\Community\\Backups\\BackupScheduleMover',
         // `panel:import-1x`: writes the mirror rows of a PanelAlpha 1.x
         // panel's projects, off the request path, for no user in particular.
         'App\\Support\\Import1x\\Importer',
