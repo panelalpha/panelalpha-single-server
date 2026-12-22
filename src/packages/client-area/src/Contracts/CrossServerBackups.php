@@ -40,4 +40,11 @@ interface CrossServerBackups
      * to the server's own disk.
      */
     public function storeOf(Application $project): ?int;
+
+    /**
+     * Whether another Engine is making a project from backup `$backupId` of
+     * `$project`, which `$engineId` keeps in its container `$containerId` and
+     * does not know to be in use.
+     */
+    public function restoring(int $engineId, int $containerId, string $project, int $backupId): bool;
 }

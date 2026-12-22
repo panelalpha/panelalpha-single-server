@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Jobs\Application\WatchBackupTaskJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
+use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -60,6 +62,28 @@ class WatchBackupTaskJobTest extends TestCase
     private function runJob(WatchBackupTaskJob $job): void
     {
         $job->handle();
+    }
+
+    /** The Engine closes a task whose worker died as cancelled, with the reason beside the error it never got. */
+    #[TestWith(['create', 'user.instance.backup.create_failed'])]
+    #[TestWith(['restore', 'user.instance.backup.restore_failed'])]
+    public function test_a_task_an_engine_crash_cut_off_says_why_it_failed(string $action, string $failed): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Notification::fake();
+        $reason = 'The backup stopped without finishing. Run the backup again.';
+
+        Http::fake([
+            // Engine: core/app/Lib/Task/TaskReconciler.php:248 -> a task retired (`details.reconciled`, no `error`)
+            'engine.example.com/api/tasks/7' => Http::response(['data' => ['id' => 7, 'status' => 'cancelled', 'details' => ['action' => 'backup', 'backup_id' => 5, 'reconciled' => $reason]]]),
+            // Engine: core/app/Http/Controllers/User/BackupController.php:162 -> BackupController::show
+            'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5, ['async_status' => ['backup' => 'failed'], 'error' => $reason])]),
+        ]);
+
+        $this->runJob(new WatchBackupTaskJob($application->id, 7, 5, $action, 'user.instance.backup.finished', $failed));
+
+        Notification::assertSentTo($user, ApplicationNotification::class, static fn (ApplicationNotification $n): bool => $n->type === $failed && ($n->payload['message'] ?? null) === $reason);
     }
 
     public function test_a_completed_create_task_notifies_with_the_finished_backup(): void
@@ -120,6 +144,56 @@ class WatchBackupTaskJobTest extends TestCase
                 && $notification->isError === true
                 && $notification->payload['message'] === 'Disk full';
         });
+    }
+
+    /** The project's delete cancels its running backup: the user who deleted it hears of no failure. */
+    public function test_a_backup_its_projects_delete_cancelled_tells_no_failure(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Notification::fake();
+        PendingProjectDelete::mark($application->id);
+        $this->cancelledCreate();
+
+        $this->runJob($this->createWatcher($application));
+
+        Notification::assertNothingSent();
+    }
+
+    /** Guard: a cancelled backup of a project that stays is still told. */
+    public function test_a_cancelled_backup_of_a_project_that_stays_is_still_told(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Notification::fake();
+        $this->cancelledCreate();
+
+        $this->runJob($this->createWatcher($application));
+
+        Notification::assertSentTo($user, ApplicationNotification::class, fn (ApplicationNotification $notification): bool => $notification->type === 'user.instance.backup.create_failed' && $notification->isError);
+    }
+
+    private function cancelledCreate(): void
+    {
+        // Engine: core/app/Http/Controllers/TaskController.php:180 -> TaskController::show
+        // Engine: core/app/Http/Controllers/User/BackupController.php:162 -> BackupController::show
+        Http::fake([
+            'engine.example.com/api/tasks/7' => Http::response(['data' => ['id' => 7, 'status' => 'cancelled', 'details' => ['action' => 'backup', 'backup_id' => 5]]]),
+            'engine.example.com/api/projects/site1/backups/5' => Http::response(['data' => $this->engineBackup(5, ['async_status' => ['backup' => 'cancelled']])]),
+        ]);
+    }
+
+    private function createWatcher(Application $application): WatchBackupTaskJob
+    {
+        return new WatchBackupTaskJob(
+            $application->id,
+            7,
+            5,
+            'create',
+            'user.instance.backup.create_finished',
+            'user.instance.backup.create_failed',
+            ['id' => 5],
+        );
     }
 
     public function test_a_completed_delete_task_notifies_with_the_snapshot_and_never_reads_the_gone_row(): void

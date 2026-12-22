@@ -26,4 +26,9 @@ final class NoCrossServerBackups implements CrossServerBackups
     {
         return null;
     }
+
+    public function restoring(int $engineId, int $containerId, string $project, int $backupId): bool
+    {
+        return false;
+    }
 }

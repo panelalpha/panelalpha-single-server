@@ -14,8 +14,10 @@ use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\ClientArea\Hosting\BackupService;
 use PanelAlpha\ClientArea\Listeners\SearchReplaceOnDomainChange;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
 use PanelAlpha\ClientArea\Projects\ProjectReplaceMark;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
+use PanelAlpha\ClientArea\Projects\WordPressSiteName;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -63,6 +65,13 @@ final class WatchBackupTaskJob implements ShouldQueue
     public bool $restoresFiles = false;
 
     /**
+     * A restore's: whether the project was named after the site's title that
+     * the restored database replaces ({@see WordPressSiteName}). Not promoted,
+     * so an already queued job reads false.
+     */
+    public bool $siteNamed = false;
+
+    /**
      * @param  string  $action  create|restore|delete (the old CA type segment)
      * @param  array<string, mixed>  $snapshot  the 202 row, sent when a terminal read is impossible
      */
@@ -78,9 +87,11 @@ final class WatchBackupTaskJob implements ShouldQueue
         public readonly int $hiccupAttempt = 0,
         ?string $siteHost = null,
         bool $restoresFiles = false,
+        bool $siteNamed = false,
     ) {
         $this->siteHost = $siteHost;
         $this->restoresFiles = $restoresFiles;
+        $this->siteNamed = $siteNamed;
         $this->onQueue(self::QUEUE);
     }
 
@@ -118,6 +129,12 @@ final class WatchBackupTaskJob implements ShouldQueue
             return;
         }
 
+        if ($status === 'cancelled' && self::endedByProjectDelete($application)) {
+            $this->endReplace();
+
+            return;
+        }
+
         $details = Payload::object($task['details'] ?? null);
         $completed = $status === 'completed';
         $message = $completed ? null : EngineTaskError::ofDetails($details);
@@ -132,12 +149,21 @@ final class WatchBackupTaskJob implements ShouldQueue
     }
 
     /**
+     * The project's delete cancels its backup tasks: that is no failure to tell
+     * the user who deleted it.
+     */
+    private static function endedByProjectDelete(Application $application): bool
+    {
+        return PendingProjectDelete::pending($application->id);
+    }
+
+    /**
      * What the panel keeps about the project that a restore has just replaced.
      */
     private function afterRestore(Application $application, bool $completed): void
     {
         if ($completed) {
-            $this->dropSiteName($application);
+            app(WordPressSiteName::class)->replaced($application, $this->siteNamed);
             if ($this->siteHost !== null) {
                 $this->keepSiteHost($application, $this->siteHost);
             }
@@ -148,17 +174,6 @@ final class WatchBackupTaskJob implements ShouldQueue
 
         if ($application->type === Application::TYPE_WORDPRESS) {
             $this->refreshWordPressDetails($application);
-        }
-    }
-
-    /**
-     * The restore put the backup's WordPress `blogname` back, so the
-     * panel-owned `site_name` is dropped and the site's own read again.
-     */
-    private function dropSiteName(Application $application): void
-    {
-        if ($application->site_name !== null) {
-            $application->forceFill(['site_name' => null])->save();
         }
     }
 
@@ -276,6 +291,7 @@ final class WatchBackupTaskJob implements ShouldQueue
             $hiccupAttempt,
             $this->siteHost,
             $this->restoresFiles,
+            $this->siteNamed,
         )->delay(now()->addSeconds($delay));
     }
 }

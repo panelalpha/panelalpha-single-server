@@ -3,7 +3,9 @@
 namespace PanelAlpha\ClientArea\Hosting;
 
 use Cron\CronExpression;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
@@ -15,6 +17,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Support\BackupEncryption;
 use PanelAlpha\ClientArea\Contracts\BackupDestination;
 use PanelAlpha\ClientArea\Contracts\BackupLimits;
+use PanelAlpha\ClientArea\Contracts\CrossServerBackups;
 use PanelAlpha\ClientArea\Contracts\DefaultBackupSchedule;
 use PanelAlpha\ClientArea\Jobs\Application\WatchBackupTaskJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
@@ -23,6 +26,8 @@ use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\ProjectBackupDetails;
 use PanelAlpha\ClientArea\Projects\ProjectReplaceMark;
+use PanelAlpha\ClientArea\Projects\RunningDatabaseImport;
+use PanelAlpha\ClientArea\Projects\WordPressSiteName;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
@@ -42,6 +47,7 @@ final class BackupService
         private readonly DefaultBackupSchedule $startingSchedule,
         private readonly BackupLimits $limits,
         private readonly DeployState $deployState,
+        private readonly CrossServerBackups $cross,
     ) {}
 
     /**
@@ -56,14 +62,12 @@ final class BackupService
     /** Old `api/custom_validation.cannot_delete_backup` text. */
     public const CANNOT_DELETE_BACKUP = 'Cannot delete a backup that is being created.';
 
-    /** Old `api/custom_validation.invalid_frequency_settings` text. */
-    public const INVALID_FREQUENCY = 'The automatic backup frequency settings are invalid.';
+    /** The Engine's own refusal (409 `backup_restoring`), for a restore on another server, which it does not see. */
+    public const string RESTORED_INTO_PROJECT = 'This backup is being restored into a new project. Delete it after the restore has finished.';
 
-    /** Cron runs a day-of-month only in months that have it: the 29th to 31st skip the shorter months. */
-    public const MONTH_DAY_OVER_28 = 'A monthly automatic backup runs on a day from 1 to 28, so that it runs every month. Choose a day from 1 to 28.';
+    public const INVALID_FREQUENCY = AutomaticBackupCron::INVALID_FREQUENCY;
 
-    /** The last day a monthly automatic backup may run on. */
-    private const int MAX_MONTH_DAY = 28;
+    public const MONTH_DAY_OVER_28 = AutomaticBackupCron::MONTH_DAY_OVER_28;
 
     /** Old `api/custom_validation.backups_limit_reached` text. */
     public const LIMIT_REACHED = 'Backup cannot be created because the limit has been reached.';
@@ -110,6 +114,12 @@ final class BackupService
      */
     public const START_LOCK = 'client-area:backup-start:';
 
+    /** Longer than the limit check and the Engine's create take. */
+    private const int START_LOCK_SECONDS = 120;
+
+    /** How long a WordPress action waits for a backup that is being started, within the request's time. */
+    private const int ACTION_WAIT_SECONDS = 10;
+
     /** The backup statuses (`async_status.*`) of a backup that is still being written, removed or restored. */
     private const RUNNING = ['pending', 'in_progress'];
 
@@ -138,12 +148,34 @@ final class BackupService
      */
     private function rows(Application $application): array
     {
+        $restoring = ProjectReplaceMark::restoring($application->id);
+
         $rows = [];
         foreach ((new BackupsApi($application->engine()))->list($application->engineProject()) as $backup) {
-            $rows[] = $this->present($backup);
+            $row = $this->present($backup);
+            $rows[] = $row['id'] === $restoring ? self::stillRestoring($row) : $row;
         }
 
         return $rows;
+    }
+
+    /**
+     * The row of the backup whose restore holds the project's replace mark: the
+     * writes stay refused until the restore's watcher ends the mark (after its
+     * own follow-up work), so a restore the Engine has finished reads running
+     * until then.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private static function stillRestoring(array $row): array
+    {
+        $status = Payload::object($row['async_status'] ?? null);
+        if (! in_array($status['restore'] ?? null, [null, ...self::RUNNING], true)) {
+            $row['async_status'] = array_merge($status, ['restore' => 'in_progress']);
+        }
+
+        return $row;
     }
 
     /**
@@ -315,11 +347,12 @@ final class BackupService
     /**
      * Start a manual backup and answer the Engine's `202` row without the CA
      * rows, so a caller outside the backups table can wait for the Engine task
-     * it names (the WordPress core update's backup box).
+     * it names (the WordPress core update's backup box: `$forCoreUpdate`, whose
+     * own waiting update does not stop its backup).
      *
      * @return array<string, mixed> the Engine `BackupResource`
      */
-    public function start(Application $application, bool $files, bool $databases, ?string $note = null, ?int $convertFrom = null): array
+    public function start(Application $application, bool $files, bool $databases, ?string $note = null, ?int $convertFrom = null, bool $forCoreUpdate = false): array
     {
         if ($application->isUnmade()) {
             throw ValidationException::withMessages([self::INVALID_ACTION]);
@@ -330,7 +363,9 @@ final class BackupService
         // once the Engine has its row: the project's starts take turns, so
         // parallel starts never all pass the limit.
         try {
-            return Cache::lock(self::START_LOCK.$application->id, 120)->block(30, function () use ($application, $files, $databases, $note, $convertFrom): array {
+            return $this->startLock($application)->block(30, function () use ($application, $files, $databases, $note, $convertFrom, $forCoreUpdate): array {
+                $this->assertNoWordPressOperation($application, $forCoreUpdate);
+                $this->assertNoDatabaseImport($application, $databases);
                 $this->assertCanCreateManual($application, $files, $databases);
 
                 $params = [
@@ -351,6 +386,32 @@ final class BackupService
     }
 
     /**
+     * Runs `$claim`, which queues a WordPress action, while no backup of the
+     * project is being started: of a backup and an action asked for at once,
+     * the second sees the first and is refused.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $claim
+     * @return T
+     *
+     * @throws EngineRequestException 409
+     */
+    public function whileNoneStarts(Application $application, callable $claim): mixed
+    {
+        try {
+            return $this->startLock($application)->block(self::ACTION_WAIT_SECONDS, $claim);
+        } catch (LockTimeoutException) {
+            throw new EngineRequestException(409, EngineText::SAFE_REFUSAL);
+        }
+    }
+
+    private function startLock(Application $application): Lock
+    {
+        return Cache::lock(self::START_LOCK.$application->id, self::START_LOCK_SECONDS);
+    }
+
+    /**
      * Restore a backup. The CA sends booleans; the Engine filters by name:
      * only the files is `only.files`, only the databases is `exclude.files`
      * (the database names are not known to the panel). Another project's
@@ -359,7 +420,8 @@ final class BackupService
      * while another of the project is queued or running: the Engine would run
      * each after the other, replacing the project again. A database restore puts
      * back the `home` and `siteurl` of the day of the backup; the watcher
-     * moves them back to where the site answers now.
+     * moves them back to where the site answers now. It puts back that day's
+     * site title too, which a project named after the title then takes.
      *
      * @param  array<string, mixed>  $params  validated RestoreBackupRequest
      * @param  array<string, mixed>|null  $backup  the backup, presented, when the caller has read it
@@ -380,8 +442,9 @@ final class BackupService
         self::assertNoRestoreRunning($this->rows($application));
 
         $siteHost = $database ? self::siteHost($application) : null;
+        $siteNamed = $database && app(WordPressSiteName::class)->named($application);
         $restored = self::startRestore($api, $application, $backupId, self::engineRestoreParams($params, $directory, $database));
-        $this->watch($application, $restored, 'restore', siteHost: $siteHost, restoresFiles: $directory);
+        $this->watch($application, $restored, 'restore', siteHost: $siteHost, restoresFiles: $directory, siteNamed: $siteNamed);
 
         return $this->present($restored) + ['task_id' => Payload::int(Payload::object($restored['async_status'] ?? null)['task_id'] ?? null)];
     }
@@ -456,7 +519,7 @@ final class BackupService
      */
     private static function startRestore(BackupsApi $api, Application $application, int $backupId, array $engineParams): array
     {
-        $owned = ProjectReplaceMark::start($application->id);
+        $owned = ProjectReplaceMark::start($application->id, $backupId);
 
         try {
             return $api->restore($application->engineProject(), $backupId, $engineParams);
@@ -504,20 +567,32 @@ final class BackupService
     }
 
     /**
-     * A plugin, theme or core install or update the panel queued runs WP-CLI on the files and the database the
-     * restore replaces, and the Engine does not know about it. The restore answers the busy 409 the Engine gives a
-     * restore during a backup. A row older than the job's own time limit is a dead worker's and blocks nothing.
+     * A plugin, theme or core install or update the panel queued runs WP-CLI on the files and the database a restore
+     * replaces and a backup reads, and the Engine does not know about it: a restore would undo it, a backup would make
+     * it fail. Both answer the busy 409 the Engine gives a restore during a backup. A row older than the job's own time
+     * limit is a dead worker's and blocks nothing.
      *
      * @throws EngineRequestException 409 while such an operation is queued or running
      */
-    private function assertNoWordPressOperation(Application $application): void
+    private function assertNoWordPressOperation(Application $application, bool $exceptCoreUpdate = false): void
     {
         $running = WordPressAsyncStatus::query()
             ->where('application_id', $application->id)
+            ->when($exceptCoreUpdate, static fn (Builder $query) => $query->where('type', '!=', WordPressAsyncStatus::CORE))
             ->whereIn('status', [WordPressAsyncStatus::PENDING, WordPressAsyncStatus::IN_PROGRESS])
             ->where('updated_at', '>=', now()->subSeconds(RunWordPressActionJob::TIMEOUT_SECONDS))
             ->exists();
         if ($running) {
+            throw new EngineRequestException(409, EngineText::SAFE_REFUSAL);
+        }
+    }
+
+    /**
+     * @throws EngineRequestException 409 while a WordPress database import holds the tables a database backup reads
+     */
+    private function assertNoDatabaseImport(Application $application, bool $databases): void
+    {
+        if ($databases && RunningDatabaseImport::running($application->id)) {
             throw new EngineRequestException(409, EngineText::SAFE_REFUSAL);
         }
     }
@@ -699,6 +774,10 @@ final class BackupService
         if (($this->asyncStatus($current)['create'] ?? null) === 'in_progress' && ! self::createTaskEnded($application, $current)) {
             throw ValidationException::withMessages([self::CANNOT_DELETE_BACKUP]);
         }
+        $containerId = Payload::int($current['container_id'] ?? null);
+        if ($containerId !== null && $this->cross->restoring($application->engine_id, $containerId, (string) $application->engine_username, $backupId)) {
+            throw new EngineRequestException(409, self::RESTORED_INTO_PROJECT);
+        }
 
         $snapshot = $this->present($current);
         $backup = $api->delete($application->engineProject(), $backupId);
@@ -784,19 +863,7 @@ final class BackupService
             return;
         }
 
-        $cron = $this->cronFor($frequency, $params);
-        if ($cron === null || ! CronExpression::isValidExpression($cron)) {
-            throw ValidationException::withMessages([self::INVALID_FREQUENCY]);
-        }
-        $parts = (new CronExpression($cron))->getParts();
-        // A schedule given only as `cron_frequency` must be the frequency it is sent with.
-        if ($frequency !== 'custom' && $this->frequencyOf($parts) !== $frequency) {
-            throw ValidationException::withMessages([self::INVALID_FREQUENCY]);
-        }
-        if ($frequency === 'monthly' && (int) $parts[2] > self::MAX_MONTH_DAY) {
-            throw ValidationException::withMessages(['cron_day_of_month' => [self::MONTH_DAY_OVER_28]]);
-        }
-
+        $cron = AutomaticBackupCron::fromRequest($frequency, $params);
         $schedule = [
             'container' => $this->container($application),
             'cron' => $cron,
@@ -963,7 +1030,7 @@ final class BackupService
 
         return [
             'location' => null,
-            'frequency' => $this->frequencyOf($parts),
+            'frequency' => AutomaticBackupCron::frequencyOf($parts),
             'cron_frequency' => $cron === '' ? null : $cron,
             'cron_minute' => $parts[0],
             'cron_hour' => $parts[1],
@@ -972,93 +1039,6 @@ final class BackupService
             'cron_day_of_week' => $parts[4] === '7' ? '0' : $parts[4],
             'rotation' => null,
         ];
-    }
-
-    /**
-     * The old frequency word from the cron fields: a wildcard day-of-month and
-     * day-of-week is daily, a set day-of-week is weekly, a set day-of-month is
-     * monthly. Only a cron at one minute of one hour with at most one single
-     * day set can be built again by the PUT; anything else (an hourly cron, a
-     * weekday range) is custom.
-     *
-     * @param  array<int|string, string>  $parts  cron parts (`minute hour dom month dow`)
-     */
-    private function frequencyOf(array $parts): string
-    {
-        $minute = $parts[0] ?? '*';
-        $hour = $parts[1] ?? '*';
-        $dayOfMonth = $parts[2] ?? '*';
-        $month = $parts[3] ?? '*';
-        $dayOfWeek = $parts[4] ?? '*';
-
-        if (! ctype_digit($minute) || ! ctype_digit($hour) || $month !== '*') {
-            return 'custom';
-        }
-
-        if ($dayOfWeek !== '*' && $dayOfMonth === '*' && ctype_digit($dayOfWeek)) {
-            return 'weekly';
-        }
-        if ($dayOfMonth !== '*' && $dayOfWeek === '*' && ctype_digit($dayOfMonth)) {
-            return 'monthly';
-        }
-        if ($dayOfMonth === '*' && $dayOfWeek === '*') {
-            return 'daily';
-        }
-
-        return 'custom';
-    }
-
-    /**
-     * The Engine cron for an old frequency. The CA's `cron_hour`/`cron_minute`
-     * are UTC (the modal converts for display), so they go in directly.
-     *
-     * @param  array<string, mixed>  $params
-     */
-    private function cronFor(string $frequency, array $params): ?string
-    {
-        // A caller may send the schedule as `cron_frequency` alone (the GET's own field).
-        $cron = Payload::nullableString($params['cron_frequency'] ?? null);
-        if ($frequency !== 'custom' && $cron !== null && trim($cron) !== '' && ! self::sendsCronFields($params)) {
-            return trim($cron);
-        }
-
-        $minute = $this->cronPart($params['cron_minute'] ?? null, '0');
-        $hour = $this->cronPart($params['cron_hour'] ?? null, '0');
-
-        return match ($frequency) {
-            'daily' => "{$minute} {$hour} * * *",
-            'weekly' => "{$minute} {$hour} * * ".$this->cronPart($params['cron_day_of_week'] ?? null, '0'),
-            'monthly' => "{$minute} {$hour} ".$this->cronPart($params['cron_day_of_month'] ?? null, '1').' * *',
-            'custom' => Payload::nullableString($params['cron_frequency'] ?? null),
-            default => null,
-        };
-    }
-
-    /**
-     * Whether any of the schedule's own fields is sent: they win over a `cron_frequency` sent beside them, which the
-     * Client Area's dialog sends unchanged from the GET.
-     *
-     * @param  array<string, mixed>  $params
-     */
-    private static function sendsCronFields(array $params): bool
-    {
-        foreach (['cron_minute', 'cron_hour', 'cron_day_of_month', 'cron_day_of_week'] as $field) {
-            if (($params[$field] ?? null) !== null) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * A cron field as a decimal string, or the fallback when absent.
-     */
-    private function cronPart(mixed $value, string $fallback): string
-    {
-        $int = Payload::int($value);
-
-        return $int === null ? $fallback : (string) $int;
     }
 
     /**
@@ -1083,7 +1063,7 @@ final class BackupService
      * @param  array<string, mixed>  $backup
      * @param  array<string, mixed>  $snapshot
      */
-    private function watch(Application $application, array $backup, string $action, array $snapshot = [], ?string $siteHost = null, bool $restoresFiles = false): void
+    private function watch(Application $application, array $backup, string $action, array $snapshot = [], ?string $siteHost = null, bool $restoresFiles = false, bool $siteNamed = false): void
     {
         $taskId = Payload::int(Payload::object($backup['async_status'] ?? null)['task_id'] ?? null);
         if ($taskId === null) {
@@ -1105,6 +1085,7 @@ final class BackupService
             $snapshot === [] ? $this->present($backup) : $snapshot,
             siteHost: $siteHost,
             restoresFiles: $restoresFiles,
+            siteNamed: $siteNamed,
         )->onConnection('database');
     }
 

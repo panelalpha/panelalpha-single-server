@@ -5,7 +5,9 @@ namespace PanelAlpha\ClientArea\Projects;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use PanelAlpha\ClientArea\Contracts\CommunityPanel;
+use PanelAlpha\ClientArea\Contracts\CrossServerBackups;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
+use PanelAlpha\ClientArea\Hosting\BackupService;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\KeptBackup;
 use PanelAlpha\ClientArea\Services\HostingService;
@@ -98,6 +100,7 @@ final class KeptBackups
         private readonly ServiceDirectory $services,
         private readonly EngineResolver $engines,
         private readonly CommunityPanel $community,
+        private readonly CrossServerBackups $cross,
     ) {}
 
     /**
@@ -214,7 +217,7 @@ final class KeptBackups
      * Engine no longer keeps (404), or whose server was removed from the
      * panel, drops its record at once.
      *
-     * @throws EngineException the Engine refused it (a read-only store: 409 `backup_container_read_only`)
+     * @throws EngineException the Engine refused it (a read-only store: 409 `backup_container_read_only`), or a restore on another server reads it
      */
     public function delete(KeptBackup $kept): void
     {
@@ -222,6 +225,10 @@ final class KeptBackups
             $kept->delete();
 
             return;
+        }
+        $containerId = Payload::int(($kept->engine_data ?? [])['container_id'] ?? null);
+        if ($containerId !== null && $this->cross->restoring($kept->engine_id, $containerId, $kept->project_username, $kept->engine_backup_id)) {
+            throw new EngineRequestException(409, BackupService::RESTORED_INTO_PROJECT);
         }
 
         try {

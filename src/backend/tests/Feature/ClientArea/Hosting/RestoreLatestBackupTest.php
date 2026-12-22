@@ -34,6 +34,9 @@ use Tests\TestCase;
  *    latest. It keeps the restore route's `wordpress.manage_backups` and the
  *    service status gate.
  *
+ * Both take `wordpress.manage_backups`, as the backup list does: the newest
+ * backup names its databases and items.
+ *
  * There is no legacy caller of the two routes (the old Client Area picked the
  * backup itself from the list); the citations name the list and restore
  * calls it made.
@@ -318,7 +321,7 @@ class RestoreLatestBackupTest extends TestCase
         $this->assertNoRestoreSent();
     }
 
-    public function test_restore_latest_keeps_the_restore_privilege_and_the_latest_read_does_not_need_it(): void
+    public function test_restore_latest_and_the_latest_read_need_the_backups_privilege(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
@@ -327,8 +330,8 @@ class RestoreLatestBackupTest extends TestCase
 
         // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:143 (new route)
         $this->actingAs($user)->putJson("/api/projects/{$application->id}/wordpress/backups/latest/restore", ['backupId' => 4])->assertForbidden();
-        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:148 (new route: a read, as the list is)
-        $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/backups/latest")->assertOk();
+        // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:148 (new route: the newest backup, with the list's privilege)
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/backups/latest")->assertForbidden();
 
         $this->assertNoRestoreSent();
     }

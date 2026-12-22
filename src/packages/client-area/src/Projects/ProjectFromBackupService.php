@@ -12,7 +12,6 @@ use PanelAlpha\ClientArea\Contracts\CrossServerBackups;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Hosting\BackupService;
-use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Jobs\Application\WatchRestoreIntoJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\KeptBackup;
@@ -26,8 +25,10 @@ use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\ProjectName;
 use PanelAlpha\EngineClient\Api\BackupsApi;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\EngineClient\EngineProject;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
+use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\EngineClient\Support\StoredBackupRefusal;
 
@@ -74,6 +75,9 @@ final class ProjectFromBackupService
 
     public const string DATABASE_UNSUPPORTED = 'This backup holds a database whose user cannot be carried into a new project.';
 
+    /** The server took the restore and its answer was lost: a second try would find the domain taken, or make a second project. */
+    public const string STILL_RESTORING = 'The server did not answer in time, but it may still create the project. Check your projects in a few minutes before you try again.';
+
     public const string NO_SERVICE = 'The selected service is not one of this user\'s services.';
 
     public const string SERVICE_NOT_ACTIVE = 'The selected service is not active.';
@@ -90,7 +94,6 @@ final class ProjectFromBackupService
         private readonly AccessResolver $access,
         private readonly BackupService $backups,
         private readonly ApplicationProvisioner $provisioner,
-        private readonly DomainValidation $domains,
         private readonly OnboardingDomainStep $domainStep,
         private readonly ServiceOnboarding $onboarding,
         private readonly KeptBackups $kept,
@@ -114,23 +117,42 @@ final class ProjectFromBackupService
         }
 
         $rows = [];
-        foreach ($this->sources($user) as $application) {
-            try {
-                $backups = (new BackupsApi($application->engine()))->list($application->engineProject());
-            } catch (EngineException|EngineValidationException) {
-                // One server that does not answer hides only its backups.
-                continue;
-            }
-            foreach ($backups as $backup) {
-                if ($this->refusalOf($application, $backup) === null) {
-                    $rows[] = $this->row($application, $backup);
-                }
+        foreach ($this->backupsOf($this->sources($user)) as [$application, $backup]) {
+            if ($this->refusalOf($application, $backup) === null) {
+                $rows[] = $this->row($application, $backup);
             }
         }
 
         usort($rows, static fn (array $a, array $b): int => [$b['created_at'], $b['id']] <=> [$a['created_at'], $a['id']]);
 
         return $rows;
+    }
+
+    /**
+     * Each project with each of its backups. A server that does not answer
+     * hides only its backups.
+     *
+     * @param  list<Application>  $applications
+     * @return list<array{Application, array<string, mixed>}>
+     */
+    private function backupsOf(array $applications): array
+    {
+        $byEngine = [];
+        foreach ($applications as $application) {
+            $byEngine[(int) $application->engine_id][$application->id] = $application;
+        }
+
+        $backups = [];
+        foreach ($byEngine as $projects) {
+            $lists = (new BackupsApi(reset($projects)->engine()))->listMany(array_map(static fn (Application $project): EngineProject => $project->engineProject(), $projects));
+            foreach ($lists as $id => $list) {
+                foreach (is_array($list) ? $list : [] as $backup) {
+                    $backups[] = [$projects[$id], $backup];
+                }
+            }
+        }
+
+        return $backups;
     }
 
     /**
@@ -442,8 +464,7 @@ final class ProjectFromBackupService
             }
         }
 
-        $this->domains->assertAvailable($user, $domain);
-        $this->domainStep->assertPlanAllows($service, $domain);
+        $this->domainStep->assertDomainAllowed($user, $service, $domain);
 
         return $domain;
     }
@@ -499,6 +520,8 @@ final class ProjectFromBackupService
                 if ($e->engineStatus !== 409 || $attempt >= self::NAME_ATTEMPTS || ! self::isNameProblem($e)) {
                     throw ValidationException::withMessages(['backup_id' => [EngineErrors::message($e)]]);
                 }
+            } catch (EngineUnavailableException $e) {
+                throw ValidationException::withMessages(['backup_id' => [$e->answeredTooSlowly() ? self::STILL_RESTORING : EngineErrors::message($e)]]);
             } catch (EngineException $e) {
                 throw ValidationException::withMessages(['backup_id' => [EngineErrors::message($e)]]);
             }

@@ -22,7 +22,9 @@ use PanelAlpha\EngineClient\Support\StoreTestFailure;
  * A changed store is always a new container: the Engine does not return remote
  * credentials, so two stores cannot be told apart, and updating one would
  * orphan its backups. A container this panel made is deleted once nothing uses
- * it (the Engine answers 409 until then); one it only reused never is.
+ * it (the Engine answers 409 until then); one it only reused never is. The
+ * automatic backup schedules that use it move first to the store new backups
+ * go to ({@see BackupScheduleMover}).
  *
  * One change to the store at a time ({@see self::LOCK}): two saves at once would each find no container at the
  * location and each create one, and the record of the containers this panel made is one setting.
@@ -46,6 +48,7 @@ final class BackupStoreManager
     public function __construct(
         private readonly EngineResolver $engines,
         private readonly BackupDefaults $defaults,
+        private readonly BackupScheduleMover $schedules,
     ) {}
 
     /**
@@ -91,7 +94,7 @@ final class BackupStoreManager
         // A reused store this panel made earlier stays the panel's to delete.
         $this->defaults->rememberStore($id, $created);
 
-        $cleanup = $previous !== null && $previous !== $id && $previousCreated ? $this->discard($api, $previous) : null;
+        $cleanup = $previous !== null && $previous !== $id && $previousCreated ? $this->release($api, $previous) : null;
 
         return [
             'container' => $container,
@@ -125,7 +128,7 @@ final class BackupStoreManager
             return ['id' => $id, 'container' => 'kept', 'reason' => 'not_ours'];
         }
 
-        return $this->discard($this->api(), $id);
+        return $this->release($this->api(), $id);
     }
 
     /**
@@ -166,7 +169,7 @@ final class BackupStoreManager
         $api = $this->api();
         $results = [];
         foreach ($ids as $id) {
-            $results[] = $this->discard($api, $id);
+            $results[] = $this->release($api, $id);
         }
 
         return $results;
@@ -260,17 +263,38 @@ final class BackupStoreManager
     }
 
     /**
+     * A container of the same directory, also one an earlier save made under
+     * another spelling of it.
+     *
      * @return array<string, mixed>|null
      */
     private function existingLocal(BackupsApi $api, string $location): ?array
     {
+        $location = LocalStorePath::normalize($location);
         foreach ($api->containers() as $container) {
-            if (($container['driver'] ?? null) === 'local' && ($container['location'] ?? null) === $location) {
+            if (($container['driver'] ?? null) === 'local'
+                && LocalStorePath::normalize(Payload::string($container['location'] ?? '')) === $location) {
                 return $container;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Move the schedules off a container this panel made, to the store new
+     * backups go to now, then delete it.
+     *
+     * @return array{id: int, container: string, reason: string|null}
+     */
+    private function release(BackupsApi $api, int $id): array
+    {
+        $to = SettingsBackupDestination::resolve($api->containers(), $this->defaults->storeId());
+        if ($to !== null && $to !== (string) $id) {
+            $this->schedules->move($api, $this->engineId(), $id, $to);
+        }
+
+        return $this->discard($api, $id);
     }
 
     /**
@@ -380,6 +404,11 @@ final class BackupStoreManager
 
     private function api(): BackupsApi
     {
-        return new BackupsApi($this->engines->forEngine($this->engines->defaultEngineId()));
+        return new BackupsApi($this->engines->forEngine($this->engineId()));
+    }
+
+    private function engineId(): int
+    {
+        return $this->engines->defaultEngineId();
     }
 }

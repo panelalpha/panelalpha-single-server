@@ -4,6 +4,7 @@ namespace Tests\Feature\ClientArea\Projects;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -14,6 +15,7 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\ProjectFromBackupService;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\VirtualService;
+use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
@@ -126,6 +128,30 @@ class ProjectFromBackupTest extends TestCase
             ->assertJsonPath('data.1.size', 3072)
             ->assertJsonPath('data.1.type', 'manual')
             ->assertJsonPath('data.1.note', 'Before the move');
+    }
+
+    public function test_a_server_that_does_not_answer_is_not_waited_for_once_per_project(): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => array_map(
+            fn (int $i): array => $this->engineProject($i, "site{$i}", ['details' => ['template' => 'dind', 'mysql_prefix' => "site{$i}_"]]),
+            range(1, 30),
+        )])]);
+        app(ApplicationSynchronizer::class)->sync(EngineConnection::DEFAULT_ID);
+        $asked = 0;
+        Http::fake(['engine.example.com/api/projects/*/backups' => function () use (&$asked): never {
+            $asked++;
+            throw new ConnectionException('Connection timed out');
+        }]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:197 (a new route with no legacy caller: the wizard's backup list)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:197
+        $this->actingAs($user)->getJson('/api/backups/restorable')->assertOk()->assertJsonPath('data', []);
+
+        $this->assertGreaterThan(0, $asked);
+        $this->assertLessThan(10, $asked);
     }
 
     public function test_the_service_offers_it_in_the_free_edition(): void

@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Project\ProjectFromBackupRequest;
@@ -53,6 +54,7 @@ final class ProjectFromBackupController extends Controller
             'name' => Payload::nullableString($params['name'] ?? null),
         ]);
 
+        RequestActivity::about($result->application);
         $answer = ['data' => $this->presenter->present($result->application->refresh(), $user)];
         // A restore onto another server brings the files, the databases and one
         // domain: the answer says what this backup's project had beside them.

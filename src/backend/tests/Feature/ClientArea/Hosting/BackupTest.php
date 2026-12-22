@@ -10,11 +10,13 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Contracts\BackupLimits;
+use PanelAlpha\ClientArea\Contracts\CommunityPanel;
 use PanelAlpha\ClientArea\Hosting\BackupService;
 use PanelAlpha\ClientArea\Jobs\Application\WatchBackupTaskJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PanelAlpha\ClientArea\Support\EngineText;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -1529,5 +1531,29 @@ class BackupTest extends TestCase
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/backups")->assertStatus(503);
         // CA: src/frontend/client-area/src/entities/project/instance-backups.api.ts:95
         $this->actingAs($user)->getJson("/api/projects/{$application->id}/wordpress/automatic-backup")->assertStatus(503);
+    }
+
+    public function test_a_download_the_store_refused_does_not_name_the_store_to_a_client(): void
+    {
+        $this->app->instance(CommunityPanel::class, new class implements CommunityPanel
+        {
+            public function active(): bool
+            {
+                return false;
+            }
+        });
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/User/BackupController.php:302 -> BackupController::download, its store is unreachable
+        Http::fake(['engine.example.com/api/projects/site1/backups/5/items/9/download' => Http::response([
+            'message' => "The backup storage could not be read for 'site1/5': Unable to connect to host nas.internal at port 2222.",
+        ], 503)]);
+
+        // CA: src/frontend/client-area/src/views/projects/project/backups/backup-actions.ts:351
+        $this->actingAs($user)
+            ->getJson("/api/projects/{$application->id}/wordpress/backups/5/item/9/download")
+            ->assertStatus(502)
+            // CA reads: src/frontend/client-area/src/views/projects/project/backups/backup-actions.ts:351 (message)
+            ->assertExactJson(['message' => EngineText::BACKUP_STORE_FAILED]);
     }
 }

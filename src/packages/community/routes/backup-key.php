@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\Community\Http\Controllers\BackupKeyController;
 
@@ -14,4 +15,4 @@ Route::post('/import', [BackupKeyController::class, 'import'])->middleware('refu
 Route::delete('/keys/{fingerprint}', [BackupKeyController::class, 'forget'])->middleware('refuse-in-demo')->name('community.backup_key.forget');
 // Counted on demand, when the removal dialog opens: it lists every project's backups on the Engine.
 Route::get('/keys/{fingerprint}/usage', [BackupKeyController::class, 'usage'])->name('community.backup_key.usage');
-Route::post('/export', [BackupKeyController::class, 'export'])->middleware(['password.confirm', 'throttle:secrets-reveal'])->name('community.backup_key.export');
+Route::post('/export', [BackupKeyController::class, 'export'])->middleware([RequirePassword::using(null, (int) config('auth.password_confirm_2fa_seconds')), 'throttle:secrets-reveal'])->name('community.backup_key.export');

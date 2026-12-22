@@ -23,6 +23,14 @@ use PanelAlpha\ClientArea\Support\Payload;
 final class BackupStoreRequest extends FormRequest
 {
     /**
+     * Control and text-direction characters other than the textarea's line breaks and tabs: the note is shown in the
+     * backup list, where they show blank or reorder the row.
+     */
+    public const string UNSHOWABLE_NOTE = '/[\x{0}-\x{8}\x{B}\x{C}\x{E}-\x{1F}\x{7F}-\x{9F}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u';
+
+    public const string NOTE_REFUSED = 'The note may not contain control or text-direction characters.';
+
+    /**
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -31,8 +39,8 @@ final class BackupStoreRequest extends FormRequest
             'backupDirectory' => ['nullable', 'boolean'],
             'backupDatabase' => ['nullable', 'boolean'],
             'backupType' => ['nullable', 'string', 'in:database,directory'],
-            'backupNote' => ['nullable', 'string', 'max:255'],
-            'note' => ['nullable', 'string', 'max:255'],
+            'backupNote' => ['nullable', 'string', 'max:255', 'not_regex:'.self::UNSHOWABLE_NOTE],
+            'note' => ['nullable', 'string', 'max:255', 'not_regex:'.self::UNSHOWABLE_NOTE],
             // A backup has no name (the Engine keeps a note only): refused rather than silently dropped.
             'name' => ['prohibited'],
             'retry_id' => ['nullable', 'integer'],
@@ -45,7 +53,11 @@ final class BackupStoreRequest extends FormRequest
      */
     public function messages(): array
     {
-        return ['name.prohibited' => 'A backup has no name. Describe it in its note instead.'];
+        return [
+            'name.prohibited' => 'A backup has no name. Describe it in its note instead.',
+            'backupNote.not_regex' => self::NOTE_REFUSED,
+            'note.not_regex' => self::NOTE_REFUSED,
+        ];
     }
 
     protected function prepareForValidation(): void

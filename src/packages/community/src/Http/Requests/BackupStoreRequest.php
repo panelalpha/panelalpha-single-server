@@ -6,6 +6,7 @@ use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\Community\Backups\LocalStorePath;
 
 /**
  * The active backup store. `location` is the directory (local), the remote
@@ -28,6 +29,13 @@ class BackupStoreRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->input('driver') === 'local' && is_string($this->input('location'))) {
+            $this->merge(['location' => LocalStorePath::normalize($this->string('location')->value())]);
+        }
     }
 
     /**
