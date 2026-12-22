@@ -23,7 +23,7 @@
   </div>
 
   <div v-else-if="header.value === 'tool'">
-    <span class="font-weight-600">{{ t(toolLabelKey(item.tool), { defaultValue: humanise(item.tool) }) }}</span>
+    <span class="font-weight-600">{{ logToolLabel(item.tool, t) }}</span>
   </div>
 
   <div
@@ -42,10 +42,10 @@
   // One row of the panel's MCP activity log: the tool by its translated label. Any status other than `success` renders as Error.
   import type { McpTokenActivity } from '@/entities/mcp/mcp.api'
   import { useTranslation } from 'i18next-vue'
-  import { humanise, toolLabelKey } from '@/entities/api-access/risk-groups'
   import { fromNow } from '@/shared/time/from-now'
   import { useDateFormat } from '@/shared/time/use-date-format'
   import StatusLabel from '@/shared/ui/status-label/StatusLabel.vue'
+  import { logToolLabel } from './mcp-activity-log'
 
   defineProps<{
     item: McpTokenActivity

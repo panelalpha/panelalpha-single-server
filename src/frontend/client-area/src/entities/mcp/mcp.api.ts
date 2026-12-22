@@ -41,7 +41,8 @@ export interface McpTokenActivity {
   token_name: string
   engine_id: number | string | null
   project: string | null
-  tool: string
+  /** None for a call refused before it named a tool (an address the key may not use). */
+  tool: string | null
   status: 'success' | 'error'
   error_message: string | null
   duration_ms: number | null

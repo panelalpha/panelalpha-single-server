@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOG_HEADERS, logPages, showLogsFooter } from './mcp-activity-log'
+import { LOG_HEADERS, logPages, logToolLabel, showLogsFooter } from './mcp-activity-log'
 
 describe('mcp-activity-log', () => {
   it('has the four legacy columns, none sortable, status right-aligned', () => {
@@ -18,5 +18,11 @@ describe('mcp-activity-log', () => {
   it('hides the footer for a single page', () => {
     expect(showLogsFooter(1)).toBe(false)
     expect(showLogsFooter(3)).toBe(true)
+  })
+
+  it('labels a tool, and a call refused before it named one with a dash', () => {
+    const t = (key: string, options?: Record<string, unknown>): string => `${key}|${String(options?.defaultValue)}`
+    expect(logToolLabel('project_list', t)).toBe('apiAccess.tools.project_list|Project list')
+    expect(logToolLabel(null, t)).toBe('—')
   })
 })
