@@ -85,6 +85,22 @@ final class AccountsApi
     }
 
     /**
+     * Whether the project's SFTP accounts open a shell (`ssh`) or not
+     * (`sftp`). No Engine answers this: only a WP Cloud server of the Multi
+     * edition does.
+     */
+    public function sftpAccessType(EngineProject $project): string
+    {
+        return Payload::string(Payload::object($this->engine->get($project->enginePath('sftp-access-type'))->json('data'))['type'] ?? null);
+    }
+
+    /** `$type`: `ssh` or `sftp`, on the servers that answer {@see sftpAccessType()}. */
+    public function setSftpAccessType(EngineProject $project, string $type): void
+    {
+        $this->engine->put($project->enginePath('sftp-access-type'), ['type' => $type]);
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
     public function cronJobs(EngineProject $project): array

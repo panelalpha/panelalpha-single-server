@@ -42,6 +42,12 @@ class EngineUnavailableException extends EngineException
         return $this->waitedOutTimeout || TransportFailure::timedOutAfterConnecting($this->getPrevious()?->getPrevious());
     }
 
+    /** The Engine took the call and its answer never came, so what the call asked for may be half done. */
+    public function cutOff(): bool
+    {
+        return TransportFailure::cutOff($this->getPrevious()?->getPrevious());
+    }
+
     /**
      * An Engine answer that means "busy, retry" rather than "bad request": the
      * task-log stream's 503 with `Retry-After`. Exposed so a caller

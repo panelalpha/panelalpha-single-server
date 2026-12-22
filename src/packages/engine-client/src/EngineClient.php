@@ -4,6 +4,7 @@ namespace PanelAlpha\EngineClient;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Event;
@@ -12,6 +13,7 @@ use PanelAlpha\EngineClient\Contracts\EngineTransport;
 use PanelAlpha\EngineClient\Events\EngineCallFailed;
 use PanelAlpha\EngineClient\Events\QuietEngineFailures;
 use PanelAlpha\EngineClient\Events\EngineCallFinished;
+use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
@@ -72,6 +74,9 @@ class EngineClient
      */
     public const int API_PROXY_READ_TIMEOUT_SECONDS = 60;
 
+    /** How many reads {@see getMany()} has open at once: a page's worth, not a burst that holds up the Engine's other callers. */
+    public const int PARALLEL_READS = 6;
+
     /** A failed call log listener is reported once per process, not on every call. */
     private static bool $recordFailureReported = false;
 
@@ -116,6 +121,70 @@ class EngineClient
     public function get(string $path, array $query = []): Response
     {
         return $this->send('GET', $path, ['query' => $query]);
+    }
+
+    /**
+     * Several reads of this Engine at once, {@see self::PARALLEL_READS} at a time, for a list the Engine
+     * answers one project at a time. Each path has its answer, or the exception {@see get()} would have
+     * thrown. An Engine that does not answer one read is not asked the reads after it.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, string>  $paths
+     * @return array<TKey, Response|EngineException|EngineValidationException>
+     */
+    public function getMany(array $paths): array
+    {
+        $answers = [];
+        $down = null;
+        foreach (array_chunk($paths, self::PARALLEL_READS, true) as $chunk) {
+            $read = $down !== null ? array_fill_keys(array_keys($chunk), $down) : $this->readAtOnce($chunk);
+            foreach ($read as $key => $answer) {
+                $answers[$key] = $answer;
+                $down ??= $answer instanceof EngineUnavailableException ? $answer : null;
+            }
+        }
+
+        return $answers;
+    }
+
+    /**
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, string>  $paths
+     * @return array<TKey, Response|EngineException|EngineValidationException>
+     */
+    private function readAtOnce(array $paths): array
+    {
+        $sent = array_fill_keys(array_keys($paths), null);
+        $started = hrtime(true);
+        $raw = [];
+        // A server that is not an Engine has its own transport, which makes one call at a time.
+        if ($this->connection->transport === null && count($paths) > 1) {
+            array_map(EnginePath::checked(...), $paths);
+            $raw = Http::pool(function (Pool $pool) use ($paths, &$sent): void {
+                foreach ($paths as $key => $path) {
+                    $this->configured($pool->as((string) $key), $sent[$key])->send('GET', ltrim($path, '/'), ['query' => $this->query]);
+                }
+            });
+        }
+
+        $answers = [];
+        foreach ($paths as $key => $path) {
+            try {
+                $answer = $raw[$key] ?? null;
+                $answers[$key] = match (true) {
+                    $answer instanceof Response => $this->answered('GET', $path, ['query' => $this->query], $sent[$key], self::millisecondsSince($started), $answer, false),
+                    $answer instanceof ConnectionException => throw $this->noAnswer('GET', $path, ['query' => $this->query], $sent[$key], self::millisecondsSince($started), $answer, false),
+                    $answer instanceof Throwable => throw $answer,
+                    default => $this->get($path),
+                };
+            } catch (EngineException|EngineValidationException $e) {
+                $answers[$key] = $e;
+            }
+        }
+
+        return $answers;
     }
 
     /**
@@ -284,12 +353,16 @@ class EngineClient
      * never opens the API circuit breaker the fan-out jobs read, because MCP
      * being down says nothing about `/api`.
      *
+     * A caller that reads the whole answer at once passes `stream => false`
+     * with its own `timeout`: PHP's stream wrapper ignores the connect timeout,
+     * so a streamed call waits 60 s on a server that does not answer.
+     *
      * @param  array<string, mixed>  $options
      */
     public function proxy(string $method, string $url, string $token, array $options = []): Response
     {
         app(EngineWriteGuard::class)->checkMcp($method, $url, $options['body'] ?? null);
-        $options['stream'] = true;
+        $options += ['stream' => true];
         if ($this->connection->transport !== null) {
             return $this->connection->transport->handle($method, 'mcp', $options);
         }
@@ -320,7 +393,7 @@ class EngineClient
      * token, never the connection's. Like {@see proxy()}: the raw streamed
      * Response without the non-2xx mapping, and no circuit breaker (a caller's
      * request says nothing about the panel's own calls). `$path` is relative to
-     * the API base.
+     * the API base. `stream => false` as in {@see proxy()}.
      *
      * @param  array<string, mixed>  $options
      */
@@ -328,7 +401,7 @@ class EngineClient
     {
         EnginePath::checked($path);
         $this->guardWrite($method, $path, $options);
-        $options['stream'] = true;
+        $options += ['stream' => true];
         if ($this->connection->transport !== null) {
             return $this->connection->transport->handle($method, ltrim($path, '/'), $options);
         }
@@ -465,6 +538,7 @@ class EngineClient
         EnginePath::checked($path);
         $this->guardWrite($method, $path, $options);
         $this->refuseHeldToken();
+        $this->refuseDownEngine();
         $sent = null;
         $started = hrtime(true);
 
@@ -475,6 +549,16 @@ class EngineClient
             throw $this->noAnswer($method, $path, $options, $sent, self::millisecondsSince($started), $e, $streamed);
         }
 
+        return $this->answered($method, $path, $options, $sent, $durationMs, $response, $streamed);
+    }
+
+    /**
+     * What every answer does: the circuit breaker, the failure event, the call log, and a non-2xx as an exception.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    private function answered(string $method, string $path, array $options, ?Request $sent, int $durationMs, Response $response, bool $streamed): Response
+    {
         $this->noteAnswer($response);
         $this->reportFailedAnswer($method, $path, $response);
         $this->recordCall($method, $path, $options, $sent, $durationMs, $response, null, $streamed);
@@ -568,6 +652,16 @@ class EngineClient
                 $refusal !== '' ? $refusal : 'Engine API request failed with HTTP 401.',
                 engineMessage: $refusal !== '' ? $refusal : null,
             );
+        }
+    }
+
+    /**
+     * @throws EngineUnavailableException inside {@see DownEngines::failFast()}, while the breaker is open
+     */
+    private function refuseDownEngine(): void
+    {
+        if (DownEngines::failFastActive() && app(EngineHealth::class)->isDown($this->connection->id)) {
+            throw new EngineUnavailableException("Engine #{$this->connection->id} is down; the call was not sent.", transport: true);
         }
     }
 
@@ -733,10 +827,16 @@ class EngineClient
      */
     private function request(?Request &$sent = null): PendingRequest
     {
-        return Http::baseUrl(rtrim($this->connection->url, '/'))
+        return $this->configured(Http::createPendingRequest(), $sent);
+    }
+
+    private function configured(PendingRequest $request, ?Request &$sent): PendingRequest
+    {
+        return $request->baseUrl(rtrim($this->connection->url, '/'))
             ->withToken($this->connection->token)
             ->acceptJson()
             ->timeout($this->timeoutSeconds())
+            ->when(DownEngines::failFastActive(), static fn (PendingRequest $request): PendingRequest => $request->connectTimeout(self::MCP_CONNECT_TIMEOUT_SECONDS))
             ->withOptions(['verify' => $this->verifyOption()])
             ->beforeSending(static function (Request $request) use (&$sent): void {
                 $sent = $request;

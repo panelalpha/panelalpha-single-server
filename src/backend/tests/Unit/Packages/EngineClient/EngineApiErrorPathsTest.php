@@ -49,6 +49,7 @@ final class EngineApiErrorPathsTest extends TestCase
         'StoredBackupsApi::available' => 'feature probe: a failed system/info reads as "no features"',
         'BackupKeyApi::available' => 'feature probe: a failed system/info reads as "no features"',
         'BackupKeyApi::keepsForReading' => 'feature probe: a failed system/info reads as "no features", so a key is given the way an older Engine takes it',
+        'BackupsApi::listMany' => 'answers each project\'s failure beside the other projects\' lists (ParallelReadsTest)',
         'BackupsApi::keepsBackupsOnDelete' => 'feature probe: a failed system/info reads as "no features"',
         'BackupsApi::restoresKept' => 'feature probe: a failed system/info reads as "no features"',
         'BackupsApi::keptBackupDays' => 'feature probe first: a failed system/info reads as "no features", so it answers null without reading the backup settings',

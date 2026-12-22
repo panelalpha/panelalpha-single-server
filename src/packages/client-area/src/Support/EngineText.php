@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Support;
 use Illuminate\Container\Container;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use PanelAlpha\ClientArea\Contracts\CommunityPanel;
 use PanelAlpha\ClientArea\Contracts\ServerTextForClients;
 use PanelAlpha\EngineClient\Support\PgsqlRefusal;
 
@@ -171,7 +172,7 @@ final class EngineText
      */
     public const string WORDPRESS_DOWNLOAD_FAILED = 'WordPress could not download what it needs: the connection to WordPress.org or the download server failed or took too long. Please try again in a moment.';
 
-    /** WP-CLI cannot read the file to import (`Import file missing or not readable: <path>`). */
+    /** WP-CLI or mysql cannot read the file to import (`Import file missing or not readable: <path>`, `Can't read from a directory '<path>'`). */
     public const string IMPORT_FILE_MISSING = 'The SQL file was not found in the project or cannot be read. Upload it first, then give its path relative to the project home, such as example.com/backup.sql.';
 
     /** The Engine's default backup store cannot be made read-only (409 `container_is_default`). */
@@ -193,6 +194,31 @@ final class EngineText
 
     /** A project with PostgreSQL databases is not copied into another (422 `copy_pgsql_unsupported`, or its backup refused on another server). */
     public const string PGSQL_COPY = 'A project with PostgreSQL databases can\'t be copied yet.';
+
+    /** A backup's files, or the backup itself, are gone from the backup store. */
+    public const string BACKUP_FILES_GONE = 'The backup is no longer in the backup storage.';
+
+    /** The backup store refused a backup's files or could not be reached to take them. */
+    public const string BACKUP_NOT_STORED = 'The backup could not be saved in the backup storage. Try again later or contact your provider.';
+
+    /** The backup store could not be reached, read or cleaned up. */
+    public const string BACKUP_STORE_FAILED = 'The server could not use the backup storage. Try again later or contact your provider.';
+
+    /**
+     * What the Engine says of a backup store that failed, up to the end of the
+     * text: it names the operator's store (host, port, bucket) and the objects
+     * in it. An administrator needs that; a client reads the sentence.
+     *
+     * Engine: core/app/Integrations/Storage/Ftp.php:64-176, S3.php:54-125, Local.php:54-170,
+     * StorageUnavailableException.php:17, core/app/Lib/Backup/Stored/ProjectBackupLocation.php:63.
+     *
+     * @var array<string, string>
+     */
+    private const array BACKUP_STORE_FAILURES = [
+        '/\bCould not write backup object: .*/s' => self::BACKUP_NOT_STORED,
+        '/\b(?:Backup object not found: |No backup \S+ of \'[^\']*\' with a manifest\.json in this store\b).*/s' => self::BACKUP_FILES_GONE,
+        '/\b(?:The backup storage could not be read for |Could not remove backup objects? |Unable to (?:list contents for |delete (?:file|directory) located at |check (?:file |directory )?existence for|read file from location|write file at location)|Error executing "\w+" on "https?:|Cannot connect to \S+:\d+\. Error \d+).*/s' => self::BACKUP_STORE_FAILED,
+    ];
 
     /**
      * Engine `problems[].code` values whose refusal reads as one friendly
@@ -245,13 +271,14 @@ final class EngineText
         '/^Project \'[^\']+\' is pending\.?$/' => self::STILL_PREPARING,
         '/Permission denied \(publickey/i' => self::SSH_KEY_REFUSED,
         '/shared_zone_issuance|a zone every engine in the fleet issues under/i' => self::SHARED_ZONE_REFUSED,
-        '/^Archive not found: /' => self::ARCHIVE_NOT_FOUND,
+        // Told apart, the two would say whether a file outside the project exists.
+        '/^Archive (?:not found: |path is outside the user home directory\b)/' => self::ARCHIVE_NOT_FOUND,
         '/\bis not a public address, so the source site cannot send the transfer\b|\bPanelAlpha Migrator refused to send the transfer\b/' => self::IMPORT_UNREACHABLE,
         '/Could not read [^\n]+?: the file is empty, damaged or not a (?:\.zip|\.tar\.gz) archive\./' => self::UNREADABLE_ARCHIVE,
         '/This does not seem to be a WordPress installation\b/i' => self::NOT_WORDPRESS,
         '/\'wp-config\.php\' not found\b/i' => self::WP_CONFIG_MISSING,
         '/\bError establishing a database connection\b/i' => self::DATABASE_UNREACHABLE,
-        '/\bImport file missing or not readable\b/i' => self::IMPORT_FILE_MISSING,
+        '/\bImport file missing or not readable\b|\bCan\'t read from a directory\b/i' => self::IMPORT_FILE_MISSING,
         '/\bSomething may be wrong with WordPress\.org\b/i' => self::WORDPRESS_DOWNLOAD_FAILED,
         '/\bDownload failed\.?[\s"\']*cURL error \d+/i' => self::WORDPRESS_DOWNLOAD_FAILED,
         self::PHP_ERROR => self::INTERNAL_ERROR_DETAIL,
@@ -469,13 +496,16 @@ final class EngineText
      * internal error ids, the login the panel uses on it) reads as the client
      * can act on it ({@see ServerTextForClients}). An Admin API request keeps
      * the text as it is: the admin reads the server's own words, and so do
-     * the admin notifications and the logs, which never call this.
+     * the admin notifications and the logs, which never call this. A backup
+     * store's failure is worded here, for every edition whose client is not
+     * the operator ({@see showsBackupStore()}).
      */
     public static function forClient(string $text): string
     {
         if (trim($text) === '' || self::adminRequest()) {
             return $text;
         }
+        $text = self::showsBackupStore() ? $text : self::withoutBackupStore($text);
 
         $container = Container::getInstance();
         if (! $container->bound(ServerTextForClients::class)) {
@@ -498,6 +528,58 @@ final class EngineText
     public static function allForClient(array $texts): array
     {
         return array_values(array_unique(array_map(self::forClient(...), $texts)));
+    }
+
+    /** Whether the reader set the backup store up: an administrator, or the one user of a Community panel. */
+    public static function showsBackupStore(): bool
+    {
+        $container = Container::getInstance();
+        $community = $container->bound(CommunityPanel::class) ? $container->make(CommunityPanel::class) : null;
+
+        return self::adminRequest() || ($community instanceof CommunityPanel && $community->active());
+    }
+
+    /**
+     * The lines of a task's log, their `log` as {@see forClient()} words it.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @return list<array<string, mixed>>
+     */
+    public static function logLinesForClient(array $lines): array
+    {
+        return array_map(static function (array $line): array {
+            $log = Payload::nullableString($line['log'] ?? null);
+
+            return $log === null ? $line : array_replace($line, ['log' => self::logLineForClient($log)]);
+        }, $lines);
+    }
+
+    /** The Engine writes a backup's lines as JSON, whose `msg` is the text. */
+    private static function logLineForClient(string $line): string
+    {
+        $entry = Payload::object(json_decode($line, true));
+        $text = Payload::nullableString($entry['msg'] ?? null);
+        if ($text === null) {
+            return self::forClient($line);
+        }
+        $worded = self::forClient($text);
+
+        return $worded === $text ? $line : (string) json_encode(array_replace($entry, ['msg' => $worded]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /** The text without the name of a backup container, up to the store's failure, which reads as its sentence ({@see BACKUP_STORE_FAILURES}). */
+    private static function withoutBackupStore(string $text): string
+    {
+        // Engine: core/app/System/Project/Backup.php:136, core/app/Jobs/DeleteBackup.php:81, core/app/Lib/Project/ScheduledBackups.php:71.
+        $text = preg_replace(['/\bBackup container \'[^\']*\'/', '/\b(?:the )?backup container \'[^\']*\'(?: \(\w+\))?/'], ['The backup storage', 'the backup storage'], $text) ?? $text;
+        foreach (self::BACKUP_STORE_FAILURES as $pattern => $sentence) {
+            $worded = preg_replace($pattern, $sentence, self::utf8($text), 1, $count);
+            if ($count > 0 && is_string($worded)) {
+                return $worded;
+            }
+        }
+
+        return $text;
     }
 
     /** The current HTTP request is one of the Admin API (`/api/admin/…`). */

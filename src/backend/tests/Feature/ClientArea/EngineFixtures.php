@@ -30,8 +30,19 @@ trait EngineFixtures
 {
     protected const ENGINE = 'https://engine.example.com/api';
 
+    /**
+     * The Engine's queued and running tasks, which every plugin and theme install or update asks for first
+     * (`ProjectBusyGuard`). A test names a busy project here.
+     *
+     * @var list<array<string, mixed>>
+     */
+    protected array $activeEngineTasks = [];
+
     protected function configureEngine(): void
     {
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+        Http::fake(['engine.example.com/api/tasks?status=active&scope=all&per_page=200' => fn () => Http::response(['data' => $this->activeEngineTasks])]);
+
         Setting::set('engine-api-url', self::ENGINE);
         Setting::set('engine-api-token', '1|test-token');
 
@@ -261,6 +272,22 @@ trait EngineFixtures
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         return Application::query()->where('engine_username', $username)->firstOrFail();
+    }
+
+    /**
+     * @param  list<string>  $names  what the main domain's document root holds
+     */
+    protected function fakeDocumentRoot(array $names): void
+    {
+        $entries = array_map(fn (string $name): array => ['name' => $name, 'path' => "/site1.example.com/public_html/{$name}", 'type' => 'file', 'size' => 10], $names);
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DomainController.php:46 -> DomainCollection (the main domain's document root)
+            'engine.example.com/api/projects/site1/domains' => Http::response(['data' => [
+                ['id' => 1, 'domain' => 'site1.example.com', 'type' => 'main', 'details' => ['document_root' => '/site1.example.com/public_html']],
+            ]]),
+            // Engine: core/app/Http/Controllers/User/FileController.php:599 -> files/list, {data:[FileEntry], meta:{path,truncated,total}}
+            'engine.example.com/api/projects/site1/files/list*' => Http::response(['data' => $entries, 'meta' => ['path' => '/site1.example.com/public_html', 'truncated' => false, 'total' => count($entries)]]),
+        ]);
     }
 
     /**

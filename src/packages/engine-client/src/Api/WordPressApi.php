@@ -51,6 +51,15 @@ final class WordPressApi
     private const AUTO_UPDATE_ITEMS_PER_CALL = 100;
 
     /**
+     * A theme WordPress found one folder deeper than usual (a ZIP that
+     * unpacks to `mytheme/mytheme/style.css`) and names `<folder>/<folder>`.
+     * The Engine's theme routes take one path segment (`WpCliArgument::SLUG`),
+     * so such a theme goes to WP-CLI on `POST wp/command`; each part is a slug,
+     * which WP-CLI never reads as an option.
+     */
+    public const string NESTED_THEME = '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*';
+
+    /**
      * `$path` is the install's directory in the project home, when the panel
      * knows it: the Engine's `wp/*` endpoints read the main domain's document
      * root otherwise, so a WordPress installed into a subdirectory would not be
@@ -470,22 +479,84 @@ final class WordPressApi
      */
     public function themeInstalled(EngineProject $project, string $theme): array
     {
+        if (self::isNestedTheme($theme)) {
+            // `is-installed` exits 1 for a theme WordPress does not have.
+            return ['theme' => $theme, 'installed' => Payload::int($this->runThemeCommand($project, 'is-installed', $theme)->json('exit_code')) === 0];
+        }
+
         return Payload::object($this->engine->get($project->enginePath('wp/themes/'.rawurlencode($theme).'/installed'), ['skip_plugins' => 1])->json('data'));
     }
 
+    /**
+     * @throws EngineValidationException WP-CLI refused a nested theme ({@see self::NESTED_THEME})
+     */
     public function activateTheme(EngineProject $project, string $theme): Response
     {
+        if (self::isNestedTheme($theme)) {
+            return $this->themeCommand($project, 'activate', $theme);
+        }
+
         return $this->engine->post($project->enginePath('wp/themes/'.rawurlencode($theme).'/activate'));
     }
 
+    /**
+     * @throws EngineValidationException WP-CLI refused a nested theme ({@see self::NESTED_THEME})
+     */
     public function updateTheme(EngineProject $project, string $theme): Response
     {
+        if (self::isNestedTheme($theme)) {
+            return $this->themeCommand($project, 'update', $theme);
+        }
+
         return $this->engine->post($project->enginePath('wp/themes/'.rawurlencode($theme).'/update'));
     }
 
+    /**
+     * @throws EngineValidationException WP-CLI refused a nested theme ({@see self::NESTED_THEME})
+     */
     public function deleteTheme(EngineProject $project, string $theme): Response
     {
+        if (self::isNestedTheme($theme)) {
+            return $this->themeCommand($project, 'delete', $theme);
+        }
+
         return $this->engine->delete($project->enginePath('wp/themes/'.rawurlencode($theme)));
+    }
+
+    public static function isNestedTheme(string $theme): bool
+    {
+        return preg_match('#\A(?:'.self::NESTED_THEME.')\z#', $theme) === 1;
+    }
+
+    /**
+     * `wp theme <verb> <theme>`, refused when it exits non-zero.
+     *
+     * @throws EngineValidationException
+     */
+    private function themeCommand(EngineProject $project, string $verb, string $theme): Response
+    {
+        $response = $this->runThemeCommand($project, $verb, $theme);
+        if (Payload::int($response->json('exit_code')) !== 0) {
+            $error = trim((string) preg_replace('/^Error:\s*/', '', trim(Payload::string($response->json('stderr')))));
+            $message = $error !== '' ? $error : "WordPress could not {$verb} the theme '{$theme}'.";
+
+            throw new EngineValidationException($message, ['theme' => [$message]], [], $response);
+        }
+
+        return $response;
+    }
+
+    /**
+     * `wp theme <verb> <theme>` on `POST wp/command` (`WpCliController::run`): the bare `{exit_code, stdout, stderr}`.
+     */
+    private function runThemeCommand(EngineProject $project, string $verb, string $theme): Response
+    {
+        $response = $this->engine->post($project->enginePath('wp/command'), ['args' => ['theme', $verb, $theme]]);
+        if (Payload::int($response->json('exit_code')) === null) {
+            throw new EngineRequestException(502, 'The Engine did not answer the WP-CLI run.');
+        }
+
+        return $response;
     }
 
     /**

@@ -22,6 +22,9 @@ class EngineRequestException extends EngineException
 {
     use CarriesProblems;
 
+    /** Engine: core/public/engine-updating.php:31 (the 503 while an update replaces the Engine's code) */
+    public const string ENGINE_UPDATING = 'engine_updating';
+
     /**
      * @param  list<array<string, mixed>>  $problems
      */
@@ -34,6 +37,15 @@ class EngineRequestException extends EngineException
         public readonly ?string $engineMessage = null,
     ) {
         parent::__construct($message);
+    }
+
+    /**
+     * The Engine refused the call because its update is replacing its code;
+     * it answers again within minutes.
+     */
+    public function engineIsUpdating(): bool
+    {
+        return $this->engineStatus === 503 && $this->engineCode === self::ENGINE_UPDATING;
     }
 
     public static function fromResponse(Response $response): self

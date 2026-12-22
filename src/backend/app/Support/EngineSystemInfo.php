@@ -5,9 +5,11 @@ namespace App\Support;
 use Illuminate\Support\Facades\Cache;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\Api\SystemApi;
+use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
+use PanelAlpha\ClientArea\Contracts\EngineSystemInfoCache;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
@@ -17,7 +19,7 @@ use PanelAlpha\ClientArea\Support\Payload;
  * so the Client Area still boots. The resolver is resolved lazily so a guest
  * /home never throws when the Engine is not configured yet.
  */
-final class EngineSystemInfo
+final class EngineSystemInfo implements EngineSystemInfoCache
 {
     /**
      * How long a cached payload counts as fresh; the scheduler refreshes it after
@@ -67,6 +69,26 @@ final class EngineSystemInfo
             return;
         }
 
+        $this->fetch($client);
+    }
+
+    /**
+     * Refresh the cache from the Engine now, inside the window too. A failed
+     * read keeps the last good value.
+     */
+    public function refreshNow(): void
+    {
+        try {
+            $client = $this->engines->forEngine(EngineConnection::DEFAULT_ID);
+        } catch (EngineException) {
+            return;
+        }
+
+        $this->fetch($client);
+    }
+
+    private function fetch(EngineClient $client): void
+    {
         try {
             $info = (new SystemApi($client))->info();
         } catch (EngineException $e) {
@@ -81,7 +103,7 @@ final class EngineSystemInfo
 
         // No TTL: the previous value must outlive the outage, the timestamp
         // controls the next refresh.
-        Cache::forever($key, [
+        Cache::forever($this->key($client->connection()->id), [
             'fetched_at' => now()->getTimestamp(),
             'info' => $info,
         ]);

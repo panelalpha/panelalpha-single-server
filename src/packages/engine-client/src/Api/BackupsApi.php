@@ -6,6 +6,7 @@ use Illuminate\Http\Client\Response;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\EngineProject;
+use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\EngineClient\Support\Payload;
 use PanelAlpha\EngineClient\Support\ProjectCreateBody;
@@ -120,10 +121,14 @@ final class BackupsApi
      * (409 `backup_container_read_only`).
      *
      * Engine: core/app/Http/Controllers/BackupContainerController.php:223-250 (destroy, `delete_backups` from the query).
+     *
+     * @return int|null the Engine task that deletes the container and its backups; null when it is already gone
      */
-    public function deleteContainer(int $id, bool $deleteBackups = false): void
+    public function deleteContainer(int $id, bool $deleteBackups = false): ?int
     {
-        $this->engine->send('DELETE', "backup-containers/{$id}", $deleteBackups ? ['query' => ['delete_backups' => 1]] : []);
+        $response = $this->engine->send('DELETE', "backup-containers/{$id}", $deleteBackups ? ['query' => ['delete_backups' => 1]] : []);
+
+        return $response->status() === 202 ? Payload::int($response->json('task_id')) : null;
     }
 
     /**
@@ -152,6 +157,26 @@ final class BackupsApi
     public function list(EngineProject $project): array
     {
         return Payload::objects($this->engine->get($project->enginePath('backups'))->json('data'));
+    }
+
+    /**
+     * The backups of several projects of this Engine, several reads at once: the
+     * Engine lists them per project only. A project whose read failed has
+     * the exception {@see list()} would have thrown.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, EngineProject>  $projects
+     * @return array<TKey, list<array<string, mixed>>|EngineException|EngineValidationException>
+     */
+    public function listMany(array $projects): array
+    {
+        $paths = array_map(static fn (EngineProject $project): string => $project->enginePath('backups'), $projects);
+
+        return array_map(
+            static fn (Response|EngineException|EngineValidationException $answer): array|EngineException|EngineValidationException => $answer instanceof Response ? Payload::objects($answer->json('data')) : $answer,
+            $this->engine->getMany($paths),
+        );
     }
 
     /**

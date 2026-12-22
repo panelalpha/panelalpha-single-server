@@ -35,7 +35,7 @@ use WeakMap;
  * - a protected project: the old-style 422 with `ProtectedProject::REFUSAL`;
  * - a change a demo panel refused before it reached the Engine
  *   (`EngineWriteRefusedException`): 403 with `DemoMode::message()`;
- * - any other Engine error: `{message}` with the Engine's 404/409 passed
+ * - any other Engine error: `{message}` with the Engine's 404/409/429 passed
  *   through and 502 otherwise; a known `problems[].code` becomes the panel's
  *   own sentence, a message naming Engine internals is redacted, a refused
  *   web server configuration (`webserver_config_rejected`) reads
@@ -136,7 +136,8 @@ final class EngineErrors
 
     /**
      * The HTTP status the Client Area answers: the Engine's 404 (missing
-     * project) and 409 (project busy) pass through, any other Engine error is
+     * project), 409 (project busy) and 429 (too many of these requests run
+     * already) pass through, any other Engine error is
      * the Engine's fault (502), and an Engine that is not configured or not
      * reachable is 503.
      */
@@ -147,7 +148,7 @@ final class EngineErrors
                 return 503;
             }
 
-            return in_array($e->engineStatus, [404, 409], true) ? $e->engineStatus : 502;
+            return in_array($e->engineStatus, [404, 409, 429], true) ? $e->engineStatus : 502;
         }
 
         return 503;

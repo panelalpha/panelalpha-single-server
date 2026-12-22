@@ -98,6 +98,12 @@ final class EngineErrorRenderingTest extends TestCase
                 409, ['message' => 'Deploy already running'],
                 ['refused' => ['status' => 409, 'message' => 'Deploy already running']] + $none,
             ],
+            // One of the Engine's concurrency limits: a caller may ask again, so it is no fault of the server.
+            'too many running requests 429 passes through' => [
+                ['message' => '2 of these requests are already running. Try again in a moment.'], 429,
+                429, ['message' => '2 of these requests are already running. Try again in a moment.'],
+                ['refused' => ['status' => 429, 'message' => '2 of these requests are already running. Try again in a moment.']] + $none,
+            ],
             'busy 409 naming a task keeps the safe busy text' => [
                 ['message' => 'A deploy of this project is already queued or running: task 48. Follow it with GET /tasks/48.', 'task_id' => 48], 409,
                 409, ['message' => self::SAFE_REFUSAL],

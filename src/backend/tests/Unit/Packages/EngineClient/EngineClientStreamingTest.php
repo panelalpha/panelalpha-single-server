@@ -427,4 +427,22 @@ final class EngineClientStreamingTest extends TestCase
             }
         };
     }
+
+    public function test_the_proxies_stream_unless_the_caller_reads_the_whole_answer(): void
+    {
+        $streamed = [];
+        Http::fake(function (Request $request, array $options) use (&$streamed) {
+            $streamed[] = $options['stream'] ?? null;
+
+            // Defensive (not an Engine shape): only the request's options are read
+            return Http::response(['data' => []]);
+        });
+
+        foreach ([[], ['stream' => false, 'timeout' => 5]] as $options) {
+            $this->client()->proxy('GET', 'https://engine.example.com:2011/mcp', 'token', $options);
+            $this->client()->proxyApi('GET', 'projects', 'token', $options);
+        }
+
+        $this->assertSame([true, true, false, false], $streamed);
+    }
 }

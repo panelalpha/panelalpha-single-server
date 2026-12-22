@@ -6,7 +6,8 @@ use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * The Engine's own message of a failed or cancelled task (`TaskResource`): `details.error`,
- * else the first `details.problems[].message`.
+ * else the first `details.problems[].message`, else `details.reconciled`: why the Engine
+ * closed a task whose worker died (a restart, a crash) and left no error.
  */
 final class EngineTaskError
 {
@@ -35,6 +36,8 @@ final class EngineTaskError
             }
         }
 
-        return null;
+        $interrupted = Payload::nullableString($details['reconciled'] ?? null);
+
+        return $interrupted === '' ? null : $interrupted;
     }
 }

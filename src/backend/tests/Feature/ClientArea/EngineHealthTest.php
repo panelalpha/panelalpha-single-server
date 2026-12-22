@@ -7,10 +7,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request as GuzzleRequest;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\DownEngines;
 use PanelAlpha\EngineClient\EngineHealth;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
@@ -48,6 +50,48 @@ class EngineHealthTest extends TestCase
         }
 
         return new ConnectException('cURL error '.$errno, new GuzzleRequest('GET', 'https://engine.example.com/api/system/info'), null, $context);
+    }
+
+    public function test_only_a_fail_fast_scope_leaves_a_call_to_a_down_engine_unsent(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/SystemController.php:42 -> info
+        Http::fake(['engine.example.com/api/system/info' => Http::response(['data' => []])]);
+        $client = app(EngineResolver::class)->forEngine(1);
+        app(EngineHealth::class)->open(1);
+
+        try {
+            DownEngines::failFast(static fn () => $client->get('system/info'));
+            $this->fail('The call was sent.');
+        } catch (EngineUnavailableException $e) {
+            $this->assertTrue($e->transport);
+            $this->assertFalse($e->answeredTooSlowly());
+        }
+        Http::assertNothingSent();
+        $this->assertFalse(DownEngines::failFastActive(), 'The scope ends with an exception too.');
+
+        // Every other call still finds out that the Engine is back.
+        $client->get('system/info');
+        $this->assertFalse(app(EngineHealth::class)->isDown(1));
+    }
+
+    public function test_a_fail_fast_scope_waits_five_seconds_for_a_connection(): void
+    {
+        $this->configureEngine();
+        $waits = [];
+        Http::fake(static function (Request $request, array $options) use (&$waits) {
+            $waits[] = [$options['connect_timeout'], $options['timeout']];
+
+            // Engine: core/app/Http/Controllers/SystemController.php:42 -> info
+            return Http::response(['data' => []]);
+        });
+        $client = app(EngineResolver::class)->forEngine(1);
+
+        DownEngines::failFast(static fn () => $client->get('system/info'));
+        $client->get('system/info');
+
+        $this->assertSame([5, 30], $waits[0]);
+        $this->assertSame([10, 30], $waits[1]);
     }
 
     public function test_a_connection_error_opens_the_breaker_and_the_next_answer_closes_it(): void

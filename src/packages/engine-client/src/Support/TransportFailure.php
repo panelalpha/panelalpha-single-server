@@ -3,11 +3,12 @@
 namespace PanelAlpha\EngineClient\Support;
 
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
 use Throwable;
 
 /**
  * What a failed transfer says of the Engine, read from the cURL handler
- * context of Guzzle's ConnectException, never from the message text. Any
+ * context of Guzzle's exception, never from the message text. Any
  * other throwable says nothing (errno 0).
  */
 final class TransportFailure
@@ -17,6 +18,10 @@ final class TransportFailure
     private const int COULD_NOT_CONNECT = 7;
 
     private const int TIMED_OUT = 28;
+
+    private const int GOT_NOTHING = 52;
+
+    private const int RECEIVE_FAILED = 56;
 
     public static function timedOut(?Throwable $transport): bool
     {
@@ -46,6 +51,15 @@ final class TransportFailure
         return self::errno($transport) === self::TIMED_OUT && self::connected($transport);
     }
 
+    /**
+     * The Engine took the call and went away before its answer (a restart, a
+     * crash, a timeout): the work may be done, half done or still going on.
+     */
+    public static function cutOff(?Throwable $transport): bool
+    {
+        return in_array(self::errno($transport), [self::GOT_NOTHING, self::RECEIVE_FAILED], true) || self::timedOutAfterConnecting($transport);
+    }
+
     private static function errno(?Throwable $transport): int
     {
         return Payload::int(self::context($transport)['errno'] ?? null) ?? 0;
@@ -65,6 +79,6 @@ final class TransportFailure
      */
     private static function context(?Throwable $transport): array
     {
-        return $transport instanceof ConnectException ? $transport->getHandlerContext() : [];
+        return $transport instanceof ConnectException || $transport instanceof RequestException ? $transport->getHandlerContext() : [];
     }
 }
