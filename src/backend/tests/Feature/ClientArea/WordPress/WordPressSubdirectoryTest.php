@@ -5,6 +5,7 @@ namespace Tests\Feature\ClientArea\WordPress;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
 use Tests\Feature\ClientArea\EngineFixtures;
@@ -101,6 +102,31 @@ final class WordPressSubdirectoryTest extends TestCase
             Http::assertSent(fn ($request) => str_contains($request->url(), $read)
                 && ($request['path'] ?? null) === 'wpsite.example.com/public_html/blog');
         }
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function addresses(): array
+    {
+        return [
+            'in a directory' => ['blog', 'https://wpsite.example.com/blog'],
+            'in the document root' => ['', 'https://wpsite.example.com'],
+        ];
+    }
+
+    /** The domain's root is a blank page beside an install in a directory, so every link of the project leads to it. */
+    #[DataProvider('addresses')]
+    public function test_the_projects_address_is_where_wordpress_is(string $directory, string $url): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user, $directory);
+
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        // CA reads: src/frontend/client-area/src/views/projects/project/general/cards/LoadingSpeedInfoCard.vue:154
+        $this->actingAs($user)->getJson("/api/projects/{$application->id}")->assertOk()
+            ->assertJsonPath('data.url', $url)
+            ->assertJsonPath('data.domain', 'wpsite.example.com');
     }
 
     public function test_an_install_in_the_document_root_names_no_path(): void

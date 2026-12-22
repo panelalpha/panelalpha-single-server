@@ -20,8 +20,10 @@ use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\FirstDeploy;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Support\EngineErrors;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\WordPressSlugs;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -67,7 +69,10 @@ use Throwable;
  * (a busy control panel) is not a failure of the install:
  * the run is rolled back the same way and queued again a few minutes later
  * ({@see SERVER_RETRY_DELAYS}), the install staying `in_progress`; only once
- * those runs found no answer either is it failed. On success the mirror is
+ * those runs found no answer either is it failed. An Engine whose update
+ * replaces its code refuses every call for a few minutes: the run is rolled
+ * back and queued again every {@see ENGINE_UPDATE_RETRY_SECONDS} while the
+ * update may last, without using up those runs. On success the mirror is
  * refreshed, the type re-probed, {@see WordPressSiteCreated} fired and
  * `installation_finished` sent. Runs on the `installs` queue; a run cut off
  * by a stopped worker runs again from the start, any exception fails it once.
@@ -145,6 +150,15 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
     /** The install's params key with how many runs were queued again because the server did not answer. */
     public const string SERVER_RETRIES = 'server_retries';
 
+    /** The install's params key with how many runs were queued again because the Engine was being updated. */
+    public const string ENGINE_UPDATE_RETRIES = 'engine_update_retries';
+
+    /** Engine: core/public/engine-updating.php:16 (`ENGINE_UPDATING_RETRY_SECONDS`, its `Retry-After`) */
+    public const int ENGINE_UPDATE_RETRY_SECONDS = 30;
+
+    /** Engine: core/public/engine-updating.php:14 (`ENGINE_UPDATING_SECONDS`: the longest the Engine refuses while updating) */
+    public const int ENGINE_UPDATE_MAX_SECONDS = 1800;
+
     /**
      * How long after a run the server did not answer the next run starts, one
      * entry per run queued again: a control panel that is busy creating the
@@ -213,6 +227,15 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
 
                 return;
             }
+            // Installed over a create that broke off, the project would keep that
+            // failure for good: a finished install has no retry, a failed one
+            // sets the project up again first.
+            $broken = $this->shipsWordPress($application) ? null : FirstDeploy::failure($application);
+            if ($broken !== null) {
+                $this->fail($application, $install, $broken === '' ? self::GENERIC_FAILURE : $broken);
+
+                return;
+            }
             $tooSmall = self::notEnoughDisk($application);
             if ($tooSmall !== null) {
                 $this->fail($application, $install, $tooSmall);
@@ -229,10 +252,13 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
                 return;
             }
             $this->rollback($application, $install, $created);
+            if (self::engineUpdating($e) && $this->retryAfterEngineUpdate($application, $install)) {
+                return;
+            }
             if (self::notAnswered($e) && $this->retryLater($application, $install)) {
                 return;
             }
-            $this->fail($application, $install, EngineErrors::message($e));
+            $this->fail($application, $install, self::engineFailure($e));
 
             return;
         } catch (InstallStuckException $e) {
@@ -269,7 +295,7 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
 
         // The form is not needed any more; keep no admin password at rest.
         $params = $install->params;
-        unset($params['admin_password'], $params[self::CREATED], $params[self::SERVER_RETRIES]);
+        unset($params['admin_password'], $params[self::CREATED], $params[self::SERVER_RETRIES], $params[self::ENGINE_UPDATE_RETRIES]);
         $install->update(['status' => WordPressInstall::FINISHED, 'error' => null, 'params' => $params]);
         $this->finish($application, $synchronizer, factsRead: true);
     }
@@ -506,18 +532,49 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
         if ($delay === null) {
             return false;
         }
+        self::queueAgain($application, $install, self::SERVER_RETRIES, $delay, 'the server did not answer');
 
+        return true;
+    }
+
+    private static function engineUpdating(Throwable $e): bool
+    {
+        return $e instanceof EngineRequestException && $e->engineIsUpdating();
+    }
+
+    /**
+     * Queue this install again once the Engine answers after its update
+     * (its `Retry-After`), the install staying `in_progress`; false once the
+     * Engine has refused for longer than an update holds its API, and the
+     * caller takes it as a server that does not answer.
+     */
+    private function retryAfterEngineUpdate(Application $application, WordPressInstall $install): bool
+    {
+        $done = Payload::int($install->params[self::ENGINE_UPDATE_RETRIES] ?? null) ?? 0;
+        if ($done * self::ENGINE_UPDATE_RETRY_SECONDS >= self::ENGINE_UPDATE_MAX_SECONDS) {
+            return false;
+        }
+        self::queueAgain($application, $install, self::ENGINE_UPDATE_RETRIES, self::ENGINE_UPDATE_RETRY_SECONDS, 'the Engine is being updated');
+
+        return true;
+    }
+
+    /**
+     * Count one more run under the install's `$counter` and queue it after
+     * `$delay` seconds.
+     */
+    private static function queueAgain(Application $application, WordPressInstall $install, string $counter, int $delay, string $reason): void
+    {
         $params = $install->params;
-        $params[self::SERVER_RETRIES] = $done + 1;
+        $done = Payload::int($params[$counter] ?? null) ?? 0;
+        $params[$counter] = $done + 1;
         $install->update(['params' => $params]);
-        Log::warning('WordPress installation: the server did not answer, the install runs again later', [
+        Log::warning("WordPress installation: {$reason}, the install runs again later", [
             'application_id' => $application->id,
             'run' => $done + 2,
             'delay_seconds' => $delay,
         ]);
         self::dispatch($application->id)->delay($delay);
-
-        return true;
     }
 
     /**
@@ -936,6 +993,26 @@ final class InstallWordPressJob implements ShouldQueue, ChangesOutsideThePanel
         }
 
         return null;
+    }
+
+    /**
+     * A refusal answered to the Client Area hides an Engine text that names a
+     * path as a whole. This one is the install's stored failure, so only the
+     * internal fragments are cut and the Engine's reason stays readable.
+     */
+    private static function engineFailure(EngineException|EngineValidationException|ProjectProtectedException $e): string
+    {
+        $message = EngineErrors::message($e);
+        if (! $e instanceof EngineValidationException || $message !== EngineText::SAFE_VALIDATION) {
+            return $message;
+        }
+        foreach ($e->errors as $messages) {
+            foreach (Payload::strings($messages) as $text) {
+                return EngineText::present($text);
+            }
+        }
+
+        return $message;
     }
 
     private function fail(Application $application, WordPressInstall $install, string $message): void

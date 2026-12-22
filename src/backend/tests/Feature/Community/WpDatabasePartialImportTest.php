@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\EngineText;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -50,6 +51,18 @@ final class WpDatabasePartialImportTest extends TestCase
                 .'ERROR 1227 (42000) at line 3: Access denied; you need (at least one of) the SET USER privilege(s) for this operation');
 
         $this->assertStringNotContainsString('/home/', (string) $response->getContent());
+    }
+
+    public function test_a_folder_given_as_the_file_says_what_to_give_instead(): void
+    {
+        // Engine: core/app/Http/Controllers/User/Wp/WpDatabaseController.php:149 -> WpDatabaseController::import (mysql's own error line)
+        Http::fake(['engine.example.com/api/projects/site1/wp/database/import' => Http::response(['message' => "ERROR at line 1: Can't read from a directory '/home/site1/example.com'"], 422)]);
+
+        // CA: src/frontend/client-area/src/entities/wordpress/wp-tools.api.ts:80 (Import SQL)
+        $this->actingAs($this->owner)->postJson('/api/projects/1/wp/database/import', ['file' => 'example.com'])
+            ->assertStatus(422)
+            // CA reads: src/frontend/client-area/src/entities/wordpress/wp-database-transfer.ts:220 (the failed import shows the refusal's `message`)
+            ->assertJsonPath('message', EngineText::IMPORT_FILE_MISSING);
     }
 
     /**

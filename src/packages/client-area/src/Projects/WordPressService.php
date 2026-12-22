@@ -3,7 +3,6 @@
 namespace PanelAlpha\ClientArea\Projects;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -79,6 +78,13 @@ final class WordPressService
      */
     public const PLUGIN_STILL_INSTALLED = "The plugin '%s' is still installed: WordPress did not delete it. Try again, or remove its folder from wp-content/plugins.";
 
+    public const string DELETE_LOCK = 'client-area:wordpress-delete:';
+
+    /** Longer than the Engine calls of one delete take. */
+    private const int DELETE_LOCK_SECONDS = 180;
+
+    public const string DELETE_RUNNING = "The %s '%s' is already being deleted. Wait until that has finished.";
+
     public function __construct(
         private readonly PluginPresenter $plugins,
         private readonly ThemePresenter $themes,
@@ -86,6 +92,8 @@ final class WordPressService
         private readonly ProjectFeaturedItems $featured,
         private readonly BackupService $backups,
         private readonly WordPressBlacklist $blacklist,
+        private readonly WordPressAsyncStatuses $statuses,
+        private readonly ProjectBusyGuard $busy,
     ) {}
 
     /**
@@ -296,6 +304,8 @@ final class WordPressService
 
     public const string MAINTENANCE_LOCK = 'wordpress-maintenance:';
 
+    public const string USERNAME_FIXED = 'The username of a WordPress user cannot be changed.';
+
     private const int MAINTENANCE_LOCK_SECONDS = 120;
 
     /**
@@ -354,8 +364,19 @@ final class WordPressService
      * changed gets its earlier value (remembered in `debug_mode_restore`). A
      * project switched on before that was remembered is recognised by the pair
      * the panel wrote (WP_DEBUG_LOG true, WP_DEBUG_DISPLAY false).
+     *
+     * A switch is several reads and writes of wp-config.php, so the project's
+     * switches take turns with each other and with the wp-config editor; each
+     * reads what the one before it remembered.
      */
     public function setDebugMode(Application $application, bool $status): void
+    {
+        $this->whileWritingConfig($application, function () use ($application, $status): void {
+            $this->switchDebugMode($application->refresh(), $status);
+        });
+    }
+
+    private function switchDebugMode(Application $application, bool $status): void
     {
         $api = $this->api($application);
         $project = $application->engineProject();
@@ -748,7 +769,7 @@ final class WordPressService
         // A plugin missing from WordPress (e.g. a failed install) answers success and
         // drops its stale status row instead of failing in WP-CLI.
         if (! $this->pluginInstalled($api, $application, $plugin)) {
-            $this->forgetAsyncStatus($application, WordPressAsyncStatus::PLUGIN, $plugin);
+            $this->statuses->forget($application, WordPressAsyncStatus::PLUGIN, $plugin);
 
             return;
         }
@@ -768,6 +789,36 @@ final class WordPressService
      */
     public function deletePlugin(Application $application, string $plugin): ?string
     {
+        return $this->whileDeleting($application, WordPressAsyncStatus::PLUGIN, $plugin, fn (): ?string => $this->deletePluginOnce($application, $plugin));
+    }
+
+    /**
+     * One delete of a plugin or theme at a time: the others would find it still installed, answer success too and each
+     * write an Activity Log row for the one that was deleted.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $delete
+     * @return T
+     *
+     * @throws EngineRequestException 409
+     */
+    private function whileDeleting(Application $application, string $type, string $name, callable $delete): mixed
+    {
+        $lock = Cache::lock(self::DELETE_LOCK.$application->id.':'.$type.':'.sha1($name), self::DELETE_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw new EngineRequestException(409, sprintf(self::DELETE_RUNNING, $type, $name));
+        }
+
+        try {
+            return $delete();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function deletePluginOnce(Application $application, string $plugin): ?string
+    {
         $this->refuseWhileInstalling($application, WordPressAsyncStatus::PLUGIN, $plugin);
         $api = $this->api($application);
         $warning = null;
@@ -778,7 +829,7 @@ final class WordPressService
             $this->refuseUnknownPlugin($application, $plugin);
         }
 
-        $this->forgetAsyncStatus($application, WordPressAsyncStatus::PLUGIN, $plugin);
+        $this->statuses->forget($application, WordPressAsyncStatus::PLUGIN, $plugin);
 
         return $warning;
     }
@@ -805,7 +856,7 @@ final class WordPressService
      */
     private function refuseWhileInstalling(Application $application, string $type, string $name): void
     {
-        if ($this->asyncInstallRunning($application, $type, $name)) {
+        if ($this->statuses->installRunning($application, $type, $name)) {
             throw new EngineRequestException(409, "The {$type} '{$name}' is still being installed. Delete it when the install has finished.");
         }
     }
@@ -817,7 +868,7 @@ final class WordPressService
      */
     private function refuseUnknownPlugin(Application $application, string $plugin): void
     {
-        if (! $this->hasAsyncStatus($application, WordPressAsyncStatus::PLUGIN, $plugin)) {
+        if (! $this->statuses->exists($application, WordPressAsyncStatus::PLUGIN, $plugin)) {
             throw new EngineRequestException(404, "The plugin '{$plugin}' is not installed.");
         }
     }
@@ -840,30 +891,6 @@ final class WordPressService
         }
 
         return sprintf(self::UNINSTALL_DID_NOT_RUN, $plugin, $friendly ?? $reason);
-    }
-
-    /**
-     * Whether the plugin or theme has a status row (a failed or stale install the list still shows).
-     */
-    private function hasAsyncStatus(Application $application, string $type, string $name): bool
-    {
-        return $this->asyncStatuses($application, $type, $name)->exists();
-    }
-
-    /**
-     * A queued or running install of the plugin or theme, younger than the job's own time limit: a row a dead worker
-     * left behind does not block the delete for good.
-     */
-    private function asyncInstallRunning(Application $application, string $type, string $name): bool
-    {
-        return WordPressAsyncStatus::query()
-            ->where('application_id', $application->id)
-            ->where('type', $type)
-            ->where('name', $name)
-            ->whereIn('action', ['install'])
-            ->whereIn('status', [WordPressAsyncStatus::PENDING, WordPressAsyncStatus::IN_PROGRESS])
-            ->where('updated_at', '>=', now()->subSeconds(RunWordPressActionJob::TIMEOUT_SECONDS))
-            ->exists();
     }
 
     /**
@@ -928,28 +955,17 @@ final class WordPressService
         return false;
     }
 
-    private function forgetAsyncStatus(Application $application, string $type, string $name): void
-    {
-        $this->asyncStatuses($application, $type, $name)->delete();
-    }
-
-    /**
-     * @return Builder<WordPressAsyncStatus>
-     */
-    private function asyncStatuses(Application $application, string $type, string $name): Builder
-    {
-        return WordPressAsyncStatus::query()
-            ->where('application_id', $application->id)
-            ->where('type', $type)
-            ->where('name', $name);
-    }
-
     public function activateTheme(Application $application, string $theme): void
     {
         $this->api($application)->activateTheme($application->engineProject(), $theme);
     }
 
     public function deleteTheme(Application $application, string $theme): void
+    {
+        $this->whileDeleting($application, WordPressAsyncStatus::THEME, $theme, fn () => $this->deleteThemeOnce($application, $theme));
+    }
+
+    private function deleteThemeOnce(Application $application, string $theme): void
     {
         $this->refuseWhileInstalling($application, WordPressAsyncStatus::THEME, $theme);
         $api = $this->api($application);
@@ -962,7 +978,7 @@ final class WordPressService
         if ($themes === null || array_key_exists($theme, $themes)) {
             $api->deleteTheme($application->engineProject(), $theme);
         }
-        $this->forgetAsyncStatus($application, WordPressAsyncStatus::THEME, $theme);
+        $this->statuses->forget($application, WordPressAsyncStatus::THEME, $theme);
     }
 
     /**
@@ -980,7 +996,7 @@ final class WordPressService
             throw ValidationException::withMessages(['theme' => [self::ACTIVE_THEME_REFUSAL]]);
         }
 
-        if (! array_key_exists($theme, $themes) && ! $this->hasAsyncStatus($application, WordPressAsyncStatus::THEME, $theme)) {
+        if (! array_key_exists($theme, $themes) && ! $this->statuses->exists($application, WordPressAsyncStatus::THEME, $theme)) {
             throw new EngineRequestException(404, "The theme '{$theme}' is not installed.");
         }
     }
@@ -1020,6 +1036,7 @@ final class WordPressService
      * @param  array<string, mixed>  $params  {slug} or {url}
      *
      * @throws ValidationException the plan does not let the plugin be installed
+     * @throws EngineRequestException 409 while the plugin's install or update is queued or running, or the project is busy
      */
     public function installPlugin(Application $application, array $params): void
     {
@@ -1029,7 +1046,7 @@ final class WordPressService
         self::refuseListed(WordPressSlugs::listed($name, $this->blacklist->pluginsNotToInstall($application)), 'plugin', $name, self::PLUGIN_INSTALL_REFUSAL);
         self::refuseNotLowerCase($name);
         $this->refusePresent($application, WordPressAsyncStatus::PLUGIN, $name, $params);
-        $this->startAsync($application, WordPressAsyncStatus::PLUGIN, $name, 'install');
+        $this->claimWhileIdle($application, WordPressAsyncStatus::PLUGIN, $name, 'install');
 
         RunWordPressActionJob::dispatch(
             $application->id,
@@ -1047,6 +1064,7 @@ final class WordPressService
      * @param  array<string, mixed>  $params
      *
      * @throws ValidationException the plan does not let the theme be installed
+     * @throws EngineRequestException 409 while the theme's install or update is queued or running, or the project is busy
      */
     public function installTheme(Application $application, array $params): void
     {
@@ -1056,7 +1074,7 @@ final class WordPressService
         self::refuseListed(WordPressSlugs::listed($name, $this->blacklist->themesNotToInstall($application)), 'theme', $name, self::THEME_INSTALL_REFUSAL);
         self::refuseNotLowerCase($name);
         $this->refusePresent($application, WordPressAsyncStatus::THEME, $name, $params);
-        $this->startAsync($application, WordPressAsyncStatus::THEME, $name, 'install');
+        $this->claimWhileIdle($application, WordPressAsyncStatus::THEME, $name, 'install');
 
         RunWordPressActionJob::dispatch(
             $application->id,
@@ -1075,7 +1093,7 @@ final class WordPressService
         // A demo panel queues no WordPress change ({@see DemoMode}).
         DemoMode::refuse();
         $this->refuseMissing($application, WordPressAsyncStatus::PLUGIN, $plugin);
-        $this->startAsync($application, WordPressAsyncStatus::PLUGIN, $plugin, 'update');
+        $this->claimWhileIdle($application, WordPressAsyncStatus::PLUGIN, $plugin, 'update');
 
         // The notification's plugin row is built by the job from the Engine's
         // final state, never merged into the dispatch payload.
@@ -1096,7 +1114,7 @@ final class WordPressService
         // A demo panel queues no WordPress change ({@see DemoMode}).
         DemoMode::refuse();
         $this->refuseMissing($application, WordPressAsyncStatus::THEME, $theme);
-        $this->startAsync($application, WordPressAsyncStatus::THEME, $theme, 'update');
+        $this->claimWhileIdle($application, WordPressAsyncStatus::THEME, $theme, 'update');
 
         RunWordPressActionJob::dispatch(
             $application->id,
@@ -1108,6 +1126,23 @@ final class WordPressService
             $theme,
             'update',
         );
+    }
+
+    /**
+     * Marks the action pending for its job, unless the project is busy with work the job would fail beside or the
+     * item's action already runs.
+     *
+     * @return array{action: string, status: string, message: string|null}|null the item's row before, for {@see WordPressAsyncStatuses::restore()}
+     *
+     * @throws EngineRequestException 409
+     */
+    private function claimWhileIdle(Application $application, string $type, string $name, string $action): ?array
+    {
+        return $this->backups->whileNoneStarts($application, function () use ($application, $type, $name, $action): ?array {
+            $this->busy->refuseWhileBusy($application);
+
+            return $this->statuses->claim($application, $type, $name, $action);
+        });
     }
 
     /**
@@ -1163,41 +1198,41 @@ final class WordPressService
         }
     }
 
-    private function startAsync(Application $application, string $type, string $name, string $action): void
-    {
-        if ($name === '') {
-            return;
-        }
-
-        WordPressAsyncStatus::query()->updateOrCreate(
-            ['application_id' => $application->id, 'type' => $type, 'name' => $name],
-            ['action' => $action, 'status' => WordPressAsyncStatus::PENDING, 'message' => null],
-        );
-    }
-
     /**
-     * Core update to a given version – queued.
+     * Core update to a given version – queued, once at a time. On a project that
+     * is still being installed or is busy it would fail a moment later, and a
+     * client told it was accepted would get its "failed" notification.
      *
      * @param  array<string, mixed>  $params
+     *
+     * @throws ValidationException 409 while the project is being installed
+     * @throws EngineRequestException 409 while the project is busy or another core update is queued or running
      */
     public function updateCore(Application $application, array $params): void
     {
         // A demo panel queues no WordPress change ({@see DemoMode}).
         DemoMode::refuse();
+        app(DeployState::class)->refuseWhileInstalling($application, 'version');
         $version = $this->resolveLatest($application, Payload::nullableString($params['version'] ?? null));
         $this->refuseOlderThanInstalled($application, $version);
+
+        // The CA gates its "updating" spinner on async_status.update
+        // (Instances.js:246). The Engine has no such key, so the panel owns it.
+        $before = $this->claimWhileIdle($application, WordPressAsyncStatus::CORE, WordPressAsyncStatus::CORE, 'update');
 
         // The dialog's backup box (docs "Updating WordPress"): the backup is
         // started here and the job waits for its task, so the update runs on a
         // copy it can be rolled back to. A project with no backup container is
         // refused before anything is queued.
-        $backupTask = ($params['create_backup'] ?? false) === true
-            ? $this->backupBeforeUpdate($application, $version)
-            : null;
+        try {
+            $backupTask = ($params['create_backup'] ?? false) === true
+                ? $this->backupBeforeUpdate($application, $version)
+                : null;
+        } catch (\Throwable $e) {
+            $this->statuses->restore($application, WordPressAsyncStatus::CORE, WordPressAsyncStatus::CORE, $before);
 
-        // The CA gates its "updating" spinner on async_status.update
-        // (Instances.js:246). The Engine has no such key, so the panel owns it.
-        $this->startAsync($application, WordPressAsyncStatus::CORE, WordPressAsyncStatus::CORE, 'update');
+            throw $e;
+        }
 
         RunWordPressActionJob::dispatch(
             $application->id,
@@ -1302,7 +1337,7 @@ final class WordPressService
             ? 'Before the WordPress update'
             : "Before the WordPress update to {$version}";
 
-        $backup = $this->backups->start($application, true, true, $note);
+        $backup = $this->backups->start($application, true, true, $note, forCoreUpdate: true);
 
         return Payload::int(Payload::object($backup['async_status'] ?? null)['task_id'] ?? null);
     }
@@ -1330,10 +1365,10 @@ final class WordPressService
 
     public const string CONFIG_WRITE_LOCK = 'client-area:wp-config:';
 
-    /** Longer than an add holding it: the list read plus the Engine's write after a slow answer. */
-    private const int CONFIG_WRITE_LOCK_SECONDS = 120;
+    /** Longer than the change that makes the most Engine calls (a Debug Mode switch) takes when each answers slowly. */
+    private const int CONFIG_WRITE_LOCK_SECONDS = 180;
 
-    /** How long an add waits for the one before it, within the request's time. */
+    /** How long a change waits for the one before it, within the request's time. */
     private const int CONFIG_WRITE_WAIT_SECONDS = 30;
 
     public const string CONFIG_WRITE_BUSY = 'Another change of this project\'s wp-config.php is still being saved. Try again in a moment.';
@@ -1346,9 +1381,19 @@ final class WordPressService
      */
     public function createConfig(Application $application, array $params): void
     {
+        $this->whileWritingConfig($application, fn () => $this->addConfig($application, $params));
+    }
+
+    /**
+     * WP-CLI rewrites the whole wp-config.php, so two changes at once lose one of them or find the file half written.
+     *
+     * @param  callable(): void  $change
+     */
+    private function whileWritingConfig(Application $application, callable $change): void
+    {
         try {
             Cache::lock(self::CONFIG_WRITE_LOCK.$application->id, self::CONFIG_WRITE_LOCK_SECONDS)
-                ->block(self::CONFIG_WRITE_WAIT_SECONDS, fn () => $this->addConfig($application, $params));
+                ->block(self::CONFIG_WRITE_WAIT_SECONDS, $change);
         } catch (LockTimeoutException) {
             abort(409, self::CONFIG_WRITE_BUSY);
         }
@@ -1384,6 +1429,14 @@ final class WordPressService
      */
     public function setConfig(Application $application, string $constant, array $params): void
     {
+        $this->whileWritingConfig($application, fn () => $this->changeConfig($application, $constant, $params));
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     */
+    private function changeConfig(Application $application, string $constant, array $params): void
+    {
         // WP-CLI adds a second entry instead of converting one of the other type, which WordPress would never read
         // (a `$WP_DEBUG` beside the `WP_DEBUG` constant in effect).
         $type = Payload::nullableString($params['type'] ?? null);
@@ -1403,7 +1456,9 @@ final class WordPressService
     public function deleteConfig(Application $application, string $constant, ?string $type = null): void
     {
         try {
-            $this->api($application)->deleteConfig($application->engineProject(), $constant, $type);
+            $this->whileWritingConfig($application, function () use ($application, $constant, $type): void {
+                $this->api($application)->deleteConfig($application->engineProject(), $constant, $type);
+            });
         } catch (EngineRequestException $e) {
             throw $this->configNameRefusal($e);
         }
@@ -1558,6 +1613,8 @@ final class WordPressService
      */
     public function updateUser(Application $application, string $user, array $params): void
     {
+        $this->refuseLoginRename($application, $user, Payload::nullableString($params['username'] ?? null));
+
         // The CA's edit form leaves the password null to keep the current one;
         // null is never sent.
         $this->api($application)->updateUser($application->engineProject(), $user, array_filter([
@@ -1566,6 +1623,27 @@ final class WordPressService
             'role' => $params['role'] ?? null,
             'password' => $params['password'] ?? null,
         ], static fn ($v) => $v !== null));
+    }
+
+    /** WordPress cannot rename a login and the Engine has no field for it, so a new one is refused, not dropped. */
+    private function refuseLoginRename(Application $application, string $user, ?string $username): void
+    {
+        $login = $username === null ? null : $this->userLogin($application, $user);
+        if ($login !== null && $username !== $login) {
+            throw ValidationException::withMessages(['username' => [self::USERNAME_FIXED]]);
+        }
+    }
+
+    /** The user's login, or null when the Engine does not list the user (its update then answers). */
+    private function userLogin(Application $application, string $user): ?string
+    {
+        foreach ($this->api($application)->users($application->engineProject()) as $row) {
+            if ((string) Payload::int($row['ID'] ?? $row['id'] ?? null) === $user) {
+                return Payload::nullableString($row['user_login'] ?? $row['login'] ?? null);
+            }
+        }
+
+        return null;
     }
 
     public function deleteUser(Application $application, string $user): void
@@ -1600,17 +1678,20 @@ final class WordPressService
      * Renames a project of any type. A WordPress project (stored `type`
      * column) sets the WordPress `blogname` first, then writes `site_name` and
      * `name`. Any other project (`custom` or not detected yet) changes only
-     * the panel `name`: no Engine call, `site_name` untouched.
+     * the panel `name`: no Engine call, `site_name` untouched. A project the
+     * panel is installing WordPress on is `custom` until the install ends, and
+     * refused as a WordPress one.
      */
     public function setSiteName(Application $application, string $name): void
     {
-        if ($application->type !== Application::TYPE_WORDPRESS) {
+        $deployState = app(DeployState::class);
+        if ($application->type !== Application::TYPE_WORDPRESS && ! $deployState->panelInstallRunning($application)) {
             $application->update(['name' => $name]);
 
             return;
         }
 
-        app(DeployState::class)->refuseWhileInstalling($application, 'name');
+        $deployState->refuseWhileInstalling($application, 'name');
         $this->api($application)->setOption($application->engineProject(), 'blogname', ['value' => $name]);
 
         // Panel-owned: the sync never overwrites `site_name`.
@@ -1638,11 +1719,10 @@ final class WordPressService
 
         return [
             'domain' => $application->domain,
-            'url' => $application->url().($installedIn === '' ? '' : '/'.$installedIn),
+            'url' => $application->siteUrl(),
             'version' => $core['version'] ?? null,
             // Panel-owned site name wins.
-            'site_name' => $application->site_name
-                ?? (self::checkable($core) ? $this->optionValue($api, $application, 'blogname') : null),
+            'site_name' => $application->site_name ?? (self::checkable($core) ? $this->siteTitle($api, $application) : null),
             // The document root is the main domain's detail, not a project one;
             // a subdirectory install sits below it.
             'directory' => $installedIn === '' || $directory === null
@@ -1701,6 +1781,14 @@ final class WordPressService
     private function generatePassword(): string
     {
         return \Illuminate\Support\Str::password(20);
+    }
+
+    private function siteTitle(WordPressApi $api, Application $application): mixed
+    {
+        /** @var mixed $title */
+        $title = $this->optionValue($api, $application, 'blogname');
+
+        return is_string($title) ? WordPressSiteName::readable($title) : $title;
     }
 
     /**

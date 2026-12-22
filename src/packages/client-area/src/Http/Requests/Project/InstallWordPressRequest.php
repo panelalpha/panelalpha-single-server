@@ -3,9 +3,15 @@
 namespace PanelAlpha\ClientArea\Http\Requests\Project;
 
 use Closure;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Onboarding\WordPressOrg;
 use PanelAlpha\ClientArea\Projects\WordPressInstallService;
+use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\VisibleName;
 
 /**
  * POST /projects/install – the old `InstanceInstallRequest` rules for
@@ -78,7 +84,7 @@ final class InstallWordPressRequest extends FormRequest
                     }
                 },
             ],
-            'name' => ['nullable', 'string', 'max:255'],
+            'name' => ['nullable', 'string', 'max:255', new VisibleName],
             'protocol' => ['nullable', 'string', 'in:https://,http://'],
             // One folder under the document root: WP-CLI does not create
             // missing parent folders, so a deeper path fails at the Engine.
@@ -95,13 +101,27 @@ final class InstallWordPressRequest extends FormRequest
                     $fail(WordPressInstallService::TEMPLATE_ADMIN_USER_REFUSED);
                 }
             }],
-            'admin_email' => ['nullable', 'string', 'email', 'max:255'],
+            'admin_email' => ['nullable', 'string', 'email', 'max:255', self::dottedEmailDomain()],
             'admin_password' => ['nullable', 'string', 'min:8'],
             'theme' => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9._-]+$/'],
             'shared_access' => ['array'],
             'shared_access.*' => ['string', 'email'],
             'site_description' => ['nullable', 'string'],
         ];
+    }
+
+    /**
+     * WordPress's `is_email()` refuses an address whose domain has no dot
+     * (`a@b`), which Laravel's `email` rule takes: the queued install would
+     * fail in WP-CLI after creating the site's database.
+     */
+    private static function dottedEmailDomain(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if (is_string($value) && str_contains($value, '@') && ! str_contains(trim(Str::afterLast($value, '@'), '.'), '.')) {
+                $fail('validation.email')->translate();
+            }
+        };
     }
 
     /**
@@ -112,5 +132,18 @@ final class InstallWordPressRequest extends FormRequest
         return [
             'type.in' => self::TYPE_NOT_WORDPRESS,
         ];
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    protected function failedValidation(Validator $validator): void
+    {
+        $user = $this->user();
+        if ($user instanceof Authenticatable) {
+            app(WordPressInstallService::class)->recordRefusedForm($user, Payload::int($this->input('domain_id')), new ValidationException($validator));
+        }
+
+        parent::failedValidation($validator);
     }
 }

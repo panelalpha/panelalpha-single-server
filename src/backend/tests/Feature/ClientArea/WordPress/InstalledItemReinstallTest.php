@@ -80,6 +80,8 @@ class InstalledItemReinstallTest extends TestCase
         $this->fakeInstalled(plugin: true, theme: true);
 
         foreach ([['force' => true], ['activate' => true]] as $body) {
+            // The first install is over: a pending one refuses the next.
+            WordPressAsyncStatus::query()->delete();
             $this->actingAs($user)
 // CA: src/frontend/client-area/src/entities/project/instance-plugins.api.ts:71
                 ->postJson("/api/projects/{$application->id}/wordpress/plugins/new/classic-editor/install", $body)

@@ -10,12 +10,15 @@
 | (RefuseWhileProjectReplaced).
 */
 
+use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\Project\BackupController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\EdgeCacheController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressController;
 use PanelAlpha\ClientArea\Http\Controllers\Project\WordPressMcpController;
+use PanelAlpha\ClientArea\Http\Middleware\RefuseOtherWordPressUsers;
 use PanelAlpha\ClientArea\Http\Middleware\RefuseWhileProjectReplaced;
+use PanelAlpha\EngineClient\Api\WordPressApi;
 
 Route::prefix('projects/{application}')
     ->whereNumber('application')
@@ -109,11 +112,6 @@ Route::prefix('projects/{application}')
             ->middleware(['privilege:wordpress.manage_plugins', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.plugins.install');
 
-        // The CA builds this one by hand for an `<img>`, so it gets an
-        // `/instances/...` alias below (old instance.get_screenshot).
-        Route::get('/wordpress/themes/{theme}/screenshot', [WordPressController::class, 'themeScreenshot'])
-            ->where('theme', '[A-Za-z0-9._-]+')
-            ->name('client-area.projects.wordpress.themes.screenshot');
         Route::get('/wordpress/themes', [WordPressController::class, 'themes'])
             ->middleware('privilege:wordpress.manage_themes')
             ->name('client-area.projects.wordpress.themes.index');
@@ -122,16 +120,22 @@ Route::prefix('projects/{application}')
             ->name('client-area.projects.wordpress.themes.search');
         Route::get('/wordpress/themes/new/featured', [WordPressController::class, 'featuredThemes'])
             ->name('client-area.projects.wordpress.themes.featured');
+        // The CA builds this one by hand for an `<img>`, so it gets an
+        // `/instances/...` alias below (old instance.get_screenshot). It comes
+        // after the search, which a nested theme's `new/search` would match.
+        Route::get('/wordpress/themes/{theme}/screenshot', [WordPressController::class, 'themeScreenshot'])
+            ->where('theme', '[A-Za-z0-9._-]+|'.WordPressApi::NESTED_THEME)
+            ->name('client-area.projects.wordpress.themes.screenshot');
         Route::put('/wordpress/themes/{theme}/activate', [WordPressController::class, 'activateTheme'])
-            ->where('theme', '[^/]+')
+            ->where('theme', '[^/]+|'.WordPressApi::NESTED_THEME)
             ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.activate');
         Route::put('/wordpress/themes/{theme}/update', [WordPressController::class, 'updateTheme'])
-            ->where('theme', '[^/]+')
+            ->where('theme', '[^/]+|'.WordPressApi::NESTED_THEME)
             ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.update');
         Route::delete('/wordpress/themes/{theme}', [WordPressController::class, 'deleteTheme'])
-            ->where('theme', '[^/]+')
+            ->where('theme', '[^/]+|'.WordPressApi::NESTED_THEME)
             ->middleware(['privilege:wordpress.manage_themes', RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.themes.destroy');
         Route::post('/wordpress/themes/new/{name}/install', [WordPressController::class, 'installTheme'])
@@ -164,7 +168,7 @@ Route::prefix('projects/{application}')
         // Installation Details card, a recent password confirmation and a
         // logged request; every attempt is recorded by `log-secret-reveal`.
         Route::post('/secrets/reveal', [WordPressController::class, 'revealSecret'])
-            ->middleware(['refuse-in-demo', 'log-secret-reveal', 'privilege:wordpress.view_installation_details', 'password.confirm', 'throttle:secrets-reveal'])
+            ->middleware(['refuse-in-demo', 'log-secret-reveal', 'privilege:wordpress.view_installation_details', RequirePassword::using(null, (int) config('auth.password_confirm_2fa_seconds')), 'throttle:secrets-reveal'])
             ->name('client-area.projects.wordpress.secrets_reveal');
 
         // Users.
@@ -173,7 +177,7 @@ Route::prefix('projects/{application}')
             ->middleware('privilege:wordpress.manage_users,wordpress.create_sso_link,general.manage_shared_access')
             ->name('client-area.projects.wordpress.users.index');
         Route::post('/wordpress/users', [WordPressController::class, 'createUser'])
-            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
+            ->middleware(['privilege:wordpress.manage_users', RefuseOtherWordPressUsers::class, RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.store');
         // A WordPress user id is a positive integer: WP-CLI casts `3.9` to user
         // 3 and the Engine's router refuses ` 6`, so anything else is the
@@ -181,15 +185,15 @@ Route::prefix('projects/{application}')
         // delete also takes.
         Route::put('/wordpress/users/{userId}', [WordPressController::class, 'updateUser'])
             ->where('userId', '[1-9][0-9]*')
-            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
+            ->middleware(['privilege:wordpress.manage_users', RefuseOtherWordPressUsers::class, RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.update');
         Route::delete('/wordpress/users/{userId}', [WordPressController::class, 'deleteUser'])
             ->where('userId', '[1-9][0-9]*|[^/\\s@]+@[^/\\s@]+')
-            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
+            ->middleware(['privilege:wordpress.manage_users', RefuseOtherWordPressUsers::class, RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.destroy');
         Route::put('/wordpress/users/{userId}/reset-password', [WordPressController::class, 'resetUserPassword'])
             ->where('userId', '[1-9][0-9]*')
-            ->middleware(['privilege:wordpress.manage_users', RefuseWhileProjectReplaced::class])
+            ->middleware(['privilege:wordpress.manage_users', RefuseOtherWordPressUsers::class, RefuseWhileProjectReplaced::class])
             ->name('client-area.projects.wordpress.users.reset_password');
         // The CA posts the WP user in the body: {user: <id|login>}.
         Route::post('/sso-url', [WordPressController::class, 'userSsoUrl'])
@@ -205,10 +209,12 @@ Route::prefix('projects/{application}')
 
         Route::get('/installation-details', [WordPressController::class, 'installationDetails'])
             ->name('client-area.projects.wordpress.installation_details');
-        // Backups. The list and the
-        // automatic-backup read were unprivileged; the writes and the item
-        // download keep the old WordPress privileges.
+        // Backups. The list names every backup's databases and items, so it
+        // takes the backups privilege; the automatic-backup read was
+        // unprivileged; the writes and the item download keep the old
+        // WordPress privileges.
         Route::get('/wordpress/backups', [BackupController::class, 'index'])
+            ->middleware('privilege:wordpress.manage_backups')
             ->name('client-area.projects.wordpress.backups.index');
         Route::post('/wordpress/backups', [BackupController::class, 'store'])
             ->middleware('privilege:wordpress.manage_backups')
@@ -218,9 +224,10 @@ Route::prefix('projects/{application}')
             ->whereNumber('backupId')->whereNumber('itemId')
             ->middleware('privilege:wordpress.manage_backups')
             ->name('client-area.projects.wordpress.backups.download');
-        // "Restore Latest Backup": the backup it picks is a read like the
-        // list; the restore keeps the restore route's privilege.
+        // "Restore Latest Backup": the backup it picks takes the list's
+        // privilege, the restore the restore route's.
         Route::get('/wordpress/backups/latest', [BackupController::class, 'latest'])
+            ->middleware('privilege:wordpress.manage_backups')
             ->name('client-area.projects.wordpress.backups.latest');
         Route::put('/wordpress/backups/latest/restore', [BackupController::class, 'restoreLatest'])
             ->middleware('privilege:wordpress.manage_backups')
@@ -243,7 +250,7 @@ Route::prefix('projects/{application}')
 // The theme screenshot URL is built by hand and never rewritten.
 Route::get('/instances/{application}/wordpress/themes/{theme}/screenshot', [WordPressController::class, 'themeScreenshot'])
     ->whereNumber('application')
-    ->where('theme', '[A-Za-z0-9._-]+')
+    ->where('theme', '[A-Za-z0-9._-]+|'.WordPressApi::NESTED_THEME)
     ->name('client-area.instances.wordpress.themes.screenshot');
 
 // The backup item download is opened by hand (`window.open`), so it never goes

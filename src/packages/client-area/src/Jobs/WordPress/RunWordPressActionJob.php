@@ -255,15 +255,19 @@ final class RunWordPressActionJob implements ShouldBeUniqueUntilProcessing, Shou
 
     /**
      * The core update: when the dialog's backup box started one, the update waits
-     * for that backup (a failed one stops it) and then runs.
+     * for that backup (a failed one stops it) and then runs. The themes it brings
+     * get auto-updates as a theme the panel installs does
+     * ({@see NewItemAutoUpdates::coreUpdate()}).
      */
     private function coreUpdate(WordPressApi $api, Application $application): void
     {
-        $this->waitForBackup($application);
+        $project = $application->engineProject();
+        $version = array_filter(['version' => $this->payload['version'] ?? null], static fn ($v) => $v !== null && $v !== '');
 
-        $api->coreUpdate($application->engineProject(), array_filter([
-            'version' => $this->payload['version'] ?? null,
-        ], static fn ($v) => $v !== null && $v !== ''));
+        NewItemAutoUpdates::coreUpdate($api, $project, function () use ($api, $application, $project, $version): void {
+            $this->waitForBackup($application);
+            $api->coreUpdate($project, $version);
+        });
     }
 
     /**

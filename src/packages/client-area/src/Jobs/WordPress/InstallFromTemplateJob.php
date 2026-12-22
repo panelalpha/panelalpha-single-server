@@ -21,6 +21,7 @@ use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\EngineClient\Api\WordPressApi;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
@@ -36,7 +37,8 @@ use Throwable;
  * `FillProject` task is followed. The project keeps its id, so the CA's
  * spinner ends on it with `installation_finished` / `installation_failed`. A
  * copied WordPress carries the template's users only, so the install form's
- * administrator is given to one of them, or made ({@see TemplateAdministrator}).
+ * administrator is given to one of them, or made ({@see TemplateAdministrator}),
+ * and the site gets the form's title.
  *
  * A template in the template store is restored by the Engine instead (a
  * `template` source), with the customer's administrator; the finished task
@@ -220,6 +222,7 @@ final class InstallFromTemplateJob implements ShouldQueue, ChangesOutsideThePane
                 return;
             }
             $this->recordAdministrator($install, Payload::object($task['details'] ?? null));
+            self::setTitle($application, $install);
             $this->finish($application, $install, $synchronizer);
 
             return;
@@ -304,6 +307,27 @@ final class InstallFromTemplateJob implements ShouldQueue, ChangesOutsideThePane
         $install->params = $params;
 
         return true;
+    }
+
+    /**
+     * The form's title on a new WordPress site; the site is made either way.
+     * A new project made from a template has no form title: its record names
+     * the domain.
+     */
+    private static function setTitle(Application $application, WordPressInstall $install): void
+    {
+        $title = Payload::string($install->params['title'] ?? null);
+        $type = Payload::nullableString($install->params['type'] ?? null) ?? Application::TYPE_WORDPRESS;
+        if ($title === '' || $type !== Application::TYPE_WORDPRESS || ($install->params['new_project'] ?? false) === true) {
+            return;
+        }
+
+        try {
+            (new WordPressApi($application->engine(), $application->wordpressInstallPath()))
+                ->setOption($application->engineProject(), 'blogname', ['value' => $title]);
+        } catch (EngineException|EngineValidationException|ProjectProtectedException $e) {
+            Log::warning('WordPress template installation: the site title was not set', ['application_id' => $application->id, 'message' => $e->getMessage()]);
+        }
     }
 
     /**

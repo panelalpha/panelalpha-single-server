@@ -195,6 +195,21 @@ class ProjectSecretsTest extends TestCase
         $this->assertStringNotContainsString('auth-secret-2', (string) $granted->getRawOriginal('payload'));
     }
 
+    public function test_reveal_asks_again_once_the_panel_reports_the_confirmation_expired(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->fakeConfig();
+        $expiredAt = time() - (int) config('auth.password_confirm_2fa_seconds') - 60;
+
+        // CA: src/frontend/client-area/src/entities/project/ui/secrets/secret.api.ts:15
+        $this->actingAs($user)
+            ->withSession(['auth.password_confirmed_at' => $expiredAt])
+            ->postJson("/api/projects/{$application->id}/secrets/reveal", ['secret' => 'DB_PASSWORD'])
+            ->assertStatus(423)
+            ->assertJsonMissingPath('data.value');
+    }
+
     public function test_reveal_reads_a_secret_the_engine_lists_masked(): void
     {
         $user = User::factory()->create();

@@ -4,6 +4,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Project\WordPress;
 
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use PanelAlpha\ClientArea\Support\VisibleName;
 
 /**
  * Site name – the CA sends `name` (old InstanceController::updateSiteName).
@@ -35,7 +36,7 @@ final class SiteNameRequest extends FormRequest
                 if (is_string($value) && preg_match(self::CONTROL, $value) === 1) {
                     $fail(self::CONTROL_REFUSAL);
                 }
-            }],
+            }, new VisibleName],
         ];
     }
 

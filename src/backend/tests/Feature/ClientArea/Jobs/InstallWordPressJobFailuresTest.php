@@ -19,6 +19,7 @@ use PanelAlpha\ClientArea\Hosting\DocumentRootResolver;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\RunState;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
 use PanelAlpha\EngineClient\Exceptions\EngineNotConfiguredException;
@@ -183,6 +184,26 @@ class InstallWordPressJobFailuresTest extends TestCase
         $this->assertSame('The disk quota is used up.', $this->install($application)->error);
         $this->assertSame([], $this->callsMatching('#^(POST|PUT|DELETE) .*/mysql/#'));
         $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, 'The disk quota is used up.');
+    }
+
+    /**
+     * The Engine's 422 names the project's home, which the Client Area must not
+     * see; the install's stored failure, and the project's warning built from
+     * it, keep the reason with only the path cut.
+     */
+    public function test_a_core_download_422_naming_a_path_keeps_the_engine_reason_without_the_path(): void
+    {
+        $application = $this->application();
+        // Engine: core/app/Http/Controllers/User/Wp/WpCoreController.php:187 -> download (WP-CLI's refusal as a 422 `{message}`)
+        $this->fakeEngine(['POST /wp/core/download' => Http::response(['message' => "Error: Insufficient permission to create directory '/home/site1/site1.example.com/public_html/'."], 422)]);
+
+        $this->runJob($application);
+
+        $reason = "Error: Insufficient permission to create directory '[path]'.";
+        $this->assertSame(WordPressInstall::FAILED, $this->install($application)->status);
+        $this->assertSame($reason, $this->install($application)->error);
+        $this->assertNotified(InstallWordPressJob::FAILED_TYPE, true, $reason);
+        $this->assertSame(['The installation failed: '.$reason], RunState::warnings($application->fresh()));
     }
 
     /**
@@ -353,7 +374,7 @@ class InstallWordPressJobFailuresTest extends TestCase
 
     public function test_an_install_that_finishes_on_a_later_run_keeps_no_retry_count(): void
     {
-        $application = $this->application([InstallWordPressJob::SERVER_RETRIES => 1]);
+        $application = $this->application([InstallWordPressJob::SERVER_RETRIES => 1, InstallWordPressJob::ENGINE_UPDATE_RETRIES => 3]);
         $this->fakeEngine();
 
         $this->runJob($application);
@@ -361,6 +382,50 @@ class InstallWordPressJobFailuresTest extends TestCase
         $install = $this->install($application);
         $this->assertSame(WordPressInstall::FINISHED, $install->status);
         $this->assertArrayNotHasKey(InstallWordPressJob::SERVER_RETRIES, $install->params);
+        $this->assertArrayNotHasKey(InstallWordPressJob::ENGINE_UPDATE_RETRIES, $install->params);
+    }
+
+    /**
+     * An Engine whose update replaces its code refuses every call for a few
+     * minutes: the run is rolled back and queued again after the Engine's
+     * `Retry-After`, without using up the runs a server that does not answer
+     * gets.
+     */
+    public function test_an_engine_being_updated_queues_the_install_again_after_its_retry_after(): void
+    {
+        $application = $this->application([InstallWordPressJob::SERVER_RETRIES => count(InstallWordPressJob::SERVER_RETRY_DELAYS)]);
+        $this->fakeEngine([
+            // Engine: core/app/Http/Controllers/SystemController.php:600-602 -> update (503 `engine_updating` with Retry-After while the update replaces the code)
+            'POST /wp/config' => Http::response(['message' => 'The engine is being updated. Try again in a minute.', 'code' => 'engine_updating'], 503, ['Retry-After' => '30']),
+        ]);
+        Queue::fake();
+
+        $this->runJob($application);
+
+        $install = $this->install($application);
+        $this->assertSame(WordPressInstall::IN_PROGRESS, $install->status);
+        $this->assertNull($install->error);
+        $this->assertSame(1, $install->params[InstallWordPressJob::ENGINE_UPDATE_RETRIES] ?? null);
+        $this->assertQueuedAgainAfter(InstallWordPressJob::ENGINE_UPDATE_RETRY_SECONDS);
+        $this->assertCount(2, $this->callsMatching('#^DELETE /api/projects/site1/mysql/(users|databases)/site1_wp#'), 'the run is rolled back');
+        $this->assertNotNotified();
+    }
+
+    public function test_an_engine_refusing_as_updating_for_longer_than_an_update_lasts_is_a_server_that_does_not_answer(): void
+    {
+        $application = $this->application([InstallWordPressJob::ENGINE_UPDATE_RETRIES => intdiv(InstallWordPressJob::ENGINE_UPDATE_MAX_SECONDS, InstallWordPressJob::ENGINE_UPDATE_RETRY_SECONDS)]);
+        $this->fakeEngine([
+            // Engine: core/app/Http/Controllers/SystemController.php:600-602 -> update (503 `engine_updating` with Retry-After while the update replaces the code)
+            'POST /wp/config' => Http::response(['message' => 'The engine is being updated. Try again in a minute.', 'code' => 'engine_updating'], 503, ['Retry-After' => '30']),
+        ]);
+        Queue::fake();
+
+        $this->runJob($application);
+
+        $install = $this->install($application);
+        $this->assertSame(WordPressInstall::IN_PROGRESS, $install->status);
+        $this->assertSame(1, $install->params[InstallWordPressJob::SERVER_RETRIES] ?? null);
+        $this->assertQueuedAgainAfter(InstallWordPressJob::SERVER_RETRY_DELAYS[0]);
     }
 
     private function assertQueuedAgainAfter(int $seconds): void

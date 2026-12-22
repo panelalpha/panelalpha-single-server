@@ -6,7 +6,9 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * PUT /projects/{application}/wordpress/users/{user} – the old
- * `Requests/User/Instance/Wordpress/UserUpdateRequest` rules.
+ * `Requests/User/Instance/Wordpress/UserUpdateRequest` rules. `username` is
+ * kept so that a changed login is refused, not dropped
+ * ({@see \PanelAlpha\ClientArea\Projects\WordPressService::updateUser()}).
  */
 final class WordPressUserUpdateRequest extends FormRequest
 {
@@ -16,6 +18,7 @@ final class WordPressUserUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'username' => ['sometimes', 'nullable', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:'.WordPressUserRequest::EMAIL_MAX],
             'display_name' => ['required', 'string', 'max:'.WordPressUserRequest::DISPLAY_NAME_MAX, WordPressUserRequest::displayNameText()],
             'role' => ['required', 'in:'.WordPressUserRequest::ROLES],

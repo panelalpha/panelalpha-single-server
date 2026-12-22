@@ -45,6 +45,8 @@ class WordPressTest extends TestCase
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'wpsite'),
         ]])]);
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index (`status=active`: idle)
+        Http::fake(['engine.example.com/api/tasks?*' => Http::response(['data' => []])]);
         // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37 (the CA lists `/instances`, rewritten to `/projects`)
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 

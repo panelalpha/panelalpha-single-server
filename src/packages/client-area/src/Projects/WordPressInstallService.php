@@ -21,7 +21,9 @@ use PanelAlpha\ClientArea\Onboarding\WordPressVersionPhpGuard;
 use PanelAlpha\ClientArea\Provisioning\TemplateSource;
 use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Support\Payload;
-use PanelAlpha\EngineClient\Api\ProjectsApi;
+use PanelAlpha\ClientArea\Support\ProjectName;
+use PanelAlpha\EngineClient\Exceptions\EngineException;
+use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 
 /**
  * "Install WordPress" on classic PHP hosting (`wp/core/download`): the CA's
@@ -82,9 +84,10 @@ final class WordPressInstallService
         private readonly ApplicationRepository $applications,
         private readonly ServiceDirectory $services,
         private readonly ServiceOnboarding $onboarding,
-        private readonly OnboardingTemplate $templates,
+        private readonly InstallTemplates $templates,
         private readonly WordPressInstallDefaults $defaults,
         private readonly WordPressVersionPhpGuard $phpGuard,
+        private readonly UntouchedOnboardingProject $untouched,
     ) {}
 
     /**
@@ -116,9 +119,51 @@ final class WordPressInstallService
         }
 
         try {
-            return $this->startLocked($user, $application->refresh(), $params, $siteName);
+            $this->refuseStart($application->refresh());
+
+            return $this->startOrRecordRefusal($user, $application, $params, $siteName);
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * A form refused before {@see start()} saw it leaves the domain step's
+     * project like one {@see start()} refuses. Any other project, and one
+     * whose install starts right now, is left alone.
+     */
+    public function recordRefusedForm(Authenticatable $user, ?int $domainId, ValidationException $refusal): void
+    {
+        if ($domainId === null) {
+            return;
+        }
+        $lock = Cache::lock(self::START_LOCK.$domainId, self::START_LOCK_SECONDS);
+        if (! $lock->get()) {
+            return;
+        }
+
+        try {
+            $application = $this->applications->findForUser($user, $domainId);
+            $this->refuseStart($application);
+            RefusedInstall::record($application, $refusal);
+        } catch (ModelNotFoundException|ValidationException) {
+            return;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     */
+    private function startOrRecordRefusal(Authenticatable $user, Application $application, array $params, ?string $siteName): Application
+    {
+        try {
+            return $this->startLocked($user, $application, $params, $siteName);
+        } catch (ValidationException|EngineException|EngineValidationException $e) {
+            RefusedInstall::record($application, $e);
+
+            throw $e;
         }
     }
 
@@ -129,7 +174,6 @@ final class WordPressInstallService
      */
     private function startLocked(Authenticatable $user, Application $application, array $params, ?string $siteName): Application
     {
-        self::refuseStart($application);
         $existing = $application->wordpressInstall;
         $service = $this->services->ofApplication($application);
         $this->assertInstallType($service, Payload::nullableString($params['install_type'] ?? null));
@@ -138,7 +182,7 @@ final class WordPressInstallService
         $admin = self::admin($user, $params);
         $values = $this->installValues($service, $user, $params);
 
-        $template = $this->template($application, $service, $params);
+        $template = $this->templates->forProject($application, $service, $params);
         if ($template !== null) {
             return $this->startFromAnyTemplate($application, $template, $params, $title, $values['language'], $admin);
         }
@@ -168,25 +212,23 @@ final class WordPressInstallService
     }
 
     /**
-     * Only the project the domain step created for this install is a target:
-     * it carries the `onboarding_at` marker and nothing deployed into it yet
-     * (ClassicOnboardingState). Any other project the caller names - its
-     * domain is another site - is refused, as is one whose install runs or
-     * finished.
+     * Only the project the domain step created for this install is a target
+     * ({@see UntouchedOnboardingProject::isNewSite()}). Any other project the caller names - its domain is
+     * another site - is refused, as is one whose install runs or finished.
      *
      * @throws ValidationException
      */
-    private static function refuseStart(Application $application): void
+    private function refuseStart(Application $application): void
     {
         if ($application->isContainer()) {
             throw ValidationException::withMessages([self::NOT_CLASSIC]);
         }
-        if (! ClassicOnboardingState::isUntouchedOnboardingProject($application)) {
-            throw ValidationException::withMessages([self::NOT_NEW_SITE]);
-        }
         $existing = $application->wordpressInstall;
         if ($existing !== null && $existing->status !== WordPressInstall::FAILED) {
             throw ValidationException::withMessages([self::ALREADY_INSTALLING]);
+        }
+        if (! $this->untouched->isNewSite($application)) {
+            throw ValidationException::withMessages([self::NOT_NEW_SITE]);
         }
     }
 
@@ -265,7 +307,12 @@ final class WordPressInstallService
         $url = self::siteUrl($application, $params);
         $locale = self::locale($language);
         if ($template instanceof Application) {
-            return $this->startFromTemplate($application, $template, $title, $url, $locale, self::siteDescription($params), $admin);
+            return $this->startFromTemplate($application, $template, [
+                'url' => $url,
+                'title' => $title,
+                'locale' => $locale,
+                'site_description' => self::siteDescription($params),
+            ] + self::chosenTemplate($params), $admin);
         }
         if (preg_match(self::TEMPLATE_ADMIN_USER, $admin['admin_user']) !== 1) {
             throw ValidationException::withMessages(['admin_username' => [self::TEMPLATE_ADMIN_USER_REFUSED]]);
@@ -276,7 +323,21 @@ final class WordPressInstallService
             'title' => $title,
             'locale' => $locale,
             'site_description' => self::siteDescription($params),
-        ], $admin);
+        ] + self::chosenTemplate($params), $admin);
+    }
+
+    /**
+     * The template the form chose, for a retry; a plan's own template is the
+     * plan's to name.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{instance_template_id?: int}
+     */
+    private static function chosenTemplate(array $params): array
+    {
+        $templateId = Payload::int($params['instance_template_id'] ?? null);
+
+        return ($params['install_type'] ?? null) === 'template' && $templateId !== null ? ['instance_template_id' => $templateId] : [];
     }
 
     /**
@@ -321,12 +382,20 @@ final class WordPressInstallService
             ['application_id' => $application->id],
             ['status' => WordPressInstall::IN_PROGRESS, 'params' => $install, 'error' => null],
         );
-        $application->forceFill(['site_name' => $title] + ($application->status === 'active' ? ['status' => 'pending'] : []))->save();
+        $application->forceFill(['site_name' => $title] + self::installingStatus($application))->save();
         $application->unsetRelation('wordpressInstall');
 
         InstallWordPressJob::dispatch($application->id);
 
         return $application;
+    }
+
+    /**
+     * @return array{status?: string}
+     */
+    private static function installingStatus(Application $application): array
+    {
+        return $application->status === 'active' ? ['status' => 'pending'] : [];
     }
 
     /**
@@ -352,9 +421,9 @@ final class WordPressInstallService
     }
 
     /**
-     * Whether {@see retry()} re-runs the project's install: it failed, and it
-     * did not make a new project from a template (the failed one is deleted
-     * and another is made).
+     * Whether {@see retry()} re-runs the project's install: it failed, it was
+     * not refused ({@see RefusedInstall}), and it did not make a new project
+     * from a template (the failed one is deleted and another is made).
      */
     public function retryable(Application $application): bool
     {
@@ -362,6 +431,7 @@ final class WordPressInstallService
 
         return $install !== null
             && $install->status === WordPressInstall::FAILED
+            && ! RefusedInstall::is($install)
             && ($install->params['new_project'] ?? false) !== true;
     }
 
@@ -383,8 +453,10 @@ final class WordPressInstallService
 
         // A retry asked for gets every run queued after a server that did not answer again.
         $params = $install->params;
-        unset($params[InstallWordPressJob::SERVER_RETRIES]);
+        unset($params[InstallWordPressJob::SERVER_RETRIES], $params[InstallWordPressJob::ENGINE_UPDATE_RETRIES]);
+        $params = $this->withCurrentTemplate($application, $params);
         $install->update(['status' => WordPressInstall::IN_PROGRESS, 'error' => null, 'params' => $params]);
+        $application->forceFill(self::installingStatus($application))->save();
         // A failed copy left the project empty, so it is filled again.
         if (Payload::nullableString($install->params['template'] ?? null) !== null) {
             InstallFromTemplateJob::dispatch($application->id);
@@ -396,52 +468,51 @@ final class WordPressInstallService
     }
 
     /**
-     * The template copy this install copies ({@see OnboardingTemplate}), or
-     * null for a clean WordPress. The Engine copies only within itself, so the
-     * copy must be on the project's Engine, and that Engine must fill a
-     * project with a copy; otherwise the install is refused, as is the
-     * advanced form's template install the edition answers with no template.
+     * A template refreshed after the install failed has a new copy and the
+     * recorded one is deleted, so a retry asks for the template again. The
+     * record stays where the edition names no template, or one of another type:
+     * the recorded form then lacks its administrator.
      *
-     * @param  array<string, mixed>  $params
+     * @param  array<string, mixed>  $params  the recorded form
+     * @return array<string, mixed>
      *
-     * @throws ValidationException
+     * @throws ValidationException the template is not available for this project
      */
-    private function template(Application $application, HostingService $service, array $params): Application|TemplateSource|null
+    private function withCurrentTemplate(Application $application, array $params): array
     {
-        $type = Payload::nullableString($params['install_type'] ?? null);
-        $template = $this->templates->forInstall($service, $type, Payload::int($params['instance_template_id'] ?? null));
-        if ($template === null) {
-            // The advanced form asked for a template the edition does not
-            // give: refused, never a clean WordPress.
-            if ($type === 'template' && $this->onboarding->mode($service) === ServiceOnboarding::ADVANCED) {
-                throw ValidationException::withMessages(['instance_template_id' => [Payload::string(__('client-area::general.template_not_offered'))]]);
-            }
+        if (Payload::nullableString($params['template'] ?? null) === null) {
+            return $params;
+        }
+        $templateId = Payload::int($params['instance_template_id'] ?? null);
+        $template = $this->templates->forProject($application, $this->services->ofApplication($application), [
+            'install_type' => $templateId === null ? null : 'template',
+            'instance_template_id' => $templateId,
+        ]);
+        if ($template === null || ($template->type ?? Application::TYPE_WORDPRESS) !== ($params['type'] ?? null)) {
+            return $params;
+        }
+        unset($params['template'], $params['template_store']);
 
-            return null;
-        }
-        if ($template instanceof TemplateSource) {
-            // In the store every Engine reads: no Engine of its own, but it
-            // fills only a project of its own kind.
-            if (! $template->isOn($application->engine_id)) {
-                throw ValidationException::withMessages(['instance_template_id' => [Payload::string(__('client-area::general.template_other_server'))]]);
-            }
-            if ($template->container !== $application->isContainer()) {
-                throw ValidationException::withMessages(['instance_template_id' => [Payload::string(__('client-area::general.template_other_kind'))]]);
-            }
-            if (! (new ProjectsApi($application->engine()))->restoresTemplates()) {
-                throw ValidationException::withMessages(['instance_template_id' => [Payload::string(__('client-area::general.template_engine_outdated'))]]);
-            }
+        return self::templateRecord($application, $template) + $params;
+    }
 
-            return $template;
-        }
-        if ($template->engine_id !== $application->engine_id) {
-            throw ValidationException::withMessages(['instance_template_id' => [Payload::string(__('client-area::general.template_other_server'))]]);
-        }
-        if (! (new ProjectsApi($application->engine()))->fillsWithCopy()) {
-            throw ValidationException::withMessages(['instance_template_id' => [Payload::string(__('client-area::general.template_engine_outdated'))]]);
+    /**
+     * The part of an install's record that names its template: the copy's
+     * Engine name, or the store's container on the project's Engine and the
+     * name there.
+     *
+     * @return array<string, mixed>
+     */
+    private static function templateRecord(Application $application, Application|TemplateSource $template): array
+    {
+        if ($template instanceof Application) {
+            return ['template' => $template->engine_username];
         }
 
-        return $template;
+        return [
+            'template' => $template->name,
+            'template_store' => ['container' => $template->sourceOn($application->engine_id)['container'] ?? null, 'name' => $template->name],
+        ];
     }
 
     /**
@@ -451,23 +522,19 @@ final class WordPressInstallService
      * the job gives to the copied site (the password is dropped from the
      * record once the site is made).
      *
+     * @param  array{url: string, title: string, locale: string|null, site_description: string, instance_template_id?: int}  $form
      * @param  array{admin_user: string, admin_email: string, admin_password: string}  $admin
      */
-    private function startFromTemplate(Application $application, Application $template, string $title, string $url, ?string $locale, string $description, array $admin): Application
+    private function startFromTemplate(Application $application, Application $template, array $form, array $admin): Application
     {
         $type = $template->type ?? Application::TYPE_WORDPRESS;
         WordPressInstall::query()->updateOrCreate(
             ['application_id' => $application->id],
-            ['status' => WordPressInstall::IN_PROGRESS, 'params' => [
-                'url' => $url,
-                'title' => $title,
-                'template' => $template->engine_username,
+            ['status' => WordPressInstall::IN_PROGRESS, 'params' => $form + self::templateRecord($application, $template) + [
                 'type' => $type,
-                'locale' => $locale,
-                'site_description' => $description,
             ] + ($type === Application::TYPE_WORDPRESS ? $admin : []), 'error' => null],
         );
-        $application->forceFill(['site_name' => $title])->save();
+        $application->forceFill(['site_name' => $form['title']] + self::installingStatus($application))->save();
         $application->unsetRelation('wordpressInstall');
 
         InstallFromTemplateJob::dispatch($application->id);
@@ -481,17 +548,14 @@ final class WordPressInstallService
      * and, for a WordPress template, the administrator the Engine sets
      * (the password is dropped from the record once the site is made).
      *
-     * @param  array{url: string, title: string, locale: string|null, site_description: string}  $form
+     * @param  array{url: string, title: string, locale: string|null, site_description: string, instance_template_id?: int}  $form
      * @param  array{admin_user: string, admin_email: string, admin_password: string}  $admin
      */
     private function startFromStoredTemplate(Application $application, TemplateSource $template, array $form, array $admin): Application
     {
-        $source = $template->sourceOn($application->engine_id);
         WordPressInstall::query()->updateOrCreate(
             ['application_id' => $application->id],
-            ['status' => WordPressInstall::IN_PROGRESS, 'params' => $form + [
-                'template' => $template->name,
-                'template_store' => ['container' => $source['container'] ?? null, 'name' => $template->name],
+            ['status' => WordPressInstall::IN_PROGRESS, 'params' => $form + self::templateRecord($application, $template) + [
                 'type' => $template->type,
             ] + ($template->wordpress ? $admin : []), 'error' => null],
         );
@@ -533,21 +597,47 @@ final class WordPressInstallService
      */
     private function databaseName(Application $application, HostingService $service, array $params): ?string
     {
-        $offered = $this->onboarding->homeFields($service)['standard_fields']['database_name'] ?? false;
         $name = Payload::nullableString($params['db_name'] ?? null);
-        if ($offered !== true || $name === null || $name === '') {
+        if ($name === null || $name === '' || ! $this->offersDatabaseName($service)) {
             return null;
         }
 
+        $prefix = $application->engine_username.'_';
+        self::assertDatabaseName($name, str_starts_with($name, $prefix) ? 0 : strlen($prefix));
+
+        return $name;
+    }
+
+    /**
+     * The same check for a caller that creates the project itself, before it
+     * does: refused only by the install, the name would leave an empty project
+     * behind. The username is not known yet, so the longest one counts.
+     *
+     * @throws ValidationException
+     */
+    public function assertDatabaseNameFits(HostingService $service, ?string $name): void
+    {
+        if ($name !== null && $name !== '' && $this->offersDatabaseName($service)) {
+            self::assertDatabaseName($name, ProjectName::MAX_LENGTH + strlen('_'));
+        }
+    }
+
+    private function offersDatabaseName(HostingService $service): bool
+    {
+        return ($this->onboarding->homeFields($service)['standard_fields']['database_name'] ?? false) === true;
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    private static function assertDatabaseName(string $name, int $prefixLength): void
+    {
         if (preg_match('/^[A-Za-z_-][A-Za-z0-9_-]*$/D', $name) !== 1) {
             throw ValidationException::withMessages(['db_name' => [self::DB_NAME_INVALID]]);
         }
-        $prefix = $application->engine_username.'_';
-        if (strlen(str_starts_with($name, $prefix) ? $name : $prefix.$name) > 64) {
+        if ($prefixLength + strlen($name) > 64) {
             throw ValidationException::withMessages(['db_name' => [self::DB_NAME_TOO_LONG]]);
         }
-
-        return $name;
     }
 
     /**

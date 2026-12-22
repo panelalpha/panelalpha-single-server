@@ -2,8 +2,8 @@
 
 namespace PanelAlpha\ClientArea\Http\Requests\Project\WordPress;
 
-use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use PanelAlpha\ClientArea\Http\Requests\NotBoolean;
 
 /**
  * Auto-update toggles – the CA sends all three fields on every change
@@ -20,11 +20,7 @@ final class AutoUpdateRequest extends FormRequest
      */
     public function rules(): array
     {
-        $notBoolean = static function (string $attribute, mixed $value, Closure $fail): void {
-            if (is_bool($value)) {
-                $fail('The :attribute field must be an integer.');
-            }
-        };
+        $notBoolean = new NotBoolean;
 
         return [
             'auto_update' => ['required', $notBoolean, 'integer', 'in:0,1,2'],

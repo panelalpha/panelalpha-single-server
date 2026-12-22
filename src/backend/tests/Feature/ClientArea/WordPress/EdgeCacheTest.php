@@ -75,6 +75,16 @@ final class EdgeCacheTest extends TestCase
                 return false;
             }
 
+            public function changesSftpAccessType(?int $serverId): bool
+            {
+                return false;
+            }
+
+            public function newProjectEntries(?int $serverId): array
+            {
+                return [self::ENGINE_PLACEHOLDER];
+            }
+
             public function controlPanelSsoUrl(Application $application): string
             {
                 throw new \LogicException('WP Cloud has no control panel.');

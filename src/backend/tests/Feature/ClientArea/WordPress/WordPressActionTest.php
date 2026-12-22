@@ -10,7 +10,9 @@ use PanelAlpha\ClientArea\Http\Requests\Project\WordPress\InstallAssetRequest;
 use PanelAlpha\ClientArea\Jobs\WordPress\RunWordPressActionJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressAsyncStatus;
+use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\WordPressService;
+use PanelAlpha\ClientArea\Support\EngineText;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -30,9 +32,13 @@ class WordPressActionTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    private function application(User $user): Application
+    /**
+     * @param  list<array<string, mixed>>  $tasks  the Engine's active tasks
+     */
+    private function application(User $user, array $tasks = []): Application
     {
         $this->configureEngine();
+        $this->activeEngineTasks = $tasks;
         // Engine: core/app/Http/Controllers/UserController.php:122 -> listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
             $this->engineProject(10, 'wpsite'),
@@ -626,5 +632,64 @@ class WordPressActionTest extends TestCase
         $this->putJson('/api/projects/1/wordpress/plugins/akismet/activate')->assertUnauthorized();
         // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26 (the CA calls the update authenticated)
         $this->putJson('/api/projects/1/wordpress/update')->assertUnauthorized();
+    }
+
+    /**
+     * @return array<string, array{list<array<string, mixed>>}>
+     */
+    public static function tasksThatHoldTheProject(): array
+    {
+        return [
+            'its backup' => [[['job_type' => 'App\\Jobs\\CreateBackup', 'username' => 'wpsite', 'details' => []]]],
+            'a copy made from it' => [[['job_type' => 'App\\Jobs\\CopyProject', 'username' => 'copy', 'details' => ['source' => 'wpsite']]]],
+            'a staging copy made from it' => [[['job_type' => 'App\\Jobs\\CreateStaging', 'username' => 'wpsite-staging', 'details' => ['source' => 'wpsite']]]],
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $tasks
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('tasksThatHoldTheProject')]
+    public function test_a_core_update_on_a_busy_project_is_refused_and_not_queued(array $tasks): void
+    {
+        $application = $this->application($user = User::factory()->create(), $tasks);
+
+        $this->assertCoreUpdateRefused($user, $application, EngineText::SAFE_REFUSAL);
+    }
+
+    public function test_a_core_update_on_a_project_still_being_installed_is_refused_and_not_queued(): void
+    {
+        $application = $this->application($user = User::factory()->create());
+        $application->update(['status' => 'pending']);
+
+        $this->assertCoreUpdateRefused($user, $application, DeployState::INSTALLATION_IN_PROGRESS);
+    }
+
+    public function test_a_core_update_beside_another_projects_work_is_queued(): void
+    {
+        Queue::fake();
+        $application = $this->application($user = User::factory()->create(), [
+            ['job_type' => 'App\\Jobs\\CreateBackup', 'username' => 'other', 'details' => []],
+            ['job_type' => 'App\\Jobs\\IssueCertificate', 'username' => 'wpsite', 'details' => []],
+        ]);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26
+        $this->actingAs($user)->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6'])->assertStatus(202);
+
+        Queue::assertPushed(RunWordPressActionJob::class);
+    }
+
+    private function assertCoreUpdateRefused(User $user, Application $application, string $message): void
+    {
+        Queue::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:26
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:161 (the refusal's message)
+        $refused = $this->actingAs($user)->putJson("/api/projects/{$application->id}/wordpress/update", ['version' => '6.6', 'create_backup' => true])->assertStatus(409);
+
+        $this->assertStringContainsString($message, (string) $refused->getContent());
+        Queue::assertNothingPushed();
+        $this->assertSame(0, WordPressAsyncStatus::query()->where('application_id', $application->id)->count());
+        Http::assertNotSent(fn ($r) => $r->method() === 'POST');
     }
 }

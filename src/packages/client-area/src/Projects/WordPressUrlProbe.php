@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Hosting\SslProbe;
+use PanelAlpha\ClientArea\Services\HostingService;
 
 /**
  * The address step of the WordPress import (`test-wordpress-url`, old
@@ -27,8 +28,8 @@ use PanelAlpha\ClientArea\Hosting\SslProbe;
  *
  * The connection is pinned to the guard's addresses (or the `ip_address` the
  * user gave for a named site whose DNS does not point there yet; an address in
- * the URL is checked itself) and redirects are followed by hand, each target
- * checked again.
+ * the URL, in any spelling, is checked itself) and redirects are followed by
+ * hand, each target checked again.
  */
 final class WordPressUrlProbe
 {
@@ -42,9 +43,10 @@ final class WordPressUrlProbe
     ) {}
 
     /**
+     * @param  HostingService|null  $service  the service the site is imported into, when known
      * @return array{wordpress_detected: bool, error_message: string|null}
      */
-    public function test(string $url, ?string $ipAddress = null): array
+    public function test(string $url, ?string $ipAddress = null, ?HostingService $service = null): array
     {
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
             $parts = parse_url($url);
@@ -59,7 +61,7 @@ final class WordPressUrlProbe
             try {
                 $addresses = $this->hosts->validatedAddresses($pinnedTo ?? $host);
             } catch (ValidationException $e) {
-                $engineTakesIt = $this->imports->engineTakesSourceAddress($url, $pinnedTo);
+                $engineTakesIt = $this->imports->engineTakesSourceAddress($url, $pinnedTo, $service);
 
                 return ['wordpress_detected' => false, 'error_message' => $engineTakesIt ? null : self::firstMessage($e)];
             }
@@ -98,11 +100,14 @@ final class WordPressUrlProbe
 
     /**
      * Whether the URL names its host; an address in the URL is where the
-     * connection goes, so no other address may stand in for it.
+     * connection goes, so no other address may stand in for it. A host whose
+     * last label is a number is an address in another spelling (`2130706433`,
+     * `127.1`, `0x7f.1`), and curl decodes a `%` in a host.
      */
     private static function isName(string $host): bool
     {
-        return filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false;
+        return preg_match('/^[a-z0-9_.-]+$/iD', $host) === 1
+            && preg_match('/(?:^|\.)(?:0x[0-9a-f]*|[0-9]+)\.*$/iD', $host) !== 1;
     }
 
     private static function isWordPress(Response $response): bool

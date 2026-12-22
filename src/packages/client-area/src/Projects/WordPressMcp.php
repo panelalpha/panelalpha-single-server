@@ -126,7 +126,7 @@ final class WordPressMcp
      */
     public function url(Application $application): string
     {
-        return rtrim($application->url(), '/').'/wp-json/mcp/'.self::SERVER_ID;
+        return rtrim($application->siteUrl(), '/').'/wp-json/mcp/'.self::SERVER_ID;
     }
 
     /**
@@ -134,7 +134,7 @@ final class WordPressMcp
      */
     public function plainPermalinkUrl(Application $application): string
     {
-        return rtrim($application->url(), '/').'/?rest_route=/mcp/'.self::SERVER_ID;
+        return rtrim($application->siteUrl(), '/').'/?rest_route=/mcp/'.self::SERVER_ID;
     }
 
     /**

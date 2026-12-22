@@ -268,11 +268,13 @@ final class InstallWordPressTest extends TestCase
      * Community's onboarding is always the simple one, where
      * the old code forced a clean install whatever `install_type` said
      * (`generateSuperQuickInstallParams()`, packages/api/app/Http/Requests/User/
-     * InstanceInstallRequest.php:118-127), so a clone or template request still
-     * starts the clean install; the paid product's advanced mode refuses them
+     * InstanceInstallRequest.php:118-127), so a clone request still starts the
+     * clean install. Community gives no template, so a template request is
+     * refused rather than answered with a site the client did not ask for; the
+     * paid product's advanced mode refuses both
      * (packages/edition-pro/tests/ClientArea/OnboardingCatalogTest).
      */
-    public function test_community_ignores_the_install_type_as_the_simple_onboarding_did(): void
+    public function test_community_ignores_the_clone_type_and_refuses_the_template_type(): void
     {
         Queue::fake();
         $this->configureEngine();
@@ -286,16 +288,19 @@ final class InstallWordPressTest extends TestCase
         // Both are classic projects the domain step created (the install's only targets).
         Application::query()->update(['onboarding_at' => now()]);
 
-        foreach (['site1' => 'clone', 'site2' => 'template'] as $username => $type) {
-            $id = (int) Application::query()->where('engine_username', $username)->value('id');
-            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730)
-            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153 (response.data.data)
-            $this->actingAs($user)->postJson('/api/projects/install', [
-                'service_id' => VirtualService::ID, 'domain_id' => $id, 'install_method' => 'advanced',
-                'install_type' => $type, 'clone_instance_id' => 1, 'instance_template_id' => 2, 'shared_access' => [],
-            ])->assertCreated()->assertJsonPath('data.id', $id);
-        }
-        Queue::assertPushed(InstallWordPressJob::class, 2);
+        $body = ['service_id' => VirtualService::ID, 'install_method' => 'advanced', 'clone_instance_id' => 1, 'instance_template_id' => 2, 'shared_access' => []];
+        $clone = (int) Application::query()->where('engine_username', 'site1')->value('id');
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730)
+        // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153 (response.data.data)
+        $this->actingAs($user)->postJson('/api/projects/install', $body + ['domain_id' => $clone, 'install_type' => 'clone'])
+            ->assertCreated()->assertJsonPath('data.id', $clone);
+
+        $template = (int) Application::query()->where('engine_username', 'site2')->value('id');
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730)
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (the error alert)
+        $this->actingAs($user)->postJson('/api/projects/install', $body + ['domain_id' => $template, 'install_type' => 'template'])
+            ->assertStatus(422)->assertJsonPath('errors.instance_template_id', [__('client-area::general.template_not_offered')]);
+        Queue::assertPushed(InstallWordPressJob::class, 1);
     }
 
     /**
@@ -478,16 +483,17 @@ final class InstallWordPressTest extends TestCase
 
         $chain = array_values(array_filter($this->calls, fn (string $call): bool => ! str_contains($call, '/projects/all')));
         $this->assertSame('GET /api/tasks', $chain[0]);
-        $this->assertSame('POST /api/projects/site1/wp/core/download', $chain[1]);
-        $this->assertSame('POST /api/projects/site1/mysql/databases', $chain[2]);
-        $this->assertSame('POST /api/projects/site1/mysql/users', $chain[3]);
-        $this->assertStringStartsWith('PUT /api/projects/site1/mysql/privileges/site1_wp', $chain[4]);
-        $this->assertSame('GET /api/projects/site1/mysql/server-info', $chain[5]);
-        $this->assertSame('POST /api/projects/site1/wp/config', $chain[6]);
-        $this->assertSame('POST /api/projects/site1/wp/core/install', $chain[7]);
-        $this->assertSame('PUT /api/projects/site1/wp/language', $chain[8]);
-        $this->assertSame('POST /api/projects/site1/wp/themes/install', $chain[9]);
-        $this->assertSame('POST /api/projects/site1/wp/themes/astra/activate', $chain[10]);
+        $this->assertSame('GET /api/projects/site1', $chain[1], 'whether its create ended well');
+        $this->assertSame('POST /api/projects/site1/wp/core/download', $chain[2]);
+        $this->assertSame('POST /api/projects/site1/mysql/databases', $chain[3]);
+        $this->assertSame('POST /api/projects/site1/mysql/users', $chain[4]);
+        $this->assertStringStartsWith('PUT /api/projects/site1/mysql/privileges/site1_wp', $chain[5]);
+        $this->assertSame('GET /api/projects/site1/mysql/server-info', $chain[6]);
+        $this->assertSame('POST /api/projects/site1/wp/config', $chain[7]);
+        $this->assertSame('POST /api/projects/site1/wp/core/install', $chain[8]);
+        $this->assertSame('PUT /api/projects/site1/wp/language', $chain[9]);
+        $this->assertSame('POST /api/projects/site1/wp/themes/install', $chain[10]);
+        $this->assertSame('POST /api/projects/site1/wp/themes/astra/activate', $chain[11]);
 
         Http::assertSent(fn (Request $r): bool => str_ends_with($r->url(), '/wp/core/download') && $r->data() === ['locale' => 'pl_PL', 'version' => '6.8.1']);
         Http::assertSent(fn (Request $r): bool => str_contains($r->url(), '/mysql/privileges/') && $r['privileges'] === 'ALL PRIVILEGES');
@@ -971,7 +977,7 @@ final class InstallWordPressTest extends TestCase
         // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (field errors)
         $refused->assertStatus(422)->assertJsonValidationErrors(['version' => InstallWordPressRequest::VERSION_NOT_OFFERED]);
 
-        $this->assertNull($application->fresh()?->wordpressInstall);
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
         Queue::assertNotPushed(InstallWordPressJob::class);
 
         // An offered version still starts the install.
@@ -1007,7 +1013,7 @@ final class InstallWordPressTest extends TestCase
         $refused->assertStatus(422)->assertJsonValidationErrors([
             'version' => sprintf(WordPressVersionPhpGuard::TOO_OLD_FOR_PHP, '4.7.40', '8.4', '6.7'),
         ]);
-        $this->assertNull($application->fresh()?->wordpressInstall);
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
         Queue::assertNotPushed(InstallWordPressJob::class);
 
         // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
@@ -1020,7 +1026,7 @@ final class InstallWordPressTest extends TestCase
     }
 
     /**
-     * A language the form does not offer is refused before anything is recorded or queued:
+     * A language the form does not offer is refused before anything is queued:
      * `wp core download --locale` would leave a project with no WordPress that no retry fixes.
      */
     public function test_install_refuses_a_language_the_panel_does_not_offer(): void
@@ -1042,7 +1048,7 @@ final class InstallWordPressTest extends TestCase
             $refused->assertStatus(422)->assertJsonValidationErrors(['language' => InstallWordPressRequest::LANGUAGE_NOT_OFFERED]);
         }
 
-        $this->assertNull($application->fresh()?->wordpressInstall);
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
         Queue::assertNotPushed(InstallWordPressJob::class);
 
         // An offered language still starts the install.
