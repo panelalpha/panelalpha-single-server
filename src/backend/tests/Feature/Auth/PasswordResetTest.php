@@ -93,7 +93,7 @@ class PasswordResetTest extends TestCase
 
         $this->assertDatabaseHas('password_reset_tokens', ['email' => 'user@example.com']);
         $this->assertDatabaseCount('jobs', 1);
-        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'default', '--once' => true, '--tries' => 1])->assertSuccessful();
+        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'mail', '--once' => true, '--tries' => 1])->assertSuccessful();
         $this->assertDatabaseCount('failed_jobs', 0);
 
         $messages = app(MailManager::class)->mailer('array')->getSymfonyTransport()->messages();
@@ -244,7 +244,7 @@ class PasswordResetTest extends TestCase
         // refuses the message, and the mail job's own retries outlast the worker's single try.
         $this->artisan('queue:work', [
             'connection' => 'database',
-            '--queue' => 'default',
+            '--queue' => 'mail',
             '--once' => true,
             '--tries' => 1,
         ])->assertSuccessful();

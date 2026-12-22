@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Str;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\UserApi\UserApiTokens;
 
 /**
  * The session actions a credential change must take: regenerate the current
@@ -16,6 +17,12 @@ use PanelAlpha\ClientArea\Support\Payload;
  */
 trait RefreshesAuthenticationSessions
 {
+    /** A reset is how a taken-over account is recovered: a key made meanwhile must not outlive it. */
+    protected function revokeApiKeys(User $user): void
+    {
+        app(UserApiTokens::class)->revokeAllOf($user);
+    }
+
     protected function refreshAuthenticationSessions(mixed $user): void
     {
         if (! $user instanceof User) {

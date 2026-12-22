@@ -217,6 +217,74 @@ class SocialLoginTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_each_tab_finishes_the_sign_in_it_started(): void
+    {
+        $user = User::factory()->create(['email' => 'panel@example.com']);
+        $this->enableProvider('google');
+        $calls = 0;
+        $answer = ['sub' => '1', 'email' => 'panel@example.com', 'email_verified' => true, 'name' => 'Panel'];
+        $this->fakeGoogleRoundTrip($answer, $calls);
+        $first = $this->startGoogleSignIn();
+        $second = $this->startGoogleSignIn();
+        $this->assertNotSame($first, $second);
+
+        // A callback this browser did not start uses up neither.
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (any other `error_type` goes back to the login page)
+        $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state=someone-elses')
+            ->assertStatus(422)->assertJsonPath('error_type', 'invalid_state');
+
+        // A fresh driver for each callback, as every PHP-FPM request builds: Socialite keeps the user it read on a driver.
+        foreach ([$first, $second] as $state) {
+            Socialite::forgetDrivers();
+            $this->fakeGoogleRoundTrip($answer, $calls);
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+            // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540
+            $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state='.urlencode($state))
+                ->assertOk()->assertJsonPath('user.email', 'panel@example.com');
+            $this->assertAuthenticatedAs($user);
+        }
+        $this->assertSame(4, $calls);
+
+        auth()->guard('web')->logout();
+        foreach ([$first, $second] as $state) {
+            Socialite::forgetDrivers();
+            $this->fakeGoogleRoundTrip($answer, $calls);
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+            // CA reads: src/frontend/client-area/src/views/auth/RegisterView.vue:323 (any other `error_type` goes back to the login page)
+            $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state='.urlencode($state))
+                ->assertStatus(422)->assertJsonPath('error_type', 'invalid_state');
+        }
+    }
+
+    public function test_a_sign_up_keeps_its_plan_when_another_tab_opens_the_login_page(): void
+    {
+        $user = User::factory()->create(['email' => 'new@example.com']);
+        $log = [];
+        $plans = [];
+        $this->fakeResolver([SocialUserResolution::register()], $user, $log, null, self::planFromQuery(), $plans);
+        $this->enableProvider('google');
+        $calls = 0;
+        $this->fakeGoogleRoundTrip(['sub' => '1', 'email' => 'new@example.com', 'email_verified' => true], $calls);
+        $signUp = $this->startGoogleSignIn('?plan_id=7');
+        $this->startGoogleSignIn();
+
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:373
+        $this->fromClientArea()->postJson('/api/auth/google/callback?code=c0de&state='.urlencode($signUp))->assertOk();
+
+        $this->assertSame([7], $plans);
+    }
+
+    /** The `state` of a sign-in the browser starts. */
+    private function startGoogleSignIn(string $query = ''): string
+    {
+        // CA: src/frontend/client-area/src/shared/session/session.api.ts:318
+        $url = (string) $this->fromClientArea()->getJson('/api/auth/google/redirect-url'.$query)->assertOk()->json('data.url');
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $provider);
+
+        return is_string($provider['state'] ?? null) ? $provider['state'] : '';
+    }
+
     public function test_redirect_url_returns_the_socialite_url(): void
     {
         $this->enableProvider('google');

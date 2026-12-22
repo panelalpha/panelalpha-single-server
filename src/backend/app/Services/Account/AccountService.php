@@ -38,7 +38,9 @@ final class AccountService
     }
 
     /**
-     * Change the e-mail after confirming the current password.
+     * Change the e-mail after confirming the current password. Nobody has
+     * proved the new address yet, so it must not count as confirmed: a social
+     * sign-in with it would open this account.
      *
      * @throws ValidationException when the password does not match or the address is taken
      */
@@ -61,11 +63,29 @@ final class AccountService
     private function saveEmail(User $user, string $email): void
     {
         try {
-            $user->forceFill(['email' => $email])->save();
+            $user->forceFill(['email' => $email]);
+            if ($user->isDirty('email')) {
+                $user->forceFill(self::unconfirmed($user));
+            }
+            $user->save();
         } catch (UniqueConstraintViolationException) {
-            $user->setAttribute('email', $user->getOriginal('email'));
+            $user->discardChanges();
             throw ValidationException::withMessages(['email' => [__('validation.unique', ['attribute' => 'email'])]]);
         }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function unconfirmed(User $user): array
+    {
+        $unconfirmed = ['email_verified_at' => null];
+        // Only the paid editions' users table has the sign-up mark.
+        if (array_key_exists('unconfirmed_sign_up', $user->getAttributes())) {
+            $unconfirmed['unconfirmed_sign_up'] = true;
+        }
+
+        return $unconfirmed;
     }
 
     /** Login is case-insensitive, so the address is stored lower-cased. */

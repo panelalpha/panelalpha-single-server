@@ -63,6 +63,8 @@ class AuthRouteUnauthenticatedTest extends TestCase
             'two-factor secret-key' => ['GET', '/api/user/two-factor-secret-key', []],
             'two-factor recovery-codes' => ['GET', '/api/user/two-factor-recovery-codes', []],
             'two-factor recovery-codes store' => ['POST', '/api/user/two-factor-recovery-codes', []],
+            'two-factor pending recovery-codes' => ['GET', '/api/user/two-factor-recovery-codes/pending', []],
+            'two-factor pending recovery-codes store' => ['POST', '/api/user/two-factor-recovery-codes/pending', []],
             'account update' => ['PUT', '/api/user/edit', []],
             'account email' => ['PUT', '/api/user/edit/email', []],
             'account language' => ['PUT', '/api/user/language', []],

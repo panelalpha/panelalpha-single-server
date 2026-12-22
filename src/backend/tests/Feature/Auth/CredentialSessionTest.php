@@ -368,4 +368,23 @@ class CredentialSessionTest extends TestCase
         $this->assertDatabaseMissing('sessions', ['id' => str_repeat('d', 40)]);
         $this->assertNotSame('old-remember-token', $user->fresh()?->remember_token);
     }
+
+    public function test_disabling_two_factor_that_is_already_off_keeps_the_other_sessions_and_the_remember_token(): void
+    {
+        $user = User::factory()->create(['remember_token' => 'old-remember-token']);
+        $this->assertNull($user->two_factor_secret);
+
+        $session = $this->warmup($user);
+        $this->warmupCarry($session, $user);
+        $this->confirmPassword();
+        $this->otherSession($user, str_repeat('e', 40));
+
+        // CA: src/frontend/client-area/src/views/account/profile/account.api.ts:61
+        $this->withUnencryptedCookie(config('session.cookie'), $session['cookie'])
+            ->actingAs($user)->deleteJson('/api/user/two-factor-authentication')
+            ->assertOk();
+
+        $this->assertDatabaseHas('sessions', ['id' => str_repeat('e', 40)]);
+        $this->assertSame('old-remember-token', $user->fresh()?->remember_token);
+    }
 }

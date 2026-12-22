@@ -37,7 +37,7 @@ class ProfileNameUnshowableTest extends TestCase
             ->putJson('/api/user/edit', ['first_name' => 'Ada', 'last_name' => 'Lovelace', $field => $value])
             ->assertStatus(422)
             // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:566 (the refusal's `message`)
-            ->assertJsonPath('message', 'The '.str_replace('_', ' ', $field).' cannot contain control or text-direction characters.');
+            ->assertJsonPath('message', 'The '.str_replace('_', ' ', $field).' cannot contain control, text-direction or invisible characters.');
 
         $user->refresh();
         $this->assertSame('Ada', $user->first_name);

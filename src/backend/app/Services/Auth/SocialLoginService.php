@@ -22,6 +22,7 @@ use PanelAlpha\ClientArea\Contracts\PanelUser;
 use PanelAlpha\ClientArea\Contracts\SocialIdentity;
 use PanelAlpha\ClientArea\Contracts\SocialUserResolution;
 use PanelAlpha\ClientArea\Contracts\SocialUserResolver;
+use PanelAlpha\ClientArea\Support\AccountSwitch;
 use PanelAlpha\ClientArea\Support\Payload;
 use RuntimeException;
 
@@ -39,8 +40,8 @@ use RuntimeException;
  * Google, LinkedIn OpenID and GitHub vouch for the address; Facebook has no
  * verified-email signal, so it never vouches.
  *
- * The callback accepts only the OAuth `state` kept in this browser's session
- * (pulled once), so a callback the browser did not start (login CSRF) is
+ * The callback accepts only an OAuth `state` kept in this browser's session
+ * ({@see SocialSignIns}, each used once), so a callback the browser did not start (login CSRF) is
  * refused before the provider is asked.
  */
 final class SocialLoginService
@@ -87,15 +88,18 @@ final class SocialLoginService
 
     public function redirectUrl(string $provider, Request $request): string
     {
-        return $this->provider($provider, $request)
+        $url = $this->provider($provider, $request)
             ->redirectUrl(SocialProviders::callbackUrl($provider))
             ->redirect()
             ->getTargetUrl();
+        SocialSignIns::started($request, $provider, $request->hasSession() ? Payload::int($request->session()->get(self::SIGN_UP_PLAN_KEY)) : null);
+
+        return $url;
     }
 
     /**
      * The sign-up plan is pulled first, before the provider is asked, so every
-     * outcome leaves no plan behind.
+     * outcome leaves no plan behind. A sign-in another tab started keeps its own.
      *
      * @throws \Symfony\Component\HttpKernel\Exception\NotFoundHttpException the resolver finds no user and may not register one
      * @throws InvalidStateException the `state` is not the one this browser's session was given
@@ -103,6 +107,8 @@ final class SocialLoginService
     public function callback(string $provider, Request $request): LoginResult
     {
         $signUpPlan = $request->hasSession() ? Payload::int($request->session()->pull(self::SIGN_UP_PLAN_KEY)) : null;
+        $started = SocialSignIns::finish($request, $provider);
+        $signUpPlan = $started === null ? $signUpPlan : $started['plan_id'];
 
         $remote = $this->provider($provider, $request)
             ->redirectUrl(SocialProviders::callbackUrl($provider))
@@ -120,6 +126,7 @@ final class SocialLoginService
             return $user;
         }
 
+        AccountSwitch::to($user, $request, $this->guard);
         $this->guard->login($user);
         $request->session()->regenerate();
 

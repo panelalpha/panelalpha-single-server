@@ -145,8 +145,9 @@ return [
     'require_password_for_2fa' => env('REQUIRE_PASSWORD_FOR_2FA', true),
 
     /*
-    | Seconds a password confirmation stays valid for the 2FA gate and for
-    | `/user/confirmed-password-status` – one value, so the gate and the
+    | Seconds a password confirmation stays valid for the 2FA gate, the
+    | secret reveals (backup-key export, project secrets) and
+    | `/user/confirmed-password-status` – one value, so the gates and the
     | status endpoint can never disagree.
     */
 

@@ -68,6 +68,14 @@ class User extends Authenticatable implements HasApiTokensContract, PanelUser
             && Carbon::now()->greaterThan($deadline);
     }
 
+    /**
+     * Archived in a paid edition's Admin Area; Community's table has no such column.
+     */
+    public function isArchived(): bool
+    {
+        return $this->getAttribute('deleted_at') !== null;
+    }
+
     public function gravatarHash(): string
     {
         return md5(strtolower(trim($this->email)));

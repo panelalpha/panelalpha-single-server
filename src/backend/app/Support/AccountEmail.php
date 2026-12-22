@@ -3,7 +3,8 @@
 namespace App\Support;
 
 use App\Models\User;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use PanelAlpha\ClientArea\Support\EmailSpellings;
 
 /**
  * A panel user's e-mail address as the forms take it: login compares it
@@ -14,35 +15,28 @@ use Illuminate\Database\Eloquent\Builder;
 final class AccountEmail
 {
     /**
-     * The address the matching account stores, else the input lower-cased and
-     * trimmed; a value that is not a string is left for the validation to refuse.
+     * The address the matching account stores, else the input as the panel would
+     * store it; a value that is not a string is left for the validation to refuse.
      */
     public static function stored(mixed $email): mixed
     {
         if (! is_string($email)) {
             return $email;
         }
-        $normal = mb_strtolower(trim($email));
-        $stored = self::matching($email)->value('email');
 
-        return is_string($stored) ? $stored : $normal;
+        return self::account($email)->email ?? EmailSpellings::stored($email);
     }
 
     /**
-     * The users with this address in any case. SQLite's `LOWER()` folds ASCII
-     * only (`Ü` stays `Ü`): addresses are stored `mb_strtolower()`ed and the
-     * input is compared that way; its ASCII-only fold still finds a row stored
-     * before with an upper-case letter beyond ASCII.
-     *
-     * @return Builder<User>
+     * The account that signs in with this address, in any case and Unicode
+     * spelling. An archived account has none: its renamed address is no login.
      */
-    public static function matching(string $email): Builder
+    public static function account(string $email): ?User
     {
-        $email = trim($email);
-
-        return User::query()->where(static function (Builder $query) use ($email): void {
-            $query->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])
-                ->orWhereRaw('LOWER(email) = ?', [strtolower($email)]);
-        });
+        return User::query()
+            ->whereIn(DB::raw('LOWER(email)'), EmailSpellings::lowered($email))
+            ->orderBy('id')
+            ->get()
+            ->first(static fn (User $user): bool => ! $user->isArchived());
     }
 }

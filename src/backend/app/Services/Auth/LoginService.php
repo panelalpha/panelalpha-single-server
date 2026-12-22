@@ -12,6 +12,8 @@ use PanelAlpha\ClientArea\Access\FreeEditionAccounts;
 use PanelAlpha\ClientArea\Contracts\ClientAreaSignOut;
 use PanelAlpha\ClientArea\Contracts\LoginPasswordSetup;
 use PanelAlpha\ClientArea\Http\RequestActivity;
+use PanelAlpha\ClientArea\Support\AccountSwitch;
+use PanelAlpha\ClientArea\Support\PendingTwoFactorSignIn;
 
 /**
  * The Client Area login flow (/login).
@@ -57,7 +59,7 @@ final class LoginService
             ]);
         }
 
-        $user = AccountEmail::matching($email)->first();
+        $user = AccountEmail::account($email);
 
         if ($user === null) {
             if ($password === null || $password === '') {
@@ -90,14 +92,12 @@ final class LoginService
         }
 
         if ($user->hasEnabledTwoFactorAuthentication()) {
-            $request->session()->put([
-                'login.id' => $user->getKey(),
-                'login.remember' => $remember,
-            ]);
+            PendingTwoFactorSignIn::start($request->session(), $user, $remember);
 
             return LoginResult::twoFactor();
         }
 
+        AccountSwitch::to($user, $request, $this->guard);
         $this->guard->login($user, $remember);
         $request->session()->regenerate();
         // A fresh password login counts as a confirmation, so

@@ -14,7 +14,8 @@ use Laravel\Fortify\Contracts\ResetsUserPasswords;
 /**
  * Sets a new password after a valid reset link and clears
  * `password_change_required` (as the 1.x panel did) and `password_generated`.
- * Ends the user's other sessions; the current password is refused as the new one.
+ * Ends the user's other sessions and API keys; the current password is refused
+ * as the new one. The mailed link proves the address, so it counts as confirmed.
  *
  * The link is spent before the password is written: Laravel's broker deletes
  * the token only after this action, so parallel requests with one link would
@@ -51,9 +52,11 @@ class ResetUserPassword implements ResetsUserPasswords
             'password' => $hash,
             'password_change_required' => false,
             'password_generated' => false,
+            'email_verified_at' => now(),
         ])->save();
 
         $this->refreshAuthenticationSessions($user);
+        $this->revokeApiKeys($user);
     }
 
     /**

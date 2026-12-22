@@ -4,8 +4,10 @@ namespace App\Providers;
 
 use App\Actions\Fortify\ConfirmTwoFactorAuthentication;
 use App\Actions\Fortify\DisableTwoFactorAuthentication;
+use App\Actions\Fortify\EnableTwoFactorAuthentication;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Actions\Fortify\UpdateUserPassword;
+use App\Auth\AccountSecurityActivity;
 use App\Http\Requests\TwoFactorChallengeRequest;
 use App\Http\Responses\PasswordResetRefusedResponse;
 use App\Http\Responses\TwoFactorCodeRefusedResponse;
@@ -22,6 +24,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication as FortifyConfirmTwoFactorAuthentication;
 use Laravel\Fortify\Actions\DisableTwoFactorAuthentication as FortifyDisableTwoFactorAuthentication;
+use Laravel\Fortify\Actions\EnableTwoFactorAuthentication as FortifyEnableTwoFactorAuthentication;
 use Laravel\Fortify\Contracts\FailedPasswordResetResponse;
 use Laravel\Fortify\Contracts\FailedTwoFactorLoginResponse;
 use Laravel\Fortify\Contracts\PasswordConfirmedResponse;
@@ -65,6 +68,7 @@ class FortifyServiceProvider extends ServiceProvider
         // what swaps its validation message (see the class).
         $this->app->bind(FortifyConfirmTwoFactorAuthentication::class, ConfirmTwoFactorAuthentication::class);
         $this->app->bind(FortifyDisableTwoFactorAuthentication::class, DisableTwoFactorAuthentication::class);
+        $this->app->bind(FortifyEnableTwoFactorAuthentication::class, EnableTwoFactorAuthentication::class);
         // An action that asks for the code again (the backup key's recovery file) checks it as the sign-in does.
         $this->app->bind(TwoFactorCodes::class, FortifyTwoFactorCodes::class);
         // The env file gate asks a user with a generated password to set one instead of entering it.
@@ -82,6 +86,7 @@ class FortifyServiceProvider extends ServiceProvider
         $this->registerRateLimiters();
         $this->registerResponseBindings();
         $this->markPasswordConfirmedAfterTwoFactorChallenge();
+        AccountSecurityActivity::listen();
         $this->clearForcedTwoFactorOnceConfirmed();
     }
 

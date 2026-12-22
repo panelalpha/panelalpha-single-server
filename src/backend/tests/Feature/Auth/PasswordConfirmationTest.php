@@ -48,7 +48,7 @@ class PasswordConfirmationTest extends TestCase
         $this->getJson('/api/user/two-factor-recovery-codes')->assertUnauthorized();
     }
 
-    public function test_all_seven_two_factor_routes_carry_the_gate(): void
+    public function test_every_two_factor_route_carries_the_gate(): void
     {
         $gated = [];
         foreach (\Illuminate\Support\Facades\Route::getRoutes() as $route) {
@@ -68,6 +68,8 @@ class PasswordConfirmationTest extends TestCase
             'two-factor.secret-key',
             'two-factor.recovery-codes',
             'two-factor.recovery-codes.store',
+            'two-factor.recovery-codes.pending',
+            'two-factor.recovery-codes.pending.store',
         ], $gated);
     }
 

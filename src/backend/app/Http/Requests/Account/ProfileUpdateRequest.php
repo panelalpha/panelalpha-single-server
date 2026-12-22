@@ -7,7 +7,8 @@ use App\Support\PanelLanguageList;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
-use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
+use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\VisibleName;
 
 /**
  * PUT /api/user/edit – the 1.x profile rules: both names at most 255 characters
@@ -25,9 +26,9 @@ final class ProfileUpdateRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'first_name' => ['nullable', 'string', 'max:255', $this->showable()],
-            'last_name' => ['nullable', 'string', 'max:255', $this->showable()],
-            'company_name' => ['nullable', 'string', 'max:255', $this->showable()],
+            'first_name' => ['nullable', 'string', 'max:255', $this->visible('first_name')],
+            'last_name' => ['nullable', 'string', 'max:255', $this->visible('last_name')],
+            'company_name' => ['nullable', 'string', 'max:255', $this->visible('company_name')],
             'language' => ['nullable', 'string', Rule::in(PanelLanguageList::all())],
             'new_device_detection' => ['nullable', 'string', Rule::in(DeviceDetection::SIGNALS)],
             'email' => ['sometimes', 'required', $this->unchangedEmail()],
@@ -51,19 +52,11 @@ final class ProfileUpdateRequest extends FormRequest
     }
 
     /**
-     * A name with a NUL byte or text-direction characters shows blank or
-     * reversed wherever the panel prints it. A stored name sent back
-     * unchanged still passes, so the rest of the profile can be saved.
+     * A stored name sent back unchanged still passes, so the rest of the
+     * profile can be saved.
      */
-    private function showable(): Closure
+    private function visible(string $field): VisibleName
     {
-        return function (string $attribute, mixed $value, Closure $fail): void {
-            if (! is_string($value) || $value === $this->user()?->getAttribute($attribute)) {
-                return;
-            }
-            if (preg_match(UserApiTokenStoreRequest::UNSHOWABLE, $value) === 1) {
-                $fail('The '.str_replace('_', ' ', $attribute).' cannot contain control or text-direction characters.');
-            }
-        };
+        return VisibleName::strict(Payload::nullableString($this->user()?->getAttribute($field)));
     }
 }

@@ -16,6 +16,9 @@ use Laravel\Fortify\Contracts\UpdatesUserPasswords;
  *
  * The new password is written only over the one the request checked, so a
  * concurrent change validated against the same old password is refused.
+ *
+ * A change the administrator required is a reset, so it revokes the user's API
+ * keys too; a routine change keeps them, as the user's integrations use them.
  */
 class UpdateUserPassword implements UpdatesUserPasswords
 {
@@ -53,6 +56,7 @@ class UpdateUserPassword implements UpdatesUserPasswords
             }
         })->validate();
 
+        $required = (bool) $user->password_change_required;
         $hash = Hash::make($input['password']);
         $query = User::query()->whereKey($user->getKey());
         $checked = $user->getRawOriginal('password');
@@ -76,8 +80,23 @@ class UpdateUserPassword implements UpdatesUserPasswords
             'password' => $hash,
             'password_change_required' => false,
             'password_generated' => false,
-        ])->syncOriginalAttributes(['password', 'password_change_required', 'password_generated']);
+        ]);
+        self::announceQueryUpdate($user);
 
         $this->refreshAuthenticationSessions($user);
+        if ($required) {
+            $this->revokeApiKeys($user);
+        }
+    }
+
+    /**
+     * A query update raises no model event, and what a new password ends (reset
+     * links, sign-in links) listens for one.
+     */
+    private static function announceQueryUpdate(User $user): void
+    {
+        $user->syncChanges();
+        $user->syncOriginalAttributes(['password', 'password_change_required', 'password_generated']);
+        User::getEventDispatcher()?->dispatch('eloquent.updated: '.User::class, $user);
     }
 }
