@@ -228,6 +228,16 @@ describe('BackupsView', () => {
     expect(wrapper.find('[data-testid="backups-empty-add"]').exists()).toBe(false)
   })
 
+  it('offers a collaborator without wordpress.manage_backups no action on the backups listed', async () => {
+    listResolves([row({ id: 1 }), row({ id: 2 })])
+
+    const { wrapper } = await mountView(makeInstance({ hasManageBackupsPrivilege: () => false }))
+
+    expect(wrapper.findAll('.v-data-table__tr')).toHaveLength(2)
+    expect(wrapper.findAll('.actions-row button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="backups-table"] input[type="checkbox"]').exists()).toBe(false)
+  })
+
   it('enables Add new below the limit', async () => {
     listResolves([], { manual_backups_number: { total: 1, max: 3 } })
 
@@ -464,6 +474,20 @@ describe('BackupsView', () => {
     wrapper.findComponent(BasicModal).vm.$emit('button-click', 'create')
     await flushPromises()
     expect(backupsApi.createBackup).toHaveBeenCalledWith(9, expect.objectContaining({ retry_id: 6 }))
+  })
+
+  it('opens the create modal from the try link of a create that failed while the page was open, at the manual limit', async () => {
+    // The server counted the running create; the failed one takes no place.
+    listResolves([row({ id: 6, async_status: { create: 'in_progress' } })], { manual_backups_number: { total: 1, max: 1 } })
+    const instance = makeInstance({ setBackupItem: vi.fn() })
+
+    const { wrapper } = await mountView(instance)
+    emitEvent('backup-item-changed', row({ id: 6, async_status: { create: 'failed' } }))
+    await flushPromises()
+    await wrapper.get('.try-again').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(CreateBackupModal).props('modelValue')).toBe(true)
   })
 
   it('opens the convert modal with convert_from_id from the convert to full button', async () => {

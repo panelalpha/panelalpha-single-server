@@ -124,6 +124,22 @@ describe('recountUsage', () => {
     expect(next).toEqual({ backups_size: { total: '1.00', max: 1 } })
   })
 
+  it('counts a failed create by its size only, as the server does', () => {
+    const failed = { ...item('manual', GIB), async_status: { create: 'failed' } }
+    const next = recountUsage(usage, [item('manual', 1), failed])
+
+    expect(next.manual_backups_number).toEqual({ total: 1, max: 5 })
+    expect(next.backups_size).toEqual({ total: '1.00', max: 10 })
+  })
+
+  it('leaves out a backup that is being deleted', () => {
+    const deleting = { ...item('automatic', GIB), async_status: { delete: 'in_progress' } }
+    const next = recountUsage(usage, [item('automatic', 1), deleting])
+
+    expect(next.automatic_backups_number).toEqual({ total: 1, max: null })
+    expect(next.backups_size).toEqual({ total: '0.00', max: 10 })
+  })
+
   it('returns a new object and leaves the input alone', () => {
     const before = structuredClone(usage)
     const next = recountUsage(usage, [item('manual', 1)])

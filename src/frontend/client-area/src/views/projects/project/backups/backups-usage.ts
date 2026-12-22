@@ -67,22 +67,27 @@ export function canCreateManualBackup (usage: BackupsUsage): boolean {
 /**
  * The counts and the size of the usage, from the list. Only the keys the server sent are counted, and
  * the input is not changed. The size is in GB with two decimals, as the server sends it.
+ *
+ * Counted as the server counts them: a backup being deleted counts for nothing, and a failed create holds no backup, so it adds
+ * only its size. Counting it would reach the limit and leave its Try Again and Add new dead until the page reloads.
  */
 export function recountUsage (usage: BackupsUsage, allItems: readonly BackupItem[]): BackupsUsage {
   const next: BackupsUsage = { ...usage }
-  const bytes = allItems.reduce((sum, backup) => sum + (backup.size_in_bytes ?? 0), 0)
+  const kept = allItems.filter(backup => !['pending', 'in_progress'].includes(backup.async_status.delete ?? ''))
+  const bytes = kept.reduce((sum, backup) => sum + (backup.size_in_bytes ?? 0), 0)
+  const held = kept.filter(backup => backup.async_status.create !== 'failed')
 
   if (next.manual_backups_number) {
     next.manual_backups_number = {
       ...next.manual_backups_number,
-      total: allItems.filter(backup => backup.type.toLowerCase() === 'manual').length,
+      total: held.filter(backup => backup.type.toLowerCase() === 'manual').length,
     }
   }
 
   if (next.automatic_backups_number) {
     next.automatic_backups_number = {
       ...next.automatic_backups_number,
-      total: allItems.filter(backup => backup.type.toLowerCase() === 'automatic').length,
+      total: held.filter(backup => backup.type.toLowerCase() === 'automatic').length,
     }
   }
 

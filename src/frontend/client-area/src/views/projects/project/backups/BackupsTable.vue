@@ -19,7 +19,7 @@
     :page="page"
     :possible-items-per-page="possibleItemsPerPage"
     :search-term="searchTerm"
-    :selectable="canBeSelected"
+    :selectable="canBeSelected && !readOnly"
     server
     skeleton="backups"
     :sort-by="sortBy"
@@ -55,7 +55,7 @@
         </template>
 
         <template
-          v-if="!createHidden"
+          v-if="!readOnly"
           #action
         >
           <PageAddButton
@@ -114,7 +114,7 @@
 
     <!-- While an action runs or after it failed, the row shows its status in place of the buttons. -->
     <template #actions="{ row }">
-      <template v-if="!asyncView(row)">
+      <template v-if="!asyncView(row) && !readOnly">
         <AppButton
           v-if="asRow(row).mode === 'incremental'"
           :aria-label="t('button.backup.convertToFull')"
@@ -155,7 +155,7 @@
         </AppButton>
       </template>
 
-      <template v-else>
+      <template v-else-if="asyncView(row)">
         <div class="d-flex align-center">
           <loader
             v-if="!asyncView(row)?.failed"
@@ -186,7 +186,7 @@
           <!-- A failed action keeps its message and gets a real button that opens the action again (create, delete or restore). It was a
             text span, easy to miss and not reachable by keyboard. -->
           <AppButton
-            v-if="asyncView(row)?.failed"
+            v-if="!readOnly && asyncView(row)?.failed"
             class="try-again ml-3"
             data-testid="backups-row-retry"
             kind="secondary"
@@ -199,7 +199,7 @@
           <!-- A failed restore or delete leaves the backup as it was: it can still be downloaded, and a failed restore's backup deleted.
             Only Try Again was left, so neither was reachable. -->
           <AppButton
-            v-if="asyncView(row)?.downloadable"
+            v-if="!readOnly && asyncView(row)?.downloadable"
             :aria-label="t('button.backup.download')"
             class="ml-2"
             data-testid="backups-row-failed-download"
@@ -211,7 +211,7 @@
           </AppButton>
 
           <AppButton
-            v-if="asyncView(row)?.deletable && !(usesOwnBackupSystem && asRow(row).type !== 'Manual')"
+            v-if="!readOnly && asyncView(row)?.deletable && !(usesOwnBackupSystem && asRow(row).type !== 'Manual')"
             :aria-label="t('button.deleteBackup')"
             data-testid="backups-row-failed-delete"
             kind="row-action"
@@ -233,7 +233,10 @@
       />
     </template>
 
-    <template #mobile-actions="{ row }">
+    <template
+      v-if="!readOnly"
+      #mobile-actions="{ row }"
+    >
       <AppButton
         :aria-label="t('button.backup.download')"
         data-testid="backups-mobile-download"
@@ -305,8 +308,8 @@
     loadError?: string | null
     /** The empty-state create button is off (no backup store, or the manual limit is reached). */
     createDisabled?: boolean
-    /** No empty-state create button: the user may not create backups. */
-    createHidden?: boolean
+    /** The user may not manage backups: no create button, no row actions, no selection. */
+    readOnly?: boolean
     checkedItems?: number[]
     allSelected?: boolean
     canBeSelected?: boolean
@@ -326,7 +329,7 @@
     usesOwnBackupSystem: false,
     loadError: null,
     createDisabled: false,
-    createHidden: false,
+    readOnly: false,
     checkedItems: () => [],
     allSelected: false,
     canBeSelected: true,

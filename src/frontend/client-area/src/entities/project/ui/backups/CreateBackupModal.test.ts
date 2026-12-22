@@ -4,6 +4,7 @@ import type { InstanceResource } from '@/entities/project/instance-resource'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { VDialog } from 'vuetify/components'
 import * as backupsApi from '@/entities/project/instance-backups.api'
 import BasicModal from '@/shared/ui/modal/BasicModal.vue'
 import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
@@ -304,5 +305,28 @@ describe('CreateBackupModal', () => {
     const classic = await mountModal({ type: 'custom', container: false })
     await classic.wrapper.setProps({ modelValue: true })
     expect(classic.wrapper.findComponent(BasicModal).props('message')).toBeUndefined()
+  })
+
+  it('gives the focus back to the button that opened it when Escape closes it', async () => {
+    const opener = document.createElement('button')
+    opener.textContent = 'Create Backup'
+    document.body.append(opener)
+    opener.focus()
+    const { wrapper } = await mountModal()
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    ;(document.querySelector('[data-testid="create-backup-modal"] button') as HTMLElement).focus()
+    expect(document.activeElement).not.toBe(opener)
+
+    // Escape: the dialog asks to close, then (no transitions in jsdom) its after-leave is emitted here.
+    wrapper.findComponent(VDialog).vm.$emit('update:modelValue', false)
+    await flushPromises()
+    wrapper.findComponent(VDialog).vm.$emit('afterLeave')
+    await flushPromises()
+
+    expect(wrapper.props('modelValue')).toBe(false)
+    expect(document.activeElement).toBe(opener)
+    wrapper.unmount()
+    opener.remove()
   })
 })

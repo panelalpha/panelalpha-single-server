@@ -92,7 +92,6 @@
               :all-selected="allSelected"
               :checked-items="checkedItems"
               :create-disabled="!canCreate"
-              :create-hidden="!canManageBackups"
               :custom="isCustom"
               :headers="headers"
               :items="pageItems"
@@ -102,6 +101,7 @@
               :load-error="loadError"
               :page="page"
               :possible-items-per-page="possibleItemsPerPage"
+              :read-only="!canManageBackups"
               :search-term="searchTerm"
               :sort-by="sortBy"
               :sort-desc="sortDesc"
@@ -270,7 +270,7 @@
   // plan's limits show and a reached one blocks Add new. The missing store still blocks it.
   const noPlanLimits = computed(() => !backupOffer.value.plan_limits)
   const canCreate = computed(() => (noPlanLimits.value || canCreateManualBackup(usage.value)) && !storeMissing.value)
-  // Without `wordpress.manage_backups` (a view-only collaborator) the server refuses a create, so there is no create action.
+  // Without `wordpress.manage_backups` (a view-only collaborator) the server refuses to create, download, restore or delete a backup.
   const canManageBackups = computed(() => props.instance.hasManageBackupsPrivilege())
   // The missing store wins over a reached limit: it is the one the user has to fix first.
   const limitTooltip = computed<{ text: string, strong?: boolean }[]>(() => {

@@ -1,20 +1,10 @@
 <template>
-  <v-dialog
+  <AppDialog
     v-model="opened"
+    overlay
     :persistent="submitting"
     transition="custom-dialog-transition"
   >
-    <div
-      v-if="!submitting"
-      class="card-overlay"
-      @click="close"
-    />
-
-    <div
-      v-else
-      class="card-overlay"
-    />
-
     <basic-modal
       v-if="opened"
       :alert="missingParts ? partsReason : undefined"
@@ -38,7 +28,7 @@
         @update:model-value="values[field.name] = $event"
       />
     </basic-modal>
-  </v-dialog>
+  </AppDialog>
 </template>
 
 <script lang="ts" setup>
@@ -55,6 +45,7 @@
   import { createBackup } from '@/entities/project/instance-backups.api'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import AppDialog from '@/shared/ui/modal/AppDialog.vue'
   import BasicModal from '@/shared/ui/modal/BasicModal.vue'
   import BasicModalField from '@/shared/ui/modal/BasicModalField.vue'
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'

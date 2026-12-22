@@ -327,6 +327,20 @@ describe('BackupsTable', () => {
     expect(full.findAll('.actions-row button')).toHaveLength(3)
   })
 
+  it.each([DESKTOP_WIDTH, MOBILE_WIDTH])('read only at %i px: no action and no selection, but the status of an action', async width => {
+    setWidth(width)
+    const wrapper = await mountTable([
+      decorateBackup(row({ id: 1, mode: 'incremental' })),
+      decorateBackup(row({ id: 2, async_status: { restore: 'failed' } })),
+      decorateBackup(row({ id: 3, async_status: { create: 'in_progress' } })),
+    ], { readOnly: true })
+
+    expect(wrapper.findAll('tbody button:not(.mobile-table-item__header)').map(button => button.attributes('aria-label') ?? button.text())).toEqual([])
+    expect(wrapper.findComponent(Checkbox).exists()).toBe(false)
+    expect(wrapper.text()).toContain('message.status.backup.restore.failed')
+    expect(wrapper.text()).toContain('message.status.backup.create.pending')
+  })
+
   it('emits convert to full with the row', async () => {
     const wrapper = await mountTable([decorateBackup(row({ id: 8, mode: 'incremental' }))])
 
