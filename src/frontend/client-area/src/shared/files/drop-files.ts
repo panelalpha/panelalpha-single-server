@@ -47,6 +47,8 @@ export interface DropSelectionsResult {
   errorKey: string | null
   /** Values of the message's placeholders (the size limit for `tooLarge`, the name for `duplicateName`). */
   errorParams?: Record<string, unknown>
+  /** The picks the rules refused, for a host that lists them so the user can see what to remove. */
+  refused?: DropSelection[]
 }
 
 /** A refusal of the files, as the selection rules answer it. */
@@ -197,7 +199,7 @@ function addSelections (added: DropSelection[], existing: readonly DropSelection
   }
   const refusal = checkSelections([...existing, ...added], maxBytes)
   if (refusal) {
-    return { selections: [], ...refusal }
+    return { selections: [], ...refusal, refused: added }
   }
   return { selections: added, errorKey: null }
 }
@@ -268,7 +270,7 @@ export async function selectionsFromEntries (
   maxBytes?: number,
 ): Promise<DropSelectionsResult> {
   // The count first, so a drop of too many picks reads no folder.
-  if (existing.length + entries.length > MAX_FILE_SELECTIONS) {
+  if (entries.length > MAX_FILE_SELECTIONS) {
     return { selections: [], errorKey: DROP_ERROR_KEYS.maxSelections, errorParams: { count: MAX_FILE_SELECTIONS } }
   }
   const added: DropSelection[] = []

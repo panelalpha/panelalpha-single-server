@@ -104,7 +104,7 @@ describe('selectionsFromFileList', () => {
       ['file', 'app.js'],
     ])
     expect(MAX_FILE_SELECTIONS).toBe(5)
-    expect(selectionsFromFileList([file('d.txt'), file('e.txt'), file('f.txt')], result.selections)).toEqual({
+    expect(selectionsFromFileList([file('d.txt'), file('e.txt'), file('f.txt')], result.selections)).toMatchObject({
       selections: [],
       errorKey: DROP_ERROR_KEYS.maxSelections,
       errorParams: { count: 5 },
@@ -125,7 +125,7 @@ describe('selectionsFromFileList', () => {
 
   it('refuses a database dump: a deploy imports no database', () => {
     for (const name of ['dump.sql', 'dump.SQL.gz', 'data.sqlite', 'app.db']) {
-      expect(selectionsFromFileList([file(name)])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.databaseDump })
+      expect(selectionsFromFileList([file(name)])).toMatchObject({ selections: [], errorKey: DROP_ERROR_KEYS.databaseDump })
     }
     // Inside a folder it is a file of the project like any other.
     expect(selectionsFromFileList([file('seed.sql', 'site/db/seed.sql')]).errorKey).toBeNull()
@@ -133,7 +133,7 @@ describe('selectionsFromFileList', () => {
 
   it('refuses an archive the Engine cannot unpack picked on its own: packed into a zip it would be deployed still packed (PA-683)', () => {
     for (const name of ['site.tar', 'site.tar.bz2', 'site.tbz2', 'site.tar.xz', 'site.txz', 'site.tar.zst', 'site.rar', 'Site.7Z']) {
-      expect(selectionsFromFileList([file(name)])).toEqual({
+      expect(selectionsFromFileList([file(name)])).toMatchObject({
         selections: [],
         errorKey: DROP_ERROR_KEYS.unsupportedArchive,
         errorParams: { name },
@@ -145,8 +145,8 @@ describe('selectionsFromFileList', () => {
   })
 
   it('takes an archive only on its own', () => {
-    expect(selectionsFromFileList([file('a.zip'), file('b.zip')])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.archiveAlone })
-    expect(selectionsFromFileList([file('a.zip'), file('readme.md')])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.archiveAlone })
+    expect(selectionsFromFileList([file('a.zip'), file('b.zip')])).toMatchObject({ selections: [], errorKey: DROP_ERROR_KEYS.archiveAlone })
+    expect(selectionsFromFileList([file('a.zip'), file('readme.md')])).toMatchObject({ selections: [], errorKey: DROP_ERROR_KEYS.archiveAlone })
     const archive = selectionsFromFileList([file('a.tar.gz')]).selections
     expect(selectionsFromFileList([file('readme.md')], archive).errorKey).toBe(DROP_ERROR_KEYS.archiveAlone)
     const loose = selectionsFromFileList([file('readme.md')]).selections
@@ -155,7 +155,7 @@ describe('selectionsFromFileList', () => {
 
   it('refuses two files that would share one path in the archive', () => {
     const first = selectionsFromFileList([file('index.html')]).selections
-    expect(selectionsFromFileList([file('index.html')], first)).toEqual({
+    expect(selectionsFromFileList([file('index.html')], first)).toMatchObject({
       selections: [],
       errorKey: DROP_ERROR_KEYS.duplicateName,
       errorParams: { name: 'index.html' },
@@ -163,7 +163,7 @@ describe('selectionsFromFileList', () => {
   })
 
   it('checks the upload against the panel limit: an archive by its size, packed files by the zip they become', () => {
-    expect(selectionsFromFileList([sized('big.zip', 5_242_881)], [], 5_242_880)).toEqual({
+    expect(selectionsFromFileList([sized('big.zip', 5_242_881)], [], 5_242_880)).toMatchObject({
       selections: [],
       errorKey: DROP_ERROR_KEYS.tooLarge,
       errorParams: { size: '5 MB' },
@@ -182,7 +182,7 @@ describe('selectionsFromFileList', () => {
   })
 
   it('refuses a 0-byte archive by its name and keeps an empty file among packed files (PA-975 #3)', () => {
-    expect(selectionsFromFileList([sized('zero.zip', 0)])).toEqual({
+    expect(selectionsFromFileList([sized('zero.zip', 0)])).toMatchObject({
       selections: [],
       errorKey: DROP_ERROR_KEYS.emptyArchive,
       errorParams: { name: 'zero.zip' },
@@ -213,8 +213,8 @@ describe('selectionsFromEntries', () => {
   })
 
   it('refuses an empty folder, a database dump and too many entries (before reading any folder)', async () => {
-    expect(await selectionsFromEntries([directoryEntry('empty', [])])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.emptyFolder })
-    expect(await selectionsFromEntries([fileEntry('dump.sql')])).toEqual({ selections: [], errorKey: DROP_ERROR_KEYS.databaseDump })
+    expect(await selectionsFromEntries([directoryEntry('empty', [])])).toMatchObject({ selections: [], errorKey: DROP_ERROR_KEYS.emptyFolder })
+    expect(await selectionsFromEntries([fileEntry('dump.sql')])).toMatchObject({ selections: [], errorKey: DROP_ERROR_KEYS.databaseDump })
     const unread = { isFile: false, isDirectory: true, name: 'x', createReader: () => {
       throw new Error('must not be read')
     } } as unknown as FileSystemEntry

@@ -372,11 +372,9 @@ export const useFileManagerStore = defineStore('fileManager', () => {
       return
     }
     notify(response.result)
-    if (response.result.status !== 'success') {
-      return
-    }
+    // Also after a failure: some of the items may have been pasted before it.
     await refresh()
-    if (current.type === 'cut') {
+    if (response.result.status === 'success' && current.type === 'cut') {
       clearClipboard()
     }
   }
@@ -466,6 +464,23 @@ export const useFileManagerStore = defineStore('fileManager', () => {
   }
 
   /**
+   * The panel deletes one item after another, so a failed delete may have removed some: the folder is read again, and
+   * what is still there stays selected for another try.
+   */
+  async function reloadSelection (dir: string): Promise<void> {
+    const kept = selection.value
+    await refresh()
+    if (path.value !== dir) {
+      return
+    }
+    const listed = new Set([...directories.value, ...files.value].map(item => item.path))
+    selection.value = {
+      directories: kept.directories.filter(item => listed.has(item)),
+      files: kept.files.filter(item => listed.has(item)),
+    }
+  }
+
+  /**
    * The selected folders, then the selected files, each as `{ type, path }`. A success clears the selection.
    */
   async function deleteSelected (): Promise<boolean> {
@@ -473,9 +488,13 @@ export const useFileManagerStore = defineStore('fileManager', () => {
     if (items.length === 0) {
       return false
     }
+    const dir = path.value
+    const token = generation
     const done = await runAction(id => fmApi.deleteItems(id, items))
     if (done) {
       selection.value = { directories: [], files: [] }
+    } else if (token === generation && path.value === dir) {
+      await reloadSelection(dir)
     }
     return done
   }

@@ -579,7 +579,7 @@ describe('file-manager.store clipboard and paste', () => {
     expect(store.clipboard).toBeNull()
   })
 
-  it('keeps the clipboard and does not refresh when the paste fails, and records the error', async () => {
+  it('keeps the clipboard and reads the folder again when the paste fails, since part of it may be there, and records the error', async () => {
     vi.mocked(fmApi.paste).mockResolvedValue({ result: { status: 'error', messageKey: null, message: 'Cannot paste.' }, data: null })
     const store = useFileManagerStore()
     await store.open(11)
@@ -590,7 +590,7 @@ describe('file-manager.store clipboard and paste', () => {
     await store.paste()
 
     expect(store.clipboard).toEqual({ type: 'cut', directories: ['docs'], files: [] })
-    expect(vi.mocked(fmApi.content).mock.calls.length).toBe(contentCalls)
+    expect(vi.mocked(fmApi.content).mock.calls.length).toBe(contentCalls + 1)
     expect(store.errors).toEqual(['Cannot paste.'])
     expect(useAlertsStore().activeAlerts).toEqual([expect.objectContaining({ success: false, errorMessage: 'Cannot paste.' })])
   })

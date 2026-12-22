@@ -90,6 +90,23 @@ describe('file-manager.store changes (rename, delete, zip, unzip, modals)', () =
     expect(useAlertsStore().activeAlerts.at(-1)).toMatchObject({ success: true })
   })
 
+  it('reads the folder again after a delete that stopped half way: only what is still there stays listed and selected', async () => {
+    const store = useFileManagerStore()
+    store.select(file('a.zip'))
+    store.select(folder('docs'), true)
+    vi.mocked(fmApi.deleteItems).mockImplementation(async () => {
+      vi.mocked(fmApi.content).mockResolvedValue({ result: ok, data: { directories: [], files: [file('a.zip')] } })
+      return { result: failure('Only the first 1 of 2 items were deleted'), data: null }
+    })
+
+    const done = await store.deleteSelected()
+
+    expect(done).toBe(false)
+    expect(store.directories).toEqual([])
+    expect(store.selection).toEqual({ directories: [], files: ['a.zip'] })
+    expect(store.actionError).toBe('Only the first 1 of 2 items were deleted')
+  })
+
   it('keeps the selection and records the error when the delete fails (HTTP 200 with status error)', async () => {
     const store = useFileManagerStore()
     store.select(file('a.zip'))
