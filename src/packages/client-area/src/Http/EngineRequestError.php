@@ -13,7 +13,7 @@ use RuntimeException;
  * An Engine error answer as the Client Area renders and reports it.
  * The exception handler maps every EngineRequestException onto this
  * (`EngineErrors::register()`), so the neutral exception keeps its facts and
- * the CA gets `{message}` with the Engine's 404/409 passed through and 502 for
+ * the CA gets `{message}` with the Engine's 404/409/429 passed through and 502 for
  * anything else, the message presented by EngineErrors.
  */
 final class EngineRequestError extends RuntimeException

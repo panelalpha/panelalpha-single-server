@@ -129,10 +129,11 @@ Route::put('/projects/{application}/push-to-live', [StagingController::class, 'p
     ->whereNumber('application')
     ->middleware('privilege:general.push_to_live')
     ->name('client-area.projects.staging.push_to_live');
-// The old GET route had no privilege; the push dialog reads the table diff
-// before the push.
+// The push dialog reads the table diff before the push; it shows the live
+// site's tables, so it takes the push's privilege.
 Route::get('/projects/{application}/push-to-live', [StagingController::class, 'pushToLiveShow'])
     ->whereNumber('application')
+    ->middleware('privilege:general.push_to_live')
     ->name('client-area.projects.staging.push_to_live.show');
 Route::put('/projects/{application}/push-to-staging', [StagingController::class, 'pushToStaging'])
     ->whereNumber('application')

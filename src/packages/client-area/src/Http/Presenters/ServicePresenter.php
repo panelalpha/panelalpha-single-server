@@ -78,8 +78,7 @@ final class ServicePresenter
                 'instance_limit' => $service->projectLimit ?? PHP_INT_MAX,
                 'dns_management_enabled' => $servers['dns_management_enabled'],
                 'domain_transfer_enabled' => false,
-                'allow_user_enable_ssh_access' => false,
-                'default_ssh_access_enabled' => false,
+                ...$service->sshAccessSettings($this->serverTypes->changesSftpAccessType($service->serverId)),
                 // The plan's DNS check before a domain is added (old
                 // `Plan::eagerDnsVerificationEnabled()`).
                 'eager_domain_dns_verification_enabled' => $service->eagerDomainDnsVerification,

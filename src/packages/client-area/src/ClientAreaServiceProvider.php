@@ -42,6 +42,7 @@ use PanelAlpha\ClientArea\Contracts\WordPressInstallDefaults;
 use PanelAlpha\ClientArea\Contracts\WordPressBlacklist;
 use PanelAlpha\ClientArea\Contracts\WordPressSsoRestriction;
 use PanelAlpha\ClientArea\Access\UnrestrictedWordPressSso;
+use PanelAlpha\ClientArea\Contracts\ProjectActorRoles;
 use PanelAlpha\ClientArea\Contracts\ProjectSharing;
 use PanelAlpha\ClientArea\Contracts\OnboardingSharing;
 use PanelAlpha\ClientArea\Access\CommunityPlanFeatures;
@@ -50,6 +51,7 @@ use PanelAlpha\ClientArea\Contracts\ProjectFeaturedItems;
 use PanelAlpha\ClientArea\Contracts\ProjectLimits;
 use PanelAlpha\ClientArea\Limits\EngineProjectLimits;
 use PanelAlpha\ClientArea\Support\NoProjectFeaturedItems;
+use PanelAlpha\ClientArea\Access\SingleUserActorRoles;
 use PanelAlpha\ClientArea\Access\SingleUserProjectSharing;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
@@ -105,6 +107,7 @@ use PanelAlpha\ClientArea\Contracts\ServiceDnsEmail;
 use PanelAlpha\ClientArea\Contracts\ServiceEmailUsage;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Contracts\OnboardingTemplate;
+use PanelAlpha\ClientArea\Contracts\NewProjectEngine;
 use PanelAlpha\ClientArea\Contracts\NotificationTemplates;
 use PanelAlpha\ClientArea\Contracts\DefaultBackupSchedule;
 use PanelAlpha\ClientArea\Contracts\DiagnosticMode;
@@ -132,6 +135,8 @@ use PanelAlpha\ClientArea\Events\EngineProjectsSynced;
 use PanelAlpha\ClientArea\Hub\RecordHubAppChanges;
 use PanelAlpha\ClientArea\Hub\RecordHubAppNotifications;
 use PanelAlpha\ClientArea\Events\ProjectDomainChanged;
+use PanelAlpha\ClientArea\Events\ProjectDomainDeleted;
+use PanelAlpha\ClientArea\Events\ProjectDomainCreated;
 use PanelAlpha\ClientArea\Events\ProjectMirrored;
 use PanelAlpha\ClientArea\Events\ProjectsUnmirrored;
 use PanelAlpha\ClientArea\Hosting\DnsHostGuard;
@@ -157,6 +162,7 @@ use PanelAlpha\ClientArea\Listeners\QueueMissingSourceDetails;
 use PanelAlpha\ClientArea\Listeners\QueueMissingWordPressDetails;
 use PanelAlpha\ClientArea\Listeners\QueueProjectScreenshot;
 use PanelAlpha\ClientArea\Listeners\SearchReplaceOnDomainChange;
+use PanelAlpha\ClientArea\Listeners\ForgetSslCheckOnDomainChange;
 use PanelAlpha\ClientArea\Listeners\SendApplicationNotification;
 use PanelAlpha\ClientArea\Listeners\SyncMcpScopes;
 use PanelAlpha\ClientArea\Mcp\McpGate;
@@ -177,6 +183,7 @@ use PanelAlpha\ClientArea\Projects\GitSourceAttacher;
 use PanelAlpha\ClientArea\Projects\NoPreCreatedSites;
 use PanelAlpha\ClientArea\Projects\DeleteAndRecreateStagingRetrier;
 use PanelAlpha\ClientArea\Projects\GitOperationLog;
+use PanelAlpha\ClientArea\Provisioning\ServiceEngine;
 use PanelAlpha\ClientArea\Provisioning\SingleEngineProvisioner;
 use PanelAlpha\ClientArea\Support\DemoMode;
 use PanelAlpha\ClientArea\Support\EngineErrors;
@@ -205,6 +212,7 @@ use PanelAlpha\ClientArea\McpOAuth\McpOAuthAuthCodeRepository;
 use PanelAlpha\ClientArea\McpOAuth\McpOAuthScopeRepository;
 use PanelAlpha\ClientArea\McpOAuth\RotatingRefreshTokenRepository;
 use PanelAlpha\ClientArea\UserApi\McpRouter;
+use PanelAlpha\ClientArea\UserApi\UserApiActivity;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\VerbatimServerText;
 use Carbon\CarbonInterval;
@@ -333,6 +341,8 @@ class ClientAreaServiceProvider extends ServiceProvider
         // The project payload's owner and shares: nobody else's
         // in Community; edition-pro binds its `application_access` answer.
         $this->app->bindIf(ProjectSharing::class, SingleUserProjectSharing::class);
+        // Who the people in a project's log are to it; edition-pro reads its shares.
+        $this->app->bindIf(ProjectActorRoles::class, SingleUserActorRoles::class);
         // The onboarding's `shared_access`: ignored in Community; edition-pro
         // binds its sharing service.
         $this->app->bindIf(OnboardingSharing::class, NoOnboardingSharing::class);
@@ -342,6 +352,7 @@ class ClientAreaServiceProvider extends ServiceProvider
         $this->app->bindIf(TaskList::class, ProjectTaskList::class);
         $this->app->bindIf(AccessResolver::class, SingleUserAccessResolver::class, shared: true);
         $this->app->bindIf(ApplicationProvisioner::class, SingleEngineProvisioner::class, shared: true);
+        $this->app->bindIf(NewProjectEngine::class, ServiceEngine::class);
 
         // The plan and its features: Community here; the paid edition binds the
         // licence's plan.
@@ -653,6 +664,7 @@ class ClientAreaServiceProvider extends ServiceProvider
         // old main domain row and its tunnels with it, and the panel keeps no
         // tunnel cache.
         Event::listen(ProjectDomainChanged::class, SearchReplaceOnDomainChange::class);
+        Event::listen([ProjectDomainCreated::class, ProjectDomainDeleted::class, ProjectDomainChanged::class], ForgetSslCheckOnDomainChange::class);
 
         // A demo panel sends no e-mail: a listener that answers false
         // cancels the message, whichever mailer, notification or job sends it
@@ -880,7 +892,7 @@ class ClientAreaServiceProvider extends ServiceProvider
         // id and a digest of the bearer, never the raw bearer. `$request->ip()`
         // is the real client because the container nginx is a trusted proxy.
         RateLimiter::for('mcp', function (Request $request): array {
-            $answer = static fn (Request $request, array $headers): JsonResponse => McpTurnedOff::tooManyRequests($request, $headers);
+            $answer = fn (Request $request, array $headers): JsonResponse => $this->mcpRateLimited($request, $headers);
             $limits = [Limit::perMinute(60)->by('mcp-ip:'.($request->ip() ?? 'unknown'))->response($answer)];
 
             // An OAuth connection's key, which its Passport token stands for.
@@ -896,6 +908,24 @@ class ClientAreaServiceProvider extends ServiceProvider
         });
 
         $this->loadRoutesFrom(__DIR__.'/../routes/mcp.php');
+    }
+
+    /**
+     * `throttle:mcp`'s answer. A call with a user MCP key is logged for the
+     * key's owner, as the REST gate logs its rate limit.
+     *
+     * @param  array<string, mixed>  $headers
+     */
+    private function mcpRateLimited(Request $request, array $headers): JsonResponse
+    {
+        $response = McpTurnedOff::tooManyRequests($request, $headers);
+        $key = McpRouter::keyOfCall($request);
+        if ($key !== null) {
+            $error = Payload::object(Payload::object($response->getData(true))['error'] ?? null);
+            $this->app->make(UserApiActivity::class)->recordMcpRefusal($request, $key, Payload::string($error['message'] ?? null));
+        }
+
+        return $response;
     }
 
     /**
@@ -955,7 +985,8 @@ class ClientAreaServiceProvider extends ServiceProvider
         Route::getRoutes()->getByName('mcp.oauth.register')?->middleware(['throttle:mcp-oauth-register', McpOAuthRedirectPolicy::class, McpOAuthClientNamePolicy::class]);
 
         // `user-action`: a held user approves no AI client until they did what they must.
-        Route::prefix('api/community/mcp-oauth')->middleware(['api', 'auth', 'user-action', 'throttle:mcp-oauth-consent'])->group(function (): void {
+        // `activity`: the approval replaces the client's key, so it is in the user's log like any key made by hand.
+        Route::prefix('api/community/mcp-oauth')->middleware(['api', 'auth', 'user-action', 'throttle:mcp-oauth-consent', 'activity'])->group(function (): void {
             require __DIR__.'/../routes/mcp-oauth-consent.php';
         });
 

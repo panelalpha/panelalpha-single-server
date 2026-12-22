@@ -49,6 +49,10 @@ return [
     // another one to finish before it is refused with a 409 `backup_keys_busy` (seconds).
     'backup_key_change_wait' => (int) env('USER_APPLICATION_BACKUP_KEY_CHANGE_WAIT', 30),
 
+    // How long a project create on a domain waits for another create on the same domain to finish
+    // before it is refused with a 409 (seconds).
+    'domain_claim_wait' => (int) env('USER_APPLICATION_DOMAIN_CLAIM_WAIT', 30),
+
     /*
     | The host's users table panel tables reference. Pro and
     | Multi bind the same User model, so the package must not hard-code `users`.

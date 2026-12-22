@@ -55,6 +55,7 @@ class ClientAreaNamesTest extends TestCase
         'backup_key_change_wait',
         // The demo panel switch (DEMO_MODE).
         'demo_mode',
+        'domain_claim_wait',
         'engine_timeout',
         'git_operation_retention_days',
         'mcp_url',

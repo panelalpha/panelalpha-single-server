@@ -69,5 +69,24 @@ final readonly class HostingService
         // Community, which has one. The Client Area reads it to tell a backup
         // or a copy that goes onto another server than its project's.
         public ?int $serverId = null,
+        // Whether the plan lets a project's user switch its SFTP accounts to
+        // SSH and back, and whether new projects start with SSH (old
+        // `Plan::sshAccessAllowed()` / `sshAccessEnabledByDefault()`).
+        public bool $sshAccessAllowed = false,
+        public bool $sshAccessByDefault = false,
     ) {}
+
+    /**
+     * The plan's SSH switches as the Client Area reads them, both off on a
+     * server that cannot change the access type.
+     *
+     * @return array{allow_user_enable_ssh_access: bool, default_ssh_access_enabled: bool}
+     */
+    public function sshAccessSettings(bool $changeable): array
+    {
+        return [
+            'allow_user_enable_ssh_access' => $changeable && $this->sshAccessAllowed,
+            'default_ssh_access_enabled' => $changeable && $this->sshAccessByDefault,
+        ];
+    }
 }
