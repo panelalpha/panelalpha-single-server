@@ -74,7 +74,7 @@ final class CreateWordPressProject extends PanelTool
         $projects = app(PanelProjects::class);
         $service = $projects->serviceFor($this->user, Payload::int($install['service_id'] ?? null), ServiceOnboarding::TYPE_WORDPRESS);
 
-        $created = app(OnboardingDomainStep::class)->create($this->user, $service, $domainParams);
+        $created = app(OnboardingDomainStep::class)->create($this->user, $service, $domainParams + ['install_type' => 'clean']);
         $application = app(WordPressInstallService::class)->start($this->user, ['service_id' => $service->id, 'domain_id' => $created->application->id] + $install);
 
         $next = ($created->taskId !== null ? "Follow the create task {$created->taskId} with mcp_tools_task_get. " : '')
