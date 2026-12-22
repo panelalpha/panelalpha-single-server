@@ -58,6 +58,7 @@ final class ServerAccountService
         private readonly ServerAddress $serverAddress,
         private readonly ProjectDomains $projectDomains,
         private readonly AddedDomainGuard $addedDomains,
+        private readonly SftpAccessTypes $sftpAccessTypes,
     ) {}
 
     /**
@@ -276,13 +277,30 @@ final class ServerAccountService
         $newName = self::filled($params['name'] ?? null);
         $desired = $newName === null ? $current : $this->qualifiedUserName($application, $newName);
         $password = self::filled($params['password'] ?? null);
-        $siteUses = ($desired !== $current || $password !== null) && $this->siteConnectsAs($application, $current);
+        if ($desired === $current && $password === null) {
+            // No Engine call would find out that the user does not exist.
+            $this->assertUserExists($application, $current);
+
+            return;
+        }
+        $siteUses = $this->siteConnectsAs($application, $current);
 
         if ($newName !== null && $desired !== $current) {
             $this->renameUserFollowingSite($application, $current, $newName, $desired, $siteUses);
         }
         if ($password !== null) {
             $this->changeUserPasswordFollowingSite($application, $desired, $password, $siteUses);
+        }
+    }
+
+    /**
+     * @throws EngineRequestException 404, as the Engine answers a rename of a user it does not have
+     */
+    private function assertUserExists(Application $application, string $name): void
+    {
+        $users = (new MysqlApi($application->engine()))->users($application->engineProject());
+        if (! in_array($name, array_column($users, 'user'), true)) {
+            throw new EngineRequestException(404, self::USER_NOT_FOUND);
         }
     }
 
@@ -347,7 +365,7 @@ final class ServerAccountService
     public function updatePrivileges(Application $application, string $user, string $database, string $privileges): void
     {
         $granted = array_map(static fn (string $privilege): string => strtoupper(trim($privilege)), explode(',', $privileges));
-        if (! in_array('ALL PRIVILEGES', $granted, true) && array_diff(self::SITE_DATABASE_PRIVILEGES, $granted) !== []) {
+        if (! in_array('ALL PRIVILEGES', $granted, true)) {
             $this->refuseSiteDatabaseLogin($application, $user, $database);
         }
 
@@ -361,10 +379,10 @@ final class ServerAccountService
         (new MysqlApi($application->engine()))->revokePrivileges($application->engineProject(), $user, $database);
     }
 
-    /** What WordPress needs on its own database to serve and save pages. */
-    public const SITE_DATABASE_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+    public const string USER_NOT_FOUND = 'MySQL user not found.';
 
-    public const SITE_DATABASE_PRIVILEGES_REFUSAL = "The MySQL user ':user' is the one the project's WordPress connects to ':database' as (DB_USER and DB_NAME in wp-config.php), so it keeps at least SELECT, INSERT, UPDATE and DELETE there while the site uses it.";
+    /** The Engine takes nothing less for that grant: WordPress and its updates change the tables too. */
+    public const SITE_DATABASE_PRIVILEGES_REFUSAL = "The MySQL user ':user' is the one the project's WordPress connects to ':database' as (DB_USER and DB_NAME in wp-config.php), so it keeps full privileges there while the site uses it.";
 
     /**
      * Refuses a privileges change of the user and database the WordPress site
@@ -419,12 +437,6 @@ final class ServerAccountService
     {
         return ['data' => (new MysqlApi($application->engine()))->phpmyadminSsoToken($application->engineProject(), $databaseId)];
     }
-
-    /**
-     * The Engine has no per-account SFTP access type, so the CA action answers
-     * a key-0 422 instead of an HTML/405.
-     */
-    public const SFTP_ACCESS_TYPE_REFUSAL = 'Changing the SFTP account access type is not available until the Engine adds a dedicated endpoint.';
 
     /** How long a delete of an FTP account holds and waits for its lock (an Engine delete takes seconds). */
     private const FTP_DELETE_LOCK_SECONDS = 60;
@@ -632,9 +644,7 @@ final class ServerAccountService
         return [
             'data' => $this->accounts->sftpList((new AccountsApi($application->engine()))->sftpAccounts($application->engineProject())),
             'meta' => [
-                // The Engine has no per-account access type; accounts are always
-                // SFTP-only.
-                'access_type' => 'sftp',
+                'access_type' => $this->sftpAccessTypes->of($application),
                 'actions' => ['edit_password'],
             ],
         ];
@@ -718,15 +728,6 @@ final class ServerAccountService
     }
 
     /**
-     * The Engine has no per-account access type, so refuse. The request still
-     * validates `access_type` first, as the old panel did.
-     */
-    public function setSftpAccessType(Application $application, string $accessType): void
-    {
-        throw ValidationException::withMessages([self::SFTP_ACCESS_TYPE_REFUSAL]);
-    }
-
-    /**
      * SFTP host/port: the host and port the server reports, else its IPv4
      * ({@see accountHost()}) and port 2222, which the Engine serves but does
      * not report ({@see ServerAddress::sftp()}).
@@ -761,18 +762,21 @@ final class ServerAccountService
      * Whether the Engine confirmed the new domain: false when its answer came
      * too late and its list shows the domain. The Engine adds the row before
      * writing the vhost and removes it when that fails, so a listed domain is
-     * still being added.
+     * still being added. `no_ssl` only skips the certificate order: the Engine's
+     * own `no_ssl` turns SSL off for good, so it is not sent.
      *
      * @param  array<string, mixed>  $params
      */
     public function createDomain(Application $application, array $params, Authenticatable $user): bool
     {
         $this->addedDomains->assertCreateAllowed($user, $application, $params);
+        $orderSsl = ! filter_var($params['no_ssl'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        unset($params['no_ssl']);
         $params = $this->asOwnSubdomain($application, $params);
         $confirmed = $this->sendNewDomain($application, $params);
         if ($confirmed) {
             $this->projectDomains->recordHostNames($application);
-            ProjectDomainCreated::dispatch($application, Payload::string($params['domain'] ?? null), Payload::string($params['type'] ?? null));
+            ProjectDomainCreated::dispatch($application, Payload::string($params['domain'] ?? null), Payload::string($params['type'] ?? null), $orderSsl);
         }
 
         return $confirmed;

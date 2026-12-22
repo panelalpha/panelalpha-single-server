@@ -8,9 +8,9 @@ use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Http\Presenters\LabelPresenter;
-use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
 use PanelAlpha\ClientArea\Labels\LabelService;
 use PanelAlpha\ClientArea\Models\Label;
+use PanelAlpha\ClientArea\Support\VisibleName;
 
 /**
  * The user's project labels. Labels are panel-only; the
@@ -43,7 +43,7 @@ final class LabelController extends Controller
             // then not be named again (delete and assign compare titles), and
             // it misleads where it is shown. Only creation refuses it, so a
             // label stored before stays deletable.
-            'title' => ['required', 'string', 'max:255', 'not_regex:'.UserApiTokenStoreRequest::UNSHOWABLE],
+            'title' => ['required', 'string', 'max:255', VisibleName::strict()],
             'color' => ['required', 'regex:/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/'],
         ]);
 

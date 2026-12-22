@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Hosting;
 
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\Response;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\FilesApi;
@@ -33,7 +34,7 @@ final class LogService
     /** The PHP log's name on the Engine's list of a classic project. */
     private const PHP_LOG_FILE = 'php_error.log';
 
-    /** Lines the PHP log download carries: the Engine's maximum (`PhpErrorLogRequest`). */
+    /** Lines a container project's PHP log download carries: the Engine's maximum (`PhpErrorLogRequest`). */
     public const int PHP_LOG_DOWNLOAD_LINES = 5000;
 
     private function api(Application $application): FilesApi
@@ -213,12 +214,18 @@ final class LogService
     }
 
     /**
-     * The PHP log download (`php_error.log`). Read before the response is sent,
-     * so a down Engine still answers 503/404 instead of an empty 200.
+     * The PHP log download (`php_error.log`): a classic project's whole file. A
+     * container project has no such file, only the newest lines of its output.
+     * Opened before the response is sent, so a down Engine still answers
+     * 503/404 instead of an empty 200.
      */
-    public function phpLogDownload(Application $application): string
+    public function openPhpLogStream(Application $application): StreamInterface
     {
-        return $this->phpLogText($application, self::PHP_LOG_DOWNLOAD_LINES);
+        $files = $this->api($application)->logFiles($application->engineProject(), (string) $application->domain);
+
+        return $this->listedFileSize($files, self::PHP_LOG_FILE) === null
+            ? Utils::streamFor($this->phpLogText($application, self::PHP_LOG_DOWNLOAD_LINES))
+            : $this->openWebserverLogStream($application, self::PHP_LOG_FILE);
     }
 
     /**

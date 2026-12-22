@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Hosting;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Routing\Route;
 use PanelAlpha\ClientArea\Containers\ContainerService;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
@@ -15,6 +16,7 @@ use PanelAlpha\ClientArea\Http\Requests\Hosting\ContainerActionRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ContainerServiceActionRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ProxyRuleRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ProxyRuleUpdateRequest;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesUserService;
 use PanelAlpha\ClientArea\Models\Application;
@@ -86,6 +88,8 @@ final class ContainerController extends Controller
     {
         $application = $this->resolvedContainerApplication($request, $this->userService($request, $service), $accountId);
 
+        $this->logFor($request, $application, $request->validated());
+
         // The Engine answers bare `{exit_code, stdout, stderr}`; proxy it.
         $result = $this->containers->projectAction($application, $request->engineParams());
 
@@ -95,6 +99,8 @@ final class ContainerController extends Controller
     public function serviceAction(ContainerServiceActionRequest $request, int $service, int $accountId, string $container): JsonResponse
     {
         $application = $this->resolvedContainerApplication($request, $this->userService($request, $service), $accountId);
+
+        $this->logFor($request, $application, [...$request->validated(), 'container' => $container]);
 
         $result = $this->containers->serviceAction($application, $container, $request->validated());
 
@@ -120,6 +126,22 @@ final class ContainerController extends Controller
         $lines = min(is_array($linesQuery) ? (int) ($linesQuery !== []) : (int) $linesQuery, 500);
 
         return response()->json(['data' => $this->containers->logs($application, $container, $lines)]);
+    }
+
+    /**
+     * The activity log takes the project from the route's {application}, which
+     * these routes name {accountId}.
+     *
+     * @param  array<array-key, mixed>  $payload
+     */
+    private function logFor(Request $request, Application $application, array $payload): void
+    {
+        $route = $request->route();
+        if ($route instanceof Route) {
+            $route->setParameter('application', $application);
+        }
+
+        RequestActivity::attach($payload);
     }
 
     /**

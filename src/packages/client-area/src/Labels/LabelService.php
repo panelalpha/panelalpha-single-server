@@ -3,13 +3,16 @@
 namespace PanelAlpha\ClientArea\Labels;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\ApplicationLabel;
 use PanelAlpha\ClientArea\Models\Label;
+use PanelAlpha\ClientArea\Support\Payload;
 
 /**
  * Panel-only project labels.
@@ -25,6 +28,12 @@ final class LabelService
     /** Old panel allowed at most 30 labels per user. */
     public const MAX_PER_USER = 30;
 
+    public const string BUSY = 'Another label is being created. Try again in a moment.';
+
+    private const int CREATE_LOCK_SECONDS = 10;
+
+    private const int CREATE_LOCK_WAIT_SECONDS = 5;
+
     public function __construct(private readonly ApplicationRepository $applications) {}
 
     /**
@@ -39,9 +48,31 @@ final class LabelService
     }
 
     /**
-     * @throws ValidationException duplicate title or limit reached
+     * One create per user at a time: two at once would both count the labels
+     * before either inserts and together go over the limit.
+     *
+     * @throws ValidationException duplicate title or limit reached; 409 while another create runs too long
      */
     public function create(Authenticatable $user, string $title, string $color): Label
+    {
+        $lock = Cache::lock('client-area:labels:'.Payload::int($user->getAuthIdentifier()), self::CREATE_LOCK_SECONDS);
+        try {
+            $lock->block(self::CREATE_LOCK_WAIT_SECONDS);
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages(['title' => [self::BUSY]])->status(409);
+        }
+
+        try {
+            return $this->createLocked($user, $title, $color);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @throws ValidationException duplicate title or limit reached
+     */
+    private function createLocked(Authenticatable $user, string $title, string $color): Label
     {
         if (Label::query()->where('user_id', $user->getAuthIdentifier())->where('title', $title)->exists()) {
             throw ValidationException::withMessages(['title' => ['A label with this title already exists.']]);

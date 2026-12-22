@@ -52,7 +52,7 @@ final class PreviewController extends Controller
         $project['preview_site'] = [
             'temp_host' => $tunnel['hostname'],
             'valid_until' => $tunnel['valid_until']?->getTimestamp(),
-            'url' => PreviewTunnelService::swapHost($application->url(), $tunnel['hostname']),
+            'url' => PreviewTunnelService::swapHost($application->siteUrl(), $tunnel['hostname']),
         ];
 
         return response()->json(['data' => $project]);

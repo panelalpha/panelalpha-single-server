@@ -19,7 +19,8 @@ namespace PanelAlpha\ClientArea\Hosting;
  * - A page holds the lines whose first byte lies in `[start, end)`, in file
  *   order and without their `\n`; a line that began before `start` belongs to
  *   the next page. The last line is completed up to its `\n` within TAIL_EXTRA
- *   bytes; a longer one stays cut.
+ *   bytes; a longer one is cut there and goes on at the top of the page before
+ *   it, with CUT at both ends of the cut.
  *
  * Pure: no Laravel, no I/O.
  */
@@ -30,6 +31,9 @@ final class LogWindow
 
     /** Bytes read past a page's end to complete its last line. */
     public const int TAIL_EXTRA = 8192;
+
+    /** Marks where a line too long for one page was cut. */
+    public const string CUT = '…';
 
     private function __construct(
         public readonly int $size,
@@ -83,55 +87,98 @@ final class LogWindow
             return [];
         }
 
+        $continuesAt = $this->continuationStart($bytes);
+        $position = $continuesAt ?? $this->firstLineStart($bytes);
         $length = strlen($bytes);
-        // Offsets inside $bytes of the window's start and end.
-        $from = $this->start - $this->readFirst;
         $to = $this->end - $this->readFirst;
-
-        $position = $this->firstLineStart($bytes, $from);
-        if ($position === null) {
-            return [];
-        }
 
         $lines = [];
         while ($position < $to && $position < $length) {
             $newline = strpos($bytes, "\n", $position);
-            if ($newline === false) {
-                // The file's end without a trailing `\n`, or a line longer
-                // than TAIL_EXTRA: keep what was read.
-                $lines[] = substr($bytes, $position);
+            $lines[] = $newline === false
+                ? $this->unfinishedLine($bytes, $position)
+                : substr($bytes, $position, $newline - $position);
+            $position = $newline === false ? $length : $newline + 1;
+        }
 
-                break;
-            }
-
-            $lines[] = substr($bytes, $position, $newline - $position);
-            $position = $newline + 1;
+        if ($continuesAt !== null && $lines !== []) {
+            $lines[0] = self::CUT.$lines[0];
         }
 
         return $lines;
     }
 
     /**
-     * Offset in $bytes of the first line that begins at or after $from; null
-     * when the window holds no line start.
+     * Offset in $bytes of the first line that begins inside the window, whose
+     * first byte is preceded by the one read to tell whether a line ends there.
      */
-    private function firstLineStart(string $bytes, int $from): ?int
+    private function firstLineStart(string $bytes): int
     {
         if ($this->start === 0) {
-            return $from;
+            return 0;
         }
 
-        // The byte before the window (read for this check) ends a line.
-        if ($from > strlen($bytes)) {
+        $newline = strpos($bytes, "\n");
+
+        return $newline === false ? strlen($bytes) : $newline + 1;
+    }
+
+    /**
+     * Offset in $bytes where the older page cut the line that runs into this
+     * one; null when that page holds the line whole.
+     */
+    private function continuationStart(string $bytes): ?int
+    {
+        if ($this->start === 0) {
             return null;
         }
 
-        if (substr($bytes, $from - 1, 1) === "\n") {
-            return $from;
+        $cut = $this->cutOffset($this->start);
+        if ($cut >= strlen($bytes) || str_contains(substr($bytes, 0, $cut + 1), "\n")) {
+            return null;
         }
 
-        $newline = strpos($bytes, "\n", $from);
+        return self::characterStart($bytes, $cut);
+    }
 
-        return $newline === false ? null : $newline + 1;
+    /** The last line read, which has no `\n`: whole at the file's end, else cut. */
+    private function unfinishedLine(string $bytes, int $position): string
+    {
+        $cut = $this->cutOffset($this->end);
+
+        return $cut >= strlen($bytes)
+            ? substr($bytes, $position)
+            : substr($bytes, $position, self::characterStart($bytes, $cut) - $position).self::CUT;
+    }
+
+    /**
+     * Offset in the bytes read of the cut in a line that runs over the window
+     * edge $edge: the last byte the older page reads, which tells it whether
+     * the line goes on.
+     */
+    private function cutOffset(int $edge): int
+    {
+        return $edge + self::TAIL_EXTRA - 1 - $this->readFirst;
+    }
+
+    /**
+     * $offset, or the start of the UTF-8 character it would split. Only the
+     * bytes before $offset are read, so both pages find the same place.
+     */
+    private static function characterStart(string $bytes, int $offset): int
+    {
+        for ($back = 1; $back <= 3 && $back <= $offset; $back++) {
+            $byte = ord($bytes[$offset - $back]);
+            if ($byte < 0x80) {
+                return $offset;
+            }
+            if ($byte >= 0xC0) {
+                $width = $byte >= 0xF0 ? 4 : ($byte >= 0xE0 ? 3 : 2);
+
+                return $width > $back ? $offset - $back : $offset;
+            }
+        }
+
+        return $offset;
     }
 }

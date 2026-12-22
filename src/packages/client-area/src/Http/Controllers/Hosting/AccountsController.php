@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
 use PanelAlpha\ClientArea\Hosting\CronJobService;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SftpAccessTypes;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\CronJobRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FtpAccountStoreRequest;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\FtpAccountUpdateRequest;
@@ -25,6 +26,7 @@ final class AccountsController extends Controller
     public function __construct(
         private readonly ServerAccountService $service,
         private readonly CronJobService $cronJobs,
+        private readonly SftpAccessTypes $accessTypes,
     ) {}
 
     public function ftpAccounts(Application $application): JsonResponse
@@ -106,12 +108,12 @@ final class AccountsController extends Controller
     }
 
     /**
-     * POST /server-accounts/{id}/sftp-accounts/set-access-type – refused: the
-     * Engine has no per-account access type.
+     * POST /server-accounts/{id}/sftp-accounts/set-access-type – `ssh` or `sftp`
+     * for the project's accounts, where its server and its plan allow it.
      */
     public function setSftpAccessType(SftpAccessTypeRequest $request, Application $application): JsonResponse
     {
-        $this->service->setSftpAccessType($application, Payload::string($request->validated()['access_type'] ?? ''));
+        $this->accessTypes->change($application, Payload::string($request->validated()['access_type'] ?? ''));
 
         return response()->json(['success' => true]);
     }

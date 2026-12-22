@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Http\Controllers\Hosting;
 
+use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -22,7 +23,9 @@ use PanelAlpha\ClientArea\Http\Requests\Hosting\FileManagerZipRequest;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\ClientAreaRouteCall;
+use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -35,6 +38,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 final class FileManagerController extends Controller
 {
+    private const string RANGE_NOT_SATISFIABLE = 'The requested range starts past the end of the file.';
+
     public function __construct(private readonly FileManagerService $files) {}
 
     public function initialize(Application $application): JsonResponse
@@ -60,9 +65,8 @@ final class FileManagerController extends Controller
         if (in_array('', $named, true)) {
             throw ValidationException::withMessages(['names' => ['The name of every uploaded file is required.']]);
         }
-        // A name without its file: a part the client lost, or one PHP dropped past `max_file_uploads`.
         if (array_diff_key($names, $files) !== []) {
-            throw ValidationException::withMessages(['names' => ['Every name needs its uploaded file.']]);
+            throw ValidationException::withMessages(self::missingFileRefusal(count($names)));
         }
 
         $uploads = [];
@@ -241,7 +245,7 @@ final class FileManagerController extends Controller
         // Open the Engine stream first, so a failed read keeps its status
         // instead of opening as an empty file; copy the status (206) and range
         // headers.
-        $response = $this->files->openDownload($application, $path, is_string($range) ? $range : null);
+        $response = $this->openDownload($application, $path, is_string($range) ? $range : null);
         $headers = EngineStream::headers($response);
 
         if ($download) {
@@ -271,6 +275,24 @@ final class FileManagerController extends Controller
         $headers['X-Content-Type-Options'] = 'nosniff';
 
         return EngineStream::response($response, $headers);
+    }
+
+    /**
+     * A Range past the end of the file is the caller's to correct: 416 with
+     * the file's size, as a web server answers it, not an Engine failure.
+     */
+    private function openDownload(Application $application, string $path, ?string $range): ClientResponse
+    {
+        try {
+            return $this->files->openDownload($application, $path, $range);
+        } catch (EngineRequestException $e) {
+            if ($e->engineStatus !== Response::HTTP_REQUESTED_RANGE_NOT_SATISFIABLE) {
+                throw $e;
+            }
+            $contentRange = $e->response?->header('Content-Range') ?? '';
+
+            abort(Response::HTTP_REQUESTED_RANGE_NOT_SATISFIABLE, self::RANGE_NOT_SATISFIABLE, $contentRange === '' ? [] : ['Content-Range' => $contentRange]);
+        }
     }
 
     /** An audio or video type, the only ones the media players stream inline. */
@@ -326,6 +348,20 @@ final class FileManagerController extends Controller
         }
 
         return $files;
+    }
+
+    /**
+     * A name came without its file: PHP dropped the files past `max_file_uploads`, or the client lost a part.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function missingFileRefusal(int $names): array
+    {
+        $limit = (int) ini_get('max_file_uploads');
+
+        return $names > $limit
+            ? ['files' => [sprintf('At most %d files can be uploaded at once and you sent %d, so nothing was uploaded. Upload them in smaller groups.', $limit, $names)]]
+            : ['names' => ['Every name needs its uploaded file.']];
     }
 
     private static function asUploadedFile(mixed $value): ?UploadedFile

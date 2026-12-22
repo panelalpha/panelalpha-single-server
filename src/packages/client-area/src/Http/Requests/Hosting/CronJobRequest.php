@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 use Cron\CronExpression;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
+use PanelAlpha\ClientArea\Support\CronSchedule;
 
 /**
  * POST /server-accounts/{id}/cron-jobs and PUT .../{line} – the old
@@ -39,7 +40,8 @@ final class CronJobRequest extends FormRequest
 
     /**
      * The Engine checks each field alone, so a day no chosen month has (31 February) would be stored and never run.
-     * An expression this check cannot read is left to the Engine.
+     * An expression this check cannot read is left to the Engine; a range it fails on with an error is refused on its
+     * field first.
      *
      * @return list<\Closure(Validator): void>
      */
@@ -49,8 +51,17 @@ final class CronJobRequest extends FormRequest
             if ($validator->errors()->isNotEmpty()) {
                 return;
             }
-            $fields = array_map(fn (string $field): string => $this->string($field)->trim()->value(), ['minute', 'hour', 'day_of_month', 'month', 'day_of_week']);
-            $expression = implode(' ', $fields);
+            $values = array_map(fn (string $field): string => $this->string($field)->trim()->value(), array_combine(CronSchedule::FIELDS, CronSchedule::FIELDS));
+            foreach ($values as $field => $value) {
+                $error = CronSchedule::fieldError($field, $value);
+                if ($error !== null) {
+                    $validator->errors()->add($field, $error);
+                }
+            }
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+            $expression = implode(' ', $values);
             if (! CronExpression::isValidExpression($expression)) {
                 return;
             }
@@ -58,6 +69,8 @@ final class CronJobRequest extends FormRequest
                 (new CronExpression($expression))->getNextRunDate('now', 0, false, 'UTC');
             } catch (\RuntimeException) {
                 $validator->errors()->add('day_of_month', 'This schedule never runs: none of the chosen months has that day of the month.');
+            } catch (\Throwable) {
+                return;
             }
         }];
     }

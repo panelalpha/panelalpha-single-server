@@ -94,7 +94,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertOk()
-// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:592
             ->assertJsonPath('restarted', false);
 
         Http::assertSent(fn ($request) => $request->method() === 'PUT'
@@ -122,9 +122,11 @@ class EnvFileTest extends TestCase
                 'contents' => "APP_ENV=production\n",
                 'restart' => true,
             ])
-            ->assertOk()
-// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585
-            ->assertJsonPath('restarted', true);
+            // The restart is only queued: the answer names its task and claims no restart.
+            ->assertAccepted()
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:592
+            ->assertJsonPath('task_id', 7)
+            ->assertJsonPath('restarted', false);
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/projects/site1/env-vars')
             && $request['apply'] === 'recreate');
@@ -373,7 +375,7 @@ class EnvFileTest extends TestCase
             ])
             ->assertOk();
 
-// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:592
         $response->assertJsonPath('restarted', false);
         // The old update() answered `{success, path, restarted}` with the
         // absolute path (ServerAccount/Instance/EnvFileController.php:107-110).
@@ -594,7 +596,7 @@ class EnvFileTest extends TestCase
                 'restart' => false,
             ])
             ->assertOk()
-// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:585 (`response.data.restarted`)
+// CA reads: src/frontend/client-area/src/views/projects/project/advanced/env-file/EnvFileView.vue:592 (`response.data.restarted`)
             ->assertJsonPath('restarted', false);
 
         Http::assertSent(fn ($request) => $request->method() === 'PUT'

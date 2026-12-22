@@ -77,6 +77,11 @@ final class ProxyRuleService
             unset($params['server_name']);
         }
         $this->assertServerName($application, $params['server_name'] ?? null);
+        // The Engine compares names case-sensitively when it looks for a duplicate.
+        $serverName = Payload::nullableString($params['server_name'] ?? null);
+        if ($serverName !== null) {
+            $params['server_name'] = strtolower(trim($serverName));
+        }
         self::assertClientPort(Payload::string($params['transport'] ?? ''), Payload::int($params['listen_port'] ?? null) ?? 0);
 
         unset($params['username']);

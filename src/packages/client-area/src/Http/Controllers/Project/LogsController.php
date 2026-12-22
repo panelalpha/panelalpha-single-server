@@ -81,13 +81,9 @@ final class LogsController extends Controller
 
     public function phpDownload(Application $application): StreamedResponse
     {
-        // Read before the response is sent: a down Engine still answers 503/404
-        // instead of an empty 200.
-        $contents = $this->logs->phpLogDownload($application);
+        $body = $this->logs->openPhpLogStream($application);
 
-        return response()->streamDownload(static function () use ($contents): void {
-            echo $contents;
-        }, 'php_error.log', ['Content-Type' => self::TEXT_LOG]);
+        return response()->streamDownload(static fn () => EngineStream::pump($body), 'php_error.log', ['Content-Type' => self::TEXT_LOG]);
     }
 
     public function wordpressShow(Application $application): JsonResponse

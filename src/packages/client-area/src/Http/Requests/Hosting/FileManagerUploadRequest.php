@@ -11,6 +11,9 @@ use PanelAlpha\ClientArea\Support\Payload;
  */
 final class FileManagerUploadRequest extends FormRequest
 {
+    /** PHP took the request but not the file: past its size limit, cut off, or no room for the temporary copy. */
+    public const string TEXT_NOT_STORED = 'The server could not store the uploaded file, so nothing was saved: its disk may be full, or the file is too large. Try again later or contact your hosting provider.';
+
     /** @return array<string, mixed> */
     public function rules(): array
     {
@@ -23,6 +26,12 @@ final class FileManagerUploadRequest extends FormRequest
             'names' => ['nullable', 'array'],
             'names.*' => ['nullable', 'string'],
         ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return ['files.*.uploaded' => self::TEXT_NOT_STORED];
     }
 
     /** The largest file the file manager takes, in the kilobytes of the `max` rule. */

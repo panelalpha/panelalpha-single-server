@@ -22,6 +22,16 @@ final class EngineServerTypes implements ServerTypes
         return false;
     }
 
+    public function changesSftpAccessType(?int $serverId): bool
+    {
+        return false;
+    }
+
+    public function newProjectEntries(?int $serverId): array
+    {
+        return [self::ENGINE_PLACEHOLDER];
+    }
+
     public function controlPanelSsoUrl(Application $application): string
     {
         throw ValidationException::withMessages([__('client-area::general.control_panel_sso_disabled')]);

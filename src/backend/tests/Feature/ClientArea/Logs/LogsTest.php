@@ -47,7 +47,7 @@ use Tests\TestCase;
  * - Window (`LogWindow`, 16384 bytes, 8192 extra): page k covers
  *   `[size-k*W, size-(k-1)*W)`, read from one byte before to 8192 bytes past
  *   (never past the listed size); it holds the lines starting inside, the last
- *   one completed.
+ *   one completed, or cut with `…` and continued at the top of page k-1.
  * - Response 200 `{data: {lines: string[], page, pages, size, window: 16384}}`,
  *   lines in file order without `\n`, invalid UTF-8 replaced; an Engine 416
  *   (the file shrank, e.g. a rotation) is a 409 `{message}`; Engine down 503,
@@ -234,7 +234,7 @@ class LogsTest extends TestCase
         $application = $this->application($user);
 
         // Engine: core/app/Http/Controllers/User/PhpController.php:99 -> projectOr404
-        Http::fake(['engine.example.com/api/projects/site1/php/error-log*' => Http::response(['message' => 'Project not found.'], 404)]);
+        Http::fake(['engine.example.com/api/projects/site1/*' => Http::response(['message' => 'Project not found.'], 404)]);
 
         // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:72
         $this->actingAs($user)
@@ -537,19 +537,31 @@ class LogsTest extends TestCase
             ->assertStatus(503);
     }
 
-    public function test_php_log_download_carries_the_engine_php_error_log(): void
+    public function test_php_log_download_of_a_classic_project_is_the_whole_file(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // More lines than the Engine's error-log read answers at most (5000).
+        $body = implode("\n", $this->hundredByteLines(6000))."\n";
+
+        $this->fakeClassicPhpLog($body, strlen($body));
+
+        // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:164 (the /instances download URL)
+        $response = $this->actingAs($user)
+            ->get("/api/instances/{$application->id}/php-logs/download")
+            ->assertOk()
+            ->assertDownload('php_error.log');
+
+        $this->assertSame($body, $response->streamedContent());
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/php/error-log'));
+    }
+
+    public function test_php_log_download_of_a_dind_project_carries_the_engine_tail(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
 
-        // Engine: core/app/Http/Controllers/User/PhpController.php:97 -> errorLog; core/app/Lib/Project/PhpErrorLog.php:126 (classic)
-        Http::fake(['engine.example.com/api/projects/site1/php/error-log*' => Http::response(['data' => [
-            'lines' => ['php error one', 'php error two'],
-            'file' => 'php_error.log',
-            'size' => 28,
-            'mtime' => 1760349601,
-            'truncated' => false,
-        ]])]);
+        $this->fakeDindPhpLog(['php error one', 'php error two']);
 
         // CA: src/frontend/client-area/src/entities/project/instance-logs.api.ts:164 (the /instances download URL)
         $response = $this->actingAs($user)
@@ -561,7 +573,6 @@ class LogsTest extends TestCase
         // The download asks for the Engine's maximum, 5000 lines.
         Http::assertSent(fn ($r) => str_contains($r->url(), '/projects/site1/php/error-log')
             && $r['lines'] === 5000);
-        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/log-files'));
     }
 
     public function test_php_log_download_surfaces_a_down_engine(): void
@@ -614,6 +625,8 @@ class LogsTest extends TestCase
         Http::fake([
             // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:70
             'engine.example.com/api/projects/site1/domains/site1.example.com/log-files/access.log*' => Http::response('GET /<script>alert(1)</script> 404'),
+            // Engine: core/app/Http/Controllers/User/Domain/LogFileController.php:36
+            'engine.example.com/api/projects/site1/domains/site1.example.com/log-files?*' => Http::response(['data' => []]),
             // Engine: core/app/Http/Controllers/User/PhpController.php:97 -> errorLog; core/app/Lib/Project/PhpErrorLog.php:126 (classic)
             'engine.example.com/api/projects/site1/php/error-log*' => Http::response(['data' => [
                 'lines' => ['php error one'], 'file' => 'php_error.log', 'size' => 14, 'mtime' => 1760349601, 'truncated' => false,

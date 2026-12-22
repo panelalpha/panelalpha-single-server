@@ -114,7 +114,7 @@ final class EnvFileController extends Controller
             request()->attributes->set('activity', ['path' => $path, ...$saved['changes']]);
         }
 
-        return response()->json($saved['result']);
+        return response()->json($saved['result'], isset($saved['result']['task_id']) ? 202 : 200);
     }
 
     /**

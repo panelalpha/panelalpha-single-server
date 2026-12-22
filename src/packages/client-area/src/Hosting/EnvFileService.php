@@ -201,16 +201,18 @@ final class EnvFileService
             $before = $readStored ? Payload::string($this->showEnvVars($application, $path)['contents'] ?? '') : null;
             $contents = $before === null ? $contents : EnvFileMask::unmask($contents, $before);
             $env = $this->parseEnvContents($contents);
-            (new EnvVarsApi($application->engine()))->update($application->engineProject(), $env, $restart);
+            $applied = (new EnvVarsApi($application->engine()))->update($application->engineProject(), $env, $restart);
+            $taskId = $restart ? Payload::int($applied->json('data.id')) : null;
 
             return [
                 'result' => [
                     'success' => true,
                     // The CA displays `path` but the Engine ignores it for containers.
                     'path' => $path,
-                    // The Engine accepted the write (200) or its apply (202);
-                    // `restarted` picks the CA's alert.
-                    'restarted' => $restart,
+                    // The restart is an Engine task that has only been queued:
+                    // it is named, not reported as done.
+                    'restarted' => $restart && $taskId === null,
+                    ...$taskId === null ? [] : ['task_id' => $taskId],
                 ],
                 'changes' => $before === null ? null : EnvFileMask::changes($before, $contents),
             ];
@@ -331,7 +333,7 @@ final class EnvFileService
             throw ValidationException::withMessages(['path' => ['Invalid file path.']]);
         }
 
-        $home = $this->homeDir($application);
+        $home = HomePath::home($application);
         $isAbsolute = str_starts_with($path, '/');
         $relative = $this->normalisePath($path);
         if ($relative === false) {
@@ -357,22 +359,6 @@ final class EnvFileService
             'engine' => $relative,
             'absolute' => $relative === '' ? $home : $home.'/'.$relative,
         ];
-    }
-
-    /**
-     * The project home the Engine records (`config.home_dir`), `/home/{username}` otherwise.
-     */
-    private function homeDir(Application $application): string
-    {
-        $payload = Payload::object($application->engine_payload ?? null);
-        $config = Payload::object($payload['config'] ?? null);
-        $details = Payload::object($payload['details'] ?? null);
-        $home = Payload::nullableString($config['home_dir'] ?? ($details['home_dir'] ?? null));
-        if ($home !== null && $home !== '') {
-            return rtrim($home, '/');
-        }
-
-        return '/home/'.$application->engine_username;
     }
 
     /**

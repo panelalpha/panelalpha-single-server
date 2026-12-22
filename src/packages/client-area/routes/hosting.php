@@ -233,8 +233,7 @@ Route::prefix('server-accounts/{application}')
             ->middleware('privilege:hosting.manage_ftp')
             ->name('client-area.hosting.ftp.destroy');
 
-        // SFTP accounts: `hosting.manage_sftp`, reads too. access_type is
-        // always sftp.
+        // SFTP accounts: `hosting.manage_sftp`, reads too.
         Route::get('/sftp-accounts', [AccountsController::class, 'sftpAccounts'])
             ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.index');
@@ -245,8 +244,8 @@ Route::prefix('server-accounts/{application}')
             ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.server_info');
         // The Engine kills a project's sessions natively
-        // (`sftp-accounts/kill-sessions`) but has no per-account access type, so only
-        // that action answers a documented 422 instead of 405. Old privileges.
+        // (`sftp-accounts/kill-sessions`) but has no per-account access type, so
+        // there that action answers a documented 422 instead of 405. Old privileges.
         Route::post('/sftp-accounts/disconnect-all', [AccountsController::class, 'disconnectAllSftpSessions'])
             ->middleware('privilege:hosting.manage_sftp')
             ->name('client-area.hosting.sftp.disconnect_all');

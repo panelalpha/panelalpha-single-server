@@ -993,15 +993,14 @@ class MysqlTest extends TestCase
         $this->assertSame('app2', $recorded[0][0]['name']);
     }
 
-    public function test_an_unchanged_name_and_a_null_password_make_no_engine_call(): void
+    public function test_an_unchanged_name_and_a_null_password_change_nothing_on_the_engine(): void
     {
         $user = User::factory()->create();
         $application = $this->syncedApplication($user, 'site1', ['details' => ['mysql_prefix' => 'site1_']]);
 
-        // A fresh fake so the sync's Engine request is not counted; the panel
-        // must make no call of its own.
-        // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:186 -> rename; :278 -> changePassword
-        Http::fake(['engine.example.com/api/projects/site1/mysql/users/*' => Http::response(['data' => []])]);
+        // The panel only looks the user up.
+        // Engine: core/app/Http/Controllers/User/Mysql/UserController.php:49 -> index
+        Http::fake(['engine.example.com/api/projects/site1/mysql/users' => Http::response(['data' => [['user' => 'site1_app', 'databases' => []]]])]);
 
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:79
@@ -1012,7 +1011,7 @@ class MysqlTest extends TestCase
             ->assertOk();
 
         // Nothing changed: the CA's unprefixed name normalises to the route name.
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'mysql/users'));
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
     }
 
     public function test_delete_user_calls_the_engine(): void

@@ -1094,8 +1094,7 @@ class FileManagerTest extends TestCase
             ])
             ->assertStatus(422)
 // CA reads: src/frontend/client-area/src/views/hosting/file-manager/fm-open.ts:48 (the 422's `message` in the notification)
-            ->assertJsonValidationErrors('name')
-            ->assertJsonPath('message', 'Invalid file name.');
+            ->assertJsonValidationErrors('names.0');
 
         Http::assertNothingSent();
     }

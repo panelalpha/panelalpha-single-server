@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
  * is WINDOW (16384) bytes counted from the file's end (or from the snapshot
  * size page 1 answered), read one byte early and TAIL_EXTRA (8192) bytes late;
  * it keeps the lines whose first byte lies inside the window, in file order,
- * without `\n`, the last one completed within TAIL_EXTRA.
+ * without `\n`, the last one completed within TAIL_EXTRA. A line longer than
+ * that goes on at the top of the newer page, `…` marking the cut.
  */
 class LogWindowTest extends TestCase
 {
@@ -223,28 +224,86 @@ class LogWindowTest extends TestCase
         $this->assertSame(['one', 'four-two'], $this->page($file, 1, 10));
     }
 
-    public function test_a_line_longer_than_the_tail_extra_stays_cut(): void
+    public function test_a_line_longer_than_the_tail_extra_goes_on_at_the_top_of_the_newer_page(): void
     {
         // Page 2 of a 40000-byte file ends at 23616; a line starting at 23000
         // runs 16000 bytes, past the 8192 bytes read after the window end.
         $file = str_repeat('a', 22999)."\n".str_repeat('L', 15999)."\n".str_repeat('z', 999)."\n";
         $this->assertSame(40000, strlen($file));
 
+        $page1 = $this->page($file, 1);
         $page2 = $this->page($file, 2);
-        $long = end($page2);
 
-        $this->assertSame(str_repeat('L', 23615 + 8192 - 23000 + 1), $long);
-        $this->assertSame(23615 + 8192 + 1 - 23000, strlen($long));
+        // The last byte read only tells whether the line goes on.
+        $shown = 23616 + 8191 - 23000;
+        $this->assertSame(str_repeat('L', $shown).'…', end($page2));
+        $this->assertSame(['…'.str_repeat('L', 15999 - $shown), str_repeat('z', 999)], $page1);
     }
 
-    public function test_a_window_inside_one_long_line_has_no_lines(): void
+    public function test_a_line_that_ends_at_the_last_byte_read_is_whole_and_not_repeated(): void
     {
-        // One 40000-byte line: page 2 [7232, 23616) holds no line start.
-        $file = str_repeat('x', 39999)."\n";
+        // Page 2 of a 40000-byte file ends at 23616 and reads up to 31807,
+        // where the line's `\n` is.
+        $long = str_repeat('L', 31807 - 23000);
+        $file = str_repeat('a', 22999)."\n".$long."\n".str_repeat('z', 8191)."\n";
+        $this->assertSame(40000, strlen($file));
 
-        $this->assertSame([], $this->page($file, 2));
-        $this->assertSame([], $this->page($file, 1));
-        $this->assertSame(str_repeat('x', 7231 + 8192 + 1), $this->page($file, 3)[0]);
+        $page2 = $this->page($file, 2);
+
+        $this->assertSame($long, end($page2));
+        $this->assertSame([str_repeat('z', 8191)], $this->page($file, 1));
+    }
+
+    /**
+     * @return array<string, array{string, int}>
+     */
+    public static function longLines(): array
+    {
+        return [
+            'one line of six windows' => ['a', 100000],
+            'two-byte characters' => ['ż', 50000],
+            'three-byte characters' => ['€', 33333],
+            'four-byte characters' => ['😀', 25000],
+        ];
+    }
+
+    #[DataProvider('longLines')]
+    public function test_a_line_over_many_pages_is_shown_whole_in_marked_pieces(string $character, int $count): void
+    {
+        $long = str_repeat($character, $count);
+
+        // The cuts fall at varied offsets inside a character.
+        for ($shift = 0; $shift < 4; $shift++) {
+            $before = 'first line'.str_repeat('.', $shift);
+            $lines = $this->allPages($before."\n".$long."\nafter long line\n");
+
+            $this->assertSame($before, array_shift($lines));
+            $this->assertSame('after long line', array_pop($lines));
+            $this->assertGreaterThan(3, count($lines));
+            foreach ($lines as $piece) {
+                $this->assertTrue(mb_check_encoding($piece, 'UTF-8'));
+            }
+            $this->assertStringStartsNotWith('…', $lines[0]);
+            $this->assertStringEndsNotWith('…', $lines[count($lines) - 1]);
+            $this->assertSame($long, str_replace('……', '', implode('', $lines)));
+        }
+    }
+
+    public function test_bytes_that_are_no_utf8_are_kept_whole_across_the_cut(): void
+    {
+        foreach (["\xB1", "\xE9", "\xFF"] as $byte) {
+            $lines = $this->allPages(str_repeat($byte, 40000)."\n");
+
+            $this->assertSame(str_repeat($byte, 40000), str_replace('……', '', implode('', $lines)));
+        }
+    }
+
+    public function test_a_line_running_past_the_snapshot_is_marked_as_cut(): void
+    {
+        $page = $this->page("one\n".str_repeat('x', 20000)."\n", 1, 10);
+
+        $this->assertSame('one', $page[0]);
+        $this->assertStringEndsWith('x…', $page[1]);
     }
 
     /**

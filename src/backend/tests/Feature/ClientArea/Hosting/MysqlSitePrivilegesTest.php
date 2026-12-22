@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
 use PanelAlpha\ClientArea\Models\Application;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -90,7 +91,9 @@ class MysqlSitePrivilegesTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->method() === 'DELETE');
     }
 
-    public function test_a_grant_below_what_wordpress_needs_is_refused_on_the_site_database(): void
+    /** The Engine takes nothing less than every privilege for this grant. */
+    #[DataProvider('narrowerGrants')]
+    public function test_a_grant_below_full_privileges_is_refused_on_the_site_database(string $privileges): void
     {
         $user = User::factory()->create();
         $application = $this->wordPressSite($user);
@@ -98,7 +101,7 @@ class MysqlSitePrivilegesTest extends TestCase
 
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:114
-            ->putJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wpu/site1_wp", ['privileges' => 'SELECT'])
+            ->putJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wpu/site1_wp", ['privileges' => $privileges])
             ->assertStatus(422)
 // CA reads: src/frontend/client-area/src/views/hosting/databases/DatabasesView.vue:950
             ->assertJsonPath('errors.0.0', self::refusal());
@@ -106,20 +109,30 @@ class MysqlSitePrivilegesTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->method() === 'PUT');
     }
 
-    public function test_a_grant_that_keeps_what_wordpress_needs_is_stored(): void
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function narrowerGrants(): array
+    {
+        return [
+            'Read Only' => ['SELECT'],
+            'Read and Write' => ['SELECT,DELETE,INSERT,UPDATE'],
+            'more than Read and Write' => ['SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER'],
+        ];
+    }
+
+    public function test_full_privileges_are_stored(): void
     {
         $user = User::factory()->create();
         $application = $this->wordPressSite($user);
         $this->fakeEngine();
 
-        foreach (['SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER', 'ALL PRIVILEGES'] as $privileges) {
-            $this->actingAs($user)
+        $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/hosting/databases/databases.api.ts:114
-                ->putJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wpu/site1_wp", ['privileges' => $privileges])
-                ->assertOk();
-        }
+            ->putJson("/api/server-accounts/{$application->id}/mysql/privileges/site1_wpu/site1_wp", ['privileges' => 'ALL PRIVILEGES'])
+            ->assertOk();
 
-        $this->assertCount(2, Http::recorded(fn ($request) => $request->method() === 'PUT'
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->method() === 'PUT'
             && str_ends_with($request->url(), '/mysql/privileges/site1_wpu/site1_wp')));
     }
 

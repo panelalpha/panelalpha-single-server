@@ -16,6 +16,7 @@ use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
 use PanelAlpha\ClientArea\Contracts\ServerTypes;
 use PanelAlpha\ClientArea\Hosting\ServerAccountService;
+use PanelAlpha\ClientArea\Hosting\SftpAccessTypes;
 use PanelAlpha\ClientArea\Hosting\ServerAddress;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\SshPublicKey;
 use PanelAlpha\ClientArea\Models\ActivityLog;
@@ -91,7 +92,7 @@ class AccountsTest extends TestCase
             ->assertJsonPath('data.0.diskused', 12)
 // CA reads: src/frontend/client-area/src/views/hosting/ftp/ftp-accounts.ts:26
             ->assertJsonPath('data.0.diskquota', 100)
-// CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:325
+// CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:324
             ->assertJsonPath('data.0.actions.0', 'edit_password')
 // CA reads: src/frontend/client-area/src/views/hosting/ftp/FtpView.vue:294
             ->assertJsonPath('meta.usage', true);
@@ -483,9 +484,9 @@ class AccountsTest extends TestCase
             ->assertOk()
 // CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:448
             ->assertJsonPath('data.0.user', 'site1_deploy')
-// CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:327
+// CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:326
             ->assertJsonPath('meta.access_type', 'sftp')
-// CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:325
+// CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:324
             ->assertJsonPath('meta.actions.0', 'edit_password');
     }
 
@@ -522,7 +523,7 @@ class AccountsTest extends TestCase
             ->postJson("/api/server-accounts/{$application->id}/sftp-accounts/set-access-type", ['access_type' => 'ssh'])
             ->assertStatus(422)
 // CA reads: src/frontend/client-area/src/views/hosting/sftp/SftpView.vue:332
-            ->assertJsonPath('errors.0.0', ServerAccountService::SFTP_ACCESS_TYPE_REFUSAL);
+            ->assertJsonPath('errors.0.0', SftpAccessTypes::ENGINE_REFUSAL);
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/sftp-accounts/'));
     }
@@ -1289,6 +1290,16 @@ class AccountsTest extends TestCase
             public function offersControlPanelSso(?int $serverId): bool
             {
                 return false;
+            }
+
+            public function changesSftpAccessType(?int $serverId): bool
+            {
+                return false;
+            }
+
+            public function newProjectEntries(?int $serverId): array
+            {
+                return [self::ENGINE_PLACEHOLDER];
             }
 
             public function controlPanelSsoUrl(Application $application): string

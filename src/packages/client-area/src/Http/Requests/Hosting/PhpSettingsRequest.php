@@ -29,13 +29,15 @@ final class PhpSettingsRequest extends FormRequest
      * Only a list is a list of rows: a body that is not JSON (cut off in
      * transit) or a JSON object would read as no rows, and the Engine takes an
      * empty map as "remove every directive". An empty list still clears them.
+     * The body is decoded with objects kept as objects: as arrays, `{}` and an
+     * object keyed `0` would read as lists.
      *
      * @return list<callable(Validator): void>
      */
     public function after(): array
     {
         return [function (Validator $validator): void {
-            $rows = $this->isJson() ? json_decode($this->getContent(), true) : $this->all();
+            $rows = $this->isJson() ? json_decode($this->getContent()) : $this->all();
             if (! is_array($rows) || ! array_is_list($rows)) {
                 $validator->errors()->add('settings', 'The PHP settings must be a list of directive rows.');
             }

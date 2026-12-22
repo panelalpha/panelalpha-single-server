@@ -26,6 +26,6 @@ final class FileManagerUpdateFileRequest extends FormRequest
     /** @return array<string, string> */
     public function messages(): array
     {
-        return ['name.required' => 'The name of the file is required.'];
+        return ['name.required' => 'The name of the file is required.', 'file.uploaded' => FileManagerUploadRequest::TEXT_NOT_STORED];
     }
 }
