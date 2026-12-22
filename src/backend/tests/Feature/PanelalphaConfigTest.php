@@ -254,7 +254,7 @@ final class PanelalphaConfigTest extends TestCase
 
     /**
      * The Engine pulls `image:` instead of building the Dockerfile when the registry has it, so the
-     * tag must be this version's: the release CI publishes ghcr.io/panelalpha/panel:v<version>.
+     * tag must be this version's: the release CI publishes ghcr.io/panelalpha/single-server-community:v<version>.
      */
     public function test_the_override_names_this_versions_published_image(): void
     {
@@ -263,7 +263,7 @@ final class PanelalphaConfigTest extends TestCase
         $this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/', $version);
 
         $override = (string) file_get_contents(base_path('../../.panelalpha/overrides/docker-compose.override.yml'));
-        $this->assertStringContainsString("image: ghcr.io/panelalpha/panel:v{$version}\n", $override);
+        $this->assertStringContainsString("image: ghcr.io/panelalpha/single-server-community:v{$version}\n", $override);
         $this->assertStringContainsString('pull_policy: missing', $override);
     }
 }

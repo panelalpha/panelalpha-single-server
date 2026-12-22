@@ -7,6 +7,9 @@ use App\Models\User;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use PanelAlpha\ClientArea\Contracts\FirstUserCreator;
+use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
+use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\VisibleName;
 
 /**
  * The one place panel-user creation rules live: shared by `users:create` and
@@ -26,9 +29,10 @@ class CreateUser implements FirstUserCreator
         Validator::make(
             ['email' => $email, 'password' => $password],
             [
-                'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+                'email' => self::emailRules(),
                 'password' => $this->passwordPolicy(),
             ],
+            self::emailMessages(),
         )->validate();
 
         return $this->store($email, $password, $name, false);
@@ -46,15 +50,36 @@ class CreateUser implements FirstUserCreator
 
         Validator::make(
             ['email' => $email],
-            ['email' => ['required', 'email', 'max:255', 'unique:users,email']],
+            ['email' => self::emailRules()],
+            self::emailMessages(),
         )->validate();
 
         return $this->store($email, Str::password(40), $name, true);
     }
 
+    /**
+     * The `email` rule alone takes a NUL byte and characters that do not show, and nobody could type such an address
+     * to sign in.
+     *
+     * @return list<string>
+     */
+    private static function emailRules(): array
+    {
+        return ['required', 'email', 'max:255', 'not_regex:'.UserApiTokenStoreRequest::UNSHOWABLE, 'unique:users,email'];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function emailMessages(): array
+    {
+        return ['email.not_regex' => Payload::string(__('validation.email'))];
+    }
+
     private function store(string $email, string $password, ?string $name, bool $passwordGenerated): User
     {
         $name = $name === null ? '' : trim(preg_replace('/\s+/u', ' ', $name) ?? $name);
+        $name = VisibleName::cleaned($name);
         $local = strstr($email, '@', true);
         $local = $local === false || $local === '' ? $email : $local;
         [$firstName, $lastName] = self::splitName($name === $local ? '' : $name);

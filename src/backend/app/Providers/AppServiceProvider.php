@@ -14,7 +14,9 @@ use App\Services\Auth\SingleUserSocialResolver;
 use App\Support\Atarim;
 use App\Support\BroadcastQueue;
 use App\Support\JobOfANewerRelease;
+use App\Support\MailQueueRoutes;
 use App\Support\OversizedRouteIds;
+use App\Support\QueueJobOwners;
 use App\Support\ClockSafeRateLimiter;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Foundation\Application;
@@ -24,7 +26,10 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Mail\MailManager;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Events\JobReleasedAfterException;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\QueueRoutes;
 use Illuminate\Routing\Events\RouteMatched;
@@ -34,6 +39,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use App\Support\PanelLanguageList;
 use App\Support\EngineServerIpv4Addresses;
+use App\Support\EngineSystemInfo;
 use App\Support\HomePayloadForUser;
 use App\Support\HubGoCatalogAccess;
 use App\Support\PanelSettingsStore;
@@ -48,6 +54,7 @@ use PanelAlpha\ClientArea\Contracts\PanelLanguages;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\ClientArea\Contracts\PanelUrl;
 use PanelAlpha\ClientArea\Contracts\ServerIpv4Addresses;
+use PanelAlpha\ClientArea\Contracts\EngineSystemInfoCache;
 use PanelAlpha\ClientArea\Contracts\SocialUserResolver;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\EngineConnection;
@@ -117,6 +124,8 @@ class AppServiceProvider extends ServiceProvider
         // The server's IPv4 list for a project with none of its own: the cached
         // Engine system info, Community panel only. `scoped`: read once per request.
         $this->app->scoped(ServerIpv4Addresses::class, EngineServerIpv4Addresses::class);
+        // The cached Engine system info, read again by a change of the sites base domain.
+        $this->app->bind(EngineSystemInfoCache::class, EngineSystemInfo::class);
 
         // User creation shared by `users:create` and the Community first-run
         // wizard. `bind`, not `singleton`, so a write is never hidden behind a stale instance.
@@ -157,12 +166,16 @@ class AppServiceProvider extends ServiceProvider
         // A numeric route id too large for an integer: 404, not a TypeError 500.
         Event::listen(RouteMatched::class, [OversizedRouteIds::class, 'handle']);
 
+        // Mails have a queue and a worker of their own, so an unreachable mail server holds up no other job.
+        $this->app->extend('queue.routes', static fn (): QueueRoutes => new MailQueueRoutes);
         // Broadcasts have a queue and a worker of their own, which waits for the websocket server.
         $this->callAfterResolving('queue.routes', static function (QueueRoutes $routes): void {
             BroadcastQueue::route($routes);
         });
         Event::listen(Looping::class, [BroadcastQueue::class, 'holdWhileUnreachable']);
         Event::listen(JobProcessing::class, [JobOfANewerRelease::class, 'handBack']);
+        Event::listen(JobProcessing::class, [QueueJobOwners::class, 'record']);
+        Event::listen([JobProcessed::class, JobFailed::class, JobReleasedAfterException::class], [QueueJobOwners::class, 'forget']);
 
         // The Engine's mail relay in every edition (a paid one sends through it
         // until the Admin Area has an email provider). When the mail manager is

@@ -12,6 +12,7 @@ use App\Http\Controllers\Auth\ConfirmablePasswordController;
 use App\Http\Controllers\Auth\ConfirmedPasswordStatusController;
 use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\NewPasswordController;
+use App\Http\Controllers\Auth\PendingRecoveryCodeController;
 use App\Http\Middleware\RequireLoginSession;
 use Laravel\Fortify\Http\Controllers\ConfirmedTwoFactorAuthenticationController;
 use Laravel\Fortify\Http\Controllers\PasswordController;
@@ -112,6 +113,12 @@ Route::middleware(['auth', 'user-action'])->group(function () {
     Route::post('/user/two-factor-recovery-codes', [RecoveryCodeController::class, 'store'])
         ->middleware(['refuse-in-demo', 'password.confirm.2fa'])
         ->name('two-factor.recovery-codes.store');
+    Route::get('/user/two-factor-recovery-codes/pending', [PendingRecoveryCodeController::class, 'show'])
+        ->middleware('password.confirm.2fa')
+        ->name('two-factor.recovery-codes.pending');
+    Route::post('/user/two-factor-recovery-codes/pending', [PendingRecoveryCodeController::class, 'store'])
+        ->middleware(['refuse-in-demo', 'password.confirm.2fa'])
+        ->name('two-factor.recovery-codes.pending.store');
 
     // My account.
     Route::put('/user/edit', [AccountController::class, 'update'])

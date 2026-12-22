@@ -55,7 +55,10 @@ return [
         'stack' => [
             'driver' => 'stack',
             'channels' => explode(',', (string) env('LOG_STACK', 'single')),
-            'ignore_exceptions' => false,
+            // A log that cannot be written (a full disk, a file `artisan` made as
+            // root) costs the log line, never the answer: thrown, it turned every
+            // refusal the panel logs into a 500.
+            'ignore_exceptions' => true,
         ],
 
         'single' => [

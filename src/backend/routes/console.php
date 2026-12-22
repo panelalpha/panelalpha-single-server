@@ -29,6 +29,13 @@ Schedule::call(fn () => app(\App\Support\EngineRunningTasks::class)->refresh())
     ->name('refresh-engine-running-tasks')
     ->withoutOverlapping();
 
+// A long-queue job whose worker died (supervisord restarts the worker at once)
+// would stay reserved until retry_after, up to an hour; hand it back now.
+Schedule::command('queue:release-reserved', ['--orphaned'])
+    ->everyMinute()
+    ->name('release-orphaned-queue-jobs')
+    ->withoutOverlapping();
+
 // Retention: prune the notification bell past its TTL.
 Schedule::command('model:prune', ['--model' => [Notification::class]])
     ->daily()
