@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Presenters\Account\NotificationPresenter;
 use App\Models\User;
 use App\Services\Notifications\NotificationService;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\DatabaseNotification;
@@ -64,11 +65,13 @@ class NotificationController extends Controller
     }
 
     /**
-     * PUT /api/notifications/mark-as-read – all unread up to `read_at` (default now).
+     * PUT /api/notifications/mark-as-read – all unread up to the notification
+     * `up_to` or the time `read_at` (default now).
      */
     public function markAsRead(Request $request): JsonResponse
     {
         $validated = $request->validate([
+            'up_to' => ['nullable', 'string', 'max:64'],
             'read_at' => ['nullable', 'date'],
             'ids' => ['sometimes', 'array', 'list', 'min:1', 'max:100'],
             'ids.*' => ['string', 'max:64'],
@@ -86,23 +89,37 @@ class NotificationController extends Controller
             return response()->json(['success' => true]);
         }
 
-        // The CA sends an ISO-8601 string; parse it so the comparison and the
-        // stored value use the column's datetime format on every driver.
-        $this->notifications->markAsRead($this->authenticatedUser($request), Carbon::parse($validated['read_at'] ?? now()));
+        $this->notifications->markAsRead($this->authenticatedUser($request), $this->upTo($request, 'read_at'));
 
         return response()->json(['success' => true]);
     }
 
     /**
-     * DELETE /api/notifications – delete all up to `delete_at` (default now).
+     * DELETE /api/notifications – delete all up to the notification `up_to` or
+     * the time `delete_at` (default now).
      */
     public function clear(Request $request): JsonResponse
     {
-        $validated = $request->validate(['delete_at' => ['nullable', 'date']]);
+        $request->validate([
+            'up_to' => ['nullable', 'string', 'max:64'],
+            'delete_at' => ['nullable', 'date'],
+        ]);
 
-        // Same ISO-8601 normalisation as mark-as-read.
-        $this->notifications->clear($this->authenticatedUser($request), Carbon::parse($validated['delete_at'] ?? now()));
+        $this->notifications->clear($this->authenticatedUser($request), $this->upTo($request, 'delete_at'));
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * The newest creation time a bulk change takes: the one of `up_to`, else
+     * the time sent in $timeField.
+     */
+    private function upTo(Request $request, string $timeField): CarbonInterface
+    {
+        $newest = $request->string('up_to')->value();
+
+        return $newest !== ''
+            ? $this->notifications->createdAt($this->authenticatedUser($request), $newest)
+            : $request->date($timeField) ?? Carbon::now();
     }
 }

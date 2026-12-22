@@ -67,6 +67,52 @@ class NotificationTest extends TestCase
         $this->assertNull($new->fresh()->read_at);
     }
 
+    public function test_marking_up_to_a_notification_goes_by_its_own_time(): void
+    {
+        $user = User::factory()->create();
+        $older = $this->notification($user, ['created_at' => now()->subHours(2)]);
+        $listed = $this->notification($user, ['created_at' => now()->subHour()]);
+        $later = $this->notification($user, ['created_at' => now()->subMinute()]);
+
+        // The bell names the newest notification it lists, so its clock does not matter.
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:33
+        $this->actingAs($user)
+            ->putJson("/api/notifications/mark-as-read?up_to={$listed->id}")
+            ->assertOk();
+
+        $this->assertNotNull($older->fresh()->read_at);
+        $this->assertNotNull($listed->fresh()->read_at);
+        $this->assertNull($later->fresh()->read_at);
+    }
+
+    public function test_marking_up_to_a_notification_that_is_gone_marks_all_there_are(): void
+    {
+        $user = User::factory()->create();
+        $left = $this->notification($user, ['created_at' => now()->subMinute()]);
+
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:33
+        $this->actingAs($user)
+            ->putJson('/api/notifications/mark-as-read?up_to='.\Illuminate\Support\Str::uuid())
+            ->assertOk();
+
+        $this->assertNotNull($left->fresh()->read_at);
+    }
+
+    public function test_up_to_does_not_read_the_time_of_another_users_notification(): void
+    {
+        $user = User::factory()->create();
+        $foreign = $this->notification(User::factory()->create(), ['created_at' => now()->subHours(3)]);
+        $own = $this->notification($user, ['created_at' => now()->subHour()]);
+
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:33
+        $this->actingAs($user)
+            ->putJson("/api/notifications/mark-as-read?up_to={$foreign->id}")
+            ->assertOk();
+
+        $this->assertNotNull($own->fresh()->read_at);
+        $this->assertNull($foreign->fresh()->read_at);
+    }
+
     public function test_marking_as_read_stores_the_server_time_not_the_callers(): void
     {
         $this->travelTo(now()->startOfSecond());
@@ -108,6 +154,22 @@ class NotificationTest extends TestCase
 
         $this->assertDatabaseMissing('notifications', ['id' => $old->id]);
         $this->assertDatabaseHas('notifications', ['id' => $new->id]);
+    }
+
+    public function test_clears_notifications_up_to_a_notification(): void
+    {
+        $user = User::factory()->create();
+        $older = $this->notification($user, ['created_at' => now()->subHours(2)]);
+        $listed = $this->notification($user, ['created_at' => now()->subHour()]);
+        $later = $this->notification($user, ['created_at' => now()->subMinute()]);
+
+        // CA: src/frontend/client-area/src/app/shell/notifications/notifications.api.ts:42
+        $this->actingAs($user)
+            ->deleteJson("/api/notifications?up_to={$listed->id}")
+            ->assertOk();
+
+        $this->assertSame([$later->id], $user->notifications()->pluck('id')->all());
+        $this->assertDatabaseMissing('notifications', ['id' => $older->id]);
     }
 
     public function test_a_user_cannot_delete_another_users_notification(): void

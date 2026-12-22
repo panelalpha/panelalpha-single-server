@@ -4,6 +4,7 @@ namespace App\Services\Notifications;
 
 use App\Models\User;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 /**
@@ -32,9 +33,18 @@ final class NotificationService
     }
 
     /**
-     * Marks the unread notifications created up to `$readAt` (the bell sends
-     * the time it showed them, so a later one stays unread). The stored read
-     * time is the server's, not the caller's.
+     * When the user's notification was created, so "up to this one" goes by the
+     * server's clock; now, when it is already gone or not stored yet (its push
+     * can come first).
+     */
+    public function createdAt(User $user, string $id): CarbonInterface
+    {
+        return Carbon::parse($user->notifications()->whereKey($id)->first()->created_at ?? Carbon::now());
+    }
+
+    /**
+     * Marks the unread notifications created up to `$readAt`, so a later one
+     * stays unread. The stored read time is the server's, not the caller's.
      */
     public function markAsRead(User $user, CarbonInterface $readAt): void
     {

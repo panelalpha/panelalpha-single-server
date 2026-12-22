@@ -38,7 +38,7 @@ class MailLayoutPanelUrlTest extends TestCase
 
         // CA: src/frontend/client-area/src/shared/session/session.api.ts:276
         $this->postJson('/api/forgot-password', ['email' => 'user@example.com'])->assertOk();
-        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'default', '--once' => true, '--tries' => 1])->assertSuccessful();
+        $this->artisan('queue:work', ['connection' => 'database', '--queue' => 'mail', '--once' => true, '--tries' => 1])->assertSuccessful();
 
         $messages = app(MailManager::class)->mailer('array')->getSymfonyTransport()->messages();
         $this->assertCount(1, $messages);
