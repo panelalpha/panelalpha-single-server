@@ -28,14 +28,16 @@ export async function fetchNotificationsPage (page: number): Promise<Notificatio
   return data
 }
 
-export async function markNotificationsAsRead (readAt: string): Promise<void> {
-  await api.put(`/notifications/mark-as-read?read_at=${readAt}`)
+/** Marks the notification and every older one, by the server's own times: this browser's clock may be wrong. */
+export async function markNotificationsAsRead (upToId: string | number): Promise<void> {
+  await api.put(`/notifications/mark-as-read?up_to=${upToId}`)
 }
 
 export async function deleteNotification (id: string | number): Promise<void> {
   await api.delete(`/notifications/${id}`)
 }
 
-export async function deleteAllNotifications (deleteAt: string): Promise<void> {
-  await api.delete(`/notifications?delete_at=${deleteAt}`)
+/** Deletes the notification and every older one, as `markNotificationsAsRead` marks them. */
+export async function deleteAllNotifications (upToId: string | number): Promise<void> {
+  await api.delete(`/notifications?up_to=${upToId}`)
 }

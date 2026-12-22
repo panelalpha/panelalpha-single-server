@@ -14,6 +14,14 @@ describe('applyDocumentFavicon', () => {
     expect(document.head.querySelectorAll('link[rel~=\'icon\']')).toHaveLength(1)
   })
 
+  it('turns raw SVG markup into a data URL', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#07C07E"/></svg>'
+    applyDocumentFavicon(document, svg, '/favicon.svg')
+    const href = icon()?.getAttribute('href') ?? ''
+    expect(href.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true)
+    expect(decodeURIComponent(href.slice(href.indexOf(',') + 1))).toBe(svg)
+  })
+
   it('creates the link when the document has none', () => {
     document.head.innerHTML = ''
     applyDocumentFavicon(document, 'data:image/png;base64,F', '/favicon.svg')

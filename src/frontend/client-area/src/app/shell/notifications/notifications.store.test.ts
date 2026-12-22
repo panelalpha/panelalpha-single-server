@@ -159,16 +159,16 @@ describe('notifications store', () => {
   })
 
   describe('readAll', () => {
-    it('sends PUT mark-as-read with read_at and marks every item when one is unread', () => {
+    it('marks up to the newest listed item, whatever this browser\'s clock says', () => {
       vi.useFakeTimers()
-      vi.setSystemTime(new Date('2026-10-05T10:00:00.000Z'))
+      vi.setSystemTime(new Date('2020-01-01T00:00:00.000Z'))
       const store = useNotificationsStore()
-      store.notifications = [dto('a', { read_at: null }), dto('b')]
+      store.notifications = [dto('a'), dto('b', { read_at: null })]
 
       store.readAll()
 
-      expect(api.markNotificationsAsRead).toHaveBeenCalledWith('2026-10-05T10:00:00.000Z')
-      expect(store.notifications.every(item => item.read_at === '2026-10-05T10:00:00.000Z')).toBe(true)
+      expect(api.markNotificationsAsRead).toHaveBeenCalledExactlyOnceWith('a')
+      expect(store.notifications.every(item => item.read_at)).toBe(true)
       expect(store.hasUnread).toBe(false)
     })
 
@@ -210,16 +210,14 @@ describe('notifications store', () => {
   })
 
   describe('removeAll', () => {
-    it('sends DELETE /notifications?delete_at= and empties the list', () => {
-      vi.useFakeTimers()
-      vi.setSystemTime(new Date('2026-10-05T10:00:00.000Z'))
+    it('deletes up to the newest listed item and empties the list', () => {
       const store = useNotificationsStore()
-      store.notifications = [dto('a')]
+      store.notifications = [dto('a'), dto('b')]
       store.total = 40
 
       store.removeAll()
 
-      expect(api.deleteAllNotifications).toHaveBeenCalledWith('2026-10-05T10:00:00.000Z')
+      expect(api.deleteAllNotifications).toHaveBeenCalledExactlyOnceWith('a')
       expect(store.notifications).toEqual([])
       expect(store.total).toBe(0)
     })

@@ -74,13 +74,14 @@ export const useNotificationsStore = defineStore('notifications', () => {
     }
   }
 
-  /** The call is sent only when an unread item exists. */
+  /** The call is sent only when an unread item exists. It names the newest listed item, so one that arrives later stays unread. */
   function readAll () {
-    if (!hasUnread.value) {
+    const newest = notifications.value[0]
+    if (!newest || !hasUnread.value) {
       return
     }
     const time = new Date().toISOString()
-    void markNotificationsAsRead(time).catch(() => {})
+    void markNotificationsAsRead(newest.id).catch(() => {})
     notifications.value = notifications.value.map(item => ({ ...item, read_at: time }))
   }
 
@@ -94,8 +95,9 @@ export const useNotificationsStore = defineStore('notifications', () => {
 
   /** The call is sent only when the list is not empty. */
   function removeAll () {
-    if (notifications.value[0]) {
-      void deleteAllNotifications(new Date().toISOString()).catch(() => {})
+    const newest = notifications.value[0]
+    if (newest) {
+      void deleteAllNotifications(newest.id).catch(() => {})
     }
     notifications.value = []
     total.value = 0

@@ -34,10 +34,10 @@ describe('notifications.api', () => {
     expect(api.get).toHaveBeenNthCalledWith(2, '/notifications?page=2.1')
   })
 
-  it('PUT /notifications/mark-as-read sends read_at in the query', async () => {
-    await markNotificationsAsRead('2026-10-05T10:00:00.000Z')
+  it('PUT /notifications/mark-as-read names the newest notification to mark', async () => {
+    await markNotificationsAsRead('abc')
 
-    expect(api.put).toHaveBeenCalledWith('/notifications/mark-as-read?read_at=2026-10-05T10:00:00.000Z')
+    expect(api.put).toHaveBeenCalledWith('/notifications/mark-as-read?up_to=abc')
   })
 
   it('DELETE /notifications/{id}', async () => {
@@ -46,9 +46,9 @@ describe('notifications.api', () => {
     expect(api.delete).toHaveBeenCalledWith('/notifications/abc')
   })
 
-  it('DELETE /notifications?delete_at=', async () => {
-    await deleteAllNotifications('2026-10-05T10:00:00.000Z')
+  it('DELETE /notifications names the newest notification to delete', async () => {
+    await deleteAllNotifications('abc')
 
-    expect(api.delete).toHaveBeenCalledWith('/notifications?delete_at=2026-10-05T10:00:00.000Z')
+    expect(api.delete).toHaveBeenCalledWith('/notifications?up_to=abc')
   })
 })
