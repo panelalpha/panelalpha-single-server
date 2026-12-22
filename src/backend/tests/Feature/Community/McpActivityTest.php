@@ -359,6 +359,29 @@ class McpActivityTest extends TestCase
         $this->assertSame(['label_list'], array_column((array) $this->activity(['token_type' => ApiActivityLog::TOKEN_USER])->json('data'), 'tool'));
     }
 
+    public function test_the_activity_filtered_by_a_deleted_key_lists_its_calls(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+        // CA: src/frontend/client-area/src/entities/mcp/mcp.api.ts:77
+        $id = (int) $this->postJson('/api/mcp-tokens', ['name' => 'Codex'])->assertCreated()->json('data.id');
+        ApiActivityLog::query()->create([
+            'kind' => ApiActivityLog::KIND_MCP, 'token_type' => ApiActivityLog::TOKEN_USER, 'token_id' => $id, 'token_name' => 'Codex',
+            'user_id' => $user->id, 'engine_id' => EngineConnection::DEFAULT_ID, 'action' => 'label_list', 'status' => 'success', 'duration_ms' => 3,
+        ]);
+        $other = User::factory()->create();
+        ApiActivityLog::query()->create([
+            'kind' => ApiActivityLog::KIND_MCP, 'token_type' => ApiActivityLog::TOKEN_USER, 'token_id' => $id + 1, 'token_name' => 'Foreign',
+            'user_id' => $other->id, 'engine_id' => EngineConnection::DEFAULT_ID, 'action' => 'system_info', 'status' => 'success', 'duration_ms' => 3,
+        ]);
+        $this->assertSame(['label_list'], array_column((array) $this->activity(['token_ids' => [$id]])->assertOk()->json('data'), 'tool'));
+
+        UserApiToken::query()->whereKey($id)->delete();
+
+        $this->assertSame(['label_list'], array_column((array) $this->activity(['token_ids' => [$id]])->assertOk()->json('data'), 'tool'));
+        $this->assertSame(['label_list'], array_column((array) $this->activity(['token_ids' => [$id, $id + 1]])->json('data'), 'tool'));
+    }
+
     public function test_the_activity_is_paged_by_ten(): void
     {
         $user = User::factory()->create();

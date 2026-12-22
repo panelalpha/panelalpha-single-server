@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use PanelAlpha\ApiLogs\ActivityPage;
 use PanelAlpha\ApiLogs\ApiActivityLog;
 use PanelAlpha\ApiLogs\ApiActivityRecorder;
+use PanelAlpha\ClientArea\ApiActivity\McpActivityRecorder;
 use PanelAlpha\ClientArea\Contracts\PanelUser;
 use PanelAlpha\ClientArea\Models\UserApiToken;
 
@@ -53,7 +54,7 @@ final class UserApiActivity
     /**
      * Best effort, as {@see recordRest()}.
      */
-    public function recordMcp(Request $request, UserApiToken $token, int $engineId, ?string $project, string $tool, ?string $error, bool $failed, int $durationMs): void
+    public function recordMcp(Request $request, UserApiToken $token, int $engineId, ?string $project, ?string $tool, ?string $error, bool $failed, int $durationMs): void
     {
         $this->recorder->record([
             'kind' => ApiActivityLog::KIND_MCP,
@@ -71,6 +72,15 @@ final class UserApiActivity
             'duration_ms' => $durationMs,
             'ip' => $request->ip(),
         ]);
+    }
+
+    /**
+     * A call refused before it reached a tool (a revoked or expired key, the
+     * rate limit), named by the tool or JSON-RPC method it asked for.
+     */
+    public function recordMcpRefusal(Request $request, UserApiToken $token, string $error): void
+    {
+        $this->recordMcp($request, $token, 0, null, McpActivityRecorder::refusedAction($request), $error, true, 0);
     }
 
     /**

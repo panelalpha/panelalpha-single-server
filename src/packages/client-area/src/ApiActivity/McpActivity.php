@@ -19,7 +19,8 @@ use PanelAlpha\ClientArea\UserApi\UserApiKind;
  *
  * A token is named by the id `/api/mcp-tokens` lists it with: an Engine token
  * by its Engine token id on `engine_id`, deleted ones included; without
- * `engine_id`, a key by its own id. Any other id matches nothing.
+ * `engine_id`, a key by its own id, deleted ones included. Any other id
+ * matches nothing.
  */
 final class McpActivity
 {
@@ -80,19 +81,30 @@ final class McpActivity
     }
 
     /**
-     * Those of the ids that are MCP keys of the user.
+     * Those of the ids that are MCP keys of the user: the keys that exist and
+     * the deleted ones, whose calls stay in the log under their own id.
      *
      * @param  list<int>  $tokenIds
      * @return list<int>
      */
     private function keyIds(PanelUser $user, array $tokenIds): array
     {
-        return Payload::ints(UserApiToken::query()
+        $existing = UserApiToken::query()
             ->ofUser($user->getAuthIdentifier())
             ->ofKind(UserApiKind::MCP)
             ->whereIn('id', $tokenIds)
             ->pluck('id')
-            ->all());
+            ->all();
+        $logged = ApiActivityLog::query()
+            ->where('kind', ApiActivityLog::KIND_MCP)
+            ->where('user_id', $user->getAuthIdentifier())
+            ->where('token_type', ApiActivityLog::TOKEN_USER)
+            ->whereIn('token_id', $tokenIds)
+            ->distinct()
+            ->pluck('token_id')
+            ->all();
+
+        return array_values(array_unique(Payload::ints([...$existing, ...$logged])));
     }
 
     /**
