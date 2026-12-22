@@ -47,4 +47,13 @@ final class NginxErrorResponsesTest extends TestCase
 
         $this->assertStringNotContainsString('error_page 413', $backend);
     }
+
+    public function test_both_servers_answer_a_body_they_could_not_store_as_json(): void
+    {
+        $nginx = $this->nginx();
+
+        // Each hop writes the body to its own temporary file, so a full disk can stop either.
+        $this->assertSame(2, substr_count($nginx, 'error_page 500 =507 @panelalpha_json_507;'));
+        $this->assertSame(2, preg_match_all('#location @panelalpha_json_507 \{\s*default_type application/json;\s*return 507 \'\{"message":"[^"\']+disk is probably full[^"\']+"\}\';#', $nginx));
+    }
 }

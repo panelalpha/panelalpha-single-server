@@ -54,8 +54,16 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // Sanctum reads Origin/Referer to decide statefulness but never refuses
         // a foreign one: a write from another site is a 403 here.
         $middleware->appendToGroup('api', \App\Http\Middleware\RefuseForeignOrigin::class);
+        $middleware->appendToGroup('api', \App\Http\Middleware\RefuseUnreadableInput::class);
 
         $middleware->statefulApi();
+
+        // Before the `{application}` binding, which answers 404 for the other user's project.
+        $middleware->appendToGroup('api', \App\Http\Middleware\RefuseOtherPageUser::class);
+        $middleware->prependToPriorityList(
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            \App\Http\Middleware\RefuseOtherPageUser::class,
+        );
 
         // The Client Area is API-only (no web login screen), so an
         // unauthenticated API request – even a browser navigation like the

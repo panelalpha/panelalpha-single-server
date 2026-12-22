@@ -34,7 +34,7 @@ class SupervisorConfigTest extends TestCase
     private static function parsedSections(): array
     {
         // Not base_path(): the data provider runs before the app is booted.
-        $contents = (string) file_get_contents(base_path('../config/supervisord.conf'));
+        $contents = (string) file_get_contents(dirname(__DIR__, 3).'/config/supervisord.conf');
 
         $sections = [];
         $current = null;
@@ -176,6 +176,7 @@ class SupervisorConfigTest extends TestCase
     {
         return [
             'default' => ['program:queue-worker', 'default'],
+            'mail' => ['program:queue-worker-mail', 'mail'],
             'Engine task polling' => ['program:queue-worker-engine', 'engine-tasks'],
             'sync, then refresh' => ['program:queue-worker-sync', 'sync,refresh'],
             'broadcasts' => ['program:queue-worker-broadcasts', 'broadcasts'],
@@ -213,7 +214,7 @@ class SupervisorConfigTest extends TestCase
             }
         }
 
-        foreach (['default', 'engine-tasks', 'sync', 'refresh', 'broadcasts'] as $queue) {
+        foreach (['default', 'mail', 'engine-tasks', 'sync', 'refresh', 'broadcasts'] as $queue) {
             $this->assertArrayHasKey($queue, $seen, "No worker reads {$queue}.");
         }
     }
@@ -232,7 +233,7 @@ class SupervisorConfigTest extends TestCase
         $this->assertGreaterThan(0, min($backoff));
         $this->assertGreaterThanOrEqual(30, array_sum($backoff), 'The retries outlast a Reverb start.');
 
-        foreach (['program:queue-worker', 'program:queue-worker-engine', 'program:queue-worker-sync'] as $section) {
+        foreach (['program:queue-worker', 'program:queue-worker-mail', 'program:queue-worker-engine', 'program:queue-worker-sync'] as $section) {
             $this->assertSame(1, (int) $this->artisanInvocation($section)[2]->getOption('tries'), $section);
         }
     }
@@ -317,6 +318,30 @@ class SupervisorConfigTest extends TestCase
         $this->assertSame('true', $scheduler['stopasgroup'] ?? null);
         $this->assertSame('true', $scheduler['killasgroup'] ?? null);
         $this->assertLessThan(10, (int) ($scheduler['stopwaitsecs'] ?? 10));
+    }
+
+    /**
+     * A program that exits at once more often than `startretries` in a row goes FATAL and stays down after
+     * the cause is gone: a full disk stopped the default queue worker for good within eleven seconds. A try
+     * waits one second longer than the one before, so this many outlast any outage.
+     */
+    #[DataProvider('programProvider')]
+    public function test_a_program_is_started_again_however_long_it_cannot_run(string $section): void
+    {
+        $program = $this->sections()[$section];
+
+        $this->assertSame('true', $program['autorestart'] ?? null);
+        $this->assertGreaterThanOrEqual(100000, (int) ($program['startretries'] ?? 3), "{$section} gives up after a few quick exits.");
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function programProvider(): array
+    {
+        $programs = array_filter(array_keys(self::parsedSections()), static fn (string $section): bool => str_starts_with($section, 'program:'));
+
+        return array_combine($programs, array_map(static fn (string $section): array => [$section], $programs));
     }
 
     public function test_retry_after_stays_above_each_worker_timeout(): void
