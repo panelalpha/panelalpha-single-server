@@ -1,6 +1,7 @@
 import type { InternalAxiosRequestConfig } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PAGE_USER_CHANGED, PAGE_USER_HEADER } from '@/shared/session/page-user'
 import { clearLoggedInFlag, loggedInStorageKey, setLoggedInFlag } from '@/shared/session/session.gate'
 import { useSessionStore } from '@/shared/session/session.store'
 import { api, isBareLoginRedirectPath, isRedirectingAfterUnauthorized, resetUnauthorizedRedirect } from './client'
@@ -175,6 +176,34 @@ describe('api', () => {
 
     expect(localStorage.getItem(loggedInStorageKey())).toBeNull()
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('names the user the page was loaded for in every call, also after a later /home of someone else', async () => {
+    setActivePinia(createPinia())
+    const session = useSessionStore()
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ data: {}, status: 200, statusText: '', headers: {}, config }))
+    await api.get('/labels', { adapter })
+    session.hydrateHome({ app: {}, user: { id: 7 } } as never)
+    session.hydrateHome({ app: {}, user: { id: 8 } } as never)
+    await api.put('/user/edit', {}, { adapter })
+    session.clearSession()
+    await api.get('/labels', { adapter })
+
+    expect(adapter.mock.calls.map(([config]) => config.headers.get(PAGE_USER_HEADER) ?? null)).toEqual([null, '7', null])
+  })
+
+  it('starts the page over when another user signed in to the browser since', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, pathname: '/projects/5', search: '', assign, origin: window.location.origin })
+    const answer = (code: string) => api.get('/labels', {
+      adapter: config => Promise.reject(Object.assign(new Error('409'), { config, response: { status: 409, data: { code } } })),
+    })
+
+    await expect(answer('busy')).rejects.toThrow('409')
+    expect(assign).not.toHaveBeenCalled()
+
+    await expect(answer(PAGE_USER_CHANGED)).rejects.toThrow('409')
+    expect(assign).toHaveBeenCalledExactlyOnceWith('/')
   })
 
   // The v1 backend serves the Client Area under `/projects/...` in every edition, so the rewrite does not read

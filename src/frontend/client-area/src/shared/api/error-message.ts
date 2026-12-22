@@ -1,11 +1,11 @@
 /**
- * Selection order: network error, `errors` bag, `message`, `error`, fallback.
+ * Selection order: network error, `errors` bag, `message`, `error`, the generic message.
  * Unlike legacy, a message of the `errors` bag has no `field: ` prefix: the message
  * names its field already ("The password field must contain at least one number."), so the prefix repeated it.
  * String messages go through `rebrandResourceCopy` (v1 says "project" in every edition).
  * Deliberate edge-case deviations from legacy: a non-array bag value is
  * pushed whole (legacy `for...of` splits a string into characters); a truthy non-object `errors`
- * falls through to `message`; `data: null` falls back to `String(error)` (legacy throws). The same sentence under two
+ * falls through to `message`; `data: null` gives the generic message (legacy throws). The same sentence under two
  * fields is listed once.
  */
 
@@ -59,8 +59,9 @@ export function getErrorMessages (error: unknown): string[] {
     messages.push(String(data.error))
   }
 
+  // A body without a message is a web server's own error page (413, 414, 502, 504), whose text means nothing to the user.
   if (messages.length === 0) {
-    messages.push(String(error))
+    messages.push(networkErrorMessage())
   }
 
   // One sentence once: the Engine refuses an import's `url` and `login_url` with the same text, which the dialog

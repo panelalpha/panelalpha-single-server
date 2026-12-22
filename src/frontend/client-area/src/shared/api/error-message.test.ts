@@ -34,11 +34,15 @@ describe('getErrorMessages', () => {
     expect(getErrorMessages(error)).toEqual(['First.', 'Second.'])
   })
 
-  it('falls back to the error string when the response body is not JSON (e.g. a proxy HTML 502 page)', () => {
-    const error = Object.assign(new Error('Request failed with status code 502'), {
+  it('gives the generic message, not the request error text, when the body is a web server page (502, 414)', () => {
+    const badGateway = Object.assign(new Error('Request failed with status code 502'), {
       response: { status: 502, data: '<html><body>502 Bad Gateway</body></html>' },
     })
-    expect(getErrorMessages(error)).toEqual(['Error: Request failed with status code 502'])
+    expect(getErrorMessages(badGateway)).toEqual(['Something went wrong. Please try again.'])
+
+    const uriTooLong = new AxiosError('Request failed with status code 414', 'ERR_BAD_REQUEST')
+    uriTooLong.response = { status: 414, data: '<html><head><title>414 Request-URI Too Large</title></head></html>' } as never
+    expect(getErrorMessage(uriTooLong)).toBe('Something went wrong. Please try again.')
   })
 
   it('uses the message field when there is no error bag', () => {
@@ -51,9 +55,9 @@ describe('getErrorMessages', () => {
     expect(getErrorMessages(responseError({ error: 'Forbidden' }, 403))).toEqual(['Forbidden'])
   })
 
-  it('falls back to the error itself for an unknown shape', () => {
-    const error = responseError({})
-    expect(getErrorMessages(error)).toEqual([String(error)])
+  it('gives the generic message for a body without a message', () => {
+    expect(getErrorMessages(responseError({}))).toEqual(['Something went wrong. Please try again.'])
+    expect(getErrorMessages(responseError(null, 500))).toEqual(['Something went wrong. Please try again.'])
   })
 })
 

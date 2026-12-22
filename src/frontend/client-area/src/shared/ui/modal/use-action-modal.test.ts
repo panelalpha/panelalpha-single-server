@@ -88,6 +88,23 @@ describe('useActionModal', () => {
     expect(api.persistent.value).toBe(false)
   })
 
+  it('runs the handler once when the button is pressed again while its request runs (a double click)', async () => {
+    let finish: () => void = () => undefined
+    const run = vi.fn(() => new Promise<void>(resolve => {
+      finish = resolve
+    }))
+    const api = create({ 'mass-delete': { run } })
+    api.open(modal('mass-delete'), null)
+
+    const first = api.onButton('submit')
+    const second = api.onButton('submit')
+    finish()
+    await Promise.all([first, second])
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(api.submitting.value).toBe(false)
+  })
+
   it('does not go busy for a handler with busy: false (legacy suspend)', async () => {
     const run = vi.fn()
     const api = create({ suspend: { run, busy: false } })

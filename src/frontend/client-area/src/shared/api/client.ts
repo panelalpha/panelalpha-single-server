@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { sanitizeInternalPath } from '@/shared/session/login-redirect'
+import { currentPageUser, PAGE_USER_CHANGED, PAGE_USER_HEADER } from '@/shared/session/page-user'
 import { clearLoggedInFlag } from '@/shared/session/session.gate'
 import { socialCallbackPathPattern } from '@/shared/session/social-callback-path'
 import { rewriteResourcePath } from './resource-paths'
@@ -21,6 +22,10 @@ export function apiBaseUrl (): string {
 api.interceptors.request.use(config => {
   if (config.url) {
     config.url = rewriteResourcePath(config.url)
+  }
+  const pageUser = currentPageUser()
+  if (pageUser !== null) {
+    config.headers.set(PAGE_USER_HEADER, String(pageUser))
   }
   return config
 })
@@ -90,6 +95,11 @@ api.interceptors.response.use(
           : '/'
         assignOnce(`/login?redirect=${encodeURIComponent(safePath)}`)
       }
+    }
+
+    if (error.response?.status === 409 && error.response.data?.code === PAGE_USER_CHANGED) {
+      // The path may name the previous user's project, so the page starts over at the root.
+      assignOnce('/')
     }
 
     return Promise.reject(error)

@@ -679,8 +679,8 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
 
 exports[`button consumers keep their wiring (kit-button-rest) > src/views/projects/project/advanced/git/GitView.vue 1`] = `
 [
-  ":disabled="syncActionsDisabled" :loading="submitting.push" @click="pushFromCard" v-if="!remoteAhead" | heading.instance.advanced.git.drift.push",
-  ":disabled="syncActionsDisabled" :loading="submitting.pull" @click="pullFromCard" v-else | heading.instance.advanced.git.drift.pullFirst",
+  ":disabled="syncActionsDisabled" :loading="submitting.push" @click="pushFromCard" v-if="driftPushable" | heading.instance.advanced.git.drift.push",
+  ":disabled="syncActionsDisabled" :loading="submitting.pull" @click="pullFromCard" v-else-if="remoteAhead" | heading.instance.advanced.git.drift.pullFirst",
   ":disabled="syncActionsDisabled" :loading="submitting.revert" @click="revertFromDrift" | heading.instance.advanced.git.drift.revert",
   ":disabled="actionsDisabled" :loading="submitting.ignoreDrift" @click="ignoreDrift" class="git-text-btn git-btn-32" | heading.instance.advanced.git.drift.ignore",
   ":disabled="actionsDisabled" :loading="submitting.repair" @click="repairLocalRepository" | heading.instance.advanced.git.localRepoMissing.repair",
@@ -758,9 +758,9 @@ exports[`button consumers keep their wiring (kit-button-rest) > src/views/projec
   ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))"",
   ":aria-label="t('button.restoreBackup')" @click="emit('action-button-restore', asRow(row))"",
   ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" v-if="!(usesOwnBackupSystem && asRow(row).type !== 'Manual')"",
-  "@click="emit('action-button-repeat', asRow(row))" class="try-again ml-3" data-testid="backups-row-retry" v-if="asyncView(row)?.failed" | button.try",
-  ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))" class="ml-2" data-testid="backups-row-failed-download" v-if="asyncView(row)?.downloadable"",
-  ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" data-testid="backups-row-failed-delete" v-if="asyncView(row)?.deletable && !(usesOwnBackupSystem && asRow(row).type !== 'Manual')"",
+  "@click="emit('action-button-repeat', asRow(row))" class="try-again ml-3" data-testid="backups-row-retry" v-if="!readOnly && asyncView(row)?.failed" | button.try",
+  ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))" class="ml-2" data-testid="backups-row-failed-download" v-if="!readOnly && asyncView(row)?.downloadable"",
+  ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" data-testid="backups-row-failed-delete" v-if="!readOnly && asyncView(row)?.deletable && !(usesOwnBackupSystem && asRow(row).type !== 'Manual')"",
   ":aria-label="t('button.backup.download')" @click="emit('action-button-download', asRow(row))" data-testid="backups-mobile-download"",
   ":aria-label="t('button.restoreBackup')" @click="emit('action-button-restore', asRow(row))" data-testid="backups-mobile-restore"",
   ":aria-label="t('button.deleteBackup')" @click="emit('action-button-delete', asRow(row))" data-testid="backups-mobile-delete"",

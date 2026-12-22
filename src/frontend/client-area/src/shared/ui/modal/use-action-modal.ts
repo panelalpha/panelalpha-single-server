@@ -98,6 +98,10 @@ export function useActionModal<T, M extends ActionModal = ActionModal> (handlers
     if (!handler) {
       return
     }
+    // A second click lands while the dialog still validates its form, before it shows the request running.
+    if (busy.value) {
+      return
+    }
 
     const tracksBusy = handler.busy !== false
     const activeLoading = current.props.loadingMode === 'active'

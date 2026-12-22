@@ -33,6 +33,18 @@ describe('DataIteratorSearch', () => {
     wrapper.unmount()
   })
 
+  it('caps the term at 255 characters, which the list endpoints accept', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountKit(DataIteratorSearch, { props: { modelValue: '' } })
+    const input = wrapper.get('input')
+    expect(input.attributes('maxlength')).toBe('255')
+
+    await input.setValue('a'.repeat(10_000))
+    vi.advanceTimersByTime(300)
+    expect(wrapper.emitted('update:modelValue')).toEqual([['a'.repeat(255)]])
+    wrapper.unmount()
+  })
+
   it('debounces per instance, not through a shared timer', async () => {
     // Plan: 300 ms debounce per instance (legacy shared one lodash debounce across instances)
     vi.useFakeTimers()

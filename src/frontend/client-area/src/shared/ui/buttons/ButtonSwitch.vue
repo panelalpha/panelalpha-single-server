@@ -11,11 +11,14 @@
       kind="toggle"
       :loading="loading"
       :model-value="modelValue"
+      readonly
     />
   </div>
 </template>
 
 <script lang="ts" setup>
+  // A click reaches the consumer through the container; the switch only shows `modelValue`. `readonly` keeps an
+  // activation of the input itself (a click on it, Space) from turning it while the consumer ignores that click.
   import AppSwitch from '@/shared/ui/buttons/AppSwitch.vue'
 
   defineProps<{

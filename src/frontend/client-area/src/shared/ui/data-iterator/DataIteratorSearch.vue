@@ -11,6 +11,7 @@
           class="full-width-input"
           :class="open ? 'full-width-input--open' : ''"
           hide-details
+          :maxlength="SEARCH_TERM_MAX_LENGTH"
           :model-value="text"
           :placeholder="placeholder ?? t('form.placeholder.search')"
           prepend-inner-icon=""
@@ -32,6 +33,7 @@
       <v-text-field
         :aria-label="ariaLabel"
         hide-details
+        :maxlength="SEARCH_TERM_MAX_LENGTH"
         :model-value="text"
         :placeholder="placeholder ?? t('form.placeholder.search')"
         prepend-inner-icon=""
@@ -55,6 +57,7 @@
   import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
   import { useDisplay } from 'vuetify'
   import { ClickOutside } from 'vuetify/directives'
+  import { capSearchTerm, SEARCH_TERM_MAX_LENGTH } from './search-term'
 
   const props = withDefaults(defineProps<{
     fullWidthSearch?: boolean
@@ -94,7 +97,7 @@
 
   // Per-instance 300 ms trailing debounce (legacy `_.debounce(..., 300)`).
   function debounceSearchInput (value: string | null): void {
-    text.value = value ?? ''
+    text.value = capSearchTerm(value)
     clearTimeout(timer)
     timer = setTimeout(() => {
       model.value = text.value

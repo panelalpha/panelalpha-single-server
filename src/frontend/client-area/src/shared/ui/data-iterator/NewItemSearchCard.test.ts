@@ -39,6 +39,18 @@ describe('NewItemSearchCard', () => {
     wrapper.unmount()
   })
 
+  it('caps the term at 255 characters, which the search URL still carries', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountKit(NewItemSearchCard, { props: { modelValue: '', tags } })
+    const input = wrapper.get('input')
+    expect(input.attributes('maxlength')).toBe('255')
+
+    await input.setValue('a'.repeat(10_000))
+    vi.advanceTimersByTime(300)
+    expect(wrapper.emitted('update:model-value')).toEqual([['a'.repeat(255)]])
+    wrapper.unmount()
+  })
+
   it('emits a tag at once, without the debounce, and drops a pending typed term', async () => {
     // The chip emits straight away.
     vi.useFakeTimers()

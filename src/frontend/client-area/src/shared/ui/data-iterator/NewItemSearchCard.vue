@@ -7,6 +7,7 @@
       ref="input"
       class="full-width-input w-100"
       hide-details
+      :maxlength="SEARCH_TERM_MAX_LENGTH"
       :model-value="text"
       :placeholder="placeholder"
       prepend-inner-icon=""
@@ -44,6 +45,7 @@
   // autofocus looked the input up with a global `document.querySelector('.focus-input input')`; here the field is a template ref.
   // The title and the placeholder come from the host (its i18n keys), the card has no translations of its own.
   import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+  import { capSearchTerm, SEARCH_TERM_MAX_LENGTH } from './search-term'
 
   export interface NewItemSearchTag {
     label: string
@@ -88,7 +90,7 @@
   }
 
   function debounceSearchInput (value: string | null): void {
-    text.value = value ?? ''
+    text.value = capSearchTerm(value)
     clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
       emit('update:model-value', text.value)
