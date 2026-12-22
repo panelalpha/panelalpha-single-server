@@ -28,7 +28,7 @@ final class WpAutoUpdateSetTool extends RouteTool
                 'type' => 'object',
                 'properties' => [
                     'name' => self::projectName(),
-                    'auto_update' => ['type' => 'integer', 'enum' => [0, 1, 2], 'description' => 'Core updates: 0 none, 1 minor versions, 2 all versions.'],
+                    'auto_update' => ['type' => 'integer', 'enum' => [0, 1, 2], 'description' => 'Core updates: 0 none, 1 all versions (major ones included), 2 minor versions only.'],
                     'auto_update_plugins' => ['type' => 'integer', 'enum' => [0, 1], 'description' => '1 to update plugins on their own.'],
                     'auto_update_themes' => ['type' => 'integer', 'enum' => [0, 1], 'description' => '1 to update themes on their own.'],
                 ],

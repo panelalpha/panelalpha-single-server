@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools;
 
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 
@@ -40,6 +41,7 @@ final class TaskLogListTool extends TaskTool
         $afterId = max(0, Payload::int($call->arguments['after_id'] ?? null) ?? 0);
 
         $page = $this->tasks($project)->logs(Payload::int($task['id'] ?? null) ?? 0, $afterId);
+        $page['lines'] = EngineText::logLinesForClient($page['lines']);
 
         return NativeAnswer::ofProject(['id' => $task['id'] ?? null, 'status' => $task['status'] ?? null, ...$page], $project);
     }

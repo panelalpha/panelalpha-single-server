@@ -67,6 +67,8 @@ final class ClientAreaApiRoutes
         'two-factor.qr-code' => self::SIGN_IN,
         'two-factor.recovery-codes' => self::SIGN_IN,
         'two-factor.recovery-codes.store' => self::SIGN_IN,
+        'two-factor.recovery-codes.pending' => self::SIGN_IN,
+        'two-factor.recovery-codes.pending.store' => self::SIGN_IN,
         'two-factor.secret-key' => self::SIGN_IN,
         'user-password.update' => self::SIGN_IN,
         'account.email_update' => self::SIGN_IN,

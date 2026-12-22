@@ -17,6 +17,8 @@ final class WpThemeDeleteTool extends RouteTool
 
     public const string ACCESS = 'write';
 
+    public const array MULTI_SEGMENT = ['theme'];
+
     public const bool DELETES = true;
 
     public static function definition(): array

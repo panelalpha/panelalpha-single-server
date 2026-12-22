@@ -67,6 +67,25 @@ final class ToolArgumentsTest extends TestCase
         $this->assertSame(['name' => 'alice', 'id' => 1], ToolArguments::checked(self::SCHEMA, ['name' => 'alice', 'id' => 1, 'mode' => null, 'args' => null], 'demo'));
     }
 
+    public function test_a_required_argument_whose_schema_takes_null_may_be_null(): void
+    {
+        $schema = [
+            'type' => 'object',
+            'properties' => ['domain' => ['type' => ['string', 'null']], 'label' => ['type' => 'string']],
+            'required' => ['domain', 'label'],
+        ];
+
+        $this->assertSame(['domain' => null, 'label' => 'a'], ToolArguments::checked($schema, ['domain' => null, 'label' => 'a'], 'demo'));
+
+        // Left out, or null where the schema takes none, it is still missing.
+        try {
+            ToolArguments::checked($schema, ['label' => null], 'demo');
+            $this->fail('A missing argument was taken.');
+        } catch (UserApiRefusal $refusal) {
+            $this->assertSame('Pass `domain` to call demo. Pass `label` to call demo.', $refusal->getMessage());
+        }
+    }
+
     public function test_every_misfit_is_named_in_one_refusal(): void
     {
         try {

@@ -2,16 +2,20 @@
 
 namespace PanelAlpha\ClientArea\UserApi;
 
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
+use Normalizer;
 use PanelAlpha\ApiKeys\Abilities;
 use PanelAlpha\ApiKeys\ApiKeys;
 use PanelAlpha\ApiKeys\ExpiresIn;
 use PanelAlpha\ClientArea\Contracts\PanelUser;
+use PanelAlpha\ClientArea\Contracts\UserApiPolicy;
+use PanelAlpha\ClientArea\McpOAuth\McpOAuthRelease;
 use PanelAlpha\ClientArea\Models\UserApiToken;
 use PanelAlpha\ClientArea\Support\Payload;
 
@@ -43,7 +47,14 @@ final class UserApiTokens
     /** Another create of the same kind still held the lock after {@see CREATE_WAIT_SECONDS}. */
     public const string CREATE_BUSY = 'Another key of this kind is being created. Try again in a moment.';
 
-    public function __construct(private readonly ApiKeys $keys) {}
+    /** The user was archived while the create waited for its turn. */
+    public const string USER_INACTIVE = 'This account can no longer make keys.';
+
+    public function __construct(
+        private readonly ApiKeys $keys,
+        private readonly McpOAuthRelease $oauth,
+        private readonly UserApiPolicy $policy,
+    ) {}
 
     /**
      * The user's keys of a kind (null: both), oldest first.
@@ -76,15 +87,12 @@ final class UserApiTokens
      */
     public function create(PanelUser $user, string $kind, string $name, ?array $permissions, ?string $expiresIn, ?array $projects = null, ?string $oauthClientId = null): array
     {
-        // A key an OAuth approval makes is not counted, so it need not wait for the count.
-        if ($oauthClientId !== null) {
-            return $this->issueCounted($user, $kind, $name, $permissions, $expiresIn, $projects, $oauthClientId);
-        }
-
+        // A key an OAuth approval makes is not counted, but it waits too: a
+        // create must not slip in beside {@see revokeAllOf()}.
         try {
             /** @var array<string, mixed> $key */
-            $key = Cache::lock(self::CREATE_LOCK.Payload::string($user->getAuthIdentifier()).':'.$kind, 30)
-                ->block(self::CREATE_WAIT_SECONDS, fn (): array => $this->issueCounted($user, $kind, $name, $permissions, $expiresIn, $projects, null));
+            $key = self::createLock($user, $kind)
+                ->block(self::CREATE_WAIT_SECONDS, fn (): array => $this->issueCounted($user, $kind, $name, $permissions, $expiresIn, $projects, $oauthClientId));
 
             return $key;
         } catch (LockTimeoutException) {
@@ -93,7 +101,8 @@ final class UserApiTokens
     }
 
     /**
-     * {@see create()} once it is this create's turn: the count, then the key.
+     * {@see create()} once it is this create's turn: the user is still
+     * active, the count, then the key.
      *
      * @param  list<string>|null  $permissions
      * @param  list<string>|null  $projects
@@ -101,6 +110,7 @@ final class UserApiTokens
      */
     private function issueCounted(PanelUser $user, string $kind, string $name, ?array $permissions, ?string $expiresIn, ?array $projects, ?string $oauthClientId): array
     {
+        $this->assertStillActive($user);
         $live = self::live($user, $kind)->madeByOAuth(false)->count();
         if ($oauthClientId === null && $live >= self::MAX_PER_KIND) {
             throw ValidationException::withMessages(['name' => ['You already have '.self::MAX_PER_KIND.' tokens of this kind; revoke or delete one first.']]);
@@ -123,21 +133,33 @@ final class UserApiTokens
     }
 
     /**
-     * A name one of the user's working keys of the kind has, compared trimmed
-     * and in any case: the name is the only handle the key list, the revoke
-     * picker and the activity log show. A key an OAuth client's approval
-     * makes is named after the client, so it is not refused.
+     * A name one of the user's working keys of the kind has, compared as the
+     * lists show it ({@see shownAs()}): the name is the only handle the key
+     * list, the revoke picker and the activity log show. A key an OAuth
+     * client's approval makes is named after the client, so it is not refused.
      *
      * @throws ValidationException
      */
     private static function refuseTakenName(PanelUser $user, string $kind, string $name): void
     {
-        $wanted = mb_strtolower(trim($name));
+        $wanted = self::shownAs($name);
         $taken = self::live($user, $kind)->pluck('name')
-            ->contains(static fn (mixed $other): bool => mb_strtolower(trim(Payload::string($other))) === $wanted);
+            ->contains(static fn (mixed $other): bool => self::shownAs(Payload::string($other)) === $wanted);
         if ($taken) {
             throw ValidationException::withMessages(['name' => [Payload::string(__('client-area::general.api_key_name_taken', ['name' => trim($name)]))]]);
         }
+    }
+
+    /**
+     * Two names that differ only in case, in the width or number of their
+     * spaces, or in how an accent is encoded cannot be told apart in a list.
+     */
+    private static function shownAs(string $name): string
+    {
+        $spaced = trim(preg_replace('/\p{Z}+/u', ' ', $name) ?? $name);
+        $composed = Normalizer::normalize($spaced, Normalizer::FORM_C);
+
+        return mb_strtolower($composed === false ? $spaced : $composed);
     }
 
     /**
@@ -153,12 +175,21 @@ final class UserApiTokens
     }
 
     /**
+     * Change the operations or tools a key may call. A key an OAuth client's
+     * approval made keeps the access chosen on the consent page, as it keeps
+     * its projects ({@see updateProjects()}).
+     *
      * @param  list<string>|null  $permissions
      * @return array<string, mixed>
+     *
+     * @throws ValidationException for a key an OAuth client's approval made
      */
     public function updatePermissions(PanelUser $user, int $id, ?array $permissions): array
     {
         $token = $this->changeable($user, $id);
+        if ($token->oauth_client_id !== null) {
+            throw ValidationException::withMessages(['permissions' => ['This token belongs to an OAuth connection: choose what it may do when you connect the client again.']]);
+        }
         $this->keys->updateAbilities($token, static fn (Abilities $abilities): Abilities => self::limited($abilities, $token->kind, $permissions));
 
         return self::present($token->refresh());
@@ -187,44 +218,67 @@ final class UserApiTokens
     }
 
     /**
+     * Revoke a key. A key an OAuth client's approval made ends its connection
+     * at once ({@see endConnection()}).
+     *
      * @return array<string, mixed>
      */
     public function revoke(PanelUser $user, int $id): array
     {
         $token = $this->find($user, $id);
         $this->keys->revoke($token);
+        $this->endConnection($token);
 
         return self::present($token);
     }
 
     /**
+     * Delete a key, ending its OAuth connection as {@see revoke()} does.
+     *
      * @return array{id: int}
      */
     public function delete(PanelUser $user, int $id): array
     {
         $token = $this->find($user, $id);
         $token->delete();
+        $this->endConnection($token);
 
         return ['id' => $token->id];
     }
 
     /**
-     * Revoke every key of the user (the user is archived).
+     * Revoke every key of the user (the user is archived), and end their
+     * OAuth connections.
      */
     public function revokeAllOf(PanelUser $user): void
     {
-        UserApiToken::query()
+        self::whileNoKeyIsMade($user, static fn () => UserApiToken::query()
             ->ofUser($user->getAuthIdentifier())
             ->whereNull('revoked_at')
-            ->update(['revoked_at' => Carbon::now()]);
+            ->update(['revoked_at' => Carbon::now()]));
+        $this->oauth->releaseAllOf(Payload::int($user->getAuthIdentifier()) ?? 0);
     }
 
     /**
-     * Delete every key of the user (the user is deleted).
+     * Delete every key of the user (the user is deleted), and end their
+     * OAuth connections.
      */
     public function deleteAllOf(PanelUser $user): void
     {
         UserApiToken::query()->ofUser($user->getAuthIdentifier())->delete();
+        $this->oauth->releaseAllOf(Payload::int($user->getAuthIdentifier()) ?? 0);
+    }
+
+    /**
+     * End the OAuth connection a key stands for: its Passport tokens could
+     * otherwise still refresh, and Passport would take the client as still
+     * approved and skip the consent page.
+     */
+    private function endConnection(UserApiToken $token): void
+    {
+        if ($token->oauth_client_id !== null) {
+            $this->oauth->release($token->oauth_client_id, $token->user_id);
+        }
     }
 
     /**
@@ -313,6 +367,52 @@ final class UserApiTokens
         }
 
         return $kind === UserApiKind::MCP ? $abilities->withTools($permissions) : $abilities->withOperations($permissions);
+    }
+
+    /**
+     * The lock a user's creates of one kind take turns under ({@see CREATE_LOCK}).
+     */
+    private static function createLock(PanelUser $user, string $kind): Lock
+    {
+        return Cache::lock(self::CREATE_LOCK.Payload::string($user->getAuthIdentifier()).':'.$kind, 30);
+    }
+
+    /**
+     * Run `$step` holding the create locks of every kind, so a create already
+     * under way has made its key first. A lock still held after
+     * {@see CREATE_WAIT_SECONDS} does not stop the step.
+     */
+    private static function whileNoKeyIsMade(PanelUser $user, callable $step): void
+    {
+        $held = [];
+        foreach (UserApiKind::ALL as $kind) {
+            $lock = self::createLock($user, $kind);
+            try {
+                $lock->block(self::CREATE_WAIT_SECONDS);
+                $held[] = $lock;
+            } catch (LockTimeoutException) {
+                // The create that holds it checks the user again when it runs.
+            }
+        }
+        try {
+            $step();
+        } finally {
+            foreach ($held as $lock) {
+                $lock->release();
+            }
+        }
+    }
+
+    /**
+     * A create that waited its turn while the user was archived makes no key:
+     * the archive's revoke of every key could not see it.
+     */
+    private function assertStillActive(PanelUser $user): void
+    {
+        $current = $user instanceof Model ? $user->newQuery()->find($user->getKey()) : $user;
+        if (! $current instanceof PanelUser || ! $this->policy->active($current)) {
+            abort(403, self::USER_INACTIVE);
+        }
     }
 
     private function find(PanelUser $user, int $id): UserApiToken

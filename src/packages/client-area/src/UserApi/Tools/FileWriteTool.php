@@ -28,7 +28,7 @@ final class FileWriteTool extends FileManagerTool
                 'type' => 'object',
                 'properties' => [
                     'name' => self::projectName(),
-                    'path' => self::path('The directory, from the project\'s home directory; leave it out for the home directory itself.'),
+                    'path' => self::path(self::WRITE_DIRECTORY),
                     'file' => ['type' => 'string', 'description' => 'The file\'s name in that directory.'],
                     'content' => ['type' => 'string', 'description' => 'The whole text of the file.'],
                 ],
@@ -42,7 +42,7 @@ final class FileWriteTool extends FileManagerTool
     {
         return ['content' => 'multipart/form-data', 'properties' => [
             'disk' => self::disk(),
-            'path' => self::path('The directory, from the project\'s home directory; leave it out for the home directory itself.'),
+            'path' => self::path(self::WRITE_DIRECTORY),
             'name' => ['type' => 'string', 'description' => 'The file\'s name in that directory.'],
             'file' => ['type' => 'string', 'format' => 'binary', 'description' => 'The file\'s whole new content, as an uploaded file.'],
             'mtime' => ['type' => 'integer', 'description' => 'The file\'s modification time (Unix seconds) when you read it: a file changed since is not written and the answer is 409.'],

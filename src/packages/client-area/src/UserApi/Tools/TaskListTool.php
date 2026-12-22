@@ -69,6 +69,6 @@ final class TaskListTool extends TaskTool
 
         $list = $this->tasks($project)->list($filters);
 
-        return NativeAnswer::ofProject(['tasks' => $list['tasks'], 'page' => $filters['page'] ?? 1, 'last_page' => $list['last_page'], 'total' => $list['total']], $project);
+        return NativeAnswer::ofProject(['tasks' => array_map(self::forClient(...), $list['tasks']), 'page' => $filters['page'] ?? 1, 'last_page' => $list['last_page'], 'total' => $list['total']], $project);
     }
 }

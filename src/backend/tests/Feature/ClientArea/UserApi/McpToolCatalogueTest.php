@@ -46,8 +46,8 @@ final class McpToolCatalogueTest extends TestCase
     {
         $catalogue = new McpToolCatalogue;
 
-        // The route only refuses until the Engine can change the access type,
-        // so an agent must not be offered a tool that always fails.
+        // On an Engine the route only refuses, so an agent must not be offered
+        // a tool that fails on every project but a WP Cloud site.
         $this->assertNull($catalogue->classOf('sftp_access_type_set'));
         $this->assertNotContains('client-area.hosting.sftp.set_access_type', $catalogue->routes());
     }

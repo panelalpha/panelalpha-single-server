@@ -10,6 +10,7 @@ use PanelAlpha\ClientArea\Contracts\PanelUser;
 use PanelAlpha\ClientArea\Http\Requests\RefusesUnknownFields;
 use PanelAlpha\ClientArea\Mcp\McpProjectScope;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\VisibleName;
 use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\UserApiCatalogue;
 use PanelAlpha\ClientArea\UserApi\UserApiKind;
@@ -26,14 +27,24 @@ final class UserApiTokenStoreRequest extends FormRequest
     use LimitsToProjects, RefusesUnknownFields;
 
     /**
-     * Control and format characters (text direction, zero-width, soft hyphen, byte order mark, tag characters
-     * outside a subdivision flag, a zero-width joiner outside an emoji sequence) and the fillers that draw nothing
-     * (combining grapheme joiner, Hangul fillers) in a key's name: the name is the only handle the key list, the
-     * revoke picker and the activity log show, and such a name shows blank or like another key's.
+     * Where a zero-width joiner or non-joiner changes what is drawn: between Arabic-script letters (Persian), after
+     * an Indic virama, and, for the joiner, inside an emoji sequence.
      */
-    public const string UNSHOWABLE = '/[\p{Cc}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}]'
-        .'|(?![\x{200D}\x{E0020}-\x{E007F}])\p{Cf}'
-        .'|(?<![\p{So}\p{Sk}\x{FE0F}])\x{200D}|\x{200D}(?!\p{So})'
+    private const string JOINS = '(?<=\p{Arabic}).\p{Arabic}'
+        .'|(?<=[\x{094D}\x{09CD}\x{0A4D}\x{0ACD}\x{0B4D}\x{0BCD}\x{0C4D}\x{0CCD}\x{0D4D}\x{0DCA}\x{1039}\x{17D2}]).'
+        .'|(?<=[\p{So}\p{Sk}\x{FE0F}])\x{200D}\p{So}';
+
+    /**
+     * Control and format characters (text direction, zero-width, soft hyphen, byte order mark, tag characters
+     * outside a subdivision flag, a joiner that joins nothing), line and paragraph separators, a variation selector
+     * after a letter that has no variants, and the fillers that draw nothing (combining grapheme joiner, Hangul
+     * fillers, Braille blank) in a key's name: the name is the only handle the key list, the revoke picker and the
+     * activity log show, and such a name shows blank or like another key's.
+     */
+    public const string UNSHOWABLE = '/[\p{Cc}\p{Zl}\p{Zp}\x{034F}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]'
+        .'|(?![\x{200C}\x{200D}\x{E0020}-\x{E007F}])\p{Cf}'
+        .'|(?!'.self::JOINS.')[\x{200C}\x{200D}]'
+        .'|(?<=[\p{Latin}\p{Greek}\p{Cyrillic}])[\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]'
         .'|(?<![\x{1F3F4}\x{E0020}-\x{E007E}])[\x{E0020}-\x{E007F}]/u';
 
     public function authorize(UserApiAccess $access): bool
@@ -69,7 +80,7 @@ final class UserApiTokenStoreRequest extends FormRequest
     {
         return [
             'kind' => ['required', 'string', Rule::in(UserApiKind::ALL)],
-            'name' => ['required', 'string', 'max:255', 'not_regex:'.self::UNSHOWABLE],
+            'name' => ['required', 'string', 'max:255', VisibleName::strict()],
             'expires_in' => ['sometimes', 'nullable', 'string', 'max:16', ExpiresIn::RULE, ExpiresIn::notTooLong()],
             ...UserApiPermissionRules::rules('sometimes', $catalogue->names($this->kind())),
             ...UserApiProjectRules::rules($this->panelUser(), $scope),

@@ -29,7 +29,7 @@ final class ProjectStagingTool extends RouteTool
                 'properties' => [
                     'name' => self::projectName(),
                     'protocol' => ['type' => 'string', 'enum' => ['https://', 'http://'], 'description' => 'The staging site\'s protocol.'],
-                    'domain' => ['type' => 'string', 'maxLength' => 255, 'description' => 'The domain the staging copy runs on; leave it out for the default.'],
+                    'domain' => ['type' => 'string', 'maxLength' => 255, 'description' => 'The domain the staging copy runs on; leave it out for the default. Required when the plan puts staging copies on a fixed domain: a name below that domain.'],
                     'dir' => ['type' => 'string', 'pattern' => '^[A-Za-z0-9_-]+$', 'description' => 'A directory under that domain: letters, digits, `_` and `-`.'],
                 ],
                 'required' => ['name'],

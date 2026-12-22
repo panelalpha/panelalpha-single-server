@@ -6,6 +6,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use PanelAlpha\ApiKeys\Gate\ApiKeyGate;
 use PanelAlpha\ClientArea\Contracts\PanelUser;
 use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
 use PanelAlpha\ClientArea\Models\UserApiToken;
@@ -14,6 +15,8 @@ use PanelAlpha\ClientArea\UserApi\Tools\McpTool;
 use PanelAlpha\ClientArea\UserApi\Keys\ClientAreaApiRoutes;
 use PanelAlpha\ClientArea\UserApi\Tools\McpToolCatalogue;
 use PanelAlpha\ClientArea\UserApi\Tools\ToolArguments;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
+use PanelAlpha\EngineClient\DownEngines;
 use stdClass;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -119,6 +122,7 @@ final class McpRouter
         private readonly UserApiActivity $activity,
         private readonly UserApiFirewall $firewall,
         private readonly ClientAreaApiRoutes $routes,
+        private readonly EngineResolver $engines,
     ) {}
 
     /**
@@ -147,7 +151,7 @@ final class McpRouter
     {
         $found = $this->caller($request);
         if ($found === null) {
-            return self::unauthenticated();
+            return $this->refusedCaller($request);
         }
         $turnedOff = $this->turnedOff($request, $found['token'], $found['user'], $request->attributes->get(self::IN_PANEL) !== true);
         if ($turnedOff !== null) {
@@ -212,7 +216,7 @@ final class McpRouter
     {
         $found = $this->caller($request);
         if ($found === null) {
-            return self::unauthenticated();
+            return $this->refusedCaller($request);
         }
         $turnedOff = $this->turnedOff($request, $found['token'], $found['user'], true);
         if ($turnedOff !== null) {
@@ -255,6 +259,31 @@ final class McpRouter
         return $oauth !== null
             ? $this->access->of($oauth)
             : $this->access->authenticate($request->bearerToken(), UserApiKind::MCP);
+    }
+
+    /**
+     * The 401 of a call with no usable key. A revoked or expired key of the
+     * user's own is logged as the REST gate logs it, so its owner sees the call.
+     */
+    private function refusedCaller(Request $request): JsonResponse
+    {
+        $key = self::keyOfCall($request);
+        if ($key !== null && ! $key->isUsable()) {
+            $this->activity->recordMcpRefusal($request, $key, ApiKeyGate::REVOKED);
+        }
+
+        return self::unauthenticated();
+    }
+
+    /**
+     * The user MCP key a call names, whatever its state: an OAuth connection's,
+     * else the bearer's when its secret matches; null for any other bearer.
+     */
+    public static function keyOfCall(Request $request): ?UserApiToken
+    {
+        $key = self::oauthToken($request) ?? UserApiTokens::keyOf($request->bearerToken());
+
+        return $key?->kind === UserApiKind::MCP ? $key : null;
     }
 
     /** The OAuth connection's key the request comes in with ({@see self::OAUTH_TOKEN}), or null. */
@@ -387,9 +416,19 @@ final class McpRouter
     private function runPanelTool(UserApiToken $token, PanelUser $user, string $class, array $arguments): McpToolOutcome
     {
         $this->access->assertPermitted($token, Payload::string($class::NAME));
-        $answer = $this->runner->answer($token, $user, $class, $arguments, UserApiKind::MCP);
+        $run = fn (): NativeAnswer => $this->runner->answer($token, $user, $class, $arguments, UserApiKind::MCP);
+        $answer = $this->sharesWorkersAcrossServers() ? DownEngines::failFast($run) : $run();
 
         return McpToolOutcome::json(['status' => $answer->status, 'data' => $answer->data], $answer->status >= 400, $answer->engineId, $answer->project);
+    }
+
+    /**
+     * `/mcp` has a few workers of its own for every server, so calls to one that
+     * is down must not hold up another's. With one server there is no other.
+     */
+    private function sharesWorkersAcrossServers(): bool
+    {
+        return count($this->engines->engineIds()) > 1;
     }
 
     /**

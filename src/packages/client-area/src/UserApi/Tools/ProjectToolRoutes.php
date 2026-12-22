@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools;
 
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Http\Controllers\UserApi\ProjectToolController;
@@ -49,6 +50,8 @@ final class ProjectToolRoutes
      */
     public const string ACTIVITY = 'user.instance.tool';
 
+    public const string JSON_ONLY = 'Send the arguments as a JSON body (Content-Type: application/json).';
+
     /**
      * @param  list<class-string<McpTool>>  $classes  every class with a route of its own is registered; the others are left out
      */
@@ -77,20 +80,42 @@ final class ProjectToolRoutes
     }
 
     /**
+     * The activity a write of a tool with a route of its own logs; null for a
+     * tool that runs a Client Area route, which logs its own.
+     *
+     * @param  class-string<McpTool>  $class
+     */
+    public static function activityOf(string $class): ?string
+    {
+        if (self::uriOf($class) === null) {
+            return null;
+        }
+
+        return is_subclass_of($class, AccountEngineTool::class) ? self::SERVER_ACTIVITY : self::ACTIVITY;
+    }
+
+    /**
      * A tool route's JSON body as the client sent it, so a REST call passes
      * the arguments an MCP call passes: the global TrimStrings and
      * ConvertEmptyStringsToNull middleware would turn an empty `replacement`
      * of `wp_search_replace` into a missing one and trim a search's edge spaces.
      *
+     * A body that is not JSON is refused rather than read as no arguments.
+     *
      * @return array<string, mixed>
+     *
+     * @throws HttpResponseException 415 for a body that is not JSON
      */
     public static function body(Request $request): array
     {
-        if (! $request->isJson()) {
-            return [];
+        if ($request->isJson()) {
+            return Payload::object(json_decode($request->getContent(), true));
+        }
+        if ($request->getContent() !== '') {
+            throw new HttpResponseException(response()->json(['message' => self::JSON_ONLY], 415));
         }
 
-        return Payload::object(json_decode($request->getContent(), true));
+        return [];
     }
 
     /**

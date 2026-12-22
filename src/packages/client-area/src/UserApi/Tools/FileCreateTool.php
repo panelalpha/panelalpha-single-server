@@ -25,7 +25,7 @@ final class FileCreateTool extends FileManagerTool
                 'type' => 'object',
                 'properties' => [
                     'name' => self::projectName(),
-                    'path' => self::path('The directory, from the project\'s home directory; leave it out for the home directory itself.'),
+                    'path' => self::path(self::WRITE_DIRECTORY),
                     'file' => ['type' => 'string', 'description' => 'The new file\'s name.'],
                 ],
                 'required' => ['name', 'file'],

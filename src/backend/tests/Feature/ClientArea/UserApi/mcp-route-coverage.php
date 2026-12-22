@@ -26,6 +26,8 @@ return [
         'two-factor.qr-code' => $signIn,
         'two-factor.recovery-codes' => $signIn,
         'two-factor.recovery-codes.store' => $signIn,
+        'two-factor.recovery-codes.pending' => $signIn,
+        'two-factor.recovery-codes.pending.store' => $signIn,
         'two-factor.secret-key' => $signIn,
         'user-password.update' => $signIn,
         'account.email_update' => $signIn,
@@ -68,7 +70,7 @@ return [
         'client-area.instances.onboarding.themes' => 'The old /instances path of the route onboarding_theme_list runs.',
         'client-area.instances.ssl.detected_by_url' => 'The old /instances path of the route ssl_cert_detect_by_url runs.',
         'client-area.hosting.ssl.retry' => 'The same order as `client-area.hosting.ssl.order` (ssl_cert_request), which orders again after a failure.',
-        'client-area.hosting.sftp.set_access_type' => 'The Engine has no endpoint that changes the access type yet, so the route only refuses; it becomes a tool once the Engine can do it.',
+        'client-area.hosting.sftp.set_access_type' => 'No Engine can change the access type: only a WP Cloud site has one, so the route refuses everywhere else; it becomes a tool once the Engine can do it.',
         'client-area.hosting.ssl.eligibility' => 'The SSL dialog\'s check before Generate; ssl_cert_request itself answers the refusal, with its reason, to an agent.',
     ],
     'pending' => [

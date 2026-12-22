@@ -93,7 +93,7 @@ final class ToolArguments
                 $sent[$name] = $value;
             }
         }
-        $missing = array_values(array_filter(Payload::strings($schema['required'] ?? null), static fn (string $name): bool => ($arguments[$name] ?? null) === null));
+        $missing = array_values(array_filter(Payload::strings($schema['required'] ?? null), static fn (string $name): bool => ! self::given($schema, $arguments, $name)));
 
         self::checked(['type' => 'object', 'properties' => $shaped, 'required' => $missing], $sent, $tool, $projectName);
     }
@@ -138,7 +138,7 @@ final class ToolArguments
     private static function object(array $schema, array $value, string $at, array &$errors, string $tool, bool $projectName = false): array
     {
         foreach (Payload::strings($schema['required'] ?? null) as $name) {
-            if (($value[$name] ?? null) === null) {
+            if (! self::given($schema, $value, $name)) {
                 $errors[] = ($projectName && $at === '' && $name === 'name' ? "Pass the project's username as `name`" : 'Pass `'.self::name($at, $name).'`')
                     .($tool === '' ? '.' : ' to call '.$tool.'.');
             }
@@ -341,6 +341,23 @@ final class ToolArguments
     private static function types(array $schema): array
     {
         return Payload::strings(is_array($schema['type'] ?? null) ? $schema['type'] : [$schema['type'] ?? null]);
+    }
+
+    /**
+     * A required argument is given when it is sent; null counts only where its
+     * schema names the null type.
+     *
+     * @param  array<string, mixed>  $schema
+     * @param  array<array-key, mixed>  $value
+     */
+    private static function given(array $schema, array $value, string $name): bool
+    {
+        if (($value[$name] ?? null) !== null) {
+            return true;
+        }
+        $property = self::propertyOf($schema, $name);
+
+        return array_key_exists($name, $value) && $property !== null && in_array('null', self::types($property), true);
     }
 
     /**

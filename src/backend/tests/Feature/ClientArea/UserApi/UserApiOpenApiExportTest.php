@@ -34,6 +34,14 @@ final class UserApiOpenApiExportTest extends TestCase
         $this->assertNotContains('GET /user-api/openapi.json', $operations);
     }
 
+    public function test_a_server_tools_own_name_is_a_required_body_field(): void
+    {
+        $body = $this->exported(PlanFeatures::COMMUNITY)['paths']['/server/backup-containers']['post']['requestBody']['content']['application/json']['schema'];
+
+        $this->assertArrayHasKey('name', $body['properties']);
+        $this->assertContains('name', $body['required']);
+    }
+
     public function test_it_is_the_panels_plan_when_none_is_named_and_never_a_paid_one(): void
     {
         $this->assertSame(0, Artisan::call(OpenApiExportCommand::NAME));

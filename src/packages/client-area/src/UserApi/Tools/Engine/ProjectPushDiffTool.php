@@ -8,6 +8,7 @@ use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
 use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
+use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\UserApiRefusal;
 
 /**
@@ -18,7 +19,8 @@ use PanelAlpha\ClientArea\UserApi\UserApiRefusal;
  * project, named by its id, domain or username. The Engine takes the pair's
  * Engine username, which no client answer carries for a staging, and any
  * other project of the Engine with the panel's token: the pair is resolved
- * here and only its username is sent.
+ * here and only its username is sent. A token limited to some projects
+ * needs the pair among them too.
  */
 final class ProjectPushDiffTool extends EngineTool
 {
@@ -42,6 +44,9 @@ final class ProjectPushDiffTool extends EngineTool
         $pair = self::pairNamed($call, self::project($call), $target);
         if ($pair === null) {
             throw new UserApiRefusal(422, '`target` is not this project\'s staging or live project: pass the id, domain or username of the project it pushes to.');
+        }
+        if ($call->token !== null && ! UserApiAccess::reaches($call->token, (string) $pair->engine_username)) {
+            throw UserApiRefusal::forbidden(UserApiAccess::OUT_OF_REACH);
         }
 
         return parent::call($call->withArguments(['target' => (string) $pair->engine_username] + $call->arguments));

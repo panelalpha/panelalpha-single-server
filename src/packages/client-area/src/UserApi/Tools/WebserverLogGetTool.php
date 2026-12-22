@@ -19,7 +19,7 @@ final class WebserverLogGetTool extends RouteTool
      * pages stay put while the log grows. A page is a byte window, not a
      * number of lines. The PHP error log pages the same way.
      */
-    public const string PAGED = 'A page is about 16 KiB of the log (`window` bytes), page 1 the newest; the answer\'s `pages` counts them and `size` is the log\'s size in bytes that the pages are counted on.';
+    public const string PAGED = 'A page is about 16 KiB of the log (`window` bytes), page 1 the newest; the answer\'s `pages` counts them and `size` is the log\'s size in bytes that the pages are counted on. A line too long for one page is cut with `…` and goes on at the start of the next newer page.';
 
     public const string PAGE = 'A page of the log, from 1 (the newest); leave it out for the end of the log as one text.';
 

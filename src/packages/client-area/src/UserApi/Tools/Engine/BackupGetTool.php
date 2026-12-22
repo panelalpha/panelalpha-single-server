@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
+use PanelAlpha\ClientArea\Support\EngineText;
+use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
 use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
@@ -9,8 +11,9 @@ use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
 /**
  * `backup_get`: get a project backup, the Engine's
  * `GET /projects/{username}/backups/{id}`, without the backup store's
- * `container.location`: the operator's directory or bucket on the server, not
- * the client's. The store's name and driver stay.
+ * `container.location`, the operator's directory or bucket. A client who is
+ * not the operator gets nothing of the store: neither its container nor where
+ * each item is kept in it.
  */
 final class BackupGetTool extends EngineTool
 {
@@ -31,9 +34,9 @@ final class BackupGetTool extends EngineTool
     protected function call(McpToolCall $call): NativeAnswer
     {
         $answer = parent::call($call);
-        $data = self::withoutLocation($answer->data);
+        $data = self::withoutStore($answer->data);
         if (is_array($data['data'] ?? null)) {
-            $data['data'] = self::withoutLocation($data['data']);
+            $data['data'] = self::withoutStore(Payload::object($data['data']));
         }
 
         return new NativeAnswer($data, $answer->status, $answer->engineId, $answer->project);
@@ -43,12 +46,23 @@ final class BackupGetTool extends EngineTool
      * @param  array<array-key, mixed>  $backup
      * @return array<array-key, mixed>
      */
-    private static function withoutLocation(array $backup): array
+    private static function withoutStore(array $backup): array
     {
-        $container = $backup['container'] ?? null;
-        if (is_array($container)) {
-            unset($container['location']);
-            $backup['container'] = $container;
+        if (EngineText::showsBackupStore()) {
+            if (is_array($backup['container'] ?? null)) {
+                $backup['container'] = array_diff_key($backup['container'], ['location' => true]);
+            }
+
+            return $backup;
+        }
+
+        unset($backup['container'], $backup['container_id']);
+        if (is_array($backup['items'] ?? null)) {
+            $backup['items'] = array_map(static fn (array $item): array => array_diff_key($item, ['remote_path' => true]), Payload::objects($backup['items']));
+        }
+        $error = Payload::nullableString($backup['error'] ?? null);
+        if ($error !== null) {
+            $backup['error'] = EngineText::forClient(EngineText::redact($error));
         }
 
         return $backup;

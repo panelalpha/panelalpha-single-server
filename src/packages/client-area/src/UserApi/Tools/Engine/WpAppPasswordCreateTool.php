@@ -46,6 +46,7 @@ final class WpAppPasswordCreateTool extends EngineTool
                 'app_name' => [
                     'description' => 'Unique application name. Example: myapp. Sent to the API as `name`.',
                     'type' => 'string',
+                    'maxLength' => 255,
                 ],
                 'app_id' => [
                     'description' => 'Optional application ID to attribute to the password.',

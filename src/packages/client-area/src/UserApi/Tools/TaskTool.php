@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\UserApi\Tools;
 
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\UserApiRefusal;
 use PanelAlpha\EngineClient\Api\TasksApi;
@@ -65,6 +66,27 @@ abstract class TaskTool extends McpTool
 
         if (Payload::nullableString($task['username'] ?? null) !== (string) $project->engine_username) {
             throw UserApiRefusal::notFound(self::UNKNOWN);
+        }
+
+        return self::forClient($task);
+    }
+
+    /**
+     * The task with its failure and its log lines as the Client Area words a
+     * backup store's failure ({@see EngineText::forClient()}).
+     *
+     * @param  array<string, mixed>  $task
+     * @return array<string, mixed>
+     */
+    protected static function forClient(array $task): array
+    {
+        $details = Payload::object($task['details'] ?? null);
+        $error = Payload::nullableString($details['error'] ?? null);
+        if ($error !== null) {
+            $task['details'] = array_replace($details, ['error' => EngineText::forClient(EngineText::redact($error))]);
+        }
+        if (is_array($task['logs'] ?? null)) {
+            $task['logs'] = EngineText::logLinesForClient(Payload::objects($task['logs']));
         }
 
         return $task;

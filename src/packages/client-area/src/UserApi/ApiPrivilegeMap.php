@@ -82,7 +82,9 @@ final class ApiPrivilegeMap
         'appusers' => 'general.manage_users',
         'deploy' => 'general.redeploy',
         'wpcli' => 'wordpress.manage_config',
-        'tunnels' => 'general.preview_instance',
+        // A tunnel is a lasting public name for a domain, so it is changed like one.
+        'tunnels' => 'hosting.manage_domains',
+        'preview' => 'general.preview_instance',
         'site-protection' => 'wordpress.manage_security',
         'cloudflare-tunnel' => 'hosting.manage_domains',
         // Client Area areas without an Engine path of their own: the panel's

@@ -2,7 +2,10 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
+use PanelAlpha\ClientArea\Projects\RunningDatabaseImport;
+use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
+use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
 
 /**
  * `wp_database_import`: import a SQL file into the WordPress install database, the Engine's
@@ -31,6 +34,11 @@ final class WpDatabaseImportTool extends EngineTool
         'file' => 'file',
         ...WordPressInstall::ARGUMENTS,
     ];
+
+    protected function call(McpToolCall $call): NativeAnswer
+    {
+        return RunningDatabaseImport::during(self::project($call)->id, fn (): NativeAnswer => parent::call($call));
+    }
 
     public static function definition(): array
     {

@@ -265,7 +265,9 @@ final class UserApiDocument
         $fields = $routed === null ? [] : $routed::FIELDS;
         /** @var array<string, string> $byParameter */
         $byParameter = $routed === null ? [] : $routed::PARAMETERS;
-        $taken = [...array_values($byParameter), ...$placeholders, 'name'];
+        // Only a project tool's `name` is the project in the path; a server tool's is a field of its own.
+        $projectName = $tool::SCOPE === McpTool::PROJECT ? ['name'] : [];
+        $taken = [...array_values($byParameter), ...$placeholders, ...$projectName];
         $rest = [];
         foreach ($properties as $argument => $property) {
             if (in_array($argument, $taken, true)) {

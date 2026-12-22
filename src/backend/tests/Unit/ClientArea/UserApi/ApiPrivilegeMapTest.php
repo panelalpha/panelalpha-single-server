@@ -4,6 +4,9 @@ namespace Tests\Unit\ClientArea\UserApi;
 
 use PanelAlpha\ClientArea\Access\Privileges;
 use PanelAlpha\ClientArea\UserApi\ApiPrivilegeMap;
+use PanelAlpha\ClientArea\UserApi\Tools\Engine\TunnelCreateTool;
+use PanelAlpha\ClientArea\UserApi\Tools\Engine\TunnelDeleteTool;
+use PanelAlpha\ClientArea\UserApi\Tools\ProjectPreviewCreateTool;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -63,6 +66,24 @@ class ApiPrivilegeMapTest extends TestCase
     {
         $this->assertTrue(ApiPrivilegeMap::allows('php', 'write', ['hosting.manage_php_settings'], true));
         $this->assertFalse(ApiPrivilegeMap::allows('php', 'write', ['hosting.change_php_version'], false));
+    }
+
+    /**
+     * A tunnel made or removed on a domain is a lasting public name, unlike the
+     * Preview's, so the view-only and developer roles (which hold the preview
+     * privilege) cannot add or remove one.
+     */
+    public function test_a_domain_tunnel_needs_the_domains_privilege_and_the_preview_only_its_own(): void
+    {
+        $developer = [...self::VIEW_ONLY, 'general.manage_git', 'general.redeploy'];
+        foreach ([TunnelCreateTool::class, TunnelDeleteTool::class] as $tool) {
+            $this->assertFalse(ApiPrivilegeMap::allows($tool::area(), $tool::ACCESS, self::VIEW_ONLY, false), $tool);
+            $this->assertFalse(ApiPrivilegeMap::allows($tool::area(), $tool::ACCESS, $developer, false), $tool);
+            $this->assertTrue(ApiPrivilegeMap::allows($tool::area(), $tool::ACCESS, ['hosting.manage_domains'], false), $tool);
+        }
+        $this->assertTrue(ApiPrivilegeMap::allows(ProjectPreviewCreateTool::area(), ProjectPreviewCreateTool::ACCESS, self::VIEW_ONLY, false));
+        $this->assertFalse(ApiPrivilegeMap::allows(ProjectPreviewCreateTool::area(), ProjectPreviewCreateTool::ACCESS, ['hosting.manage_domains'], false));
+        $this->assertSame('hosting.manage_domains', ApiPrivilegeMap::privilegeOf(ApiPrivilegeMap::engineTool('tunnel_create', 'tunnels', 'write')['area']));
     }
 
     public function test_an_area_the_map_does_not_name_is_written_only_by_the_owner(): void

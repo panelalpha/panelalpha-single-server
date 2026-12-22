@@ -35,7 +35,7 @@ final class FileUploadTool extends FileManagerTool
                 'type' => 'object',
                 'properties' => [
                     'name' => self::projectName(),
-                    'path' => self::path('The directory, from the project\'s home directory; leave it out for the home directory itself.'),
+                    'path' => self::path(self::WRITE_DIRECTORY),
                     'uploads' => ['type' => 'array', 'minItems' => 1, 'description' => 'The files.', 'items' => ['type' => 'object', 'properties' => ['file' => ['type' => 'string', 'description' => 'The file\'s name.'], 'content' => ['type' => 'string'], 'content_base64' => ['type' => 'string']], 'required' => ['file']]],
                     'overwrite' => ['type' => 'boolean', 'description' => 'True to replace files of the same name.'],
                 ],
@@ -49,7 +49,7 @@ final class FileUploadTool extends FileManagerTool
     {
         return ['content' => 'multipart/form-data', 'properties' => [
             'disk' => self::disk(),
-            'path' => self::path('The directory, from the project\'s home directory; leave it out for the home directory itself.'),
+            'path' => self::path(self::WRITE_DIRECTORY),
             'files[]' => ['type' => 'array', 'items' => ['type' => 'string', 'format' => 'binary'], 'description' => 'The files.'],
             'names[]' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Each file\'s name, in the order of `files[]`.'],
             'overwrite' => ['type' => 'string', 'enum' => ['0', '1'], 'description' => '`1` replaces files of the same name.'],

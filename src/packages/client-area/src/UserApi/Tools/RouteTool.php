@@ -76,6 +76,15 @@ abstract class RouteTool extends McpTool
     public const array PARAMETERS = [];
 
     /**
+     * Route parameters whose value may span path segments (a nested theme's
+     * `<folder>/<folder>`): each segment is still checked, and the route's own
+     * constraint decides the form.
+     *
+     * @var list<string>
+     */
+    public const array MULTI_SEGMENT = [];
+
+    /**
      * Query or body fields filled from an argument of another name.
      *
      * @var array<string, string> field => argument
@@ -99,6 +108,9 @@ abstract class RouteTool extends McpTool
      * @var list<string>
      */
     public const array ACKNOWLEDGEMENTS = [];
+
+    /** The route constraint of a parameter that takes the rest of the path. */
+    private const string REST_OF_PATH = '.+';
 
     public function __construct(
         private readonly ClientAreaRouteCall $routes,
@@ -195,27 +207,53 @@ abstract class RouteTool extends McpTool
                 continue;
             }
             $argument = static::PARAMETERS[$parameter] ?? $parameter;
-            $value = $call->arguments[$argument] ?? null;
-            if (! is_string($value) && ! is_int($value)) {
-                throw new UserApiRefusal(422, "Pass `{$argument}` to call ".static::NAME.'.');
-            }
-            // One path segment of the tool's own route: never one that lands
-            // the call on another route.
-            if (! EnginePath::isName((string) $value)) {
-                throw new UserApiRefusal(422, "`{$argument}` may not be `.` or `..`, or contain `/`, `\\` or a control character.");
-            }
-            // A value the route's own constraint refuses (`whereNumber`) would match no route.
-            $constraint = Payload::nullableString($route->wheres[$parameter] ?? null);
-            if ($constraint !== null && preg_match('#^(?:'.$constraint.')$#Du', (string) $value) !== 1) {
-                throw new UserApiRefusal(422, $constraint === '[0-9]+'
-                    ? "`{$argument}` must be a whole number of 0 or more."
-                    : "`{$argument}` is not in the form ".static::NAME.' takes.');
-            }
-            $parameters[$parameter] = (string) $value;
+            $parameters[$parameter] = self::pathValue($route, $parameter, $argument, $call->arguments[$argument] ?? null);
             $used[] = $argument;
         }
 
         return [$parameters, $used];
+    }
+
+    private static function isPathValue(string $value, bool $multiSegment): bool
+    {
+        foreach ($multiSegment ? explode('/', $value) : [$value] as $segment) {
+            if (! EnginePath::isName($segment)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * A route parameter's value from its argument.
+     *
+     * @throws UserApiRefusal when it is missing, would leave the tool's route or breaks the route's constraint
+     */
+    private static function pathValue(Route $route, string $parameter, string $argument, mixed $value): string
+    {
+        if (! is_string($value) && ! is_int($value)) {
+            throw new UserApiRefusal(422, "Pass `{$argument}` to call ".static::NAME.'.');
+        }
+        $value = (string) $value;
+        $constraint = Payload::nullableString($route->wheres[$parameter] ?? null);
+        // A search term keeps its `/`; the URL generator encodes the rest.
+        if ($constraint === self::REST_OF_PATH && $value !== '') {
+            return $value;
+        }
+        // One path segment of the tool's own route: never one that lands
+        // the call on another route.
+        if (! self::isPathValue($value, in_array($parameter, static::MULTI_SEGMENT, true))) {
+            throw new UserApiRefusal(422, "`{$argument}` may not be `.` or `..`, or contain `/`, `\\` or a control character.");
+        }
+        // A value the route's own constraint refuses (`whereNumber`) would match no route.
+        if ($constraint !== null && preg_match('#^(?:'.$constraint.')$#Du', $value) !== 1) {
+            throw new UserApiRefusal(422, $constraint === '[0-9]+'
+                ? "`{$argument}` must be a whole number of 0 or more."
+                : "`{$argument}` is not in the form ".static::NAME.' takes.');
+        }
+
+        return $value;
     }
 
     /**

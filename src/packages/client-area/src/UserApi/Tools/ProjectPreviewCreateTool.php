@@ -18,6 +18,15 @@ final class ProjectPreviewCreateTool extends RouteTool
 
     public const string ACCESS = 'write';
 
+    /**
+     * The Preview route needs only the preview privilege, not the one that
+     * lets a user add lasting tunnels.
+     */
+    public static function area(): string
+    {
+        return 'preview';
+    }
+
     public static function definition(): array
     {
         return [

@@ -71,6 +71,28 @@ final class EngineToolsTest extends TestCase
     }
 
     /**
+     * WordPress stores a name of any length, after a WP-CLI run of several seconds.
+     */
+    public function test_an_application_password_name_has_at_most_255_characters(): void
+    {
+        // Engine: core/app/Http/Controllers/User/Wp/WpApplicationPasswordController.php:112 -> store(), {user, name, password}
+        Http::fake(['engine.example.com/api/projects/site1/wp/users/1/application-passwords' => Http::response(['data' => ['user' => '1', 'name' => 'é', 'password' => 'x']])]);
+        $rest = ['Authorization' => 'Bearer '.$this->restKey()];
+        $path = '/api/projects/'.Application::query()->value('id').'/wp/users/1/application-passwords';
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:89
+        $this->postJson($path, ['app_name' => str_repeat('é', 256)], $rest)->assertStatus(422);
+        $result = $this->toolCall($this->key(), 'wp_app_password_create', ['name' => 'site1', 'user' => '1', 'app_name' => str_repeat('é', 256)]);
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString('`app_name` must be at most 255 characters.', $this->text($result));
+        Http::assertNothingSent();
+
+        // CA: src/frontend/client-area/src/views/projects/project/advanced/wordpress-users/wordpress-users.api.ts:89
+        $this->postJson($path, ['app_name' => str_repeat('é', 255)], $rest)->assertSuccessful();
+        Http::assertSent(static fn (Request $request): bool => $request->data() === ['name' => str_repeat('é', 255)]);
+    }
+
+    /**
      * A WP-CLI command the Engine took and had not finished when the call
      * timed out (cURL 28 after connecting) keeps running: calling it an outage
      * would make a retry run it twice.
@@ -737,6 +759,51 @@ final class EngineToolsTest extends TestCase
         $this->assertStringContainsString('Pass `name` to call backup_container_create.', $this->text($result));
 
         Http::assertNothingSent();
+    }
+
+    /**
+     * What a setting's GET answers can be sent back: every field the Engine
+     * takes reaches it, and the secrets' `*_set` flags it reads back are
+     * left out.
+     */
+    public function test_a_server_setting_is_saved_with_the_fields_its_get_answers(): void
+    {
+        Http::fake([
+            // Engine: core/app/Http/Controllers/SystemController.php:386 -> updateSslConfig(), auto_issuance is boolean|nullable
+            'engine.example.com/api/system/ssl-config' => Http::response(['data' => ['auto_issuance' => false]]),
+            // Engine: core/app/Http/Controllers/SystemBackupSettingsController.php:77 -> update(), the settings as stored
+            'engine.example.com/api/system/backup-settings' => Http::response(['data' => ['nice' => null, 'ionice_class' => null, 'deleted_project_backup_days' => 7]]),
+            // Engine: core/app/Http/Controllers/BackupContainerController.php:98 -> store(), BackupContainerResource
+            'engine.example.com/api/backup-containers' => Http::response(['data' => ['id' => 4, 'read_only' => true]]),
+            // Engine: core/app/Http/Controllers/BackupContainerController.php:150 -> update(), BackupContainerResource
+            'engine.example.com/api/backup-containers/4' => Http::response(['data' => ['id' => 4, 'read_only' => false]]),
+            // Engine: core/app/Http/Requests/Concerns/ValidatesEximConfig.php:114 -> withValidator(), the GET's `<secret>_set` flags are known
+            'engine.example.com/api/system/exim-config' => Http::response(['data' => ['smarthost_provider' => 'none']]),
+        ]);
+        $rest = ['Authorization' => 'Bearer '.$this->restKey()];
+
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->putJson('/api/server/system/ssl-config', ['auto_issuance' => false], $rest)->assertOk();
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->putJson('/api/server/system/backup-settings', ['deleted_project_backup_days' => 7], $rest)->assertOk();
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->postJson('/api/server/backup-containers', ['name' => 'old', 'driver' => 'local', 'location' => '/opt/panelalpha/old', 'read_only' => true], $rest)->assertOk();
+        // CA: src/frontend/client-area/src/entities/user-api/user-api.api.ts:189 (new: a REST client given `<panel>/api` calls the server tool's route with its key; the CA only lists the route in the REST catalogue)
+        $this->putJson('/api/server/backup-containers/4', ['read_only' => false], $rest)->assertOk();
+        $result = $this->toolCall($this->key(), 'system_exim_config_set', ['smarthost_provider' => 'none', 'sendgrid_api_token_set' => false, 'smtp_password_set' => true]);
+
+        $this->assertFalse($result['isError'], $this->text($result));
+        foreach ([
+            ['PUT', '/system/ssl-config', ['auto_issuance' => false]],
+            ['PUT', '/system/backup-settings', ['deleted_project_backup_days' => 7]],
+            ['POST', '/backup-containers', ['name' => 'old', 'driver' => 'local', 'location' => '/opt/panelalpha/old', 'read_only' => true]],
+            ['PUT', '/backup-containers/4', ['read_only' => false]],
+            ['PUT', '/system/exim-config', ['smarthost_provider' => 'none']],
+        ] as [$method, $path, $body]) {
+            Http::assertSent(static fn (Request $request): bool => $request->url() === self::ENGINE.$path
+                && $request->method() === $method
+                && $request->data() === $body);
+        }
     }
 
     public function test_a_key_limited_to_some_projects_reaches_no_server_tool(): void

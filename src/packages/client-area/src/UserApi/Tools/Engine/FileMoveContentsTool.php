@@ -2,11 +2,18 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use PanelAlpha\ClientArea\Hosting\FileTreeGuard;
+use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
+use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
+use PanelAlpha\ClientArea\UserApi\UserApiRefusal;
+use PanelAlpha\EngineClient\Contracts\EngineResolver;
 
 /**
  * `file_move_contents`: move the immediate children of a directory, the Engine's
- * `POST /projects/{username}/files/move-contents`.
+ * `POST /projects/{username}/files/move-contents`. It replaces files whose names
+ * are not known here, so it takes its turn with every save of the project's files.
  */
 final class FileMoveContentsTool extends EngineTool
 {
@@ -27,6 +34,20 @@ final class FileMoveContentsTool extends EngineTool
         'dest_path' => 'dest_path',
         'override' => 'override',
     ];
+
+    public function __construct(EngineResolver $engines, private readonly FileTreeGuard $tree)
+    {
+        parent::__construct($engines);
+    }
+
+    protected function call(McpToolCall $call): NativeAnswer
+    {
+        try {
+            return $this->tree->inTurn(self::project($call)->id, fn (): NativeAnswer => parent::call($call));
+        } catch (LockTimeoutException) {
+            throw new UserApiRefusal(409, 'Another change to this project\'s files is still running, so nothing was moved. Try again in a moment.');
+        }
+    }
 
     public static function definition(): array
     {

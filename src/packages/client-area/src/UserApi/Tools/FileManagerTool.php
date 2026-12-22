@@ -21,6 +21,12 @@ abstract class FileManagerTool extends RouteTool
     /** @var string */
     public const string ACCESS = 'write';
 
+    /**
+     * The `path` of a tool that writes into a directory. The account may not
+     * write to its home directory itself, so leaving `path` out is no target.
+     */
+    public const string WRITE_DIRECTORY = 'The directory, from the project\'s home directory, for example `example.com/public_html`. The home directory itself is read-only for the project, so pass a directory inside it.';
+
     /** The schema's own refusal ({@see ToolArguments}), so `path: {}` reads the same as `path: 5`. */
     public const string PATH_NOT_STRING = '`path` must be a string.';
 

@@ -135,7 +135,7 @@ final class ClientAreaKeyPolicy implements KeyPolicy
         $this->activity->recordRest(
             $request,
             $token,
-            $project === null ? $this->engines->defaultEngineId() : $project->engine_id,
+            $this->serverOf($request, $call->owner, $project),
             $project === null ? null : (string) $project->engine_username,
             $call->operation,
             '/'.$request->path(),
@@ -143,6 +143,24 @@ final class ClientAreaKeyPolicy implements KeyPolicy
             $durationMs,
             $refusal,
         );
+    }
+
+    /**
+     * The server the call acted on: its project's, else that of the user's
+     * service it names, else the default server.
+     */
+    private function serverOf(Request $request, Model $owner, ?Application $project): int
+    {
+        if ($project !== null) {
+            return $project->engine_id;
+        }
+        $serviceId = self::serviceOf($request);
+        $service = $serviceId !== null && $owner instanceof Authenticatable ? $this->services->findForUser($owner, $serviceId) : null;
+        if ($service?->serverId !== null) {
+            return $service->serverId;
+        }
+
+        return $this->engines->defaultEngineId();
     }
 
     /**

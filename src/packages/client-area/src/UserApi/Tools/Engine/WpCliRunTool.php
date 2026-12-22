@@ -2,7 +2,11 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools\Engine;
 
+use PanelAlpha\ClientArea\Projects\RunningDatabaseImport;
+use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\UserApi\NativeAnswer;
 use PanelAlpha\ClientArea\UserApi\Tools\EngineTool;
+use PanelAlpha\ClientArea\UserApi\Tools\McpToolCall;
 
 /**
  * `wp_cli_run`: run a WP-CLI command, the Engine's
@@ -33,6 +37,27 @@ final class WpCliRunTool extends EngineTool
         'path' => 'path',
         'service' => 'service',
     ];
+
+    protected function call(McpToolCall $call): NativeAnswer
+    {
+        $run = fn (): NativeAnswer => parent::call($call);
+
+        return self::importsDatabase(Payload::strings($call->arguments['args'] ?? null))
+            ? RunningDatabaseImport::during(self::project($call)->id, $run)
+            : $run();
+    }
+
+    /**
+     * `wp db import`, whatever options stand before it.
+     *
+     * @param  list<string>  $args
+     */
+    private static function importsDatabase(array $args): bool
+    {
+        $words = array_values(array_filter($args, static fn (string $arg): bool => ! str_starts_with($arg, '-')));
+
+        return array_slice($words, 0, 2) === ['db', 'import'];
+    }
 
     public static function definition(): array
     {

@@ -2,6 +2,8 @@
 
 namespace PanelAlpha\ClientArea\UserApi\Tools;
 
+use PanelAlpha\ClientArea\Support\Payload;
+
 /**
  * `deploy_log_live`: the deploy running on a project and its log so far.
  */
@@ -29,5 +31,13 @@ final class DeployLogLiveTool extends RouteTool
             ],
             'annotations' => self::annotations(),
         ];
+    }
+
+    /** The route reads any offset it does not understand as 0, as the page sends none; a caller is told instead. */
+    protected static function input(array $fields): array
+    {
+        $properties = Payload::object(Payload::object(self::definition()['inputSchema'] ?? null)['properties'] ?? null);
+
+        return ToolArguments::checked(['properties' => $properties], Payload::object($fields), self::NAME);
     }
 }

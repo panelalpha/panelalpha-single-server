@@ -29,7 +29,7 @@ final class PushToLiveTool extends RouteTool
                     'name' => self::projectName(),
                     'overwrite_files' => ['type' => 'boolean', 'description' => 'True to copy the files over.'],
                     'push_db' => ['type' => 'boolean', 'description' => 'True to copy the database.'],
-                    'structural_change_tables' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Tables whose structure to copy, as the preview names them. Leave both table lists out to copy the whole database; an empty list is refused.'],
+                    'structural_change_tables' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Tables whose structure changed, as the preview names them. Each is replaced with the source\'s copy, rows included, as a changed-data table is. Leave both table lists out to copy the whole database; an empty list is refused.'],
                     'datachange_tables' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Tables whose rows to copy, as the preview names them. Leave both table lists out to copy the whole database; an empty list is refused.'],
                 ],
                 'required' => ['name', 'overwrite_files', 'push_db'],

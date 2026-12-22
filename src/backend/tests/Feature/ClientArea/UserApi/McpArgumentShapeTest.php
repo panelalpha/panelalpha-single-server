@@ -20,6 +20,7 @@ use Tests\TestCase;
  *   `domain_php_directives_set` `settings`);
  * - a setting `key` is bounded below the Engine's URL limit;
  * - `file_delete` with `paths` that is not a list names `paths`;
+ * - a `deploy_log_live` `offset` that is no integer of 0 or more is refused;
  * - a `page: {}` is refused (an empty `arguments: []` stays no arguments, as
  *   `{}`: PHP clients send it; a non-empty list is refused);
  * - an `execute_tools` call without `name` is refused;
@@ -75,6 +76,28 @@ final class McpArgumentShapeTest extends TestCase
         $this->assertTrue($result['isError'] ?? null, (string) json_encode($result));
         $this->assertStringContainsString('`settings` must be a list.', $this->text($result));
         Http::assertNothingSent();
+    }
+
+    public function test_a_log_offset_that_is_no_whole_number_of_0_or_more_is_refused(): void
+    {
+        $key = $this->key();
+
+        foreach (['x' => 'an integer', '1.5' => 'an integer', '-5' => 'at least 0'] as $offset => $wanted) {
+            foreach ([(string) $offset, json_decode((string) $offset)] as $sent) {
+                if ($sent === null) {
+                    continue;
+                }
+                $result = $this->toolCall($key, 'deploy_log_live', ['name' => 'site1', 'offset' => $sent]);
+                $this->assertTrue($result['isError'] ?? null, (string) json_encode($sent));
+                $this->assertStringContainsString('`offset` must be '.$wanted.'.', $this->text($result), (string) json_encode($sent));
+            }
+        }
+        Http::assertNothingSent();
+
+        foreach ([['offset' => 0], ['offset' => '3'], []] as $arguments) {
+            $result = $this->toolCall($key, 'deploy_log_live', ['name' => 'site1'] + $arguments);
+            $this->assertNotTrue($result['isError'] ?? false, (string) json_encode([$arguments, $result]));
+        }
     }
 
     public function test_file_delete_names_its_own_argument(): void

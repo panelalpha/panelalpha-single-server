@@ -8,7 +8,7 @@ use PanelAlpha\ClientArea\Support\Payload;
  * `project_list`: the user's projects on every server, as the Client Area's
  * project list answers them, each cut to what a caller needs to pick one: a
  * full row is the project page's. A staging copy is a row of its own, beside
- * its project.
+ * its project ({@see \PanelAlpha\ClientArea\Projects\ProjectListService}).
  */
 final class ProjectListTool extends RouteTool
 {
@@ -30,7 +30,7 @@ final class ProjectListTool extends RouteTool
     private const int PAGE_SIZE = 100;
 
     /** The keys of a row the tool answers. */
-    private const array KEYS = ['id', 'name', 'domain', 'url', 'status', 'type', 'service_id', 'owned', 'labels'];
+    private const array KEYS = ['id', 'name', 'domain', 'url', 'status', 'type', 'service_id', 'owned', 'labels', 'staging_of'];
 
     public static function definition(): array
     {
@@ -57,15 +57,7 @@ final class ProjectListTool extends RouteTool
 
     protected static function output(array $data): array
     {
-        $rows = [];
-        foreach (Payload::objects($data['data'] ?? null) as $project) {
-            $rows[] = self::summary($project);
-            foreach (Payload::objects($project['staging_apps'] ?? null) as $staging) {
-                $rows[] = self::summary($staging) + ['staging_of' => self::username($project)];
-            }
-        }
-
-        return ['data' => $rows, 'meta' => Payload::object($data['meta'] ?? null)];
+        return ['data' => array_map(self::summary(...), Payload::objects($data['data'] ?? null)), 'meta' => Payload::object($data['meta'] ?? null)];
     }
 
     /**

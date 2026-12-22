@@ -17,6 +17,8 @@ final class WpThemeActivateTool extends RouteTool
 
     public const string ACCESS = 'write';
 
+    public const array MULTI_SEGMENT = ['theme'];
+
     public static function definition(): array
     {
         return [
