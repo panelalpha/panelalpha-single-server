@@ -17,6 +17,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed } from 'vue'
   import { formatBytes } from '@/shared/format/format-bytes'
+  import { useDateFormat } from '@/shared/time/use-date-format'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
 
   const props = defineProps<{
@@ -24,11 +25,12 @@
   }>()
 
   const { t } = useTranslation()
+  const formatDate = useDateFormat()
 
   const values = computed(() => ({
     usage: formatBytes(props.warning?.usage_bytes ?? null, 1),
     limit: formatBytes(props.warning?.limit_bytes ?? null, 1),
-    date: props.warning?.suspend_at ? new Date(props.warning.suspend_at).toLocaleString() : '',
+    date: props.warning?.suspend_at ? formatDate(props.warning.suspend_at, { time: true }) : '',
   }))
 
   const state = computed(() => {

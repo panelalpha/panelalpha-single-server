@@ -103,11 +103,7 @@ export function actionChipClass (method: string): LogChipClass {
 
 /** The info of a created or updated sharing of users. */
 export function logUsername (user: InstanceLogUser): string {
-  // Legacy concatenates without a guard, so a missing half renders as "undefined" / "null" (kept 1:1).
-  if (user.first_name || user.last_name) {
-    return `${String(user.first_name)} ${String(user.last_name)}`
-  }
-  return user.email
+  return [user.first_name, user.last_name].filter(Boolean).join(' ') || user.email
 }
 
 /** `_` to space and Title Case. A `null` role means owner (the view shows `general.owner`). */
@@ -193,7 +189,7 @@ function applicationField (payload: LogPayload, field: string): string {
   return application ? `<b>${application[field]}</b>` : ''
 }
 
-function createdStagingInfo (payload: LogPayload): string {
+function stagingCopyInfo (payload: LogPayload): string {
   // The second `Application` is the staging copy (missing means empty).
   const second = asObject(payloadValues(payload, 'Application')[1])
   return second ? `<b>${second.domain}</b>` : ''
@@ -261,6 +257,13 @@ function cloudflareInfo (payload: LogPayload, t: LogTranslate): string {
   return t('activityLog.suffix.toStatus', { status: `<b>${capitalizeFirstLetter(config)}</b>` })
 }
 
+/** `stop app`: the action and, for a single container, its name. */
+function containerActionInfo (payload: LogPayload): string {
+  const run = asObject(payload)
+  const words = [run?.action, run?.container].filter(Boolean)
+  return words.length > 0 ? `<b>${words.join(' ')}</b>` : ''
+}
+
 type InfoBuilder = (payload: LogPayload, t: LogTranslate) => string
 
 const INFO_BY_ACTION: Record<string, InfoBuilder> = {
@@ -276,8 +279,10 @@ const INFO_BY_ACTION: Record<string, InfoBuilder> = {
   'user.instance.domain.change_to_own_domain': payload => applicationField(payload, 'domain'),
   'user.instance.domain.change_to_subdomain': payload => applicationField(payload, 'domain'),
   'user.instance.staging.show_push_to_live': payload => applicationField(payload, 'domain'),
-  'user.instance.staging.create': payload => createdStagingInfo(payload),
-  'user.instance.staging.retry_install': payload => createdStagingInfo(payload),
+  'user.instance.staging.create': payload => stagingCopyInfo(payload),
+  'user.instance.staging.retry_install': payload => stagingCopyInfo(payload),
+  'user.instance.staging.push_to_live': payload => stagingCopyInfo(payload),
+  'user.instance.staging.push_to_staging': payload => stagingCopyInfo(payload),
   'user.instance.wordpress.update': payload => applicationField(payload, 'version'),
   'user.instance.auto_update.update': (payload, t) => autoUpdateInfo(payload, t),
   'user.instance.update_site_name': payload => applicationField(payload, 'name'),
@@ -303,11 +308,13 @@ const INFO_BY_ACTION: Record<string, InfoBuilder> = {
   'user.instance.cloudflare.browser_check.update': (payload, t) => cloudflareInfo(payload, t),
   'user.instance.cloudflare.development_mode.update': (payload, t) => cloudflareInfo(payload, t),
   'user.instance.edge_cache.update': (payload, t) => cloudflareInfo(payload, t),
+  'user.hosting.service_container.project_action': payload => containerActionInfo(payload),
+  'user.hosting.service_container.service_action': payload => containerActionInfo(payload),
   'user.instance.tool': (payload, t) => toolInfo('user.instance.tool', payload, t),
   'user.server.tool': (payload, t) => toolInfo('user.server.tool', payload, t),
 }
 
-/** The 39 legacy actions and the two tool actions as a map. Unknown action gives `''`. A missing class or a wrong shape gives `''` too. */
+/** The legacy actions, the container actions and the two tool actions as a map. Unknown action gives `''`. A missing class or a wrong shape gives `''` too. */
 export function actionInformation (row: InstanceLogRow, t: LogTranslate): string {
   const build = Object.prototype.hasOwnProperty.call(INFO_BY_ACTION, row.action) ? INFO_BY_ACTION[row.action] : undefined
   return build ? build(row.payload, t) : ''

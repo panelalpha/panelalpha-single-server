@@ -8,7 +8,10 @@ export interface InstanceLogUser {
   email: string
   first_name?: string | null
   last_name?: string | null
+  /** A collaborator's role; null for the owner and for a user who is nothing to the project any more. */
   role?: string | null
+  /** Absent in answers written before the panel told a former collaborator from the owner. */
+  is_owner?: boolean
 }
 
 export interface InstanceLogRow {

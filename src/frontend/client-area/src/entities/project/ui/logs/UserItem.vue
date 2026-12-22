@@ -16,7 +16,7 @@
     </v-chip>
 
     <v-chip
-      v-else
+      v-else-if="user.is_owner !== false"
       class="ml-2 font-weight-bold user-item__role"
       size="small"
       variant="flat"

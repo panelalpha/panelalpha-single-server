@@ -137,12 +137,15 @@
   &__details {
     flex: 1 1 auto;
     min-width: 0;
+    // A long name or address must not size the table column: it is cut by the ellipsis instead of pushing Role and Remove out.
+    contain: inline-size;
     margin-left: 12px;
   }
 
   &__name {
     display: flex;
-    flex-wrap: nowrap;
+    // A name too long for the row takes the line and the pending badge moves under it; nowrap shrank the name to nothing.
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     min-width: 0;

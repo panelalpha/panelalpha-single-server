@@ -17,7 +17,7 @@
         :class="{ 'v-card__img-installation-pending--error': item.hasInstallFailed() }"
       >
         <instance-card-img-deploy-pending
-          v-if="isCustomProject"
+          v-if="isCustomProject && !item.import_details"
           :status="item.hasInstallFailed() ? 'error' : 'in_progress'"
         />
 

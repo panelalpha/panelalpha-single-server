@@ -133,7 +133,9 @@ describe('isValidDomain', () => {
   it('accepts hostnames and rejects bare words', () => {
     expect(isValidDomain('staging.acme.com')).toBe(true)
     expect(isValidDomain('staging-blog.acme.co.uk')).toBe(true)
+    expect(isValidDomain('staging.example.xn--p1ai')).toBe(true)
     expect(isValidDomain('acme')).toBe(false)
+    expect(isValidDomain('acme.xn--')).toBe(false)
     expect(isValidDomain('')).toBe(false)
   })
 })

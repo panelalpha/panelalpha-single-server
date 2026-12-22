@@ -74,10 +74,26 @@ describe('actionName', () => {
   it('falls back to the English name of an action the API does not translate', () => {
     expect(actionName('user.instance.git.deploy', tDefault)).toBe('Initiated Git Deploy')
     expect(actionName('user.hosting.file_manager.create-directory', tDefault)).toBe('Created Directory')
+    // The panel only makes the link: whether anyone opens it, it does not know.
+    expect(actionName('user.hosting.mysql.create_phpmyadmin_sso_url', tDefault)).toBe('Created phpMyAdmin Login Link')
+    expect(actionName('user.hosting.mysql.create_phpmyadmin_preview_sso_url', tDefault)).toBe('Created phpMyAdmin Preview Login Link')
   })
 
   it('falls back to Title Case for an action nobody knows', () => {
     expect(actionName('user.instance.some_new-thing', tDefault)).toBe('User Instance Some New Thing')
+  })
+})
+
+describe('container actions', () => {
+  const info = (action: string, payload: InstanceLogRow['payload']) => actionInformation(row(action, payload), t)
+
+  it('names the action, and the container when it was one', () => {
+    expect(info('user.hosting.service_container.project_action', { action: 'stop' })).toBe('<b>stop</b>')
+    expect(info('user.hosting.service_container.service_action', { action: 'restart', container: 'app' })).toBe('<b>restart app</b>')
+  })
+
+  it('shows nothing for an entry stored without a payload', () => {
+    expect(info('user.hosting.service_container.project_action', null)).toBe('')
   })
 })
 
@@ -140,8 +156,10 @@ describe('logUsername', () => {
     expect(logUsername({ email: 'e' })).toBe('e')
   })
 
-  it('renders a missing half as "undefined" like legacy', () => {
-    expect(logUsername({ email: 'e', first_name: 'Ada' })).toBe('Ada undefined')
+  it('shows only the half there is', () => {
+    expect(logUsername({ email: 'e', first_name: 'Ada' })).toBe('Ada')
+    expect(logUsername({ email: 'e', first_name: 'Ada', last_name: null })).toBe('Ada')
+    expect(logUsername({ email: 'e', first_name: null, last_name: 'Lovelace' })).toBe('Lovelace')
   })
 })
 
@@ -178,6 +196,8 @@ describe('actionInformation', () => {
     ['user.instance.domain.change_to_own_domain', { Application: { domain: 'a.test' } }, '<b>a.test</b>'],
     ['user.instance.domain.change_to_subdomain', { Application: { domain: 'a.test' } }, '<b>a.test</b>'],
     ['user.instance.staging.show_push_to_live', { Application: { domain: 'a.test' } }, '<b>a.test</b>'],
+    ['user.instance.staging.push_to_live', { 'Application:1': { domain: 'a.test' }, 'Application:2': { domain: 'stg.test' }, 'push_db': true }, '<b>stg.test</b>'],
+    ['user.instance.staging.push_to_staging', { 'Application:1': { domain: 'a.test' }, 'Application:2': { domain: 'stg.test' }, 'push_db': true }, '<b>stg.test</b>'],
     ['user.instance.staging.create', { 'Application:1': { domain: 'a.test' }, 'Application:2': { domain: 'stg.test' } }, '<b>stg.test</b>'],
     ['user.instance.staging.retry_install', { 'NS\\Application:1': { domain: 'a.test' }, 'NS\\Application:2': { domain: 'stg.test' } }, '<b>stg.test</b>'],
     ['user.instance.wordpress.update', { Application: { version: '6.5' } }, '<b>6.5</b>'],
@@ -212,8 +232,8 @@ describe('actionInformation', () => {
     expect(actionInformation(row(action, payload), t)).toBe(expected)
   })
 
-  it('covers 39 actions', () => {
-    expect(table).toHaveLength(39)
+  it('covers 41 actions', () => {
+    expect(table).toHaveLength(41)
   })
 
   describe('shape guards (D2)', () => {

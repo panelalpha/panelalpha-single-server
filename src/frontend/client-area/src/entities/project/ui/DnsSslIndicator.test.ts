@@ -175,4 +175,69 @@ describe('DnsSslIndicator', () => {
     expect(wrapper.findComponent(PreviewSiteModal).exists()).toBe(false)
     wrapper.unmount()
   })
+
+  describe('in a long list', () => {
+    /** Puts every watched element on screen when the test says so. */
+    const watched: { show: () => void, stopped: boolean }[] = []
+
+    beforeEach(() => {
+      watched.length = 0
+      vi.stubGlobal('IntersectionObserver', class {
+        entry = { show: () => this.callback([{ isIntersecting: true }]), stopped: false }
+        constructor (private callback: (entries: { isIntersecting: boolean }[]) => void) {
+          watched.push(this.entry)
+        }
+
+        observe () {}
+        disconnect () {
+          this.entry.stopped = true
+        }
+      })
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    // Each row its own details: the answer is written into them.
+    const neverChecked = () => ({ domain_ssl_details: { detected_ssl_cert: null, detected_ssl_cert_checked_time: null, installed_ssl_cert: null, installed_ssl_cert_checked_time: null } }) as unknown as Partial<RawInstance>
+
+    it('a row asks for its certificate only when it is on screen', async () => {
+      vi.mocked(api.getDetectedCertificate).mockResolvedValue(goodCert)
+      const { wrapper } = await mountIndicator(neverChecked())
+      expect(api.getDetectedCertificate).not.toHaveBeenCalled()
+
+      watched[0].show()
+      await flushPromises()
+      expect(api.getDetectedCertificate).toHaveBeenCalledTimes(1)
+      expect(iconClasses(wrapper)).toContain('dns-ssl-icon--success')
+      wrapper.unmount()
+    })
+
+    it('the rows on screen take turns, and a row that is gone gives its turn up', async () => {
+      const answers: (() => void)[] = []
+      vi.mocked(api.getDetectedCertificate).mockImplementation(() => new Promise(resolve => answers.push(() => resolve(goodCert))))
+      const rows = []
+      for (let i = 0; i < 7; i++) {
+        rows.push(await mountIndicator({ ...neverChecked(), id: i + 1, domain: `site${i + 1}.example.com` }))
+      }
+      for (const row of watched) {
+        row.show()
+      }
+      await flushPromises()
+      expect(api.getDetectedCertificate).toHaveBeenCalledTimes(4)
+
+      rows[4].wrapper.unmount()
+      expect(watched[4].stopped).toBe(true)
+      answers[0]()
+      await flushPromises()
+      expect(vi.mocked(api.getDetectedCertificate).mock.calls.map(([, domain]) => domain)).toEqual([1, 2, 3, 4, 6].map(i => `site${i}.example.com`))
+
+      while (answers.length > 0) {
+        answers.shift()?.()
+        await flushPromises()
+      }
+      expect(api.getDetectedCertificate).toHaveBeenCalledTimes(6)
+    })
+  })
 })

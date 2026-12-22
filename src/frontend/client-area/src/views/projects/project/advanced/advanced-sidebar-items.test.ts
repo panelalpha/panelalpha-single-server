@@ -364,6 +364,11 @@ describe('advancedSidebarItems (hosting items the panel offers)', () => {
     })
   })
 
+  it('names the sftp page SSH, as the page itself, when the plan allows SSH access', () => {
+    const instance = source([P.MANAGE_SFTP], { plan_settings: { allow_user_enable_ssh_access: true } })
+    expect(list(instance, '/projects', OFFERED).find(item => item.key === 'sftp')?.titleKey).toBe('heading.hosting.ssh.title')
+  })
+
   it('has no sftp without manage_sftp', () => {
     const instance = source([P.MANAGE_FTP, P.MANAGE_THEMES])
     expect(keys(list(instance, '/projects', OFFERED))).not.toContain('sftp')

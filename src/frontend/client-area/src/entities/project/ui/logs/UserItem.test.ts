@@ -24,6 +24,20 @@ describe('UserItem', () => {
     wrapper.unmount()
   })
 
+  it('labels nobody who is not the owner as the owner', async () => {
+    const former = await mountKit(UserItem, { props: { user: { email: 'a@b.c', role: null, is_owner: false } } })
+    expect(former.find('.user-item__role').exists()).toBe(false)
+    former.unmount()
+
+    const collaborator = await mountKit(UserItem, { props: { user: { email: 'a@b.c', role: 'full_access', is_owner: false } } })
+    expect(collaborator.get('.user-item__role').text()).toBe('Full Access')
+    collaborator.unmount()
+
+    const owner = await mountKit(UserItem, { props: { user: { email: 'a@b.c', role: null, is_owner: true } } })
+    expect(owner.get('.user-item__role').text()).toBe('general.owner')
+    owner.unmount()
+  })
+
   it('renders the avatar at size 28 without a badge', async () => {
     const wrapper = await mountKit(UserItem, { props: { user: { email: 'a@b.c', role: 'editor' } } })
     const avatar = wrapper.findComponent(UserAvatar)

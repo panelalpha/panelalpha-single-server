@@ -4,7 +4,7 @@ import type psl from 'psl'
 import { formatBytes } from '@/shared/format/format-bytes'
 import { EMPTY_DATE } from '@/shared/time/date-format'
 
-const DOMAIN_REGEX = /[\w-]+(?:\.[\w-]+)*\.[a-z]{2,63}(?::\d{1,5})?(?:\/[\w~-]+)*$/i
+const DOMAIN_REGEX = /[\w-]+(?:\.[\w-]+)*\.(?:[a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])(?::\d{1,5})?(?:\/[\w~-]+)*$/i
 
 type ParseDomain = typeof psl.parse
 

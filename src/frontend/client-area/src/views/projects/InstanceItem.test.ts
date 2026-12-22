@@ -497,6 +497,20 @@ describe('InstanceItem', () => {
       wrapper.unmount()
     })
 
+    it.each(['failed', 'in_progress'])('shows a WordPress import into a PHP project (%s) as an import, with no deploy logs to open', async installation => {
+      const { wrapper, item } = await mountItem(custom({ async_status: { installation }, import_details: { current_step: null } }), {}, true)
+      expect(wrapper.find('.deploy-pending').exists()).toBe(false)
+      expect(wrapper.find('.import-pending').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="instance-show-logs"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="instance-download-logs"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="instance-cancel-deploy"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="instance-actions-message"]').text()).not.toContain('deployLogs.')
+
+      await wrapper.get('[data-testid="instance-import-details"]').trigger('click')
+      expect(wrapper.emitted('import-details')?.[0]).toEqual([item])
+      wrapper.unmount()
+    })
+
     it('raises no deploy issue for a custom project (they come from app-health)', async () => {
       const { wrapper } = await mountItem(custom(), {}, true)
       expect(wrapper.find('.status-indicator--warning').exists()).toBe(false)

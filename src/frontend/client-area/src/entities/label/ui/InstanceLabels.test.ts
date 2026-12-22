@@ -3,6 +3,7 @@ import type { InstanceResource } from '@/entities/project/instance-resource'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { VMenu } from 'vuetify/components'
 import * as labelsApi from '@/entities/label/labels.api'
 import { useLabelsStore } from '@/entities/label/labels.store'
 import { toInstanceResource } from '@/entities/project/instance-resource'
@@ -199,6 +200,26 @@ describe('InstanceLabels', () => {
       expect(useLabelsStore().availableLabels).toHaveLength(2)
       expect(labelsApi.clearLabelsCache).not.toHaveBeenCalled()
       wrapper.unmount()
+    })
+  })
+
+  describe('keyboard', () => {
+    it('puts the focus into the tag search once the menu has opened, so typing right away fills it', async () => {
+      const host = document.createElement('div')
+      document.body.append(host)
+      const wrapper = await mountKit(InstanceLabels, { props: { labels: [], instance }, attachTo: host, global: { plugins: [pinia] } })
+
+      await wrapper.find('.label-bar-empty').trigger('click')
+      await flushPromises()
+      const search = document.querySelector('.assign-existing-label input')
+      expect(search).not.toBeNull()
+      // jsdom runs no transitions, so the menu's after-enter is emitted here.
+      wrapper.findComponent(VMenu).vm.$emit('afterEnter')
+      await flushPromises()
+
+      expect(document.activeElement).toBe(search)
+      wrapper.unmount()
+      host.remove()
     })
   })
 })

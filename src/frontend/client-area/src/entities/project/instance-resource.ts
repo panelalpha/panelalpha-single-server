@@ -163,6 +163,10 @@ export interface PlanSettings {
   domain_transfer_enabled?: boolean
   /** Raw API flag read by the change-domain modal (`SetYourDomainModal`, step 3 eager DNS verification). */
   eager_domain_dns_verification_enabled?: boolean
+  /** Raw API flag: the user may switch the project's SFTP accounts to SSH and back (the plan allows it and the server can). */
+  allow_user_enable_ssh_access?: boolean
+  /** Raw API flag: the plan's new projects start with SSH access. */
+  default_ssh_access_enabled?: boolean
 }
 
 /** `dns_settings` of an instance: `DnsSslIndicator` reads `display_options`; the rest passes untouched. */

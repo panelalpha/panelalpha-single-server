@@ -205,6 +205,13 @@
     input.value = null
   }
 
+  // The menu opens from a click on text that takes no focus, so without this the first keys typed go nowhere.
+  function focusSearch (): void {
+    autocomplete.value?.$el.querySelector('input')?.focus({ preventScroll: true })
+  }
+
+  defineExpose({ focusSearch })
+
   // Legacy `nudge-bottom="24px"` without `offset-y` opens the menu over the 56px field. The offset is measured in the parity harness (list `y` 746px).
   // Legacy `.label-autocomplete { margin-top: 16px }` computes to 12px there, and
   // a 16px margin here moves the list the wrong way, so the margin is not ported.

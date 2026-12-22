@@ -8,6 +8,7 @@
       max-width="354px"
       :open-on-click="false"
       width="100vw"
+      @after-enter="assignPanel?.focusSearch()"
     >
       <template #activator="{ props: activatorProps }">
         <div v-bind="activatorProps">
@@ -67,6 +68,7 @@
 
       <assign-existing-label
         v-else
+        ref="assignPanel"
         :available-labels="availableLabels"
         :instance-labels="instanceLabels"
         :is-loading="loading"
@@ -86,7 +88,7 @@
   // list updates. The places that differ from legacy are marked.
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onScopeDispose, ref, type Ref, watch } from 'vue'
+  import { computed, onScopeDispose, ref, type Ref, useTemplateRef, watch } from 'vue'
   import { labelMenuLeft, labelMenuTop, labelsToAssign } from '@/entities/label/label-menu'
   import {
     assignLabel as assignLabelRequest,
@@ -146,6 +148,8 @@
   const addNewLabelView = ref(false)
   const addLabelError = ref('')
   const newLabelTitle = ref('')
+
+  const assignPanel = useTemplateRef<{ focusSearch: () => void }>('assignPanel')
 
   const checkIfHasLabels = computed(() => props.labels.length > 0)
 

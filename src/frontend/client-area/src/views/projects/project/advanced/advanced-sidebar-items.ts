@@ -1,6 +1,7 @@
 import type { AdvancedResourceBase } from './advanced-resource-base'
 import type { ProPlan } from '@/shared/pro-features/pro-features'
 import type { InstanceResource } from '@/entities/project/instance-resource'
+import { sftpPageType } from '@/entities/hosting-account/hosting-sidebar-items'
 import { isContainerProject } from '@/entities/project/container-project'
 import { PRO_FEATURES } from '@/shared/pro-features/pro-features'
 import { ADVANCED_HOSTING_SECTIONS, type AdvancedHostingSource } from './hosting-context/advanced-hosting-sections'
@@ -125,8 +126,10 @@ export function advancedSidebarItems (
   add('users', title('users'), (instance.type || 'wordpress') !== 'wordpress' && instance.hasManageGeneralUsersPrivilege())
   add('themes', title('theme'), instance.hasManageThemesPrivilege())
   // Hosting sections, between themes and logs, same on both variants.
+  const sftpTitleKey = `heading.hosting.${sftpPageType({ plan_settings: plan ?? {} })}.title`
   for (const section of ADVANCED_HOSTING_SECTIONS) {
-    add(section.key, section.titleKey, offeredHostingSections.includes(section.key) && section.visible(instance), `${base}/${section.path}`)
+    const titleKey = section.key === 'sftp' ? sftpTitleKey : section.titleKey
+    add(section.key, titleKey, offeredHostingSections.includes(section.key) && section.visible(instance), `${base}/${section.path}`)
   }
   // Locked Pro pages (Community only): no privilege, project type or hosting section decides them.
   if (upgradeOffered) {

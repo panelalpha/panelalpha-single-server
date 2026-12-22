@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div ref="root">
     <v-menu
       v-model="menuOpen"
       close-delay="150"
@@ -254,17 +254,18 @@
   // The menu styles follow lite (`p-3`, `pa-4`); the CDN records and `cdnPending` of app stay.
   import type { InstanceResource } from '@/entities/project/instance-resource'
   import { useTranslation } from 'i18next-vue'
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
   import DnsOptions from '@/entities/domain/ui/DnsOptions.vue'
   import { verifyDomainResolving } from '@/entities/domain/verify-domain-resolving'
   import { setDnsAlerts } from '@/entities/project/instance-dns.api'
   import { cdnDnsPending } from '@/entities/project/instance-resource'
-  import { getDetectedCertificate } from '@/entities/project/instance-ssl.api'
+  import { certificateChecks, getDetectedCertificate } from '@/entities/project/instance-ssl.api'
   import { isPanelAlphaOnlineHost } from '@/entities/project/open-project'
   import { isOnEngine } from '@/entities/project/server-type'
   import { sslKeyOptions } from '@/entities/ssl/ssl-order-status'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
+  import { whenVisible } from '@/shared/browser/when-visible'
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import Loader from '@/shared/ui/loader/Loader.vue'
   import { useBodyScrollLock } from '@/shared/ui/modal/body-scroll-lock'
@@ -288,6 +289,10 @@
 
   const { t } = useTranslation()
   const alerts = useAlertsStore()
+
+  const root = ref<HTMLElement>()
+  let mounted = true
+  let stopWatching = (): void => {}
 
   const loading = ref(true)
   const resolvedCorrectly = ref(true)
@@ -345,8 +350,13 @@
 
   async function getDetectedSslCertificate (): Promise<void> {
     try {
-      const cert = await getDetectedCertificate(props.instance.hostingId as number, props.instance.domain as string)
-      props.instance.setDetectedSslCert(cert)
+      const cert = await certificateChecks.add(
+        () => getDetectedCertificate(props.instance.hostingId as number, props.instance.domain as string),
+        () => mounted,
+      )
+      if (cert !== undefined) {
+        props.instance.setDetectedSslCert(cert)
+      }
     } catch {
       // legacy `.catch(() => {})`
     }
@@ -405,7 +415,12 @@
       resolvedCorrectly.value = false
       return
     }
-    void getInfo()
+    stopWatching = whenVisible(root.value as HTMLElement, () => void getInfo())
+  })
+
+  onBeforeUnmount(() => {
+    mounted = false
+    stopWatching()
   })
 </script>
 

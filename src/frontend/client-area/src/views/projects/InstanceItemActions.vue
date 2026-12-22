@@ -84,7 +84,7 @@
 
     <template v-else-if="state === 'error'">
       <span
-        v-if="isCustom"
+        v-if="isDeploy"
         class="font-weight-bold p2 heading--text"
         data-testid="instance-actions-message"
       >
@@ -115,7 +115,7 @@
       />
 
       <div
-        v-if="isCustom"
+        v-if="isDeploy"
         class="instance-actions__row mt-3"
       >
         <AppButton
@@ -201,7 +201,7 @@
     </template>
 
     <template v-else-if="state === 'in_progress'">
-      <template v-if="isCustom">
+      <template v-if="isDeploy">
         <div
           class="d-flex justify-center align-center font-weight-bold p2 heading--text"
           data-testid="instance-actions-message"
@@ -372,6 +372,9 @@
   const manageSiteLoading = ref(false)
 
   const isImport = computed(() => props.instance.import_details !== null)
+
+  // A project's pending or failed state is its deploy's, with deploy logs; a WordPress import into a PHP project is an import.
+  const isDeploy = computed(() => props.isCustom && !props.instance.import_details)
 
   // A project, not a WordPress site ("Manage", "Open project").
   const isCustomProject = computed(() => props.isCustom)
