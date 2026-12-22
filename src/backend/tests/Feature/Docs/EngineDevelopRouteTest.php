@@ -113,6 +113,13 @@ final class EngineDevelopRouteTest extends TestCase
      */
     private const WP_CLOUD_EDGE_CACHE_PATHS = ['edge-cache', 'edge-cache/purge', 'edge-cache/defensive-mode'];
 
+    /**
+     * Project paths no Engine serves: the access type (SSH or SFTP) of a
+     * project's SFTP accounts, which only a WP Cloud server of the Multi
+     * edition answers. The Client Area asks only a server that can change it.
+     */
+    private const WP_CLOUD_SFTP_ACCESS_PATHS = ['sftp-access-type'];
+
     public function test_every_engine_path_the_panel_calls_exists_on_the_required_engine(): void
     {
         $routes = $this->routes();
@@ -156,6 +163,9 @@ final class EngineDevelopRouteTest extends TestCase
                 continue;
             }
             if ($scope === 'project' && in_array($path, self::WP_CLOUD_EDGE_CACHE_PATHS, true)) {
+                continue;
+            }
+            if ($scope === 'project' && in_array($path, self::WP_CLOUD_SFTP_ACCESS_PATHS, true)) {
                 continue;
             }
             if (! self::exists($list, $path, $scope)) {

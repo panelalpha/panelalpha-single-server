@@ -248,6 +248,7 @@ final class ApplicationQueryRuleTest extends RuleTestCase
             'PanelAlpha\\EditionPro\\Engines\\EngineCapacity',
             'PanelAlpha\\AdminAreaController\\Projects\\ProjectUsageQueries',
             'PanelAlpha\\AdminAreaController\\Monitoring\\MonitoredProjects',
+            'PanelAlpha\\Community\\Backups\\BackupScheduleMover',
             'App\\Support\\Import1x\\Importer',
             'App\\Support\\Import1x\\WpCloudStagings',
         ], ApplicationQueryRule::EXCLUDED_CLASSES);
