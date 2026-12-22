@@ -21,11 +21,15 @@ final class ActivityLogService
         'ip_address' => 'ip_address',
     ];
 
+    /** Who a project is shared with, and with which role. */
+    private const string SHARING_ACTIONS = 'user.instance.shared_access.%';
+
     /**
      * @param  array{page?: int|null|numeric-string, per_page?: int|null|numeric-string, sort_by?: string|null, sort_dir?: string|null, search_term?: string|null}  $params
+     * @param  bool  $withSharing  also the entries that name the people the project is shared with
      * @return array{sort_by: string, sort_dir: string, logs: LengthAwarePaginator<int, ActivityLog>}
      */
-    public function paginate(Application $application, array $params): array
+    public function paginate(Application $application, array $params, bool $withSharing = false): array
     {
         // The answer's `meta.sort_by` names the order applied, never an
         // unknown key that fell back to the date.
@@ -39,6 +43,9 @@ final class ActivityLogService
         // What an admin did while signed in as a user is not the project's
         // history, as in the old panel. Community has no admin.
         $query = ActivityLog::query()->where('application_id', $application->id)->whereNull('admin_as_user');
+        if (! $withSharing) {
+            $query->whereNotLike('action', self::SHARING_ACTIONS);
+        }
 
         $needle = trim((string) ($params['search_term'] ?? ''));
         if ($needle !== '') {

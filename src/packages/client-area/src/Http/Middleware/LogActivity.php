@@ -46,6 +46,7 @@ final class LogActivity
     {
         // The user signed in before the request: a sign-out has none after it.
         $before = $request->user();
+        $adminBefore = $this->activity->actingAdmin($request);
 
         $response = $next($request);
 
@@ -53,17 +54,21 @@ final class LogActivity
             && $response->getStatusCode() >= 200
             && $response->getStatusCode() < 300
         ) {
-            $this->record($request, $before);
+            $this->record($request, $before, $adminBefore);
         }
 
         return $response;
     }
 
-    private function record(Request $request, mixed $before): void
+    /**
+     * @param  array{admin_id: int|null}|null  $adminBefore
+     */
+    private function record(Request $request, mixed $before, ?array $adminBefore): void
     {
         /** @var mixed $route */
         $route = $request->route();
-        $user = $request->user() ?? ($before instanceof Authenticatable ? $before : null);
+        $signedIn = $request->user();
+        $user = $signedIn ?? ($before instanceof Authenticatable ? $before : null);
 
         if (! $route instanceof Route || $user === null) {
             return;
@@ -81,8 +86,8 @@ final class LogActivity
             return;
         }
 
-        $application = $route->parameter('application');
-        $applicationId = $application instanceof Application ? $application->id : null;
+        $application = RequestActivity::projectOf($request);
+        $applicationId = $application?->id;
         $payload = is_array($request->attributes->get('activity'))
             ? Payload::object($request->attributes->get('activity'))
             : null;
@@ -91,14 +96,13 @@ final class LogActivity
         // snapshot what was deleted, so the entry survives. The lookup is
         // id-scoped by design; this line is on ApplicationQueryRule's id-scoped
         // allow-list.
-        if ($application instanceof Application
-            && $applicationId !== null
+        if ($application !== null
             && $request->method() === 'DELETE'
             && ! Application::query()->whereKey($applicationId)->exists()
         ) {
             $payload = is_array($payload) ? $payload : [];
-            $payload[RequestActivity::projectKey($applicationId)] = [
-                'id' => $applicationId,
+            $payload[RequestActivity::projectKey($application->id)] = [
+                'id' => $application->id,
                 'name' => $application->name,
                 'domain' => $application->presentedDomain(),
                 'type' => $application->type,
@@ -106,6 +110,6 @@ final class LogActivity
             $applicationId = null;
         }
 
-        $this->activity->record($request, $action, $user->getAuthIdentifier(), $applicationId, $payload);
+        $this->activity->record($request, $action, $user->getAuthIdentifier(), $applicationId, $payload, $signedIn === null ? $adminBefore : null);
     }
 }

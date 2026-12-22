@@ -415,7 +415,7 @@ final class OldRoutePrivileges
         // "Restore Latest Backup": the old Client Area picked the backup from
         // the list and restored it through the restore route; the panel does
         // both, with the list's and the restore's privileges.
-        'GET api/projects/{application}/wordpress/backups/latest' => null,
+        'GET api/projects/{application}/wordpress/backups/latest' => 'wordpress.manage_backups',
         'PUT api/projects/{application}/wordpress/backups/latest/restore' => 'wordpress.manage_backups',
         // Reading a masked project secret did not exist: the old panel sent the
         // database password and the wp-config keys in the config and installation
@@ -484,6 +484,11 @@ final class OldRoutePrivileges
         'GET api/projects/{application}/wordpress/plugins' => 'wordpress.manage_plugins',
         'GET api/projects/{application}/wordpress/themes' => 'wordpress.manage_themes',
         'GET api/projects/{application}/wordpress/users' => 'wordpress.manage_users,wordpress.create_sso_link,general.manage_shared_access',
+        // The backup list names every backup's databases and items, and the
+        // push-to-live comparison shows the live site's tables: each needs its
+        // page's privilege.
+        'GET api/projects/{application}/wordpress/backups' => 'wordpress.manage_backups',
+        'GET api/projects/{application}/push-to-live' => 'general.push_to_live',
     ];
 
     /**

@@ -142,6 +142,8 @@ final class DemoModeTest extends TestCase
             'disabling two-factor' => ['DELETE', '/api/user/two-factor-authentication', []],
             // CA: src/frontend/client-area/src/shared/session/session.api.ts:243
             'new recovery codes' => ['POST', '/api/user/two-factor-recovery-codes', []],
+            // CA: src/frontend/client-area/src/shared/session/session.api.ts:253
+            'save the pending recovery codes' => ['POST', '/api/user/two-factor-recovery-codes/pending', []],
         ];
     }
 

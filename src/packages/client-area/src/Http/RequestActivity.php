@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http;
 use Illuminate\Http\Request;
 use PanelAlpha\ClientArea\Contracts\ActingAdmin;
 use PanelAlpha\ClientArea\Models\ActivityLog;
+use PanelAlpha\ClientArea\Models\Application;
 
 /**
  * The project Logs tab entry of a Client Area request, and the payload a
@@ -12,6 +13,8 @@ use PanelAlpha\ClientArea\Models\ActivityLog;
  */
 final class RequestActivity
 {
+    private const string PROJECT = 'activity_project';
+
     public function __construct(private readonly ActingAdmin $actingAdmin) {}
 
     /**
@@ -35,20 +38,50 @@ final class RequestActivity
         request()->attributes->set('activity', $payload);
     }
 
+    /**
+     * The project of a request whose route names none: the onboarding makes or
+     * fills one its answer is about.
+     */
+    public static function about(Application $application): void
+    {
+        request()->attributes->set(self::PROJECT, $application);
+    }
+
+    public static function projectOf(Request $request): ?Application
+    {
+        return self::project($request->route('application')) ?? self::project($request->attributes->get(self::PROJECT));
+    }
+
+    private static function project(mixed $value): ?Application
+    {
+        return $value instanceof Application ? $value : null;
+    }
+
     public static function userAgent(Request $request): string
     {
         return mb_substr((string) $request->userAgent(), 0, 255);
     }
 
     /**
+     * @return array{admin_id: int|null}|null
+     */
+    public function actingAdmin(Request $request): ?array
+    {
+        return $this->actingAdmin->of($request);
+    }
+
+    /**
      * An admin signed in as the user is recorded with the entry, so the
      * user's own logs leave it out. A failed write never fails the request.
      *
+     * `$admin` is for a request that ended the admin's acting (a sign-out).
+     *
      * @param  array<array-key, mixed>|null  $payload
+     * @param  array{admin_id: int|null}|null  $admin
      */
-    public function record(Request $request, string $action, mixed $userId, ?int $applicationId, ?array $payload): void
+    public function record(Request $request, string $action, mixed $userId, ?int $applicationId, ?array $payload, ?array $admin = null): void
     {
-        $admin = $this->actingAdmin->of($request);
+        $admin ??= $this->actingAdmin($request);
 
         try {
             ActivityLog::query()->create([

@@ -76,6 +76,8 @@ class ActivityLogTest extends TestCase
         $this->assertNotNull($response->json('data.0.date'));
         $this->assertArrayHasKey('ip_address', $response->json('data.0'));
         $this->assertArrayHasKey('role', $response->json('data.0.user'));
+        // The one user owns the project.
+        $this->assertTrue($response->json('data.0.user.is_owner'));
     }
 
     public function test_the_old_action_name_and_label_payload_are_logged(): void

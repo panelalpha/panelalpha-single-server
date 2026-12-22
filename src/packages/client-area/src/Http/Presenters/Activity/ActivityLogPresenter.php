@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Http\Presenters\Activity;
 
+use PanelAlpha\ClientArea\Contracts\ProjectActorRoles;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Models\ActivityLog;
 
@@ -18,24 +19,29 @@ final class ActivityLogPresenter
     private const STAGING_ACTIONS = [
         'user.instance.staging.create',
         'user.instance.staging.retry_install',
+        'user.instance.staging.push_to_live',
+        'user.instance.staging.push_to_staging',
     ];
 
     /**
+     * @param  array<int, string>|null  $roles  the actors' roles ({@see ProjectActorRoles::rolesOn()}), or null when the caller labels them itself
      * @return array<string, mixed>
      */
-    public function present(ActivityLog $log): array
+    public function present(ActivityLog $log, ?array $roles = null): array
     {
         // The actor is the user the row recorded, never the viewer.
         // A deleted user leaves the fields null.
         $actor = $log->user;
+        $role = $roles[$log->user_id ?? 0] ?? null;
+        $isOwner = $role === ProjectActorRoles::OWNER;
 
         return [
             'user' => [
                 'first_name' => $actor?->getAttribute('first_name'),
                 'last_name' => $actor?->getAttribute('last_name'),
                 'email' => $actor?->getAttribute('email'),
-                'role' => null,
-            ],
+                'role' => $isOwner ? null : $role,
+            ] + ($roles === null ? [] : ['is_owner' => $isOwner]),
             'action' => $log->action,
             'payload' => $this->payload($log),
             'ip_address' => $log->ip_address,
