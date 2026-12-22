@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
 use Tests\TestCase;
@@ -60,6 +61,19 @@ class SetupTest extends TestCase
             ->assertOk()
             // CA reads: src/frontend/client-area/src/views/account/profile/MyAccountView.vue:540 (user.email)
             ->assertJsonPath('user.email', 'ada@example.com');
+    }
+
+    #[TestWith(['name', "abc\u{0}\u{202E}evil", 'The name cannot contain control, text-direction or invisible characters.'])]
+    #[TestWith(['email', "owner\u{0}@example.com", 'The email field must be a valid email address.'])]
+    #[TestWith(['email', "owner\u{202E}@example.com", 'The email field must be a valid email address.'])]
+    #[TestWith(['email', "owner\u{200B}@example.com", 'The email field must be a valid email address.'])]
+    public function test_characters_that_do_not_show_are_refused_in_the_owners_name_and_email(string $field, string $value, string $message): void
+    {
+        // CA reads: src/frontend/client-area/src/views/wizard/general-config-submit.ts:54 (the error message)
+        $this->submit([$field => $value])->assertStatus(422)->assertExactJson(['message' => $message, 'errors' => [$field => [$message]]]);
+
+        $this->assertDatabaseCount('users', 0);
+        $this->assertNull(app(PanelSettings::class)->get('userapp.name'));
     }
 
     public function test_without_a_stateful_origin_it_answers_400_and_creates_no_user(): void
