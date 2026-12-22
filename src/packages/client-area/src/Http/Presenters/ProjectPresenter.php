@@ -29,6 +29,7 @@ use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Projects\RunState;
 use PanelAlpha\ClientArea\Projects\StackDetector;
 use PanelAlpha\ClientArea\Projects\StagingService;
+use PanelAlpha\ClientArea\Projects\VisibleStagings;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\MeasuredBandwidth;
 use PanelAlpha\ClientArea\Support\Payload;
@@ -74,6 +75,7 @@ final class ProjectPresenter
         private readonly EngineHealth $health,
         private readonly ServerTypes $serverTypes,
         private readonly ServerBackupSystems $backupSystems,
+        private readonly VisibleStagings $visibleStagings,
     ) {}
 
     /** The edition's answer while a list is presented (read once, not per row). */
@@ -123,7 +125,7 @@ final class ProjectPresenter
     public function presentList(EloquentCollection $applications, Authenticatable $user): array
     {
         // Labels are read directly: one label query for the whole list.
-        $applications->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport', 'stagingOf']);
+        $applications->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport', 'stagingOf.wordpressInstall']);
         $stagingsByParent = $applications->filter->isStaging()->groupBy('staging_of_id');
 
         // The edition's per-project lookups (service, owner, shares, servers)
@@ -174,7 +176,7 @@ final class ProjectPresenter
     }
 
     /**
-     * @param  Collection<int, Application>|null  $stagings  null = load from the relation
+     * @param  Collection<int, Application>|null  $stagings  null = the ones the user sees
      * @return array<string, mixed>
      */
     public function present(Application $app, Authenticatable $user, ?Collection $stagings = null, int $depth = 0): array
@@ -186,7 +188,7 @@ final class ProjectPresenter
         // The service's DNS and e-mail servers and the project's zone (none
         // in Community).
         $servers = $this->dnsEmail->projectFields($app, $service);
-        $stagings = $this->presentedStagings($app, $stagings);
+        $stagings = $this->presentedStagings($app, $user, $stagings);
         $this->loadPresentedRelations($app);
 
         $createdAt = $app->engine_created_at?->toJSON() ?? Payload::nullableString($payload['created_at'] ?? null);
@@ -208,7 +210,7 @@ final class ProjectPresenter
             ...$this->usageFields($app, $payload, $details, $service),
             ...$this->stateFields($app, $details, $stagings, $servers),
             'server_settings' => $this->serverSettings($app),
-            'plan_settings' => $this->planSettings($service, $servers),
+            'plan_settings' => $this->planSettings($app, $service, $servers),
             ...$this->hostFields($service, $dnsSettings, $ipv4, Payload::strings($payload['domain_names'] ?? null), $servers),
             ...$this->appFields($app, $user, $payload, $appType, $git, $credentials, $sharing, $privileges),
         ];
@@ -244,14 +246,14 @@ final class ProjectPresenter
      * reads loaded; the parent is handed down so a staging's push mapping
      * needs no query.
      *
-     * @param  Collection<int, Application>|null  $stagings  null = load from the relation
+     * @param  Collection<int, Application>|null  $stagings  null = the ones the user sees
      * @return Collection<int, Application>
      */
-    private function presentedStagings(Application $app, ?Collection $stagings): Collection
+    private function presentedStagings(Application $app, Authenticatable $user, ?Collection $stagings): Collection
     {
         /** @var Collection<int, Application> $noStagings */
         $noStagings = new Collection;
-        $stagings ??= $app->isStaging() ? $noStagings : $app->stagings;
+        $stagings ??= $app->isStaging() ? $noStagings : $this->visibleStagings->of($app, $user);
         if ($stagings instanceof EloquentCollection) {
             $stagings->loadMissing(['applicationLabels', 'wordpressAsyncStatuses', 'wordpressInstall', 'wordpressImport']);
             if (! $app->isStaging()) {
@@ -298,7 +300,6 @@ final class ProjectPresenter
      */
     private function identityFields(Application $app, Authenticatable $user, string $appType, array $details, ?string $createdAt, Collection $stagings, int $depth): array
     {
-        $domain = (string) ($app->domain ?? '');
         /** @var Collection<int, Application> $noStagings */
         $noStagings = new Collection;
 
@@ -308,9 +309,10 @@ final class ProjectPresenter
             'app_type' => $appType,
             'source' => $this->source($app),
             'name' => StagingService::displayName($app),
-            // The old `www.`-less domain; `url` keeps the host the Engine serves.
+            // The old `www.`-less domain; `url` keeps the host the Engine serves
+            // and the directory WordPress is in.
             'domain' => (string) ($app->presentedDomain() ?? ''),
-            'url' => $domain !== '' ? 'https://'.$domain : '',
+            'url' => $app->siteUrl(),
             'status' => $app->status,
             // The label to show: `status`, or `running_with_errors` with the
             // Engine's warnings for an active project whose app did not come
@@ -499,6 +501,7 @@ final class ProjectPresenter
      * components/instances/InstanceItemMenu.vue:64), the staging copy's
      * domain and name (components/modal/CreateStagingModal.vue:257-269) and
      * the "Set your domain" DNS check (components/modal/SetYourDomainModal.vue:684).
+     * The project's own server decides whether its SFTP page offers SSH.
      * The Community panel refuses the copy
      * ({@see \PanelAlpha\ClientArea\Http\Controllers\Project\ProjectController::COPY_REFUSAL}),
      * so it never offers it.
@@ -506,7 +509,7 @@ final class ProjectPresenter
      * @param  array<string, mixed>  $servers
      * @return array<string, mixed>
      */
-    private function planSettings(HostingService $service, array $servers): array
+    private function planSettings(Application $app, HostingService $service, array $servers): array
     {
         return [
             'dns_management_enabled' => $servers['dns_management_enabled'],
@@ -522,6 +525,7 @@ final class ProjectPresenter
             // The plan's WordPress MCP switch: the Client Area offers the
             // WordPress MCP page only with it (AdvancedPagesSidebar.vue:101-103).
             'wordpress_mcp_enabled' => $service->wordpressMcpEnabled,
+            ...$service->sshAccessSettings($this->serverTypes->changesSftpAccessType($app->engine_id)),
         ];
     }
 

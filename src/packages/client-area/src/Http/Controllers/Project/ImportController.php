@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
@@ -18,6 +19,7 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\OnboardingGate;
 use PanelAlpha\ClientArea\Projects\WordPressImportService;
 use PanelAlpha\ClientArea\Projects\WordPressUrlProbe;
+use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
@@ -45,8 +47,13 @@ final class ImportController extends Controller
     public function testUrl(ImportTestUrlRequest $request, WordPressUrlProbe $probe): JsonResponse
     {
         $params = $request->validated();
+        $serviceId = Payload::int($params['service_id'] ?? null);
 
-        return response()->json($probe->test(Payload::string($params['url'] ?? ''), Payload::nullableString($params['ip_address'] ?? null)));
+        return response()->json($probe->test(
+            Payload::string($params['url'] ?? ''),
+            Payload::nullableString($params['ip_address'] ?? null),
+            $serviceId === null ? null : $this->gate->service($this->authenticatedUser($request), $serviceId),
+        ));
     }
 
     /**
@@ -56,9 +63,9 @@ final class ImportController extends Controller
     public function testConnection(ImportConnectionRequest $request): JsonResponse
     {
         $params = $request->validated();
-        $this->migrationsService($request, Payload::int($params['service_id'] ?? null) ?? 0);
+        $service = $this->migrationsService($request, Payload::int($params['service_id'] ?? null) ?? 0);
 
-        return response()->json($this->imports->testConnection($params));
+        return response()->json($this->imports->testConnection($this->authenticatedUser($request), $service, $params));
     }
 
     /**
@@ -78,6 +85,8 @@ final class ImportController extends Controller
             Payload::string($params['url'] ?? ''),
         );
 
+        RequestActivity::about($application);
+
         return response()->json(['data' => $this->domains->present($application)]);
     }
 
@@ -96,6 +105,7 @@ final class ImportController extends Controller
         $shares = $this->gate->shares($user, $params);
         $application = $this->imports->start($user, $params);
         $this->gate->share($user, $application, $shares);
+        RequestActivity::about($application);
 
         return response()->json([
             'data' => $this->projects->present($application, $user),
@@ -120,11 +130,11 @@ final class ImportController extends Controller
      * One of the user's services (else 404) whose plan allows the WordPress
      * import (old `assertAllowsMigrations()`).
      */
-    private function migrationsService(Request $request, int $service): void
+    private function migrationsService(Request $request, int $serviceId): HostingService
     {
-        $this->gate->assertProjectType(
-            $this->gate->service($this->authenticatedUser($request), $service),
-            ServiceOnboarding::TYPE_MIGRATIONS,
-        );
+        $service = $this->gate->service($this->authenticatedUser($request), $serviceId);
+        $this->gate->assertProjectType($service, ServiceOnboarding::TYPE_MIGRATIONS);
+
+        return $service;
     }
 }

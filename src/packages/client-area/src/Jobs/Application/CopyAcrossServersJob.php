@@ -50,6 +50,8 @@ use Throwable;
  *
  * The backup is deleted when the copy ends. A failed copy leaves nothing
  * behind: the empty project is deleted on the other server and its row goes.
+ * While that project's own create still runs the Engine refuses the delete,
+ * so the `discard` stage asks again until it goes.
  *
  * Each step is its own short job; a transport failure, a 5xx or a busy project
  * is asked again with backoff until the wall-clock cap.
@@ -71,6 +73,8 @@ final class CopyAcrossServersJob implements ChangesOutsideThePanel, ShouldQueue
     public const STAGE_FILL = 'fill';
 
     public const STAGE_POLL = 'poll';
+
+    public const STAGE_DISCARD = 'discard';
 
     /** A backup and a restore, each of which may take as long as a copy. */
     public const WALL_CLOCK_SECONDS = 7200;
@@ -105,6 +109,13 @@ final class CopyAcrossServersJob implements ChangesOutsideThePanel, ShouldQueue
     {
         $source = Application::query()->find($this->sourceId);
         $copy = Application::query()->find($this->copyId);
+        if ($this->stage === self::STAGE_DISCARD) {
+            if ($copy !== null) {
+                $this->discard($copy);
+            }
+
+            return;
+        }
         if ($source === null || $copy === null) {
             // One of the two was deleted meanwhile: nothing is left to fill or to tell.
             if ($source !== null) {
@@ -138,6 +149,10 @@ final class CopyAcrossServersJob implements ChangesOutsideThePanel, ShouldQueue
      */
     public function failed(?Throwable $exception = null): void
     {
+        if ($this->stage === self::STAGE_DISCARD) {
+            return;
+        }
+
         $source = Application::query()->find($this->sourceId);
         $copy = Application::query()->find($this->copyId);
         if ($source !== null && $copy !== null) {
@@ -393,15 +408,24 @@ final class CopyAcrossServersJob implements ChangesOutsideThePanel, ShouldQueue
     /**
      * Delete the empty project on the other server and its row. A project
      * the Engine no longer has is gone already; one it cannot delete right
-     * now keeps its row, so it stays visible and deletable.
+     * now is asked again, and one it refuses keeps its row, so it stays
+     * visible and deletable.
      */
     private function discard(Application $copy): void
     {
         try {
             (new ProjectsApi($copy->engine()))->delete($copy->engineProject());
+        } catch (EngineUnavailableException $e) {
+            $this->discardAgain($e, $this->discardAttempt() + 1);
+
+            return;
         } catch (EngineRequestException $e) {
             if ($e->engineStatus !== 404) {
-                report($e);
+                match (true) {
+                    ProjectsApi::isBusy($e) => $this->discardAgain($e, 0),
+                    $e->engineStatus >= 500 => $this->discardAgain($e, $this->discardAttempt() + 1),
+                    default => report($e),
+                };
 
                 return;
             }
@@ -412,6 +436,27 @@ final class CopyAcrossServersJob implements ChangesOutsideThePanel, ShouldQueue
         }
 
         MirrorRow::forget($copy);
+    }
+
+    /**
+     * The discard has its own wall clock: the copy may have ended by running
+     * into the first one.
+     */
+    private function discardAgain(EngineException $refusal, int $hiccupAttempt): void
+    {
+        $startedAt = $this->stage === self::STAGE_DISCARD ? $this->startedAt : now()->getTimestamp();
+        if (now()->getTimestamp() >= $startedAt + self::WALL_CLOCK_SECONDS) {
+            report($refusal);
+
+            return;
+        }
+
+        $this->again(self::STAGE_DISCARD, null, null, $startedAt, $hiccupAttempt, self::BUSY_SECONDS);
+    }
+
+    private function discardAttempt(): int
+    {
+        return $this->stage === self::STAGE_DISCARD ? $this->hiccupAttempt : 0;
     }
 
     /** Delete the backup the copy was made from, on the Engine that took it; a failure is only reported. */

@@ -36,16 +36,25 @@ final class ProjectReplaceMark
 
     /**
      * Sets the mark; false when another restore or push already held it, so
-     * the caller must leave it in place if its own call is refused.
+     * the caller must leave it in place if its own call is refused. A restore
+     * names its backup, so the list shows that row restoring until the mark ends.
      */
-    public static function start(int $applicationId): bool
+    public static function start(int $applicationId, ?int $backupId = null): bool
     {
-        if (Cache::add(self::key($applicationId), true, self::TTL_SECONDS)) {
+        if (Cache::add(self::key($applicationId), $backupId ?? true, self::TTL_SECONDS)) {
             return true;
         }
-        Cache::put(self::key($applicationId), true, self::TTL_SECONDS);
+        Cache::put(self::key($applicationId), Cache::get(self::key($applicationId), true), self::TTL_SECONDS);
 
         return false;
+    }
+
+    /** The backup a restore holding the mark restores, or null. */
+    public static function restoring(int $applicationId): ?int
+    {
+        $value = Cache::get(self::key($applicationId));
+
+        return is_int($value) ? $value : null;
     }
 
     public static function end(int $applicationId): void

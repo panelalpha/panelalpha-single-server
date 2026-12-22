@@ -17,7 +17,7 @@ final class ProjectName
     /** The Engine's suffix of a generated name: four digits (HostingUsername::SUFFIX_LENGTH). */
     private const SUFFIX_LENGTH = 4;
 
-    private const MAX_LENGTH = 15;
+    public const MAX_LENGTH = 15;
 
     /**
      * The nearest valid project name, or null when too little of the value

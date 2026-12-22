@@ -2,6 +2,9 @@
 
 namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
@@ -14,6 +17,7 @@ use PanelAlpha\ClientArea\Http\Requests\Project\ProjectDestroyRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\ProjectListRequest;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
 use PanelAlpha\ClientArea\Projects\ProjectListService;
 use PanelAlpha\ClientArea\Projects\ProjectService;
 use PanelAlpha\ClientArea\Projects\ProjectBackupDetails;
@@ -23,7 +27,10 @@ use PanelAlpha\EngineClient\Support\StoredBackup;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\ClientAreaRouteCall;
+use PanelAlpha\ClientArea\UserApi\KeyProjectLimit;
+use PanelAlpha\ClientArea\UserApi\Tools\ProjectCopyTool;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
+use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 
 /**
  * Client Area project list and detail. Reference implementation of the
@@ -46,6 +53,9 @@ final class ProjectController extends Controller
 
     /** Longer than the Engine's delete takes (34-139 s measured); released at the end, or after this if the request dies. */
     private const int DELETE_LOCK_SECONDS = 300;
+
+    /** A delete the Engine refuses as busy ends well within this; one that goes through takes far longer. */
+    private const int DELETE_WAIT_SECONDS = 5;
 
     public const COPY_REFUSAL = 'Copying a project is not available in Single Server Community.';
 
@@ -74,6 +84,8 @@ final class ProjectController extends Controller
             'search_term' => Payload::nullableString($params['search_term'] ?? null),
             'labels' => Payload::nullableString($params['labels'] ?? null),
             'server_account_id' => Payload::int($params['server_account_id'] ?? null),
+            // A tool's `project_list` answers a staging copy as a row of its own.
+            'staging_rows' => $request->attributes->get(ClientAreaRouteCall::ATTRIBUTE) === true,
             'only_projects' => $key?->abilities->projects() ?? ClientAreaRouteCall::projectsOf($request),
         ]));
     }
@@ -110,6 +122,7 @@ final class ProjectController extends Controller
         if ($this->communityPanel->active()) {
             return response()->json(['message' => self::COPY_REFUSAL], 403);
         }
+        KeyProjectLimit::assertMayCreateProjects($request, ProjectCopyTool::NAME);
 
         $result = $this->projects->copy($application, $request->user() ?? abort(401), $request->filled('service_id') ? $request->integer('service_id') : null);
         $copy = $result->application;
@@ -125,22 +138,32 @@ final class ProjectController extends Controller
     }
 
     /**
-     * DELETE /projects/{application}; 202 when a busy Engine's delete is left to DeleteProjectJob.
+     * DELETE /projects/{application}; 202 when the delete is left to DeleteProjectJob: the Engine is busy, or
+     * went away before it answered.
      *
      * One delete of a project at a time, or a second one would read the
-     * Engine's 404 as done. The others get the Engine's own "is being deleted"
-     * 409 while the first runs, then 404 for a row that is gone.
+     * Engine's 404 as done. Another delete waits a moment, so a first one the
+     * Engine refused as busy is answered by the Engine, not as "is being
+     * deleted"; one still running, or left to DeleteProjectJob, gets that 409,
+     * and a row that is gone 404.
      */
     public function destroy(ProjectDestroyRequest $request, Application $application): JsonResponse
     {
         $lock = Cache::lock(self::DELETE_LOCK.$application->id, self::DELETE_LOCK_SECONDS);
-        if (! $lock->get()) {
-            return response()->json(['message' => sprintf(self::DELETE_RUNNING, (string) $application->engine_username)], 409);
+        if (! self::heldWithinWait($lock)) {
+            return self::deleteRunning($application);
         }
 
         try {
-            // The Engine refuses a delete while an install keeps the project
-            // busy, so "Cancel Installation" waits for the install to end.
+            if ($application->fresh() === null) {
+                throw (new ModelNotFoundException)->setModel(Application::class, [$application->id]);
+            }
+            if (PendingProjectDelete::deferred($application->id)) {
+                return self::deleteRunning($application);
+            }
+
+            // The Engine refuses a delete while an install keeps the project busy,
+            // so "Cancel Installation" and "Cancel Migration" wait for it to end.
             $defer = $request->boolean('defer_while_busy') || self::installing($application);
             if (! $this->projects->delete($application, $defer)) {
                 return response()->json(['success' => true], 202);
@@ -150,6 +173,15 @@ final class ProjectController extends Controller
             // staging's does not, as before. An admin delete uses ProjectService
             // directly and stays silent.
             $this->projects->announceUserDelete($application);
+        } catch (EngineUnavailableException $e) {
+            if (! $e->cutOff()) {
+                throw $e;
+            }
+            // The Engine went away with the delete half done: finished once it
+            // answers, or the project would stay listed as active without its site.
+            ProjectService::deleteLater($application);
+
+            return response()->json(['success' => true], 202);
         } finally {
             $lock->release();
         }
@@ -157,9 +189,31 @@ final class ProjectController extends Controller
         return response()->json(['success' => true]);
     }
 
-    /** A WordPress install (clean or from a template) still runs on the project. */
+    private static function heldWithinWait(Lock $lock): bool
+    {
+        try {
+            $lock->block(self::DELETE_WAIT_SECONDS);
+        } catch (LockTimeoutException) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static function deleteRunning(Application $application): JsonResponse
+    {
+        return response()->json(['message' => sprintf(self::DELETE_RUNNING, (string) $application->engine_username)], 409);
+    }
+
+    /**
+     * The project is still being set up: a WordPress install (clean or from a
+     * template) or import runs, or the Engine still creates the empty project
+     * either of them fills.
+     */
     private static function installing(Application $application): bool
     {
-        return $application->wordpressInstall?->status === WordPressInstall::IN_PROGRESS;
+        return $application->wordpressInstall?->status === WordPressInstall::IN_PROGRESS
+            || $application->wordpressImport?->isUnfinished() === true
+            || ($application->status === 'pending' && ! $application->isStaging() && ! $application->isContainer());
     }
 }

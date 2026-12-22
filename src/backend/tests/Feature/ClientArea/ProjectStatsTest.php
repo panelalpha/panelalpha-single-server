@@ -287,8 +287,9 @@ final class ProjectStatsTest extends TestCase
         // from a report provider through VisitorStatistics; whether the edition
         // copies projects at all from PanelEdition; whether the project's Engine answers
         // (`engine_answering`) from EngineHealth; `hosting_server_type` from ServerTypes;
-        // `server_settings.uses_own_backup_system` from ServerBackupSystems.
-        $this->assertSame(['access', 'deploys', 'services', 'diagnosticMode', 'imports', 'sharing', 'dnsEmail', 'events', 'onboarding', 'limits', 'reportProviderTag', 'serverIps', 'statistics', 'edition', 'health', 'serverTypes', 'backupSystems'], array_map(static fn (\ReflectionParameter $p): string => $p->getName(), $parameters));
+        // `server_settings.uses_own_backup_system` from ServerBackupSystems; the staging
+        // copies the viewer reaches from VisibleStagings.
+        $this->assertSame(['access', 'deploys', 'services', 'diagnosticMode', 'imports', 'sharing', 'dnsEmail', 'events', 'onboarding', 'limits', 'reportProviderTag', 'serverIps', 'statistics', 'edition', 'health', 'serverTypes', 'backupSystems', 'visibleStagings'], array_map(static fn (\ReflectionParameter $p): string => $p->getName(), $parameters));
     }
 
     public function test_preload_keeps_the_project_list_query_count_flat(): void

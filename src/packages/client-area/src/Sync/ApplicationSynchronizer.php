@@ -47,6 +47,9 @@ final class ApplicationSynchronizer
     /** How long one sync may hold the Engine's sync lock. */
     private const SYNC_LOCK_SECONDS = 120;
 
+    /** The status of a staging whose copy failed. */
+    private const string STAGING_FAILED = 'failed';
+
     /**
      * The columns a mirror refreshes on an existing row: `name` / `site_name`
      * are panel-owned (set by the WP site name action), and `panel_created_at`
@@ -184,6 +187,7 @@ final class ApplicationSynchronizer
      * (the Engine's account is up, but it serves a placeholder until the
      * install ends, settleInstalled()), or a staging its watcher has not
      * finished (the copy may be done while its WordPress does not answer yet).
+     * A staging whose copy failed stays `failed` (see copyFailed()).
      *
      * @param  array<string, mixed>  $row
      * @param  array<string, true>  $stillCreating
@@ -192,7 +196,7 @@ final class ApplicationSynchronizer
      */
     private static function holdPending(array $row, string $username, array $stillCreating, array $stillFinishing): array
     {
-        if (isset($stillCreating[$username])) {
+        if (isset($stillCreating[$username]) && $row['status'] !== self::STAGING_FAILED) {
             $row['status'] = 'pending';
         }
         if (isset($stillFinishing[$username]) && $row['status'] === 'active') {
@@ -496,7 +500,7 @@ final class ApplicationSynchronizer
             'engine_project_id' => Payload::int($project['id'] ?? null),
             'name' => $project['name'] ?? null,
             'domain' => $project['domain'] ?? null,
-            'status' => Payload::string($project['status'] ?? 'active'),
+            'status' => self::copyFailed($project) ? self::STAGING_FAILED : Payload::string($project['status'] ?? 'active'),
             'engine_payload' => json_encode($project),
             // An Engine `created_at` may carry a UTC offset; store the
             // instant as UTC so the datetime cast cannot drop it.
@@ -505,6 +509,21 @@ final class ApplicationSynchronizer
             'created_at' => $now,
             'updated_at' => $now,
         ];
+    }
+
+    /**
+     * A staging copy the Engine recorded failed keeps its `pending` status
+     * until the Engine drops it, and the panel keeps the row after that: it is
+     * `failed`, as {@see WatchStagingJob} records it, so no later sync turns
+     * it back into a pending one.
+     *
+     * @param  array<string, mixed>  $project
+     */
+    private static function copyFailed(array $project): bool
+    {
+        $async = Payload::object(Payload::object($project['details'] ?? null)['async_status'] ?? null);
+
+        return ($async['staging'] ?? null) === 'failed';
     }
 
     /**

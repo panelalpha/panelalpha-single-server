@@ -3,11 +3,14 @@
 namespace Tests\Feature\ClientArea;
 
 use App\Models\User;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request as PsrRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\ClientArea\Events\ProjectDeletedByUser;
 use PanelAlpha\ClientArea\Events\ProjectDomainCreated;
@@ -15,6 +18,8 @@ use PanelAlpha\ClientArea\Events\ProjectDomainDeleted;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\Application\DeleteProjectJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -65,6 +70,7 @@ class ProjectDeleteTest extends TestCase
 
         $running = \Illuminate\Support\Facades\Cache::lock('client-area:project-delete:'.$application->id, 60);
         $this->assertTrue($running->get());
+        Sleep::fake(syncWithCarbon: true);
 
         $this->actingAs($user)
         // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
@@ -82,6 +88,58 @@ class ProjectDeleteTest extends TestCase
         // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertOk();
+    }
+
+    /**
+     * A delete the Engine refuses as busy (a first deploy still runs) ends at
+     * once, so another delete sent beside it gets the Engine's busy answer,
+     * not "is being deleted" for a delete that never ran.
+     */
+    public function test_a_delete_beside_one_the_engine_refused_gets_the_busy_answer(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/UserController.php:1389 -> UserController::destroy (409 + ProjectBusyException)
+        Http::fake(['engine.example.com/api/projects/site1' => Http::response(['message' => "Project 'site1' is busy: a deploy is running."], 409)]);
+
+        $first = \Illuminate\Support\Facades\Cache::lock('client-area:project-delete:'.$application->id, 60);
+        $this->assertTrue($first->get());
+        Sleep::fake();
+        Sleep::whenFakingSleep(static function () use ($first): void {
+            $first->release();
+        });
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:556
+            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertStatus(409)
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding-flow.ts:1108
+            ->assertJsonPath('message', EngineText::SAFE_REFUSAL);
+
+        $this->assertDatabaseHas('applications', ['id' => $application->id]);
+    }
+
+    /** A delete that waited for one that went through finds no project left. */
+    public function test_a_delete_beside_one_that_went_through_is_404(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Http::fake();
+
+        $first = \Illuminate\Support\Facades\Cache::lock('client-area:project-delete:'.$application->id, 60);
+        $this->assertTrue($first->get());
+        Sleep::fake();
+        Sleep::whenFakingSleep(static function () use ($first, $application): void {
+            Application::query()->whereKey($application->id)->delete();
+            $first->release();
+        });
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:556
+            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertNotFound();
+
+        Http::assertNotSent(fn ($request): bool => $request->method() === 'DELETE');
     }
 
     public function test_deleting_a_project_tells_the_paid_admin_area(): void
@@ -700,6 +758,31 @@ class ProjectDeleteTest extends TestCase
             ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
             ->assertStatus(503);
 
+        $this->assertDatabaseHas('applications', ['id' => $application->id]);
+    }
+
+    /**
+     * The Engine went away in the middle of the delete, which may have taken the
+     * site and left its files: the delete goes on once the Engine answers.
+     */
+    public function test_a_delete_the_engine_cut_off_is_finished_later(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Defensive (not an Engine shape): Guzzle ConnectException handler context, cURL error 52 (the Engine core was killed)
+        $dropped = new ConnectException('cURL error 52: Empty reply from server', new PsrRequest('DELETE', 'https://engine.example.com/api/projects/site1'), null, ['errno' => 52]);
+        Http::fake(['engine.example.com/*' => fn () => throw new ConnectionException($dropped->getMessage(), 0, $dropped)]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:557
+            ->deleteJson("/api/projects/{$application->id}", ['remove_data' => true, 'remove_database' => true, 'confirm' => true])
+            ->assertStatus(202)
+        // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:577 (a 2xx is the delete done)
+            ->assertJson(['success' => true]);
+
+        Queue::assertPushed(DeleteProjectJob::class, static fn (DeleteProjectJob $job): bool => $job->applicationId === $application->id);
+        $this->assertTrue(PendingProjectDelete::deferred($application->id));
         $this->assertDatabaseHas('applications', ['id' => $application->id]);
     }
 

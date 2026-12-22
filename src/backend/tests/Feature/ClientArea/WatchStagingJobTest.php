@@ -13,14 +13,17 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Contracts\AccessResolver;
+use PanelAlpha\ClientArea\Contracts\CommunityPanel;
 use PanelAlpha\ClientArea\Projects\ProjectWordPressDetails;
 use PanelAlpha\EngineClient\Events\EngineCallFailed;
 use PanelAlpha\ClientArea\Jobs\Application\WatchStagingJob;
+use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\WordPressSiteCreated;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotification;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
+use PanelAlpha\EngineClient\EngineConnection;
 use Tests\TestCase;
 
 /**
@@ -97,6 +100,14 @@ class WatchStagingJobTest extends TestCase
                 $this->seen->applicationIds[] = $application->id;
 
                 return $this->inner->usersFor($application);
+            }
+        });
+        // One replaced contract is no edition: the panel refuses to say which one runs.
+        $this->app->instance(CommunityPanel::class, new class implements CommunityPanel
+        {
+            public function active(): bool
+            {
+                return true;
             }
         });
 
@@ -648,6 +659,97 @@ class WatchStagingJobTest extends TestCase
             && $n->payload['message'] === 'rsync failed');
         $this->assertNotNull($staging->fresh()->staging_create_failed_at);
         $this->assertNull($staging->fresh()->staging_creating_at);
+    }
+
+    /**
+     * An interrupted copy (an Engine restart) is recorded failed on the
+     * destination, which keeps its `pending` status until the Engine drops it.
+     * A sync in that window must not turn the failed staging back into a
+     * pending one: the row outlives the destination and would read pending for
+     * good.
+     */
+    public function test_a_sync_after_the_failed_watcher_keeps_the_staging_failed(): void
+    {
+        $staging = $this->unsyncedStaging(['staging_creating_at' => now()]);
+
+        Event::fake([ClientAreaNotificationRequested::class]);
+        Queue::fake();
+        $failed = $this->failedDestination();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:1310 -> UserController::show
+            'engine.example.com/api/projects/site1-staging' => Http::response(['data' => $failed]),
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1'), $failed]]),
+        ]);
+
+        $this->runOnce($staging);
+        app(ApplicationSynchronizer::class)->sync($staging->engine_id);
+
+        $fresh = $staging->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertNotNull($fresh->staging_create_failed_at);
+    }
+
+    public function test_a_sync_reads_a_copy_the_engine_failed_as_failed_while_its_task_still_runs(): void
+    {
+        $staging = $this->unsyncedStaging();
+
+        Queue::fake();
+        $failed = $this->failedDestination();
+        Http::fake([
+            // Engine: core/app/Http/Controllers/UserController.php:122 -> UserController::listAll
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [$this->engineProject(10, 'site1'), $failed]]),
+            // Engine: core/app/Http/Controllers/TaskController.php:91 -> index (status=active: the copy's task is still being retired)
+            'engine.example.com/api/tasks*' => Http::response(['data' => [['id' => 7, 'status' => 'running']], 'meta' => ['last_page' => 1, 'total' => 1]]),
+        ]);
+
+        app(ApplicationSynchronizer::class)->sync($staging->engine_id);
+
+        $this->assertSame('failed', $staging->fresh()->status);
+    }
+
+    /**
+     * A parent and its staging row made without a sync, so the test's own
+     * Engine list is the one every sync reads.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function unsyncedStaging(array $attributes = []): Application
+    {
+        $this->configureEngine();
+        $parent = Application::query()->create([
+            'engine_id' => EngineConnection::DEFAULT_ID,
+            'engine_username' => 'site1',
+            'domain' => 'site1.example.com',
+            'status' => 'active',
+        ]);
+
+        return Application::query()->create($attributes + [
+            'engine_id' => $parent->engine_id,
+            'engine_username' => 'site1-staging',
+            'domain' => 'staging.site1.example.com',
+            'status' => 'pending',
+            'staging_of_id' => $parent->id,
+        ]);
+    }
+
+    /**
+     * The destination after `markStagingFailed()` and before the Engine
+     * destroyed it.
+     *
+     * @return array<string, mixed>
+     */
+    private function failedDestination(): array
+    {
+        return $this->engineProject(50, 'site1-staging', [
+            'domain' => 'staging.site1.example.com',
+            'staging_of' => 'site1',
+            'status' => 'pending',
+            'details' => [
+                'async_status' => ['staging' => 'failed'],
+                'error' => 'The staging copy stopped without finishing. Create the staging copy again.',
+            ],
+        ]);
     }
 
     public function test_a_deleted_staging_row_is_notified_as_itself(): void

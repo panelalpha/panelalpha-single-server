@@ -245,33 +245,7 @@ class ProjectStagingTest extends TestCase
     {
         $user = User::factory()->create();
         $parent = $this->parent($user);
-        $inner = $this->app->make(ServiceDirectory::class);
-        $this->app->instance(ServiceDirectory::class, new class($inner) implements ServiceDirectory
-        {
-            public function __construct(private readonly ServiceDirectory $inner) {}
-
-            public function forUser(Authenticatable $user): array
-            {
-                return $this->inner->forUser($user);
-            }
-
-            public function findForUser(Authenticatable $user, int $id): ?HostingService
-            {
-                return $this->inner->findForUser($user, $id);
-            }
-
-            public function ofApplication(Application $application): HostingService
-            {
-                $service = $this->inner->ofApplication($application);
-
-                return new HostingService(id: $service->id, planName: $service->planName, stagingDomainType: 'any_domain');
-            }
-
-            public function applicationsOf(HostingService $service, array $applications): array
-            {
-                return $this->inner->applicationsOf($service, $applications);
-            }
-        });
+        $this->planStagingDomain('any_domain');
 
         // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
         Http::fake(['engine.example.com/api/projects/site1/staging' => Http::response(['data' => [
@@ -296,6 +270,81 @@ class ProjectStagingTest extends TestCase
         Http::assertSent(fn ($r) => $r->method() === 'POST'
             && str_ends_with($r->url(), '/projects/site1/staging')
             && $r['domain'] === 'copy.example.org');
+    }
+
+    /** @return array<string, array{array<string, mixed>}> */
+    public static function requestsWithoutADomain(): array
+    {
+        return ['left out' => [[]], 'null' => [['domain' => null]], 'blank' => [['domain' => ' ']]];
+    }
+
+    /**
+     * Left to the Engine, the copy would run below the site's own domain.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    #[DataProvider('requestsWithoutADomain')]
+    public function test_a_plan_with_a_fixed_staging_domain_needs_a_name_below_it(array $body): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $this->planStagingDomain('fixed_subdomain', 'staging.example.net');
+        $sent = count(Http::recorded());
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", $body)
+            ->assertStatus(422)
+        // CA reads: src/frontend/client-area/src/entities/project/create-staging.ts:32 (the refusal under the domain field)
+            ->assertJsonPath('errors.domain.0', 'Pass a domain: the staging domain must be a subdomain of staging.example.net.');
+
+        Http::assertSentCount($sent);
+    }
+
+    public function test_a_fixed_staging_domain_on_panelalpha_online_leaves_the_name_to_the_engine(): void
+    {
+        $user = User::factory()->create();
+        $parent = $this->parent($user);
+        $this->planStagingDomain('fixed_subdomain', 'panelalpha.online');
+        // Engine: core/app/Http/Controllers/User/StagingController.php:58 -> StagingController::staging
+        Http::fake(['engine.example.com/api/projects/site1/staging' => Http::response(['data' => $this->engineProject(50, 'site1-staging', ['staging_of' => 'site1']), 'task_id' => 7], 202)]);
+        Queue::fake();
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:160
+            ->postJson("/api/projects/{$parent->id}/staging", [])
+            ->assertCreated();
+    }
+
+    private function planStagingDomain(string $type, string $fixedDomain = ''): void
+    {
+        $inner = $this->app->make(ServiceDirectory::class);
+        $this->app->instance(ServiceDirectory::class, new class($inner, $type, $fixedDomain) implements ServiceDirectory
+        {
+            public function __construct(private readonly ServiceDirectory $inner, private readonly string $type, private readonly string $fixedDomain) {}
+
+            public function forUser(Authenticatable $user): array
+            {
+                return $this->inner->forUser($user);
+            }
+
+            public function findForUser(Authenticatable $user, int $id): ?HostingService
+            {
+                return $this->inner->findForUser($user, $id);
+            }
+
+            public function ofApplication(Application $application): HostingService
+            {
+                $service = $this->inner->ofApplication($application);
+
+                return new HostingService(id: $service->id, planName: $service->planName, stagingDomainType: $this->type, stagingFixedDomain: $this->fixedDomain);
+            }
+
+            public function applicationsOf(HostingService $service, array $applications): array
+            {
+                return $this->inner->applicationsOf($service, $applications);
+            }
+        });
     }
 
     /**

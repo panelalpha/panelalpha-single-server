@@ -41,7 +41,7 @@ final class CollaborationLinkController extends Controller
         return response()->json([
             'url' => AtarimCollaborationLink::url(
                 $settings,
-                $application->url(),
+                $application->siteUrl(),
                 Payload::string($user->getAttribute('email')),
                 Payload::nullableString($user->getAttribute('first_name')),
                 Payload::nullableString($user->getAttribute('last_name')),

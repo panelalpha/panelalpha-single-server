@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Contracts\TaskList;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\TasksApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -24,11 +25,13 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  * or the Engine itself. The rows are the Community panel's ({@see TaskRow}).
  * The controller's default {@see TaskList}: every panel with several users.
  *
- * The Engine filters its task list by one project (`username`), so each
- * project's newest tasks are read on its own Engine with the same status and
- * action filters, merged newest first and paged here. Every project's total
- * is the Engine's, so the paging is exact; a page reads at most
- * {@see PROJECT_WINDOW} tasks of one project (the Engine keeps far fewer).
+ * The Engine filters its task list by one project (`username`), so a few
+ * projects' newest tasks are read one by one on their own Engine with the same
+ * status and action filters, merged newest first and paged here. Every
+ * project's total is the Engine's, so the paging is exact; a page reads at
+ * most {@see PROJECT_WINDOW} tasks of one project (the Engine keeps far fewer).
+ * For many projects the Engine's whole list is read instead when that takes
+ * fewer calls ({@see serverWide()}), and only the user's tasks are kept of it.
  *
  * A task id is only unique on its Engine: with more than one Engine the rows
  * carry `"<engineId>:<taskId>"`, as the Admin Area's Tasks pages do. One
@@ -43,6 +46,12 @@ final class ProjectTaskList implements TaskList
 
     /** The Engine's largest page (`TaskListRequest`: `per_page` 1-200). */
     private const int ENGINE_PAGE = 200;
+
+    /** From how many projects on one Engine its whole task list may be read instead of each project's. */
+    private const int MANY_PROJECTS = 10;
+
+    /** One full page of the whole list costs the Engine about as much as this many reads of one project. */
+    private const int PAGE_COST = 4;
 
     /** The newest tasks of one project a page reads at most. */
     public const int PROJECT_WINDOW = 1000;
@@ -95,8 +104,8 @@ final class ProjectTaskList implements TaskList
 
     /**
      * Every project's newest tasks and the sum of their totals. An Engine
-     * left out once (down or failing) is not asked again for the next
-     * projects; only when no Engine answers is the first failure raised.
+     * that is down or fails is left out; only when no Engine answers is the
+     * first failure raised.
      *
      * @param  Collection<int, Application>  $projects
      * @param  array<string, int|string>  $query
@@ -106,19 +115,20 @@ final class ProjectTaskList implements TaskList
      */
     private function collect(Collection $projects, array $query, int $wanted, bool $multi): array
     {
+        $byEngine = [];
+        foreach ($projects as $project) {
+            if ($project->engine_username !== '') {
+                $byEngine[(int) $project->engine_id][$project->engine_username] = $project;
+            }
+        }
+
         $tasks = [];
         $total = 0;
-        $leftOut = [];
         $failure = null;
         $answered = false;
-        foreach ($projects as $candidate) {
-            $engineId = $candidate->engine_id;
-            if ($candidate->engine_username === '' || isset($leftOut[$engineId])) {
-                continue;
-            }
-            $read = $this->readProject($candidate, $query, $wanted, $multi);
+        foreach ($byEngine as $engineId => $onEngine) {
+            $read = $this->readEngine($engineId, $onEngine, $query, $wanted, $multi);
             if (! is_array($read)) {
-                $leftOut[$engineId] = true;
                 $failure ??= $read;
 
                 continue;
@@ -126,8 +136,8 @@ final class ProjectTaskList implements TaskList
 
             $answered = true;
             $total += $read[1];
-            foreach ($read[0] as $task) {
-                $tasks[] = ['task' => $task, 'project' => $candidate, 'engine_id' => $engineId];
+            foreach ($read[0] as [$task, $project]) {
+                $tasks[] = ['task' => $task, 'project' => $project, 'engine_id' => $engineId];
             }
         }
 
@@ -139,25 +149,27 @@ final class ProjectTaskList implements TaskList
     }
 
     /**
-     * One project's newest tasks and its total, or why its Engine is left
-     * out: with more than one Engine, one whose breaker is open is not asked
-     * and one whose call fails is reported. With one Engine its failure is
-     * raised.
+     * The newest tasks of the projects on one Engine and their total, or why
+     * the Engine is left out: with more than one Engine, one whose breaker is
+     * open is not asked and one whose call fails is reported. With one Engine
+     * its failure is raised.
      *
+     * @param  array<string, Application>  $projects  by their Engine username
      * @param  array<string, int|string>  $query
-     * @return array{0: list<array<string, mixed>>, 1: int}|EngineException|EngineValidationException
+     * @return array{0: list<array{array<string, mixed>, Application}>, 1: int}|EngineException|EngineValidationException
      *
      * @throws EngineException|EngineValidationException
      */
-    private function readProject(Application $project, array $query, int $wanted, bool $multi): array|EngineException|EngineValidationException
+    private function readEngine(int $engineId, array $projects, array $query, int $wanted, bool $multi): array|EngineException|EngineValidationException
     {
-        $engineId = $project->engine_id;
         if ($multi && $this->health->isDown($engineId)) {
             return new EngineUnavailableException("Engine #{$engineId} is down; its tasks are left out.");
         }
 
         try {
-            return $this->newest($engineId, $query + ['username' => $project->engine_username], $wanted);
+            $all = count($projects) >= self::MANY_PROJECTS ? $this->serverWide($engineId, $projects, $query) : null;
+
+            return $all ?? $this->oneByOne($engineId, $projects, $query, $wanted);
         } catch (EngineException|EngineValidationException $e) {
             if (! $multi) {
                 throw $e;
@@ -166,6 +178,57 @@ final class ProjectTaskList implements TaskList
 
             return $e;
         }
+    }
+
+    /**
+     * The projects' tasks picked from the Engine's whole list, or null when
+     * asking for each project costs less than that list's pages. A task
+     * queued meanwhile moves the others to the next page, so each counts once.
+     *
+     * @param  array<string, Application>  $projects  by their Engine username
+     * @param  array<string, int|string>  $query
+     * @return array{0: list<array{array<string, mixed>, Application}>, 1: int}|null
+     */
+    private function serverWide(int $engineId, array $projects, array $query): ?array
+    {
+        $api = new TasksApi($this->engines->forEngine($engineId));
+        $tasks = [];
+        $page = 1;
+        do {
+            $result = $api->list($query + ['per_page' => self::ENGINE_PAGE, 'page' => $page]);
+            if ($result['last_page'] * self::PAGE_COST > count($projects)) {
+                return null;
+            }
+            foreach ($result['tasks'] as $task) {
+                $project = $projects[Payload::string($task['username'] ?? null)] ?? null;
+                if ($project !== null) {
+                    $tasks[Payload::int($task['id'] ?? null) ?? 0] = [$task, $project];
+                }
+            }
+            $page++;
+        } while ($page <= $result['last_page']);
+
+        return [array_values($tasks), count($tasks)];
+    }
+
+    /**
+     * @param  array<string, Application>  $projects  by their Engine username
+     * @param  array<string, int|string>  $query
+     * @return array{0: list<array{array<string, mixed>, Application}>, 1: int}
+     */
+    private function oneByOne(int $engineId, array $projects, array $query, int $wanted): array
+    {
+        $tasks = [];
+        $total = 0;
+        foreach ($projects as $username => $project) {
+            [$newest, $count] = $this->newest($engineId, $query + ['username' => (string) $username], $wanted);
+            $total += $count;
+            foreach ($newest as $task) {
+                $tasks[] = [$task, $project];
+            }
+        }
+
+        return [$tasks, $total];
     }
 
     /**
@@ -225,13 +288,16 @@ final class ProjectTaskList implements TaskList
             ->map(static fn (Application $project): string => (string) $project->engine_username)
             ->all();
 
-        return TaskLog::read(
+        $log = TaskLog::read(
             new TasksApi($this->engines->forEngine($engineId)),
             $id,
             $taskId,
             $afterId,
             static fn (?string $username): bool => $username !== null && in_array($username, $usernames, true),
         );
+        $log['lines'] = EngineText::logLinesForClient($log['lines']);
+
+        return $log;
     }
 
     /**

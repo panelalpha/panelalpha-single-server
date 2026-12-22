@@ -57,6 +57,7 @@ use PanelAlpha\ClientArea\Support\SelfProject;
  * @property \Illuminate\Support\Carbon|null $staging_create_failed_at when the staging copy was seen failing
  * @property string|null $staging_create_error why the last staging copy failed, as the watcher learned it
  * @property \Illuminate\Support\Carbon|null $onboarding_files_at files-onboarding marker, set after the Engine create task and cleared by the first accepted deploy
+ * @property \Illuminate\Support\Carbon|null $onboarding_git_at Git domain-step marker: the project was created for a Git source without a repository; cleared by the first accepted deploy
  * @property \Illuminate\Support\Carbon|null $onboarding_at classic domain-step marker: the project a plain (no `source_type`) domain step created and no deploy has touched yet
  * @property \Illuminate\Support\Carbon|null $replacing_at classic-onboarding replacement marker: the sync keeps the row while the replace job swaps the Engine project
  * @property array<string, mixed>|null $engine_payload last UserResource seen on the Engine
@@ -113,6 +114,7 @@ class Application extends Model
         'staging_create_failed_at',
         'staging_create_error',
         'onboarding_files_at',
+        'onboarding_git_at',
         'onboarding_at', // classic onboarding (a controller column)
         'replacing_at', // classic onboarding (a controller column)
         'engine_payload',
@@ -148,6 +150,7 @@ class Application extends Model
             'staging_creating_at' => 'datetime',
             'staging_create_failed_at' => 'datetime',
             'onboarding_files_at' => 'datetime',
+            'onboarding_git_at' => 'datetime',
             'onboarding_at' => 'datetime', // classic onboarding
             'replacing_at' => 'datetime', // classic onboarding
             'git_delivery_imported_at' => 'datetime',
@@ -506,13 +509,26 @@ class Application extends Model
     }
 
     /**
-     * The site's public URL from the mirrored domain.
+     * The main domain's public URL, from the mirrored domain.
      */
     public function url(): string
     {
         $domain = (string) ($this->domain ?? '');
 
         return $domain === '' ? '' : 'https://'.$domain;
+    }
+
+    /**
+     * Where the site answers: {@see url()} and the directory the panel
+     * installed WordPress into, since the domain's root then has no site.
+     * Reads the install, so a list loads `wordpressInstall` first.
+     */
+    public function siteUrl(): string
+    {
+        $url = $this->url();
+        $directory = $url === '' ? '' : (string) $this->wordpressDirectory();
+
+        return $directory === '' ? $url : $url.'/'.$directory;
     }
 
     /**
@@ -536,6 +552,22 @@ class Application extends Model
         }
 
         return is_string($this->git_source) && $this->git_source !== '' ? $this->git_source : null;
+    }
+
+    /**
+     * Whether the project was created for a Git source and still has no
+     * repository and nothing deployed: the Engine serves its placeholder page.
+     */
+    public function waitsForRepository(): bool
+    {
+        if ($this->onboarding_git_at === null || $this->gitRepositoryUrl() !== null) {
+            return false;
+        }
+        $payload = $this->engine_payload ?? [];
+        $app = Payload::nullableString(Payload::object($payload['app'] ?? null)['status'] ?? null);
+        $outcome = Payload::nullableString(Payload::object($payload['details'] ?? null)['deployment_status'] ?? null);
+
+        return ($app === null || $app === 'none') && $outcome === null;
     }
 
     /**

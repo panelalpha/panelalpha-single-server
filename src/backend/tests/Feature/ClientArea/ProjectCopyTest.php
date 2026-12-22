@@ -10,12 +10,16 @@ use Illuminate\Support\Facades\Queue;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
+use PanelAlpha\ClientArea\Access\CommunityOwnerApiPolicy;
 use PanelAlpha\ClientArea\Contracts\CommunityPanel;
+use PanelAlpha\ClientArea\Contracts\UserApiPolicy;
 use PanelAlpha\ClientArea\Jobs\Application\WatchCopyJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Support\EngineText;
+use PanelAlpha\ClientArea\UserApi\UserApiKind;
+use PanelAlpha\ClientArea\UserApi\UserApiTokens;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -264,6 +268,33 @@ class ProjectCopyTest extends TestCase
             ]);
 
         Queue::assertNotPushed(WatchCopyJob::class);
+    }
+
+    /** The limited key could neither reach nor delete the project it made. */
+    public function test_a_key_limited_to_some_projects_makes_no_copy(): void
+    {
+        $user = User::factory()->create();
+        $source = $this->source($user);
+        $this->app['auth']->forgetGuards();
+        $this->app->instance(UserApiPolicy::class, new CommunityOwnerApiPolicy(new class implements CommunityPanel
+        {
+            public function active(): bool
+            {
+                return true;
+            }
+        }));
+        $key = app(UserApiTokens::class)->create($user, UserApiKind::REST, 'limited', null, null, ['site1']);
+        Queue::fake();
+        $this->fakeCopy();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:45 (new: a REST client calls the same route with its key)
+        $this->withToken((string) $key['plain_text_token'])->postJson("/api/projects/{$source->id}/copy", ['service_id' => 1])
+            ->assertForbidden()
+            // CA reads: src/frontend/client-area/src/shared/api/error-message.ts:71 (new: a REST client reads the refusal)
+            ->assertJsonPath('message', 'This key is limited to some projects, so it may not call project_copy.');
+
+        Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'POST');
+        $this->assertSame(1, Application::query()->count());
     }
 
     public function test_copy_requires_authentication(): void

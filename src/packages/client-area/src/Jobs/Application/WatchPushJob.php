@@ -15,6 +15,7 @@ use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\ProjectPushed;
 use PanelAlpha\ClientArea\Projects\ProjectReplaceMark;
+use PanelAlpha\ClientArea\Projects\WordPressSiteName;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Sync\ApplicationSynchronizer;
@@ -45,6 +46,13 @@ final class WatchPushJob implements ShouldQueue
 
     private const POLL_SECONDS = 3;
 
+    /**
+     * Whether the target was named after the site title that the pushed
+     * database replaces ({@see WordPressSiteName}); null when the push takes no
+     * database. Not promoted, so an already queued job reads null.
+     */
+    public ?bool $siteNamed = null;
+
     public function __construct(
         public readonly int $sourceId,
         public readonly int $targetId,
@@ -53,7 +61,9 @@ final class WatchPushJob implements ShouldQueue
         public readonly int $taskId = 0,
         public readonly int $startedAt = 0,
         public readonly int $hiccupAttempt = 0,
+        ?bool $siteNamed = null,
     ) {
+        $this->siteNamed = $siteNamed;
         $this->onQueue(self::QUEUE);
     }
 
@@ -103,6 +113,9 @@ final class WatchPushJob implements ShouldQueue
         self::mirrorTarget($synchronizer, $target);
 
         if ($status === 'completed') {
+            if ($this->siteNamed !== null) {
+                app(WordPressSiteName::class)->replaced($target->refresh(), $this->siteNamed);
+            }
             $this->announcePushed($source, $target);
 
             return false;
@@ -215,7 +228,7 @@ final class WatchPushJob implements ShouldQueue
 
         $delay = EnginePoll::delay($hiccupAttempt, self::POLL_SECONDS);
 
-        self::dispatch($this->sourceId, $this->targetId, $this->finishedType, $this->failedType, $this->taskId, $startedAt, $hiccupAttempt)
+        self::dispatch($this->sourceId, $this->targetId, $this->finishedType, $this->failedType, $this->taskId, $startedAt, $hiccupAttempt, $this->siteNamed)
             ->delay(now()->addSeconds($delay));
 
         return true;

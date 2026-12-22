@@ -247,8 +247,7 @@ final class ProjectService
         $gone = $e->engineStatus === 404 || ($busy && self::goneOnEngine($application));
 
         if (! $gone && $busy && $deferWhileBusy) {
-            PendingProjectDelete::mark($application->id);
-            DeleteProjectJob::dispatch($application->id);
+            self::deleteLater($application);
 
             return null;
         }
@@ -258,6 +257,13 @@ final class ProjectService
         }
 
         return [];
+    }
+
+    /** {@see DeleteProjectJob} asks the Engine again until the project is gone. */
+    public static function deleteLater(Application $application): void
+    {
+        PendingProjectDelete::defer($application->id);
+        DeleteProjectJob::dispatch($application->id);
     }
 
     private static function unmark(Application $application, bool $marked): void

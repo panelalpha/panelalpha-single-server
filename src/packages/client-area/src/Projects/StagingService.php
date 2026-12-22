@@ -54,6 +54,9 @@ final class StagingService
     /** A staging name outside the plan's `domain_for_staging` rule. */
     public const STAGING_DOMAIN_REFUSED = 'The staging domain must be a subdomain of %s.';
 
+    /** `%s` the plan's fixed staging domain, for a request that names no domain. */
+    public const string STAGING_DOMAIN_REQUIRED = 'Pass a domain: the staging domain must be a subdomain of %s.';
+
     /**
      * Keyed `tables` refusal for a selection that is not the `database.table`
      * string the push dialog read back from `GET push/diff`.
@@ -89,7 +92,8 @@ final class StagingService
      * the whole project, uploads included.
      * A classic staging copies the source's databases explicitly, as the old panel did.
      *
-     * The domain is optional: without one the Engine allocates a name and, for a
+     * The domain is optional, unless the plan puts staging copies on a fixed
+     * domain: without one the Engine allocates a name and, for a
      * copy of a site on panelalpha.online, registers it with the proxy. A name
      * supplied under that zone is refused (see ONLINE_DOMAIN_REFUSED).
      *
@@ -106,7 +110,9 @@ final class StagingService
         /** @var array{copy_databases: bool, domain?: string} $engineParams */
         $engineParams = ['copy_databases' => true];
         $domain = $this->nonEmptyString($params['domain'] ?? null);
-        if ($domain !== null) {
+        if ($domain === null) {
+            $this->domainRule->assertMayBeLeftOut($parent);
+        } else {
             $this->domainRule->assertAllowed($parent, $domain);
             $engineParams['domain'] = $domain;
         }
@@ -346,6 +352,7 @@ final class StagingService
             throw ValidationException::withMessages(['application' => [EngineText::SAFE_REFUSAL]])->status(409);
         }
         try {
+            $siteNamed = $flags['databases'] ? app(WordPressSiteName::class)->named($target) : null;
             $pushed = (new ProjectsApi($source->engine()))->push($source->engineProject(), $target->engineProject(), $flags);
         } finally {
             $lock->release();
@@ -355,7 +362,7 @@ final class StagingService
         // The Engine does the copy asynchronously and records it as a Task whose
         // id is the 202's top-level `task_id`; the CA is told when it ends, named
         // by the source.
-        WatchPushJob::dispatch($source->id, $target->id, $finishedType, $failedType, $pushed['task_id'] ?? 0)->onConnection('database');
+        WatchPushJob::dispatch($source->id, $target->id, $finishedType, $failedType, $pushed['task_id'] ?? 0, siteNamed: $siteNamed)->onConnection('database');
     }
 
     /**

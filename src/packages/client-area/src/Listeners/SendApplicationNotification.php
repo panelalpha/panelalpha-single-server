@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Listeners;
 use PanelAlpha\ClientArea\Contracts\PreCreatedSites;
 use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
+use PanelAlpha\ClientArea\Jobs\WordPress\WatchWordPressImportJob;
 use PanelAlpha\ClientArea\Notifications\ApplicationNotifier;
 use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
 
@@ -25,6 +26,9 @@ use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
  */
 final class SendApplicationNotification
 {
+    /** Failures that are no news to the user whose own delete ended the install or import. */
+    private const array ENDED_BY_A_DELETE = [InstallWordPressJob::FAILED_TYPE, WatchWordPressImportJob::FAILED_TYPE];
+
     public function __construct(
         private readonly ApplicationNotifier $notifier,
         private readonly PreCreatedSites $preCreated,
@@ -32,7 +36,7 @@ final class SendApplicationNotification
 
     public function handle(ClientAreaNotificationRequested $event): void
     {
-        if ($event->type === InstallWordPressJob::FAILED_TYPE && PendingProjectDelete::pending($event->application->id)) {
+        if (in_array($event->type, self::ENDED_BY_A_DELETE, true) && PendingProjectDelete::pending($event->application->id)) {
             return;
         }
         if ($this->preCreated->isWaiting($event->application)) {

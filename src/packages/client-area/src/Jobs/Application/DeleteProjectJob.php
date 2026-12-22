@@ -88,6 +88,12 @@ final class DeleteProjectJob implements ShouldQueue, ChangesOutsideThePanel
         }
     }
 
+    /** A killed or crashed job leaves the project deletable again. */
+    public function failed(?Throwable $exception = null): void
+    {
+        PendingProjectDelete::forget($this->applicationId);
+    }
+
     /** A busy project polls every POLL_SECONDS; an Engine hiccup backs off. */
     private function retryLater(int $startedAt, int $hiccupAttempt): void
     {

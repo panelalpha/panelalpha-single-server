@@ -55,6 +55,7 @@ final class ApplicationsSchema
             // The classic-onboarding markers, controller columns.
             'onboarding_at' => ['datetime', true, null],
             'onboarding_files_at' => ['datetime', true, null],
+            'onboarding_git_at' => ['datetime', true, null],
             // When the panel asked the Engine for this project; null for a
             // mirrored one.
             'panel_created_at' => ['datetime', true, null],

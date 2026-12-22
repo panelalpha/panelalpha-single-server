@@ -47,6 +47,9 @@ final class RunState
      */
     public const string WAITING_FOR_FILES = 'The project is waiting for its files: nothing was deployed yet. Upload a .zip or .tar.gz archive to finish the deployment.';
 
+    /** The warning of a project created for a Git source that has no repository yet, which serves the same page. */
+    public const string WAITING_FOR_REPOSITORY = 'The project is waiting for its repository: nothing was deployed yet. Connect a Git repository to finish the deployment.';
+
     /** The warning of a project whose install failed when the Engine recorded no error text. */
     public const string INSTALL_FAILED = 'The installation failed.';
 
@@ -158,6 +161,9 @@ final class RunState
         if ($application->onboarding_files_at !== null) {
             return self::WAITING_FOR_FILES;
         }
+        if ($application->waitsForRepository()) {
+            return self::WAITING_FOR_REPOSITORY;
+        }
 
         // "Install WordPress" on a classic project is the panel's own job
         // (`WordPressInstall`): the Engine's deploy succeeded and its
@@ -213,6 +219,22 @@ final class RunState
         $app = Payload::nullableString(Payload::object(($application->engine_payload ?? [])['app'] ?? null)['status'] ?? null);
 
         return $app === 'failed' && ! in_array($outcome, ['success', 'partial'], true);
+    }
+
+    /**
+     * Whether the Engine says no deploy of the project ever succeeded, so a
+     * deploy that starts now is its first. A project whose Engine reports no
+     * `app.status` is not known to be empty.
+     */
+    public static function nothingDeployed(Application $application): bool
+    {
+        $details = self::details($application);
+        if (($details['deployed_before'] ?? null) === true || in_array($details['deployment_status'] ?? null, ['success', 'partial'], true)) {
+            return false;
+        }
+        $app = Payload::nullableString(Payload::object(($application->engine_payload ?? [])['app'] ?? null)['status'] ?? null);
+
+        return in_array($app, ['none', 'building', 'failed'], true);
     }
 
     /**
