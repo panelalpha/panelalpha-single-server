@@ -49,6 +49,7 @@
       :is-open="step === 'import-url'"
       :loading="onboarding.submitting"
       :max-steps="importSteps"
+      :service-id="onboarding.selectedService?.id ?? null"
       @remove-modal="onboarding.deactivateAll"
       @url-selected="flow.importUrlSelected"
     />

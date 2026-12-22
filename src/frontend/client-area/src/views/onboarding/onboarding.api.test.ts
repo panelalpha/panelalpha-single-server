@@ -326,6 +326,12 @@ describe('import requests', () => {
     expect(spy).toHaveBeenCalledWith('/instances/import/test-wordpress-url?url=https%3A%2F%2Fshop.pl&ip_address=10.0.0.1')
   })
 
+  it('getWordpressUrlTest names the service the site is imported into', async () => {
+    const spy = vi.spyOn(api, 'get').mockResolvedValue({ data: { wordpress_detected: true } })
+    await getWordpressUrlTest('https://shop.pl', undefined, 7)
+    expect(spy).toHaveBeenCalledWith('/instances/import/test-wordpress-url?url=https%3A%2F%2Fshop.pl&service_id=7')
+  })
+
   it('testWordpressConnection posts the body and returns the whole answer', async () => {
     const body = { type: 'plugin' as const, service_id: 7, url: 'https://shop.pl', login_url: 'https://shop.pl/wp-login.php', username: 'admin', password: 'x', using_admin_login_credentials: true }
     const answer = { error_type: 'connection_error', message: 'Host unreachable' }

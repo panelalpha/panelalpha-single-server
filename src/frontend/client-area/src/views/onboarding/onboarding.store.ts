@@ -300,6 +300,15 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     }
   }
 
+  /** The install type and template the WordPress install after the domain step will send: the standard form's, else a clean one. */
+  function announcedInstall (): Pick<CreateServiceDomainBody, 'install_type' | 'instance_template_id'> {
+    const form = newInstanceStandardForm.value
+    if (form.install_type !== 'template') {
+      return { install_type: 'clean' }
+    }
+    return { install_type: 'template', instance_template_id: form.instance_template_id as number | string | null }
+  }
+
   /**
    * The domain the flow installs on, under the "create
    * domain" overlay. A failure becomes an alert and the domain step's field message (`domainCreateRefusal`), and resolves false;
@@ -324,6 +333,9 @@ export const useOnboardingStore = defineStore('onboarding', () => {
       const sourceType = selectedInstallationType.value
       if (sourceType === 'files' || sourceType === 'git') {
         body.source_type = sourceType
+      }
+      if ((sourceType ?? 'wordpress') === 'wordpress') {
+        Object.assign(body, announcedInstall())
       }
       newDomain.value = await createServiceDomain(serviceId, body)
       domainCreateRefusal.value = null

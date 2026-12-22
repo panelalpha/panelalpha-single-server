@@ -183,9 +183,12 @@
     maxSteps?: number
     /** The flow's `submitting`: the continue button shows its spinner. */
     loading?: boolean
+    /** The service the site is imported into. */
+    serviceId?: number | string | null
   }>(), {
     maxSteps: 0,
     loading: false,
+    serviceId: null,
   })
 
   const emit = defineEmits<{
@@ -243,7 +246,7 @@
     url.value = normalizeImportUrl(url.value)
     verification.value = { state: 'loading', message: null }
     try {
-      const result = await getWordpressUrlTest(url.value, optionalIpAddress(ipAddress.value))
+      const result = await getWordpressUrlTest(url.value, optionalIpAddress(ipAddress.value), props.serviceId)
       if (!isCurrentResponse(current, sequence)) {
         return
       }

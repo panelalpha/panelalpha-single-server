@@ -144,3 +144,16 @@ describe('OnboardingModals PanelAlpha GO! source', () => {
     paired.unmount()
   })
 })
+
+describe('OnboardingModals import url step', () => {
+  it('checks the address for the selected service', async () => {
+    const wrapper = await mountModals()
+    const onboarding = useOnboardingStore()
+    onboarding.selectedService = { id: 7 } as never
+    onboarding.step = 'import-url'
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'OnboardingImportUrlModal' }).props('serviceId')).toBe(7)
+    wrapper.unmount()
+  })
+})

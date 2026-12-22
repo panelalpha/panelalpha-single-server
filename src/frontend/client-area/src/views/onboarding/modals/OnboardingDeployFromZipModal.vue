@@ -116,13 +116,14 @@
   // the error keys are in `shared/files/drop-files.ts`, shared with the project list drop zone.
   // The zone (drag and drop, picker, selection list, add-more, look) is the kit `DropZone`; this modal keeps the
   // selections and the error box.
-  import type { DropSelection } from '@/shared/files/drop-files'
+  import type { DropSelection, DropSelectionsResult } from '@/shared/files/drop-files'
   import type { DropZoneItem } from '@/shared/ui/drop-zone/drop-zone'
   import { useTranslation } from 'i18next-vue'
   import { computed, ref, watch } from 'vue'
   import OnboardingDialog from '@/views/onboarding/ui/OnboardingDialog.vue'
   import OnboardingStepFooter from '@/views/onboarding/ui/OnboardingStepFooter.vue'
   import {
+    checkSelections,
     DROP_ERROR_KEYS,
     flattenSelections,
     isSingleArchive,
@@ -175,7 +176,7 @@
   const hasSelections = computed(() => selections.value.length > 0)
   // An archive is deployed on its own, so it takes the place of every other pick.
   const isAtSelectionLimit = computed(() => selections.value.length >= MAX_FILE_SELECTIONS || isSingleArchive(selections.value))
-  const isContinueDisabled = computed(() => props.loading || !hasSelections.value)
+  const isContinueDisabled = computed(() => props.loading || !hasSelections.value || errorMessage.value !== null)
   const isDropZoneDisabled = computed(() => props.loading || isAtSelectionLimit.value || isReadingDrop.value)
   const dropZoneItems = computed<DropZoneItem[]>(() => selections.value.map(selection => selection.kind === 'directory'
     ? {
@@ -207,36 +208,35 @@
     isReadingDrop.value = false
   }
 
-  /** A drop (the zone checked the lock): the transfer entries are read to take a folder; a rejected drop adds nothing. */
+  /**
+   * Picks refused beside chosen files are listed with them: the message asks to remove some, so the user has to see all of them.
+   * With nothing chosen yet they are left out, and the empty zone takes another pick.
+   */
+  function takeSelections ({ selections: accepted, refused = [], errorKey, errorParams }: DropSelectionsResult): void {
+    errorMessage.value = errorKey ? translate(errorKey, errorParams) : null
+    appendSelections(errorKey && hasSelections.value ? refused : accepted)
+  }
+
+  /** A drop (the zone checked the lock): the transfer entries are read to take a folder. */
   async function onDropTransfer (transfer: DataTransfer): Promise<void> {
     errorMessage.value = null
     isReadingDrop.value = true
     try {
-      const { selections: dropped, errorKey, errorParams } = await selectionsFromDataTransfer(transfer, {
+      takeSelections(await selectionsFromDataTransfer(transfer, {
         existing: selections.value,
         maxBytes: uploadLimitBytes.value,
-      })
-      if (errorKey) {
-        errorMessage.value = translate(errorKey, errorParams)
-      }
-      appendSelections(dropped)
+      }))
     } finally {
       isReadingDrop.value = false
     }
   }
 
-  /** The picker's files (a folder pick's carry their folder path): the same rules as a drop, a rejected batch adds nothing. */
+  /** The picker's files (a folder pick's carry their folder path): the same rules as a drop. */
   function addFileSelections (files: File[]): void {
     if (files.length === 0) {
       return
     }
-    errorMessage.value = null
-    const { selections: picked, errorKey, errorParams } = selectionsFromFileList(files, selections.value, uploadLimitBytes.value)
-    if (errorKey) {
-      errorMessage.value = translate(errorKey, errorParams)
-      return
-    }
-    appendSelections(picked)
+    takeSelections(selectionsFromFileList(files, selections.value, uploadLimitBytes.value))
   }
 
   /** The zone's files: a drop carries its transfer (read now, its entries are gone after the event), a pick only the copied files. */
@@ -250,7 +250,8 @@
 
   function removeSelection (id: string): void {
     selections.value = selections.value.filter(item => item.id !== id)
-    errorMessage.value = null
+    const refusal = hasSelections.value ? checkSelections(selections.value, uploadLimitBytes.value) : null
+    errorMessage.value = refusal ? translate(refusal.errorKey, refusal.errorParams) : null
   }
 
   function submit (): void {

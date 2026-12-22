@@ -209,7 +209,7 @@ describe('OnboardingDeployFromZipModal', () => {
     expect(folderInput?.webkitdirectory).toBe(true)
   })
 
-  it('an archive is taken only on its own: the hints and add-more go, and a second pick is refused', async () => {
+  it('an archive is taken only on its own: the hints and add-more go', async () => {
     const m = await mountModal()
 
     pick([file('one.tar.gz')])
@@ -217,12 +217,64 @@ describe('OnboardingDeployFromZipModal', () => {
 
     expect(document.querySelector('.what-can-upload')).toBeNull()
     expect(document.querySelector('.drop-zone__add-more')).toBeNull()
+    expect(errorKey(m)).toBeNull()
+  })
 
-    pick([file('extra.txt')])
+  it.each(['note.txt', 'second.zip'])('a pick refused beside an archive (%s) is listed and blocks continue until one of them is removed', async name => {
+    const m = await mountModal()
+    pick([file('static1.zip')])
     await flushPromises()
 
-    expect(selectionLabels()).toEqual(['one.tar.gz'])
+    pick([file(name)])
+    await flushPromises()
+
+    expect(selectionLabels()).toEqual(['static1.zip', name])
     expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.archiveAlone')
+    expect(continueButton().disabled).toBe(true)
+    continueButton().click()
+    expect(m.emitted('next')).toBeUndefined()
+
+    removeButtons()[1]?.click()
+    await flushPromises()
+
+    expect(selectionLabels()).toEqual(['static1.zip'])
+    expect(errorBox()).toBeNull()
+    expect(continueButton().disabled).toBe(false)
+  })
+
+  it('a drop refused beside chosen files is listed and blocks continue, and the refusal follows what is left', async () => {
+    const m = await mountModal()
+    pick([file('index.html')])
+    await flushPromises()
+
+    dropOn([fileEntry('dump.sql'), fileEntry('site.zip')])
+    await flushPromises()
+    expect(selectionLabels()).toEqual(['index.html', 'dump.sql', 'site.zip'])
+    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.databaseDump')
+    expect(continueButton().disabled).toBe(true)
+
+    removeButtons()[1]?.click()
+    await flushPromises()
+    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.archiveAlone')
+    expect(continueButton().disabled).toBe(true)
+
+    removeButtons()[0]?.click()
+    await flushPromises()
+    expect(errorKey(m)).toBeNull()
+    expect(continueButton().disabled).toBe(false)
+  })
+
+  it('a drop of too many folders beside chosen files blocks continue too', async () => {
+    const m = await mountModal()
+    pick([file('index.html')])
+    await flushPromises()
+
+    dropOn(['a', 'b', 'c', 'd', 'e', 'f'].map(name => directoryEntry(name, [])))
+    await flushPromises()
+
+    expect(selectionLabels()).toEqual(['index.html'])
+    expect(errorKey(m)).toBe('heading.onboarding.zipDeploy.file.maxSelections')
+    expect(continueButton().disabled).toBe(true)
   })
 
   it('takes up to five files and folders, then refuses a sixth', async () => {

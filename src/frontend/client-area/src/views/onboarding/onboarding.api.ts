@@ -142,6 +142,12 @@ export interface CreateServiceDomainBody {
    * classic project, which neither `upload-files` nor a git deploy accepts.
    */
   source_type?: 'files' | 'git'
+  /**
+   * The install that follows a WordPress domain step, with the template it chose: the panel refuses one it cannot install on the
+   * service's server before it creates the project.
+   */
+  install_type?: string
+  instance_template_id?: number | string | null
 }
 
 /** `POST /services/{id}/domains`: the created domain, which the install request then names by its id. */
@@ -305,11 +311,14 @@ export interface WordpressUrlTest {
   error_message?: string | null
 }
 
-/** `GET /instances/import/test-wordpress-url?url=[&ip_address=]`. The ip is added only when there is one. */
-export async function getWordpressUrlTest (url: string, ipAddress?: string): Promise<WordpressUrlTest> {
+/** `GET /instances/import/test-wordpress-url?url=[&ip_address=][&service_id=]`: checked for the server the service's project goes to. */
+export async function getWordpressUrlTest (url: string, ipAddress?: string, serviceId?: number | string | null): Promise<WordpressUrlTest> {
   const params = new URLSearchParams({ url })
   if (ipAddress) {
     params.set('ip_address', ipAddress)
+  }
+  if (serviceId) {
+    params.set('service_id', String(serviceId))
   }
   const { data } = await api.get<WordpressUrlTest>(`/instances/import/test-wordpress-url?${params.toString()}`)
   return data

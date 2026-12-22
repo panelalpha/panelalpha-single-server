@@ -168,6 +168,7 @@ describe('createDomain', () => {
       name: null,
       delegated_user_email: null,
       user_configurable_options: { region: 'eu' },
+      install_type: 'clean',
     })
     expect(store.newDomain).toEqual({ id: 5, domain: 'shop.pl' })
     expect(store.submitting).toBe(false)
@@ -210,12 +211,32 @@ describe('createDomain', () => {
     })
   })
 
-  it.each(['wordpress', 'backup'] as const)('keeps the plain domain step for %s', async type => {
+  it('names the template of the standard form, so the panel refuses one of another server before it makes the project', async () => {
     vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
     const store = useOnboardingStore()
     store.selectedService = { id: 7 } as never
     store.selectedDomainName = 'shop.pl'
-    store.selectedInstallationType = type
+    store.selectedInstallationType = 'wordpress'
+    store.newInstanceStandardForm = { install_type: 'template', instance_template_id: 4 }
+
+    await expect(store.createDomain()).resolves.toBe(true)
+
+    expect(createServiceDomain).toHaveBeenCalledWith(7, {
+      domain: 'shop.pl',
+      name: null,
+      delegated_user_email: null,
+      user_configurable_options: {},
+      install_type: 'template',
+      instance_template_id: 4,
+    })
+  })
+
+  it('keeps the plain domain step for a backup', async () => {
+    vi.mocked(createServiceDomain).mockResolvedValue({ id: 5, domain: 'shop.pl' })
+    const store = useOnboardingStore()
+    store.selectedService = { id: 7 } as never
+    store.selectedDomainName = 'shop.pl'
+    store.selectedInstallationType = 'backup'
 
     await expect(store.createDomain()).resolves.toBe(true)
 
