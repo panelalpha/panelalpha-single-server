@@ -154,7 +154,8 @@ function editPasswordField (t: Translate): ModalPasswordField {
   }
 }
 
-/** Edit modal: username, email, password, display name and role, in this order. No send-email. */
+/** Edit modal: username, email, password, display name and role, in this order. No send-email. WordPress cannot rename a login, so the
+ * username is read-only. */
 export function editWordpressUserModal (t: Translate): WordpressUsersModal {
   return {
     kind: 'edit',
@@ -162,7 +163,7 @@ export function editWordpressUserModal (t: Translate): WordpressUsersModal {
     icon: '$edit',
     buttons: [{ id: 'update', label: t('button.update'), color: 'primary' }, cancelButton(t)],
     fields: [
-      usernameField(t),
+      { ...usernameField(t), readonly: true },
       emailField(t),
       editPasswordField(t),
       displayNameField(t),

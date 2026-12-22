@@ -29,6 +29,7 @@
             :items="items"
             :items-loading="itemsLoading"
             :items-per-page="itemsPerPage"
+            :load-error="loadError"
             :page="page"
             :possible-items-per-page="possibleItemsPerPage"
             :search-term="searchTerm"
@@ -39,6 +40,7 @@
             @action-button-edit="showEditModal"
             @action-button-reset-password="showResetModal"
             @clear-filters="clearFilters"
+            @retry="reloadItems"
             @update:items-per-page="changePerPage"
             @update:page="changePage"
             @update:sort-by="changeSortBy"
@@ -156,6 +158,8 @@
 
   const items = ref<WordpressUserRow[]>([])
   const itemsLoading = ref(true)
+  // Why the list could not be read: the table shows it with Retry, not as a site without users.
+  const loadError = ref<string | null>(null)
 
   // Legacy keeps the list in memory: search, sort and paging are client-side, so the load callback is never called.
   // Legacy default sort: the `id` column, descending.
@@ -185,7 +189,7 @@
 
   // A response of an older request is dropped, so it cannot overwrite the rows of the latest one.
   // Legacy `reloadItems` keeps the rows while it loads. Its GET has no error branch, so the skeleton stayed: here the error ends the
-  // loading state, empties the list and shows the alert.
+  // loading state, empties the list and shows the alert and the error with Retry.
   let reloadSeq = 0
   async function reloadItems (): Promise<void> {
     const seq = ++reloadSeq
@@ -197,12 +201,14 @@
       }
       // The registration date text is computed once per load.
       items.value = users.map(user => ({ ...user, user_registered_text: registeredText(user.user_registered) }))
+      loadError.value = null
     } catch (error) {
       if (seq !== reloadSeq) {
         return
       }
       items.value = []
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      loadError.value = getErrorMessage(error)
+      alerts.addAlert({ success: false, errorMessage: loadError.value })
     } finally {
       if (seq === reloadSeq) {
         itemsLoading.value = false

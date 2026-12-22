@@ -171,19 +171,19 @@ describe('AutoUpdatesView', () => {
     ])
   })
 
-  it('alerts with the error message and leaves every switch off when the GET fails', async () => {
+  it('alerts with the error message and shows no switch when the GET fails', async () => {
     vi.mocked(autoUpdatesApi.getAutoUpdates).mockRejectedValue(new Error('boom'))
 
     const wrapper = await mountView()
     const alerts = useAlertsStore()
 
     expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: false })
-    expect(switches(wrapper).every(sw => sw.props('modelValue') === false)).toBe(true)
+    expect(switches(wrapper)).toHaveLength(0)
     expect(wrapper.findComponent(VSelect).exists()).toBe(false)
     expect(wrapper.findAllComponents(SettingCardSkeleton)).toHaveLength(0)
   })
 
-  it('disables every switch and saves nothing when the GET fails (PA-1135 #5)', async () => {
+  it('shows no switch and saves nothing when the GET fails', async () => {
     vi.mocked(autoUpdatesApi.getAutoUpdates).mockRejectedValue(Object.assign(new Error('503'), {
       isAxiosError: true,
       response: { status: 503, data: { message: 'The server did not answer in time. Please try again in a moment.' } },
@@ -195,15 +195,27 @@ describe('AutoUpdatesView', () => {
       success: false,
       errorMessage: 'The server did not answer in time. Please try again in a moment.',
     })
-    expect(switches(wrapper)).toHaveLength(3)
-    expect(switches(wrapper).every(sw => sw.props('disabled') === true)).toBe(true)
+    expect(switches(wrapper)).toHaveLength(0)
+    expect(wrapper.findComponent(VSelect).exists()).toBe(false)
+    expect(autoUpdatesApi.updateAutoUpdates).not.toHaveBeenCalled()
+  })
 
-    for (const sw of switches(wrapper)) {
-      await sw.trigger('click')
-    }
+  it('shows the read error with Retry instead of switches that would read off, and Retry reads the settings again', async () => {
+    vi.mocked(autoUpdatesApi.getAutoUpdates)
+      .mockRejectedValueOnce({ response: { data: { message: 'The server did not answer in time.' } } })
+      .mockResolvedValueOnce({ auto_update: 2, auto_update_plugins: 1, auto_update_themes: 1 })
+
+    const wrapper = await mountView()
+
+    expect(wrapper.get('[data-testid="auto-updates-load-error"]').text()).toContain('The server did not answer in time.')
+    expect(switches(wrapper)).toHaveLength(0)
+
+    await wrapper.get('[data-testid="error-card-retry"]').trigger('click')
     await flushPromises()
 
-    expect(autoUpdatesApi.updateAutoUpdates).not.toHaveBeenCalled()
+    expect(autoUpdatesApi.getAutoUpdates).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="auto-updates-load-error"]').exists()).toBe(false)
+    expect(switches(wrapper).map(sw => sw.props('modelValue'))).toEqual([true, true, true])
   })
 
   it('leaves the switches enabled after a GET that answers', async () => {

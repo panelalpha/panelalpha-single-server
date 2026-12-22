@@ -16,101 +16,114 @@
       </v-col>
 
       <v-col
-        v-if="hasWordpressAutoUpdates(instance.auto_updates)"
+        v-if="loadFailed"
         class="pt-4 pb-2"
         cols="12"
       >
-        <SettingCard
-          :description="t('heading.instance.advanced.autoUpdates.upgrade.subtitle')"
-          :loading="fetchingAutoUpdates"
-          :title="t('heading.instance.advanced.autoUpdates.upgrade.title')"
-        >
-          <template #action>
-            <ButtonSwitch
-              :disabled="loadFailed"
-              :loading="submitAutoUpgrades"
-              :model-value="!!settings.auto_update"
-              @click="onToggleAutoUpgrades"
-            />
-          </template>
-
-          <template
-            v-if="settings.auto_update"
-            #footer
-          >
-            <v-select
-              hide-details
-              :items="autoUpdateItems"
-              :menu-props="{ offset: 4 }"
-              :model-value="settings.auto_update"
-              variant="outlined"
-              @update:model-value="onAutoUpdateChange"
-            />
-          </template>
-        </SettingCard>
+        <ErrorCard
+          class="mb-0"
+          data-testid="auto-updates-load-error"
+          :message="loadError ?? undefined"
+          retryable
+          @retry="fetchAutoUpdates"
+        />
       </v-col>
 
-      <v-col
-        class="pt-4 pb-2"
-        cols="12"
-      >
-        <SettingCard
-          :description="t('heading.instance.advanced.autoUpdates.upgrade.plugin.subtitle')"
-          :loading="fetchingAutoUpdates"
-          :title="t('heading.instance.advanced.autoUpdates.upgrade.plugin.title')"
+      <template v-else>
+        <v-col
+          v-if="hasWordpressAutoUpdates(instance.auto_updates)"
+          class="pt-4 pb-2"
+          cols="12"
         >
-          <template
-            v-if="isPluginsPartial(settings)"
-            #alert
+          <SettingCard
+            :description="t('heading.instance.advanced.autoUpdates.upgrade.subtitle')"
+            :loading="fetchingAutoUpdates"
+            :title="t('heading.instance.advanced.autoUpdates.upgrade.title')"
           >
-            <p class="mb-0 text-warning">
-              {{ t('heading.instance.advanced.autoUpdates.upgrade.plugin.partial') }}
-            </p>
-          </template>
+            <template #action>
+              <ButtonSwitch
+                :loading="submitAutoUpgrades"
+                :model-value="!!settings.auto_update"
+                @click="onToggleAutoUpgrades"
+              />
+            </template>
 
-          <template #action>
-            <ButtonSwitch
-              :disabled="loadFailed"
-              :loading="submitAutoUpgradePlugins"
-              :model-value="!!settings.auto_update_plugins"
-              @click="onToggleAutoUpgradePlugins"
-            />
-          </template>
-        </SettingCard>
-      </v-col>
+            <template
+              v-if="settings.auto_update"
+              #footer
+            >
+              <v-select
+                hide-details
+                :items="autoUpdateItems"
+                :menu-props="{ offset: 4 }"
+                :model-value="settings.auto_update"
+                variant="outlined"
+                @update:model-value="onAutoUpdateChange"
+              />
+            </template>
+          </SettingCard>
+        </v-col>
 
-      <v-col
-        class="pt-4 pb-2"
-        cols="12"
-      >
-        <SettingCard
-          :description="t('heading.instance.advanced.autoUpdates.upgrade.theme.subtitle')"
-          :loading="fetchingAutoUpdates"
-          :title="t('heading.instance.advanced.autoUpdates.upgrade.theme.title')"
+        <v-col
+          class="pt-4 pb-2"
+          cols="12"
         >
-          <template
-            v-if="isThemesPartial(settings)"
-            #alert
+          <SettingCard
+            :description="t('heading.instance.advanced.autoUpdates.upgrade.plugin.subtitle')"
+            :loading="fetchingAutoUpdates"
+            :title="t('heading.instance.advanced.autoUpdates.upgrade.plugin.title')"
           >
-            <p class="mb-0 text-warning">
-              {{
-                t('heading.instance.advanced.autoUpdates.upgrade.theme.partial', {
-                  defaultValue: 'Only some themes have auto-updates enabled. Turn the switch on to enable auto-updates for all themes.',
-                })
-              }}
-            </p>
-          </template>
+            <template
+              v-if="isPluginsPartial(settings)"
+              #alert
+            >
+              <p class="mb-0 text-warning">
+                {{ t('heading.instance.advanced.autoUpdates.upgrade.plugin.partial') }}
+              </p>
+            </template>
 
-          <template #action>
-            <ButtonSwitch
-              :disabled="loadFailed"
-              :loading="submitAutoUpgradeThemes"
-              :model-value="!!settings.auto_update_themes"
-              @click="onToggleAutoUpgradeThemes"
-            />
-          </template>
-        </SettingCard>
-      </v-col>
+            <template #action>
+              <ButtonSwitch
+                :loading="submitAutoUpgradePlugins"
+                :model-value="!!settings.auto_update_plugins"
+                @click="onToggleAutoUpgradePlugins"
+              />
+            </template>
+          </SettingCard>
+        </v-col>
+
+        <v-col
+          class="pt-4 pb-2"
+          cols="12"
+        >
+          <SettingCard
+            :description="t('heading.instance.advanced.autoUpdates.upgrade.theme.subtitle')"
+            :loading="fetchingAutoUpdates"
+            :title="t('heading.instance.advanced.autoUpdates.upgrade.theme.title')"
+          >
+            <template
+              v-if="isThemesPartial(settings)"
+              #alert
+            >
+              <p class="mb-0 text-warning">
+                {{
+                  t('heading.instance.advanced.autoUpdates.upgrade.theme.partial', {
+                    defaultValue: 'Only some themes have auto-updates enabled. Turn the switch on to enable auto-updates for all themes.',
+                  })
+                }}
+              </p>
+            </template>
+
+            <template #action>
+              <ButtonSwitch
+                :loading="submitAutoUpgradeThemes"
+                :model-value="!!settings.auto_update_themes"
+                @click="onToggleAutoUpgradeThemes"
+              />
+            </template>
+          </SettingCard>
+        </v-col>
+      </template>
     </AdvancedPageLayout>
   </div>
 </template>
@@ -126,6 +139,7 @@
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import ButtonSwitch from '@/shared/ui/buttons/ButtonSwitch.vue'
+  import ErrorCard from '@/shared/ui/error-card/ErrorCard.vue'
   import AppMessage from '@/shared/ui/message/AppMessage.vue'
   import SettingCard from '@/shared/ui/setting-card/SettingCard.vue'
   import {
@@ -149,10 +163,12 @@
   const settings = ref<AutoUpdatesSettings>({})
   const fetchingAutoUpdates = ref(true)
   /**
-   * The first GET failed: the page does not know the saved values, so the switches stay disabled. Each save sends the full body built
-   * from the shown values, so a click on a switch that only looks off would write "off" over the other two settings.
+   * The first GET failed: the page does not know the saved values, so it shows the error with Retry instead of switches that would
+   * read off. Each save sends the full body built from the shown values, so a switch that only looked off would write "off" over the
+   * other two settings.
    */
-  const loadFailed = ref(false)
+  const loadError = ref<string | null>(null)
+  const loadFailed = computed(() => loadError.value !== null)
   const submitAutoUpgrades = ref(false)
   const submitAutoUpgradePlugins = ref(false)
   const submitAutoUpgradeThemes = ref(false)
@@ -165,15 +181,15 @@
   /** App only: the WordPress constants that block the updater. Lite sends no field, so the alert stays hidden. */
   const blockedBy = computed(() => updaterBlockedBy(settings.value))
 
-  /** A failure alerts and leaves `settings` empty, with every switch disabled (`loadFailed`): nothing is saved over values not read. */
+  /** A failure alerts and shows the error in place of the switches (`loadFailed`): nothing is saved over values not read. */
   async function fetchAutoUpdates (): Promise<void> {
     fetchingAutoUpdates.value = true
-    loadFailed.value = false
+    loadError.value = null
     try {
       settings.value = await getAutoUpdates(props.instance.id)
     } catch (error) {
-      loadFailed.value = true
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      loadError.value = getErrorMessage(error)
+      alerts.addAlert({ success: false, errorMessage: loadError.value })
     } finally {
       fetchingAutoUpdates.value = false
     }
@@ -214,11 +230,10 @@
 
   /**
    * Deviation: while any save is in flight, a click on any card or the select is ignored. Legacy let the clicks through, so a second
-   * PUT could race the first one. The per-card flags stay only to show the loader on the right switch. After a failed first GET every
-   * click is ignored as well (`loadFailed`).
+   * PUT could race the first one. The per-card flags stay only to show the loader on the right switch.
    */
   function isSaving (): boolean {
-    return loadFailed.value || submitAutoUpgrades.value || submitAutoUpgradePlugins.value || submitAutoUpgradeThemes.value
+    return submitAutoUpgrades.value || submitAutoUpgradePlugins.value || submitAutoUpgradeThemes.value
   }
 
   /** The switch sends `!current ? 1 : 0` for `auto_update`, with the other two fields kept. */

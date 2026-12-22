@@ -206,6 +206,13 @@ describe('editWordpressUserModal', () => {
     expect(password).not.toHaveProperty('description')
   })
 
+  it('shows the username read-only, since WordPress cannot rename a login; Create keeps it editable', () => {
+    const editUsername = editWordpressUserModal(t).fields.find(field => 'name' in field && field.name === 'username')!
+
+    expect(editUsername).toMatchObject({ type: 'text', readonly: true })
+    expect(fieldNamed('username')).not.toHaveProperty('readonly')
+  })
+
   it('keeps the username, email, display name and role rules of Create', () => {
     const fields = editWordpressUserModal(t).fields
     const named = (name: string) => fields.find(field => 'name' in field && field.name === name)!

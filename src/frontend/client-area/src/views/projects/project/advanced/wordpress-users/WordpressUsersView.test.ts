@@ -127,6 +127,24 @@ describe('WordpressUsersView', () => {
     wrapper.unmount()
   })
 
+  it('shows the read error with Retry instead of the empty list, and Retry loads the users', async () => {
+    vi.mocked(wordpressUsersApi.listWordpressUsers)
+      .mockRejectedValueOnce({ response: { data: { message: 'Users unavailable' } } })
+      .mockResolvedValueOnce(USERS)
+    const { wrapper } = await mountUsers()
+
+    expect(wrapper.get('[data-testid="wordpress-users-load-error"]').text()).toContain('Users unavailable')
+    expect(wrapper.find('[data-testid="wordpress-users-empty"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="error-card-retry"]').trigger('click')
+    await flushPromises()
+
+    expect(wordpressUsersApi.listWordpressUsers).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="wordpress-users-load-error"]').exists()).toBe(false)
+    expect(rowEmails(wrapper)).toHaveLength(3)
+    wrapper.unmount()
+  })
+
   // (c) Desktop list: default sort `id` descending as text ("9" before "10"), role chip, mailto link, registration text,
   // and Delete is disabled for the user with id 1 only.
   it('lists the users on desktop: default id sort as text, role chip, mailto link, registration text and the protected Delete', async () => {

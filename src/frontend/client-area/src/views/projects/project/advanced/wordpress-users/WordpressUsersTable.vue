@@ -26,7 +26,16 @@
   >
     <!-- The empty state is shown only without a search; a search that matches nothing shows no-results. -->
     <template #no-data>
+      <ErrorCard
+        v-if="loadError"
+        data-testid="wordpress-users-load-error"
+        :message="loadError"
+        retryable
+        @retry="emit('retry')"
+      />
+
       <EmptyState
+        v-else
         data-testid="wordpress-users-empty"
         :title="t('heading.instance.advanced.users.noData')"
       >
@@ -167,6 +176,7 @@
   import DataTable from '@/shared/ui/data-table/DataTable.vue'
   import MobileTableField from '@/shared/ui/data-table/MobileTableField.vue'
   import EmptyState from '@/shared/ui/empty-state/EmptyState.vue'
+  import ErrorCard from '@/shared/ui/error-card/ErrorCard.vue'
   import PluginsIllustration from '@/shared/ui/illustrations/PluginsIllustration.vue'
   import UserRoleLabel from '@/shared/ui/labels/UserRoleLabel.vue'
   import { avatarUrl } from '@/shared/ui/user-avatar/avatar-url'
@@ -186,8 +196,11 @@
     sortBy: LegacySortBy
     sortDesc: boolean
     searchTerm: string
+    /** Why the list could not be read: shown with Retry instead of the empty state. */
+    loadError?: string | null
   }>(), {
     itemsLoading: false,
+    loadError: null,
   })
 
   const emit = defineEmits<{
@@ -196,6 +209,7 @@
     'update:sort-by': [value: LegacySortHeader]
     'update:sort-desc': [value: boolean]
     'clear-filters': []
+    'retry': []
     'action-button-edit': [item: WordpressUserRow]
     'action-button-reset-password': [item: WordpressUserRow]
     'action-button-app-passwords': [item: WordpressUserRow]
