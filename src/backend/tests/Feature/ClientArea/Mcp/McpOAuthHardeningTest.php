@@ -82,12 +82,28 @@ class McpOAuthHardeningTest extends TestCase
         $this->mcpClient('JSON', '/oauth/register', ['client_name' => 'Claude (PanelAlpha)', 'redirect_uris' => [self::REDIRECT]])->assertCreated();
     }
 
+    /** The consent page shows the name, so it has to draw something. */
+    public function test_a_client_name_that_draws_nothing_is_refused(): void
+    {
+        $before = Passport::client()->newQuery()->count();
+
+        foreach (["\u{0301}\u{0301}", "\u{FE0F}\u{FE0F}", "Clau\u{2028}de", "Clau\u{2800}de"] as $name) {
+            $response = $this->mcpClient('JSON', '/oauth/register', ['client_name' => $name, 'redirect_uris' => [self::REDIRECT]]);
+
+            $response->assertStatus(400);
+            $this->assertSame('invalid_client_metadata', $response->json('error'));
+        }
+
+        $this->assertSame($before, Passport::client()->newQuery()->count());
+        $this->mcpClient('JSON', '/oauth/register', ['client_name' => "دستیار\u{200C}من \u{1F469}\u{200D}\u{1F4BB}", 'redirect_uris' => [self::REDIRECT]])->assertCreated();
+    }
+
     /** laravel/mcp also takes the name as `name`, so the rule holds there too. */
     public function test_the_name_alias_with_control_or_direction_characters_is_refused(): void
     {
         $before = Passport::client()->newQuery()->count();
 
-        foreach (["test-\u{202E}\u{2066}-client", "Claude\u{0007}", "\u{200B}"] as $name) {
+        foreach (["test-\u{202E}\u{2066}-client", "Claude\u{0007}", "\u{200B}", "\u{0301}\u{0301}"] as $name) {
             $response = $this->mcpClient('JSON', '/oauth/register', ['name' => $name, 'redirect_uris' => [self::REDIRECT]]);
 
             $response->assertStatus(400);

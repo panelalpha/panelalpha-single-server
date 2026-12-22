@@ -5,7 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Middleware;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
+use PanelAlpha\ClientArea\Support\VisibleName;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -14,8 +14,7 @@ use Symfony\Component\HttpFoundation\Response;
  * client's key is named after. laravel/mcp takes any string, but control and
  * bidirectional override characters (U+202E, U+2066 to U+2069) could reorder
  * the consent sentence around the name. The name follows the rule of the
- * user's own key names
- * ({@see UserApiTokenStoreRequest::UNSHOWABLE}); anything that is not a
+ * user's own key names ({@see VisibleName::strict()}); anything that is not a
  * string is left to laravel/mcp's own validation. The refusal has RFC 7591
  * §3.2.2's shape, as laravel/mcp's own.
  */
@@ -47,6 +46,6 @@ final class McpOAuthClientNamePolicy
      */
     private static function showable(mixed $name): bool
     {
-        return $name !== null && ! (is_string($name) && preg_match(UserApiTokenStoreRequest::UNSHOWABLE, $name) === 1);
+        return $name !== null && (! is_string($name) || VisibleName::acceptsStrictly($name));
     }
 }

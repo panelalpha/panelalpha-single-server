@@ -25,14 +25,15 @@ final class SystemBackupSettingsSetTool extends AccountEngineTool
     public const array BODY = [
         'nice' => 'nice',
         'ionice_class' => 'ionice_class',
+        'deleted_project_backup_days' => 'deleted_project_backup_days',
     ];
 
     public static function definition(): array
     {
         return [
             'name' => self::NAME,
-            'title' => 'Set how hard backups and restores may push on this host',
-            'description' => 'Lowers or restores the priority of backup and restore archive commands on this host. Only the fields given are changed; null switches that half off. Refused 403 for a project-scoped token.',
+            'title' => 'Set how hard backups and restores may push on this host, and how long kept backups stay',
+            'description' => 'Lowers or restores the priority of backup and restore archive commands on this host, or sets how many days the backups kept from deleted projects stay (deleted_project_backup_days, 0 = until deleted). Only the fields given are changed; null switches a priority off, or puts the default retention back. Refused 403 for a project-scoped token.',
             'inputSchema' => self::input([
                 'nice' => [
                     'description' => 'null switches it off.',
@@ -45,6 +46,15 @@ final class SystemBackupSettingsSetTool extends AccountEngineTool
                 ],
                 'ionice_class' => [
                     'description' => 'null switches it off. One of: 2, 3.',
+                    'type' => [
+                        'integer',
+                        'null',
+                    ],
+                ],
+                'deleted_project_backup_days' => [
+                    'description' => 'Days the backups kept from deleted projects stay; 0 until they are deleted. null puts the default back.',
+                    'minimum' => 0,
+                    'maximum' => 3650,
                     'type' => [
                         'integer',
                         'null',

@@ -10,6 +10,7 @@ use PanelAlpha\ClientArea\Contracts\UserApiPolicy;
 use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
 use PanelAlpha\ClientArea\McpOAuth\McpOAuthTokens;
 use PanelAlpha\ClientArea\McpOAuth\PendingAuthorization;
+use PanelAlpha\ClientArea\McpOAuth\PendingChoice;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\UserApi\UserApiKind;
 use Symfony\Component\HttpFoundation\Response;
@@ -22,6 +23,9 @@ use Symfony\Component\HttpFoundation\Response;
  * and no code is issued while MCP is off for the panel or the user. Otherwise
  * a client calling approve by itself with the user's cookie would get a key for
  * every project and every tool.
+ *
+ * The saved choice takes the place of the client's earlier connection once
+ * Passport has issued the code, so an approval that fails ends nothing.
  */
 final class OAuthApproveNeedsChoice
 {
@@ -52,11 +56,28 @@ final class OAuthApproveNeedsChoice
             return response()->json(['message' => McpTurnedOff::USER_MESSAGE], 403);
         }
 
-        $grant = $this->connections->grantOf($pending[2]->getClient()->getIdentifier(), Payload::int($user->getAuthIdentifier()) ?? 0);
-        if ($grant === null) {
+        [$session, $authToken, $authRequest] = $pending;
+        $clientId = $authRequest->getClient()->getIdentifier();
+        $userId = Payload::int($user->getAuthIdentifier()) ?? 0;
+        $choice = PendingChoice::for($session, $authToken);
+        if ($choice === null && $this->connections->grantOf($clientId, $userId) === null) {
             return response()->json(['message' => self::NO_CHOICE], 403);
         }
 
-        return $next($request);
+        $response = $next($request);
+        if ($choice !== null && self::issuedCode($response)) {
+            PendingChoice::forget($session);
+            $this->connections->choose($clientId, $userId, $choice->projects, $choice->commands, $choice->access, $choice->areas);
+        }
+
+        return $response;
+    }
+
+    /** Whether Passport approved the request: it sends the client back with a code, a refusal with an `error`. */
+    private static function issuedCode(Response $response): bool
+    {
+        parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
+
+        return $response->isRedirection() && isset($query['code']);
     }
 }

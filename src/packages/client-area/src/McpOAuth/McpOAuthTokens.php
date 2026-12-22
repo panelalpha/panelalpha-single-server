@@ -27,8 +27,8 @@ use Throwable;
  * its Passport token stands for it.
  *
  * The key is the connection's: revoking or deleting it on the tokens page
- * ends the connection on the client's next call (its Passport tokens are
- * revoked and the client has to ask the user again; a revoked key stays
+ * ends the connection at once ({@see McpOAuthRelease}: its Passport tokens
+ * are revoked and the client has to ask the user again; a revoked key stays
  * listed), and approving the client again replaces it.
  *
  * A connection approved while the panel still minted an Engine token for it
@@ -43,6 +43,7 @@ final class McpOAuthTokens
     public function __construct(
         private readonly UserApiTokens $tokens,
         private readonly McpTokenService $engineTokens,
+        private readonly McpOAuthRelease $releases,
     ) {}
 
     /**
@@ -68,10 +69,10 @@ final class McpOAuthTokens
     }
 
     /**
-     * Keep what the user allowed the client on the consent page, for the key
-     * the client's first call makes. A connection the client already had ends
-     * here (its Passport tokens revoked, its key deleted): the user is
-     * approving it again, and the new choice must not be undercut by a key
+     * Keep what the user allowed the client in the request they approved, for
+     * the key the client's first call makes. A connection the client already
+     * had ends here (its Passport tokens revoked, its key deleted): the user
+     * approved it again, and the new choice must not be undercut by a key
      * made under the old one.
      *
      * @param  list<string>|null  $projects  null: every project, new ones included
@@ -84,7 +85,7 @@ final class McpOAuthTokens
         if ($tokenId !== null) {
             UserApiToken::query()->whereKey($tokenId)->delete();
         }
-        $this->revokePassportTokens($clientId, $userId);
+        $this->releases->revokeTokens($clientId, $userId);
         $old = McpOAuthEngineToken::query()->where('oauth_client_id', $clientId)->where('user_id', $userId)->first();
         if ($old !== null) {
             $this->dropEngineToken($old);
@@ -94,25 +95,6 @@ final class McpOAuthTokens
             ['oauth_client_id' => $clientId, 'user_id' => $userId],
             ['projects' => $projects, 'commands' => $commands, 'access' => $access, 'areas' => $areas, 'user_api_token_id' => null],
         );
-    }
-
-    /**
-     * Forget the choice the user saved for a request they then denied: a
-     * choice no connection uses yet. A working connection (its key made, or
-     * still on its Engine token) stays.
-     */
-    public function forgetUnusedChoice(string $clientId, int $userId): void
-    {
-        $onEngineToken = McpOAuthEngineToken::query()->where('oauth_client_id', $clientId)->where('user_id', $userId)->exists();
-        if ($onEngineToken) {
-            return;
-        }
-
-        McpOAuthGrant::query()
-            ->where('oauth_client_id', $clientId)
-            ->where('user_id', $userId)
-            ->whereNull('user_api_token_id')
-            ->delete();
     }
 
     /** What the user last allowed the client, to start the next consent from. */
@@ -128,8 +110,7 @@ final class McpOAuthTokens
      */
     public function release(string $clientId, int $userId): void
     {
-        $this->revokePassportTokens($clientId, $userId);
-        McpOAuthGrant::query()->where('oauth_client_id', $clientId)->where('user_id', $userId)->delete();
+        $this->releases->release($clientId, $userId);
     }
 
     /**
@@ -261,16 +242,6 @@ final class McpOAuthTokens
             ->where('revoked', false)
             ->where('expires_at', '>', Carbon::now())
             ->exists();
-    }
-
-    private function revokePassportTokens(string $clientId, int $userId): void
-    {
-        $tokenIds = Passport::token()->newQuery()
-            ->where('client_id', $clientId)
-            ->where('user_id', $userId)
-            ->pluck('id');
-        Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
-        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
     }
 
     /** Forget an Engine token a connection had before it became a key, and delete it on its Engine. */

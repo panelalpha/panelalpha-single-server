@@ -8,10 +8,10 @@ use PanelAlpha\ApiKeys\ExpiresIn;
 use PanelAlpha\ClientArea\Http\Requests\RefusesUnknownFields;
 use PanelAlpha\ClientArea\Http\Requests\UserApi\LimitsToProjects;
 use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiProjectRules;
-use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
 use PanelAlpha\ClientArea\Mcp\McpProjectScope;
 use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
 use PanelAlpha\ClientArea\Support\Payload;
+use PanelAlpha\ClientArea\Support\VisibleName;
 use PanelAlpha\ClientArea\UserApi\UserApiAccess;
 use PanelAlpha\ClientArea\UserApi\UserApiKind;
 
@@ -56,7 +56,7 @@ final class McpTokenRequest extends FormRequest
     public function rules(McpProjectScope $scope): array
     {
         return [
-            'name' => ['required', 'string', 'max:255', 'not_regex:'.UserApiTokenStoreRequest::UNSHOWABLE],
+            'name' => ['required', 'string', 'max:255', VisibleName::strict()],
             'commands' => ['sometimes', 'nullable', 'array', 'min:1', 'max:2000'],
             'commands.*' => ['string', 'distinct', 'max:255'],
             'expires_in' => ['sometimes', 'nullable', 'string', 'max:16', ExpiresIn::RULE, ExpiresIn::notTooLong()],

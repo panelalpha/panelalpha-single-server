@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Laravel\Passport\Passport;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PanelAlpha\ApiLogs\ApiActivityLog;
 use PanelAlpha\ClientArea\Models\McpToken;
 use PanelAlpha\ClientArea\Http\Middleware\OAuthApproveNeedsChoice;
@@ -156,6 +157,27 @@ class McpOAuthTest extends TestCase
         $this->assertSame($authorize, $this->queryOf($location)['resume']);
     }
 
+    public function test_prompt_login_signs_the_user_in_again_and_resumes_the_same_request(): void
+    {
+        $user = User::factory()->create();
+        $clientId = $this->registerClient();
+        $authorize = $this->authorizeUri($clientId).'&prompt=login';
+        $this->actingAs($user);
+
+        $location = (string) $this->mcpClient('GET', $authorize)->assertRedirect()->headers->get('Location');
+
+        $this->assertStringStartsWith('http://localhost/connect-ai/authorize?', $location);
+        $this->assertSame($authorize, $this->queryOf($location)['resume']);
+        $this->assertGuest();
+
+        // Signed in again on the Client Area, the consent page resumes the request.
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($user);
+        $this->mcpClient('GET', $authorize)->assertRedirect('http://localhost/connect-ai/authorize');
+        // CA reads: src/frontend/client-area/src/views/connect-ai/McpOAuthConsentView.vue:15 (new endpoint)
+        $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertOk()->assertJsonPath('data.client_name', 'Claude');
+    }
+
     public function test_authorize_stays_on_https_when_the_panel_url_is_https(): void
     {
         // Through the Engine's TLS front and the container nginx the
@@ -275,6 +297,53 @@ class McpOAuthTest extends TestCase
 
         $this->assertSame(1, McpOAuthGrant::query()->count());
         $this->mcp((string) $tokens['access_token'], self::INITIALIZE)->assertOk();
+    }
+
+    /** @return array<string, array{array<string, string>, bool}> the page's form, and whether Passport refuses it */
+    public static function answersThatApproveNothing(): array
+    {
+        return [
+            'denied' => [['_method' => 'DELETE'], false],
+            'approved for another request' => [['auth_token' => 'of-another-tab'], true],
+        ];
+    }
+
+    /**
+     * A new choice takes the connection's place only once its request is
+     * approved: saved alone, or with an answer that approves nothing, it
+     * leaves the client's key and tokens as they are.
+     *
+     * @param  array<string, string>  $form
+     */
+    #[DataProvider('answersThatApproveNothing')]
+    public function test_a_new_choice_that_is_not_approved_keeps_the_working_connection(array $form, bool $refused): void
+    {
+        $user = User::factory()->create();
+        $tokens = $this->tokens($user);
+        $bearer = (string) $tokens['access_token'];
+        $this->mcp($bearer, self::INITIALIZE)->assertOk();
+        $key = UserApiToken::query()->sole();
+
+        $this->actingAs($user);
+        $this->mcpClient('GET', $this->authorizeUri((string) $tokens['client_id']).'&prompt=consent');
+        $pending = $this->consent('GET', '/api/community/mcp-oauth/authorization')->assertOk();
+        $this->choose((string) $pending->json('data.auth_token'), ['projects' => null, 'access' => 'read', 'areas' => ['projects']])->assertNoContent();
+        $this->app['auth']->forgetGuards();
+        $this->mcp($bearer, self::INITIALIZE)->assertOk();
+
+        $this->actingAs($user);
+        $answer = $this->consent('POST', '/oauth/authorize', [
+            '_token' => (string) $pending->json('data.csrf_token'),
+            'auth_token' => (string) $pending->json('data.auth_token'),
+            ...$form,
+        ]);
+        $this->assertSame($refused, $answer->isForbidden());
+        $this->assertStringNotContainsString('code=', (string) $answer->headers->get('Location'));
+        $this->app['auth']->forgetGuards();
+
+        $this->mcp($bearer, self::INITIALIZE)->assertOk();
+        $this->assertSame([$key->id, $key->permissions], [UserApiToken::query()->sole()->id, UserApiToken::query()->sole()->permissions]);
+        $this->assertSame('full', McpOAuthGrant::query()->sole()->access);
     }
 
     /**

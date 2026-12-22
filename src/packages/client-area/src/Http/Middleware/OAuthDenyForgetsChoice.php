@@ -5,8 +5,8 @@ namespace PanelAlpha\ClientArea\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use PanelAlpha\ClientArea\Contracts\PanelUser;
-use PanelAlpha\ClientArea\McpOAuth\McpOAuthTokens;
 use PanelAlpha\ClientArea\McpOAuth\PendingAuthorization;
+use PanelAlpha\ClientArea\McpOAuth\PendingChoice;
 use PanelAlpha\ClientArea\Support\Payload;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -18,8 +18,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class OAuthDenyForgetsChoice
 {
-    public function __construct(private readonly McpOAuthTokens $connections) {}
-
     /**
      * @param  Closure(Request): Response  $next
      */
@@ -28,8 +26,7 @@ final class OAuthDenyForgetsChoice
         $user = $request->user();
         $pending = PendingAuthorization::of($request);
         if ($user instanceof PanelUser && $pending !== null && hash_equals($pending[1], Payload::string($request->input('auth_token')))) {
-            $userId = Payload::int($pending[2]->getUser()?->getIdentifier()) ?? Payload::int($user->getAuthIdentifier()) ?? 0;
-            $this->connections->forgetUnusedChoice($pending[2]->getClient()->getIdentifier(), $userId);
+            PendingChoice::forget($pending[0]);
         }
 
         return $next($request);

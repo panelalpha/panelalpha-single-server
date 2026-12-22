@@ -28,6 +28,7 @@ final class BackupContainerUpdateTool extends AccountEngineTool
         'location' => 'location',
         'credentials' => 'credentials',
         'default' => 'default',
+        'read_only' => 'read_only',
     ];
 
     public static function definition(): array
@@ -57,7 +58,11 @@ final class BackupContainerUpdateTool extends AccountEngineTool
                     'type' => 'object',
                 ],
                 'default' => [
-                    'description' => 'Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`.',
+                    'description' => 'Make this store the default one the host backs up into; the store that was the default stops being it. Read back as `default`. Refused with 409 `backup_container_read_only` for a read-only store.',
+                    'type' => 'boolean',
+                ],
+                'read_only' => [
+                    'description' => 'A read-only store is only read from: listing, inspecting, downloading and restoring its backups and templates work, and everything that would write into it or delete from it is refused with 409 `backup_container_read_only` (a backup, a schedule, a template create or delete, a backup delete, deleting a project whose backups are in it). Its connection test lists the location and writes nothing. Turning it on for the default store is refused with 409 `container_is_default`: make another store the default first. Backups and templates already in the store stay and can be restored, but not deleted, until it is turned off again.',
                     'type' => 'boolean',
                 ],
             ], [

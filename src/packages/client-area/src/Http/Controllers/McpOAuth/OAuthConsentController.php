@@ -20,6 +20,7 @@ use PanelAlpha\ClientArea\Mcp\McpTurnedOff;
 use PanelAlpha\ClientArea\McpOAuth\McpOAuthTokens;
 use PanelAlpha\ClientArea\McpOAuth\McpOAuthPermissions;
 use PanelAlpha\ClientArea\McpOAuth\PendingAuthorization;
+use PanelAlpha\ClientArea\McpOAuth\PendingChoice;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\TokenLimit;
 use PanelAlpha\ClientArea\UserApi\UserApiCatalogue;
@@ -40,8 +41,8 @@ use PanelAlpha\ClientArea\UserApi\UserApiKind;
  * without a new approval.
  *
  * `POST` keeps the user's choice for that request before the page approves
- * it; the client's first call makes its user MCP key with it
- * ({@see McpOAuthTokens}).
+ * it ({@see PendingChoice}); the approval makes it the connection's, and the
+ * client's first call makes its user MCP key with it ({@see McpOAuthTokens}).
  *
  * While MCP is turned off, or the edition's {@see UserApiPolicy} keeps the
  * user off it, the page is told so (`mcp_enabled` false, no tools offered and
@@ -70,7 +71,7 @@ final class OAuthConsentController extends Controller
         [$session, $authToken, $authRequest] = $pending;
         $enabled = $this->availability->enabled() && $this->policy->enabled($user, UserApiKind::MCP);
 
-        $permissions = $enabled ? $this->permissions() : null;
+        $permissions = $enabled ? $this->permissions($user) : null;
 
         $redirectUri = (string) ($authRequest->getRedirectUri() ?? '');
         $parts = parse_url($redirectUri);
@@ -113,12 +114,11 @@ final class OAuthConsentController extends Controller
             || ! hash_equals($pending[1], Payload::string($request->input('auth_token')))) {
             return response()->json(['message' => self::NO_REQUEST], 404);
         }
-        $authRequest = $pending[2];
         if (! $this->policy->enabled($user, UserApiKind::MCP)) {
             return response()->json(['message' => McpTurnedOff::USER_MESSAGE], 403);
         }
 
-        $permissions = $this->permissions();
+        $permissions = $this->permissions($user);
 
         $areas = array_column($permissions->areas(), 'key');
         $projects = array_column($this->scope->everyChoice($user), 'username');
@@ -155,14 +155,7 @@ final class OAuthConsentController extends Controller
         $projects = $choice['projects'] === null ? null : Payload::strings($choice['projects']);
         sort($picked, SORT_STRING);
 
-        $this->connections->choose(
-            $authRequest->getClient()->getIdentifier(),
-            Payload::int($user->getAuthIdentifier()) ?? 0,
-            $projects,
-            $commands,
-            $access,
-            $picked,
-        );
+        (new PendingChoice($projects, $commands, $access, $picked))->keep($pending[0], $pending[1]);
 
         return response()->noContent();
     }
@@ -176,10 +169,11 @@ final class OAuthConsentController extends Controller
     }
 
     /**
-     * The tool choice: every tool a user MCP key of the user reaches.
+     * The tool choice: every tool a user MCP key of the user reaches, so no
+     * Reseller Area tool for a user who is no reseller.
      */
-    private function permissions(): McpOAuthPermissions
+    private function permissions(PanelUser $user): McpOAuthPermissions
     {
-        return new McpOAuthPermissions($this->catalogue->mcp());
+        return new McpOAuthPermissions($this->catalogue->mcp($user));
     }
 }

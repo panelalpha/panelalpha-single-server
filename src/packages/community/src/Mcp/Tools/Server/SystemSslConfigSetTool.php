@@ -28,6 +28,7 @@ final class SystemSslConfigSetTool extends AccountEngineTool
         'acme_directory_url' => 'acme_directory_url',
         'acme_email' => 'acme_email',
         'shared_zone_issuance' => 'shared_zone_issuance',
+        'auto_issuance' => 'auto_issuance',
     ];
 
     public static function definition(): array
@@ -55,6 +56,10 @@ final class SystemSslConfigSetTool extends AccountEngineTool
                 ],
                 'shared_zone_issuance' => [
                     'description' => 'Whether to obtain certificates for names on a wildcard zone the whole fleet shares (panelalpha.direct, nip.io, sslip.io). Off by default: those are one registered domain each for every engine, and Let\'s Encrypt counts 50 new certificates per registered domain per week across all of them. On, a project on the default name gets a real certificate like any other; off, it keeps the self-signed one and the reason is logged. Domains a customer owns are never affected either way.',
+                    'type' => 'boolean',
+                ],
+                'auto_issuance' => [
+                    'description' => 'Whether a project domain still on the engine\'s self-signed certificate is given a Let\'s Encrypt one once its DNS points here, checked every five minutes with a growing wait per name. On by default; the shared-zone rule above still applies.',
                     'type' => 'boolean',
                 ],
             ], []),

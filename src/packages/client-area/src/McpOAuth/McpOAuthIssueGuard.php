@@ -10,12 +10,15 @@ use PanelAlpha\ClientArea\UserApi\UserApiKind;
 
 /**
  * No authorization code and no access token for `/mcp` while MCP is off for
- * the user (the panel's switch or the policy): Passport issues a code without
- * the consent page for a client the user approved before, and the token
- * endpoint would exchange a code or a refresh token.
+ * the user (the panel's switch or the policy), or for a user who no longer
+ * exists: Passport issues a code without the consent page for a client the
+ * user approved before, and the token endpoint would exchange a code or a
+ * refresh token.
  */
 final class McpOAuthIssueGuard
 {
+    public const string USER_GONE = 'This account no longer exists.';
+
     public function __construct(
         private readonly McpOAuthTokens $connections,
         private readonly UserApiAccess $access,
@@ -27,8 +30,14 @@ final class McpOAuthIssueGuard
     public function assertMayIssue(?string $userIdentifier, ?string $redirectUri = null): void
     {
         $userId = Payload::int($userIdentifier);
-        $user = $userId === null ? null : $this->connections->userOf($userId);
-        $refusal = $user === null ? null : $this->access->issueRefusal($user, UserApiKind::MCP);
+        if ($userId === null) {
+            return;
+        }
+        $user = $this->connections->userOf($userId);
+        if ($user === null) {
+            throw OAuthServerException::accessDenied(self::USER_GONE, $redirectUri);
+        }
+        $refusal = $this->access->issueRefusal($user, UserApiKind::MCP);
         if ($refusal !== null) {
             throw OAuthServerException::accessDenied(McpTurnedOff::forUser($refusal), $redirectUri);
         }

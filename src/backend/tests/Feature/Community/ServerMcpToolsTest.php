@@ -4,6 +4,7 @@ namespace Tests\Feature\Community;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use PanelAlpha\ClientArea\Contracts\PanelSettings;
@@ -17,6 +18,7 @@ use PanelAlpha\ClientArea\UserApi\UserApiRefusal;
 use PanelAlpha\Community\Mcp\Tools\ServerBackupSettingsGetTool;
 use PanelAlpha\Community\Mcp\Tools\ServerBackupSettingsSetTool;
 use PanelAlpha\Community\Mcp\Tools\ServerMcpTools;
+use PanelAlpha\Community\Mcp\Tools\ServerSitesBaseDomainSetTool;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -94,5 +96,40 @@ final class ServerMcpToolsTest extends TestCase
             $this->assertSame(422, $refusal->status);
             $this->assertStringContainsString('hour', strtolower($refusal->getMessage()));
         }
+    }
+
+    public function test_null_clears_the_sites_base_domain_as_the_tool_says(): void
+    {
+        $this->configureEngine();
+        Http::preventStrayRequests();
+        $sent = [];
+        Http::fake(static function (Request $request) use (&$sent) {
+            if (str_ends_with($request->url(), '/system/ssl-config')) {
+                $sent[] = $request->data();
+
+                // Engine: core/app/Http/Controllers/SystemController.php:263 -> updateSslConfig, {data: sslConfig()}
+                return Http::response(['data' => ['issuer' => 'self_signed', 'sites_base_domain' => null]]);
+            }
+
+            // Engine: core/app/Http/Controllers/SystemController.php:45 -> info
+            return Http::response(['data' => ['sites_base_domain' => null]]);
+        });
+        $owner = User::factory()->create();
+        $token = UserApiToken::query()->findOrFail(app(ApiKeys::class)->issue($owner, 'Claude', Abilities::build([Abilities::MCP]))['key']->id);
+
+        $answer = app(ServerSitesBaseDomainSetTool::class)->answer(new McpToolCall($owner, $token, ['sites_base_domain' => null]));
+
+        $this->assertSame([['sites_base_domain' => '']], $sent);
+        $this->assertNull($answer->data['sites_base_domain']);
+
+        // Left out, it is still a missing argument.
+        try {
+            app(ServerSitesBaseDomainSetTool::class)->answer(new McpToolCall($owner, $token, []));
+            $this->fail('A missing argument was taken.');
+        } catch (UserApiRefusal $refusal) {
+            $this->assertSame(422, $refusal->status);
+            $this->assertSame('Pass `sites_base_domain` to call server_sites_base_domain_set.', $refusal->getMessage());
+        }
+        $this->assertCount(1, $sent);
     }
 }

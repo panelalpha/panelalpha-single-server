@@ -96,6 +96,22 @@ final class SystemEximConfigSetTool extends AccountEngineTool
                     'description' => 'Stored passwords or API tokens to clear.',
                     'type' => 'array',
                 ],
+                'sendgrid_api_token_set' => [
+                    'description' => 'Read back by system_exim_config_get; ignored, so that answer can be sent back as it is.',
+                    'type' => 'boolean',
+                ],
+                'mailchannels_password_set' => [
+                    'description' => 'Read back by system_exim_config_get; ignored, so that answer can be sent back as it is.',
+                    'type' => 'boolean',
+                ],
+                'amazon_ses_smtp_password_set' => [
+                    'description' => 'Read back by system_exim_config_get; ignored, so that answer can be sent back as it is.',
+                    'type' => 'boolean',
+                ],
+                'smtp_password_set' => [
+                    'description' => 'Read back by system_exim_config_get; ignored, so that answer can be sent back as it is.',
+                    'type' => 'boolean',
+                ],
             ], []),
             'annotations' => self::annotations(idempotent: true),
         ];
