@@ -15,6 +15,7 @@ return [
     'entity_diagnostic_mode_enabled' => 'Managing the :entity is currently not possible (Diagnostic Mode). Please contact support for more details.',
     // The 1.x panel's text.
     'wordpress_sso_user_restricted' => 'WordPress SSO is restricted to your assigned account.',
+    'wordpress_user_restricted' => 'You can change only the WordPress user assigned to you, and not its role.',
 
     // The WordPress import's connection test when the Engine answers
     // `plugin_outdated`: the old site serves only the retired
@@ -116,6 +117,7 @@ return [
     ],
     'control_panel_sso_disabled' => 'Single sign-on to the control panel is turned off for your account. Please contact your provider.',
     'control_panel_sso_failed' => 'Cannot sign in to the control panel. Please try again later.',
+    'ssh_access_not_in_plan' => 'Your plan does not include changing SSH access. Please contact your provider.',
     // /projects/{id}/wordpress/edge-cache*: only a WP Cloud server has an edge cache.
     'edge_cache_wp_cloud_only' => 'Edge Cache is available only for projects on a WP Cloud server.',
     'api_key_name_taken' => 'You already have a key named ":name". Choose another name.',

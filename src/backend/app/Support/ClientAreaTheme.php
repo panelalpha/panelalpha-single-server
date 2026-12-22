@@ -24,7 +24,7 @@ final class ClientAreaTheme
         'style' => [
             'disableShadows' => false,
             'darkMode' => false,
-            'darkUserChangeMode' => true,
+            'allowToChangeMode' => true,
         ],
         'logo' => false,
         'darkLogo' => false,

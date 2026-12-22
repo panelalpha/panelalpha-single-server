@@ -90,17 +90,14 @@ final class HomePayload
             return ['app' => $this->brandedByHost($this->guestApp())];
         }
 
-        $app = $this->brandedByHost($this->app());
-        // A user who never chose keeps the panel theme's default, read
-        // before a reseller's theme replaces the panel's.
-        $darkMode = $user->dark_mode ?? ClientAreaTheme::darkMode($app);
-        // A reseller's or a sub-user's brand (none in Community).
-        $branded = $this->resellerBranding->forUser($user, $app);
+        $branded = $this->brandedFor($user);
         if (! $this->plan->has(PlanFeature::BRANDING)) {
             // Without branding a reseller's theme does not reach the client either;
             // the brand name and reseller_settings stay.
             $branded['app']['theme'] = ClientAreaTheme::DEFAULT;
         }
+        // A user who never chose keeps the default of the theme they are shown.
+        $darkMode = $user->dark_mode ?? ClientAreaTheme::darkMode($branded['app']);
         $data = ['app' => ClientAreaTheme::withDarkMode($branded['app'], $darkMode)];
         // What the Client Area offers this user ({@see ClientAreaCapabilities}):
         // the one thing it reads to show more or less, in every edition.
@@ -114,6 +111,24 @@ final class HomePayload
         }
 
         return $data;
+    }
+
+    /**
+     * The user's own reseller brand (a reseller's, or a sub-user's reseller's; none in Community) over the panel's
+     * theme, so what it leaves out is the panel's, never another reseller's. Only a user whose own brand changes
+     * nothing gets the brand of the domain the Client Area is opened on.
+     *
+     * @return array{app: array<string, mixed>, reseller_settings: array<string, mixed>|null}
+     */
+    private function brandedFor(User $user): array
+    {
+        $panel = $this->app();
+        $own = $this->resellerBranding->forUser($user, $panel);
+        if ($own['app'] !== $panel) {
+            return $own;
+        }
+
+        return ['app' => $this->brandedByHost($panel), 'reseller_settings' => $own['reseller_settings']];
     }
 
     /**
@@ -486,6 +501,8 @@ final class HomePayload
     private static function profile(User $user, string $language): array
     {
         return [
+            // The page sends it back with every call ({@see \App\Http\Middleware\RefuseOtherPageUser}).
+            'id' => $user->id,
             'email' => $user->email,
             'first_name' => $user->first_name,
             'last_name' => $user->last_name,

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Community;
 
 use App\Models\User;
+use App\Support\EngineSystemInfo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -650,6 +651,36 @@ class SettingsTest extends TestCase
         $this->assertSame([], $this->domainCalls());
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function foreignAddresses(): array
+    {
+        return [
+            'loopback' => [TestNetwork::LOOPBACK],
+            'loopback IPv6' => ['[::1]'],
+            'a private address' => [TestNetwork::private(99)],
+            'cloud metadata' => [TestNetwork::METADATA],
+            'someone else\'s server' => [TestNetwork::public2(7)],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('foreignAddresses')]
+    public function test_a_panel_served_on_its_address_refuses_an_address_that_is_not_this_servers(string $address): void
+    {
+        $this->selfProject();
+        $this->fakeEngine([]);
+        app(PanelSettings::class)->set('userapp.url', 'https://'.TestNetwork::public(10));
+
+        // CA: src/frontend/client-area/src/views/account/settings/free-settings.api.ts:44
+        $response = $this->signedIn()->putJson('/api/community/settings/url', ['url' => 'https://'.$address]);
+
+        $response->assertStatus(422);
+        $this->assertSame([sprintf(PanelAddressMove::NOT_THIS_SERVER, $address)], $response->json('errors.url'));
+        $this->assertSame('https://'.TestNetwork::public(10), app(PanelSettings::class)->get('userapp.url'));
+        $this->assertSame([], $this->domainCalls());
+    }
+
     public function test_a_panel_served_on_its_address_moves_to_a_name_that_becomes_its_main_domain(): void
     {
         $this->selfProject();
@@ -977,7 +1008,34 @@ class SettingsTest extends TestCase
             ->assertStatus(422)
             // CA reads: src/frontend/client-area/src/views/account/settings/SettingsView.vue:826 (`fail` maps the 422 `errors` by request key)
             ->assertJsonValidationErrors('sites_base_domain');
-        Http::assertSentCount(4);
+        // Each save: the change, the cached system info read again, the answer.
+        Http::assertSentCount(6);
+    }
+
+    public function test_a_saved_sites_base_domain_is_offered_to_new_projects_at_once(): void
+    {
+        $stored = null;
+        Http::fake(function (Request $request) use (&$stored) {
+            if ($request->url() === self::ENGINE.'/system/ssl-config') {
+                $stored = $request['sites_base_domain'] !== '' ? $request['sites_base_domain'] : null;
+
+                // Engine: core/app/Http/Controllers/SystemController.php:263 -> updateSslConfig, {data: sslConfig()}
+                return Http::response(['data' => ['issuer' => 'self_signed', 'sites_base_domain' => $stored]]);
+            }
+
+            // Engine: core/app/Http/Controllers/SystemController.php:45 -> info
+            return Http::response(['data' => self::systemInfo($stored)]);
+        });
+        $client = $this->signedIn();
+        // What the scheduler cached a moment ago, well inside its window.
+        app(EngineSystemInfo::class)->refresh();
+        $this->assertSame(['panelalpha.online'], app(EngineSystemInfo::class)->freeSubdomainBases());
+
+        // CA: src/frontend/client-area/src/views/account/settings/sites-base-domain.api.ts:38 (the Community settings API; this route is client-area-next's only)
+        $client->putJson('/api/community/settings/sites-base-domain', ['sites_base_domain' => 'projects.example.com'])->assertOk();
+
+        $this->assertSame('projects.example.com', app(EngineSystemInfo::class)->sitesBaseDomain());
+        $this->assertSame(['projects.example.com'], app(EngineSystemInfo::class)->freeSubdomainBases());
     }
 
     public function test_a_sites_base_domain_the_engine_refuses_is_its_field_error(): void

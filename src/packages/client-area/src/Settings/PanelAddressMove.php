@@ -60,6 +60,9 @@ final class PanelAddressMove
     /** `%1$s` the new host, `%2$s` the authority's refusal, `%3$s` the name that keeps answering. */
     public const string CERTIFICATE_PENDING = 'The panel answers on %1$s now, but its certificate could not be issued yet: %2$s Until it is, browsers warn on %1$s; %3$s keeps answering with its own certificate. The panel asks for the certificate again every 15 minutes.';
 
+    /** `%s` is the address. */
+    public const string NOT_THIS_SERVER = '%s is not an address of this server.';
+
     /** The setting that holds the move waiting for its certificate: `{"host": …, "previous": …}`. */
     public const string PENDING = 'panel_address.pending_certificate';
 
@@ -107,6 +110,7 @@ final class PanelAddressMove
         $this->warning = null;
         $pending = null;
         if (self::servedWithoutDomain($main, $host, $port)) {
+            $this->assertServerAddress($engineId, $host);
             $moved = false;
         } elseif ($host === $mainName) {
             $moved = $this->movePort($engineId, $api, $project, $main, $host, $port);
@@ -335,6 +339,21 @@ final class PanelAddressMove
     private static function servedWithoutDomain(?array $main, string $host, int $port): bool
     {
         return $main === null && $port === self::DEFAULT_PORT && filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false;
+    }
+
+    /**
+     * The Engine's catch-all serves the server's own addresses only; any other address would become the panel's URL
+     * while the panel never answers there.
+     *
+     * @throws ValidationException  422 on `url`
+     */
+    private function assertServerAddress(int $engineId, string $host): void
+    {
+        $info = $this->engineCall(fn (): array => (new SystemApi($this->engines->forEngine($engineId)))->info());
+        $known = [...ServerAddresses::fromSystemInfo($info), (string) parse_url($this->panelUrl->base(), PHP_URL_HOST)];
+        if (! ServerAddresses::contains($known, $host)) {
+            throw ValidationException::withMessages(['url' => [sprintf(self::NOT_THIS_SERVER, $host)]]);
+        }
     }
 
     /**

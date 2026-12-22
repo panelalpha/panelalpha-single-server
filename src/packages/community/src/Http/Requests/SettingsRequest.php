@@ -5,8 +5,9 @@ namespace PanelAlpha\Community\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use PanelAlpha\ClientArea\Contracts\PanelLanguages;
-use PanelAlpha\ClientArea\Http\Requests\UserApi\UserApiTokenStoreRequest;
+use PanelAlpha\ClientArea\Contracts\PanelSettings;
 use PanelAlpha\ClientArea\Support\DateFormats;
+use PanelAlpha\ClientArea\Support\VisibleName;
 
 /**
  * The three basic panel settings the owner can edit: the server name, the
@@ -23,11 +24,11 @@ class SettingsRequest extends FormRequest
     /**
      * @return array<string, mixed>
      */
-    public function rules(PanelLanguages $languages): array
+    public function rules(PanelLanguages $languages, PanelSettings $settings): array
     {
         return [
-            // The name is the browser tab's title: no control or text-direction characters.
-            'name' => ['required', 'string', 'max:255', 'not_regex:'.UserApiTokenStoreRequest::UNSHOWABLE],
+            // The name is the browser tab's title and the sign-in heading.
+            'name' => ['required', 'string', 'max:255', VisibleName::strict($settings->get('userapp.name'))],
             'default_language' => ['required', 'string', Rule::in($languages->codes())],
             'default_date_format' => ['required', 'string', Rule::in(DateFormats::ALL)],
             'sites_base_domain' => ['sometimes', 'nullable', 'string', 'max:253'],

@@ -198,7 +198,10 @@ class HomeTest extends TestCase
             ->assertJsonMissingPath('user')
             // Single-server default name; set userapp.name to change it.
             ->assertJsonPath('app.name', 'My Server')
-            ->assertJsonPath('app.single_server.active', true);
+            ->assertJsonPath('app.single_server.active', true)
+            // The default theme says what the menu shows: users may switch the mode.
+            // CA reads: src/frontend/client-area/src/shared/session/session.api.ts:59 (the StyleManager's switch)
+            ->assertJsonPath('app.theme.style', ['disableShadows' => false, 'darkMode' => false, 'allowToChangeMode' => true]);
     }
 
     /**
