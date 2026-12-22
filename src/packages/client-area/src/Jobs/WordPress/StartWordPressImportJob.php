@@ -12,6 +12,7 @@ use PanelAlpha\ClientArea\Events\ClientAreaNotificationRequested;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
+use PanelAlpha\ClientArea\Projects\PendingProjectDelete;
 use PanelAlpha\ClientArea\Projects\WordPressImportService;
 use PanelAlpha\ClientArea\Support\EngineErrors;
 use PanelAlpha\ClientArea\Support\EngineText;
@@ -60,6 +61,8 @@ final class StartWordPressImportJob implements ShouldQueue, ChangesOutsideThePan
 
     public const STILL_CREATING = 'The project is still being created. Retry the import in a few minutes.';
 
+    public const string CANCELLED = 'The import was cancelled.';
+
     public function __construct(public readonly int $applicationId)
     {
         $this->onConnection(self::CONNECTION);
@@ -83,7 +86,11 @@ final class StartWordPressImportJob implements ShouldQueue, ChangesOutsideThePan
             return;
         }
 
-        if (! $this->waitForCreate($application)) {
+        $created = $this->waitForCreate($application);
+        if ($this->cancelledMeanwhile($application, $import)) {
+            return;
+        }
+        if (! $created) {
             $this->fail($application, $import, self::STILL_CREATING);
 
             return;
@@ -130,6 +137,24 @@ final class StartWordPressImportJob implements ShouldQueue, ChangesOutsideThePan
         }
 
         $this->fail($application, $import, $exception === null ? 'The import could not be started.' : EngineErrors::message($exception));
+    }
+
+    /**
+     * Whether the project was deleted, or its delete waits for the Engine: the
+     * old site is left alone. Should that delete be refused after all, the
+     * project stays with an import that can be retried.
+     */
+    private function cancelledMeanwhile(Application $application, WordPressImport $import): bool
+    {
+        if (! Application::query()->whereKey($application->id)->exists()) {
+            return true;
+        }
+        if (! PendingProjectDelete::pending($application->id)) {
+            return false;
+        }
+        $this->fail($application, $import, self::CANCELLED);
+
+        return true;
     }
 
     /**

@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
+use PanelAlpha\ClientArea\Support\VirtualService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\Support\TestNetwork;
@@ -151,5 +152,23 @@ final class ImportUrlEngineEgressTest extends TestCase
             ->assertOk()
         // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
             ->assertExactJson(['wordpress_detected' => false, 'error_message' => HostGuard::REFUSAL]);
+    }
+
+    public function test_the_service_the_site_is_imported_into_may_be_named(): void
+    {
+        // Engine: core/app/Http/Requests/WordpressMigrationStoreRequest.php:72 -> source_ip / url rule (SourceFetchGuard refusal, 422)
+        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response(self::loginMissing(), 422)]);
+        $this->actingAs(User::factory()->create());
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:317
+        $this->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => self::LAN_SITE, 'service_id' => VirtualService::ID]))
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:317
+            ->assertExactJson(['wordpress_detected' => false, 'error_message' => null]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:317
+        $this->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => self::LAN_SITE, 'service_id' => VirtualService::ID + 1]))
+            ->assertNotFound();
+        Http::assertSentCount(1);
     }
 }

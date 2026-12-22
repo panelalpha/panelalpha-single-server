@@ -15,7 +15,8 @@ use PanelAlpha\ClientArea\Support\Payload;
  *
  * The import carries each one that way; a panel imported before it did can
  * link them ({@see self::linkImported()}) from a new export of the old panel
- * or from the report that import saved.
+ * or from the report that import saved, which the update after it does by
+ * itself.
  */
 final class WpCloudStagings
 {
@@ -94,6 +95,23 @@ final class WpCloudStagings
         }
 
         return new self($links);
+    }
+
+    /**
+     * The stagings the report of this panel's last import names as not
+     * carried ({@see self::ofReport()}); null when no import saved one.
+     *
+     * @throws \JsonException
+     */
+    public static function ofSavedReport(): ?self
+    {
+        $file = storage_path(Report::FILE);
+        if (! is_file($file)) {
+            return null;
+        }
+        $report = Payload::object(json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR));
+
+        return self::ofReport(Payload::strings($report['not_carried'] ?? []));
     }
 
     /** The live site of a WP Cloud staging, or null for any other site. */

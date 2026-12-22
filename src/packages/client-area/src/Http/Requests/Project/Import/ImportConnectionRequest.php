@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Http\Requests\Project\Import;
 
 use Illuminate\Foundation\Http\FormRequest;
+use PanelAlpha\ClientArea\Support\IdnUrl;
 
 /**
  * POST /projects/import/test-wordpress-connection and POST
@@ -23,6 +24,16 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class ImportConnectionRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('url')) {
+            $this->merge(['url' => IdnUrl::toAscii($this->input('url'))]);
+        }
+        if ($this->has('login_url')) {
+            $this->merge(['login_url' => IdnUrl::toAscii($this->input('login_url'))]);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */

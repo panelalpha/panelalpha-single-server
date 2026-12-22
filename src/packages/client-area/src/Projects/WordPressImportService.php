@@ -4,23 +4,27 @@ namespace PanelAlpha\ClientArea\Projects;
 
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Support\DemoMode;
+use PanelAlpha\ClientArea\Support\EngineText;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Events\ImportStatusChanged;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
+use PanelAlpha\ClientArea\Hosting\EnginePrimaryDomainSwitch;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
 use PanelAlpha\ClientArea\Jobs\WordPress\StartWordPressImportJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\WatchWordPressImportJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
+use PanelAlpha\ClientArea\Services\HostingService;
+use PanelAlpha\ClientArea\Support\IdnUrl;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\WordPressMigrationsApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
-use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
@@ -34,8 +38,9 @@ use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
  *    asks the Engine nothing: the Engine checks a site only by logging into
  *    its wp-admin, which needs the login the next step asks for; the panel
  *    opens the address once, anonymously, and looks for WordPress there;
- * 2. `test-wordpress-connection` – the Engine test with the old site's
- *    wp-admin login (`wp_admin`), the only method: the Engine logs in, and for
+ * 2. `test-wordpress-connection` – the test on the Engine that will run
+ *    the import ({@see WordPressImportEngine}) with the old site's wp-admin
+ *    login (`wp_admin`), the only method: the Engine logs in, and for
  *    the import installs PanelAlpha Migrator there itself, runs the transfer
  *    and removes the copy it installed. The user installs nothing by hand,
  *    whichever Engine runs it (an Engine without
@@ -85,14 +90,21 @@ final class WordPressImportService
 
     public const string ALREADY_IMPORTING = 'A site is already imported or being imported into this project.';
 
+    public const string NOT_NEW_PROJECT = 'This project was not created for this import. Import the site into a new project.';
+
+    /** Outlasts recording the start; the rename holds the same lock ({@see DomainChangeService::changeDomain()}). */
+    private const int RECORD_LOCK_SECONDS = 30;
+
     /** Old `api/custom_validation.cannot_retry_installation`. */
     public const string CANNOT_RETRY = 'Cannot retry installation on this instance.';
 
     public function __construct(
         private readonly EngineResolver $engines,
+        private readonly WordPressImportEngine $importEngine,
         private readonly ApplicationRepository $applications,
         private readonly ApplicationProvisioner $provisioner,
         private readonly DomainValidation $validation,
+        private readonly UntouchedOnboardingProject $untouched,
     ) {}
 
     /**
@@ -105,14 +117,16 @@ final class WordPressImportService
      *
      * @param  array<string, mixed>  $params  the validated ImportConnectionRequest
      * @return array{success: bool, import_details: array<string, mixed>, error_type: string|null, message: string|null, reason: string|null}
+     *
+     * @throws ValidationException when no server can take the project
      */
-    public function testConnection(array $params): array
+    public function testConnection(Authenticatable $user, HostingService $service, array $params): array
     {
         self::assertNotFtp($params);
 
         $response = ['success' => false, 'import_details' => self::echoedDetails($params), 'error_type' => null, 'message' => null, 'reason' => null];
 
-        $answer = $this->engineTest($params);
+        $answer = $this->engineTest($params, $this->importEngine->idFor($user, $service, Payload::int($params['domain_id'] ?? null)));
         if (($answer['ok'] ?? null) !== true) {
             [$type, $message] = $this->failure($answer);
 
@@ -143,7 +157,8 @@ final class WordPressImportService
 
     /**
      * The import's domain step (old `createDomain`): the classic project on the
-     * site's own domain.
+     * site's own domain, marked as the domain step's project, the only one the
+     * import fills ({@see start()}).
      *
      * @throws ValidationException an IP source, a domain in use
      */
@@ -164,14 +179,21 @@ final class WordPressImportService
             app(PlanDomainGuard::class)->assertZoneFree($service, $domain);
         }
 
-        return $this->provisioner->provision($user, new ProvisionRequest(
+        $application = $this->provisioner->provision($user, new ProvisionRequest(
             domain: $domain,
             serviceId: $serviceId,
         ))->application;
+        $application->forceFill(['onboarding_at' => now()])->save();
+
+        return $application;
     }
 
     /**
      * Old `importWordpress`: record the import and queue its start.
+     *
+     * Only the empty project the import's domain step made is a target
+     * ({@see UntouchedOnboardingProject}): a failed import's Cancel Migration
+     * deletes its project, so a live project must never become one.
      *
      * @param  array<string, mixed>  $params  the validated ImportStartRequest
      *
@@ -187,14 +209,41 @@ final class WordPressImportService
         if ($application->isContainer()) {
             throw ValidationException::withMessages([self::NOT_CLASSIC]);
         }
-        if ($application->wordpressImport !== null || $application->wordpressInstall !== null) {
+        $install = $application->wordpressInstall;
+        if ($application->wordpressImport !== null || ($install !== null && ! RefusedInstall::is($install))) {
             throw ValidationException::withMessages([self::ALREADY_IMPORTING]);
         }
-        $this->assertEngineTakesSource($params);
+        if (! $this->untouched->isUntouched($application)) {
+            throw ValidationException::withMessages([self::NOT_NEW_PROJECT]);
+        }
+        $this->assertEngineTakesSource($params, $application->engine_id);
 
-        $this->record($application, Payload::string($params['url'] ?? ''), $this->sourceBody($params));
+        $this->recordWhileTheDomainStays($application, Payload::string($params['url'] ?? ''), $this->sourceBody($params));
 
         return $application;
+    }
+
+    /**
+     * The import's start job reads the project's main domain, so it is not
+     * recorded while Change Domain replaces that domain: the rename's lock
+     * answers 409, and a rename after it finds the import running.
+     *
+     * @param  array<string, string>  $source
+     *
+     * @throws ValidationException
+     */
+    private function recordWhileTheDomainStays(Application $application, string $url, array $source): void
+    {
+        $lock = Cache::lock(EnginePrimaryDomainSwitch::lockKey($application->id), self::RECORD_LOCK_SECONDS);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages(['domain_id' => [EnginePrimaryDomainSwitch::BUSY_REFUSAL]])->status(409);
+        }
+
+        try {
+            $this->record($application, $url, $source);
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -218,6 +267,7 @@ final class WordPressImportService
             // one import per project the table allows is that one.
             throw ValidationException::withMessages([self::ALREADY_IMPORTING]);
         }
+        RefusedInstall::forget($application);
         // The old import named the project after the source host.
         $host = Payload::nullableString(parse_url($url, PHP_URL_HOST));
         if ($host !== null && $host !== '') {
@@ -248,11 +298,12 @@ final class WordPressImportService
      * check): whether it passed, the site's own URL, else the reason in the old texts.
      *
      * @param  array<string, string>  $source  from {@see adminSource()}
+     * @param  int|null  $engineId  the Engine that will run the import, null while the row names no service or plan
      * @return array{ok: bool, url: string|null, error: string|null}
      */
-    public function checkAdminSource(array $source): array
+    public function checkAdminSource(array $source, ?int $engineId = null): array
     {
-        $answer = $this->api()->test($source);
+        $answer = $this->api($engineId ?? $this->importEngine->idForService(null))->test($source);
         if (($answer['ok'] ?? null) === true) {
             return ['ok' => true, 'url' => Payload::nullableString($answer['url'] ?? null), 'error' => null];
         }
@@ -372,7 +423,7 @@ final class WordPressImportService
      *
      * @throws EngineValidationException the Engine refuses the source address
      */
-    private function assertEngineTakesSource(array $params): void
+    private function assertEngineTakesSource(array $params, int $engineId): void
     {
         $ip = Payload::nullableString($params['ip_address'] ?? null);
         $host = $ip !== null && $ip !== '' ? $ip : (string) parse_url(Payload::string($params['url'] ?? ''), PHP_URL_HOST);
@@ -380,7 +431,7 @@ final class WordPressImportService
             return;
         }
 
-        $this->engineTest($params);
+        $this->engineTest($params, $engineId);
     }
 
     /**
@@ -388,8 +439,10 @@ final class WordPressImportService
      * refuses. Sent without the wp-admin login, the test only validates the
      * body and never contacts the site: a 422 naming neither `url` nor
      * `source_ip` is a yes.
+     *
+     * @throws ValidationException when no server can take the service's project
      */
-    public function engineTakesSourceAddress(string $url, ?string $sourceIp): bool
+    public function engineTakesSourceAddress(string $url, ?string $sourceIp, ?HostingService $service = null): bool
     {
         $body = ['url' => $url, 'method' => WordPressImport::METHOD_WP_ADMIN];
         if ($sourceIp !== null && $sourceIp !== '') {
@@ -397,7 +450,7 @@ final class WordPressImportService
         }
 
         try {
-            $this->api()->test($body);
+            $this->api($this->importEngine->idForService($service))->test($body);
         } catch (EngineValidationException $e) {
             return array_intersect(array_keys($e->errors), ['url', 'source_ip', 'engine']) === [];
         } catch (EngineException) {
@@ -416,10 +469,10 @@ final class WordPressImportService
      *
      * @throws EngineValidationException
      */
-    private function engineTest(array $params): array
+    private function engineTest(array $params, int $engineId): array
     {
         try {
-            return $this->api()->test($this->sourceBody($params));
+            return $this->api($engineId)->test($this->sourceBody($params));
         } catch (EngineValidationException $e) {
             throw $e->withFieldsRenamed(static fn (string $field): string => $field === 'source_ip' ? 'ip_address' : $field);
         }
@@ -435,7 +488,7 @@ final class WordPressImportService
      */
     private function sourceBody(array $params): array
     {
-        $body = ['url' => Payload::string($params['url'] ?? '')];
+        $body = ['url' => Payload::string(IdnUrl::toAscii(Payload::string($params['url'] ?? '')))];
         $ip = Payload::nullableString($params['ip_address'] ?? null);
         if ($ip !== null && $ip !== '') {
             $body['source_ip'] = $ip;
@@ -444,7 +497,7 @@ final class WordPressImportService
         $body['method'] = WordPressImport::METHOD_WP_ADMIN;
         // The CA pre-fills the field with a bare `https://`; only a usable URL
         // narrows the Engine's login page search.
-        $loginUrl = Payload::nullableString($params['login_url'] ?? null);
+        $loginUrl = Payload::nullableString(IdnUrl::toAscii($params['login_url'] ?? null));
         if ($loginUrl !== null && filter_var($loginUrl, FILTER_VALIDATE_URL) !== false) {
             $body['login_url'] = $loginUrl;
         }
@@ -464,25 +517,33 @@ final class WordPressImportService
      */
     private function failure(array $answer): array
     {
-        return ['error', match (Payload::nullableString($answer['error_type'] ?? null)) {
+        $errorType = Payload::nullableString($answer['error_type'] ?? null);
+
+        return ['error', match ($errorType) {
             // The target checks run after the source was found.
             'domain_taken' => self::DOMAIN_TAKEN,
             'domain_required' => self::NO_DOMAIN_FOR_IP,
             'cloudflare' => self::ADMIN_LOGIN_BLOCKED,
-            'login_failed' => self::CANNOT_CONNECT,
+            'login_failed', 'tls' => self::CANNOT_CONNECT,
             'plugin_outdated' => Payload::string(trans(self::PLUGIN_OUTDATED)),
-            default => $this->answerMessage($answer, self::CANNOT_CONNECT),
+            default => $this->answerMessage($answer, $errorType),
         }];
     }
 
     /**
+     * The Engine's text, in the panel's words when it is an operator's refusal
+     * (such as a private server address) a client cannot act on.
+     *
      * @param  array<string, mixed>  $answer
      */
-    private function answerMessage(array $answer, string $fallback): string
+    private function answerMessage(array $answer, ?string $errorType): string
     {
         $message = Payload::nullableString($answer['message'] ?? null);
+        if ($message === null || $message === '') {
+            return self::CANNOT_CONNECT;
+        }
 
-        return $message === null || $message === '' ? $fallback : $message;
+        return EngineText::friendly($message, $errorType === null ? [] : [$errorType]) ?? $message;
     }
 
     /**
@@ -497,13 +558,8 @@ final class WordPressImportService
         }
     }
 
-    private function api(): WordPressMigrationsApi
+    private function api(int $engineId): WordPressMigrationsApi
     {
-        return new WordPressMigrationsApi($this->engine());
-    }
-
-    private function engine(): EngineClient
-    {
-        return $this->engines->forEngine($this->engines->defaultEngineId());
+        return new WordPressMigrationsApi($this->engines->forEngine($engineId));
     }
 }

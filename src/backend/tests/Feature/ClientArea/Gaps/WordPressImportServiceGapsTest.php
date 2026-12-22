@@ -14,12 +14,16 @@ use PanelAlpha\ClientArea\Jobs\WordPress\StartWordPressImportJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressImport;
 use PanelAlpha\ClientArea\Projects\WordPressImportService;
+use PanelAlpha\ClientArea\Services\HostingService;
+use PanelAlpha\ClientArea\Support\EngineText;
+use PanelAlpha\ClientArea\Support\VirtualService;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineConnection;
 use PanelAlpha\EngineClient\EngineFeatures;
 use PanelAlpha\EngineClient\Exceptions\EngineRequestException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -150,6 +154,8 @@ class WordPressImportServiceGapsTest extends TestCase
             'the old wordpress-migrator, newer Engine' => [['ok' => false, 'error_type' => 'plugin_outdated', 'message' => 'x'], 'plugin_outdated', true],
             'the old wordpress-migrator, older Engine' => [['ok' => false, 'error_type' => 'plugin_outdated', 'message' => 'x'], 'plugin_outdated', false],
             'any other answer keeps the Engine text' => [['ok' => false, 'error_type' => 'unreachable', 'message' => 'Could not connect to the source.'], 'Could not connect to the source.', true],
+            'a private server address is the operator\'s to fix' => [['ok' => false, 'error_type' => 'engine_address_private', 'message' => "This engine's IPv4 address ".TestNetwork::private(5).' is not a public address, so the source site cannot send the transfer to it. Set EGRESS_ALLOW_PRIVATE.'], EngineText::IMPORT_UNREACHABLE, true],
+            'a certificate that did not verify hides the cURL text' => [['ok' => false, 'error_type' => 'tls', 'message' => 'cURL error 60: SSL certificate problem: self-signed certificate (see https://curl.haxx.se/libcurl/c/libcurl-errors.html)'], WordPressImportService::CANNOT_CONNECT, true],
         ];
     }
 
@@ -168,7 +174,7 @@ class WordPressImportServiceGapsTest extends TestCase
         // Engine: core/app/Http/Controllers/WordpressMigrationController.php:190 -> test
         Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response($answer)]);
 
-        $result = $this->service()->testConnection([
+        $result = $this->service()->testConnection(User::factory()->create(), new HostingService(VirtualService::ID, VirtualService::PLAN_NAME), [
             'url' => self::SITE,
             'username' => 'admin',
             'password' => 'secret',

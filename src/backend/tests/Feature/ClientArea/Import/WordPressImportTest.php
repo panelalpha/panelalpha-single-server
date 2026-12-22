@@ -231,6 +231,14 @@ final class WordPressImportTest extends TestCase
     {
         $user = User::factory()->create();
         $this->configureEngine();
+        $this->fakeHostResolver([
+            (string) ip2long(TestNetwork::LOOPBACK) => [TestNetwork::LOOPBACK],
+            '0x'.dechex((int) ip2long(TestNetwork::LOOPBACK)) => [],
+            '127.1' => [TestNetwork::LOOPBACK],
+            '0x7f.1' => [],
+            '0177.0.0.1' => [TestNetwork::LOOPBACK],
+            (string) ip2long(TestNetwork::METADATA) => [TestNetwork::METADATA],
+        ]);
         Http::fake([
             // Engine: core/app/Http/Requests/WordpressMigrationStoreRequest.php:72 -> source_ip / url rule (SourceFetchGuard refusal, 422)
             'engine.example.com/api/wordpress/migrations/test' => Http::response(['message' => 'refused', 'errors' => ['url' => ['refused']]], 422),
@@ -259,6 +267,13 @@ final class WordPressImportTest extends TestCase
             'a container network, mapped' => ['http://[::ffff:'.TestNetwork::container(1).']:2011/'],
             'a private network' => ['http://'.TestNetwork::PRIVATE_10.':8080/'],
             'cloud metadata' => ['http://'.TestNetwork::METADATA.'/latest/meta-data/'],
+            'loopback as one decimal number' => ['http://'.ip2long(TestNetwork::LOOPBACK).'/'],
+            'loopback as one hexadecimal number' => ['http://0x'.dechex((int) ip2long(TestNetwork::LOOPBACK)).'/'],
+            'loopback in its short form' => ['http://127.1/'],
+            'loopback in hexadecimal and decimal parts' => ['http://0x7F.1/'],
+            'loopback in octal parts' => ['http://0177.0.0.1/'],
+            'loopback with a dot at the end' => ['http://'.TestNetwork::LOOPBACK.'./'],
+            'cloud metadata as one decimal number' => ['http://'.ip2long(TestNetwork::METADATA).'/latest/meta-data/'],
         ];
     }
 
@@ -277,6 +292,40 @@ final class WordPressImportTest extends TestCase
             ->assertOk()
         // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
             ->assertExactJson(['wordpress_detected' => true, 'error_message' => null]);
+    }
+
+    /**
+     * Numbers in a name do not make it an address.
+     */
+    #[DataProvider('namesWithNumbers')]
+    public function test_the_given_address_pins_a_name_with_numbers_in_it(string $url): void
+    {
+        $user = User::factory()->create();
+        $this->configureEngine();
+        Http::fake([
+            // External: the old site's front page, on the address its DNS will point to
+            'https://*' => Http::response('<script src="/wp-includes/js/jquery.js"></script>'),
+        ]);
+
+        $this->actingAs($user)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->getJson('/api/projects/import/test-wordpress-url?'.http_build_query(['url' => $url, 'ip_address' => TestNetwork::routable(9)]))
+            ->assertOk()
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:315
+            ->assertExactJson(['wordpress_detected' => true, 'error_message' => null]);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function namesWithNumbers(): array
+    {
+        return [
+            'a number as its first label' => ['https://123.example.org'],
+            'an address under a domain' => ['https://'.TestNetwork::PRIVATE_10.'.example.org'],
+            'a punycode name' => ['https://xn--bcher-kva.example'],
+            'a punycode top-level domain' => ['https://blog.xn--p1ai'],
+        ];
     }
 
     private function fakeHostGuard(bool $refused): void
@@ -385,6 +434,32 @@ final class WordPressImportTest extends TestCase
             && $r['username'] === 'admin'
             && $r['password'] === 'Secret-pass-1'
             && ! isset($r['login_url']));
+    }
+
+    public function test_a_test_over_the_engines_limit_is_told_to_try_again(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Middleware/LimitConcurrentRequests.php:34 -> 429 while two tests run
+        Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response(['message' => '2 of these requests are already running. Try again in a moment.'], 429, ['Retry-After' => '5'])]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:338
+        $this->actingAs(User::factory()->create())->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody())
+            ->assertStatus(429)
+            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:338 (the error alert)
+            ->assertJsonPath('message', '2 of these requests are already running. Try again in a moment.');
+    }
+
+    public function test_the_connection_test_of_an_unknown_project_is_not_found(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+        Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => []])]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:346
+        $this->actingAs(User::factory()->create())->postJson('/api/projects/import/test-wordpress-connection', $this->connectionBody(['domain_id' => 999]))
+            ->assertNotFound();
+
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'wordpress/migrations'));
     }
 
     public function test_the_connection_test_never_echoes_the_password(): void
@@ -628,7 +703,7 @@ final class WordPressImportTest extends TestCase
     {
         Queue::fake();
         $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
+        $application = $this->domainStepProject($user, 'blogexampl', ['domain' => 'blog.example.org']);
         $migratorEngine ? $this->configureMigratorEngine() : $this->configureEngine();
         Http::fake();
 
@@ -646,7 +721,8 @@ final class WordPressImportTest extends TestCase
         $this->assertSame('wp_admin', $import->source['method'] ?? null);
         $this->assertArrayNotHasKey('source_token', (array) $import->source);
         Queue::assertPushed(StartWordPressImportJob::class);
-        Http::assertNothingSent();
+        // The start is queued: the Engine's import is not asked yet.
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'wordpress/migrations'));
     }
 
     // 3. domain
@@ -750,7 +826,7 @@ final class WordPressImportTest extends TestCase
     {
         Queue::fake();
         $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
+        $application = $this->domainStepProject($user, 'blogexampl', ['domain' => 'blog.example.org']);
 
         $this->actingAs($user)
         // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:376

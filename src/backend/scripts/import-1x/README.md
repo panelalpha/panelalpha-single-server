@@ -124,16 +124,21 @@ Never imported: sessions, the queue, failed jobs, password reset and SSO tokens,
 
 Such a panel lists each WP Cloud staging site as a project of its own, and its live project offers to
 create a staging. The import saved its report in the panel (`app/import-1x-report.json` in its storage, on the
-data volume), and that report names each staging with its live project, so no export is needed. Link
-them in the panel's container, with a dry run first:
+data volume), and that report names each staging with its live project, so no export is needed.
+
+The first start of a panel version that has the migration
+`2026_12_21_100000_link_wp_cloud_stagings_of_an_earlier_import` links them by itself, once. Its log
+(`storage/logs/`) names each linked staging, or the command to run when linking failed. On an earlier
+version, or to link again, run it in the panel's container, with a dry run first:
 
 ```bash
 docker exec -u www-data -w /app/backend <container> php artisan panel:import-1x --wp-cloud-stagings --dry-run
 docker exec -u www-data -w /app/backend <container> php artisan panel:import-1x --wp-cloud-stagings
 ```
 
-For a panel that is an Engine project, run the same inside it:
-`docker exec <project> docker exec -u www-data -w /app/backend panelalpha-single-server php artisan …`.
+For a panel that is an Engine project, run the same inside it; on a panel the installer set up the
+project is `panel` and the panel's container `project-panel-1`:
+`docker exec panel docker exec -u www-data -w /app/backend project-panel-1 php artisan …`.
 
 When the report is gone (a later import replaced it), export the old panel again (it is kept, stopped)
 and name the export:

@@ -56,7 +56,7 @@ final class ImportSourceAddressTest extends TestCase
         // Engine: core/app/Http/Requests/WordpressMigrationStoreRequest.php:72 -> source_ip / url rule (SourceFetchGuard refusal, 422)
         Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response(['message' => self::ENGINE_REFUSAL, 'errors' => [$engineField => [self::ENGINE_REFUSAL]]], 422)]);
         $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
+        $application = $this->domainStepProject($user, 'blogexampl', ['domain' => 'blog.example.org']);
         $body = $source + self::credentials();
         $field = isset($source['ip_address']) ? 'ip_address' : 'url';
 
@@ -85,7 +85,7 @@ final class ImportSourceAddressTest extends TestCase
         // Engine: core/app/System/Project/PhpHosting/WordPress/Migration/SourceProbe.php:68 -> run (a failed source is a 200 `{ok:false, error_type, message}`)
         Http::fake(['engine.example.com/api/wordpress/migrations/test' => Http::response(['ok' => false, 'error_type' => 'unreachable', 'message' => 'Source WordPress HTTP request failed.'])]);
         $user = User::factory()->create();
-        $application = $this->syncedApplication($user, 'blogexampl', ['domain' => 'blog.example.org']);
+        $application = $this->domainStepProject($user, 'blogexampl', ['domain' => 'blog.example.org']);
         $body = ['url' => 'https://www.blog.example.org', 'ip_address' => TestNetwork::PRIVATE_10] + self::credentials();
 
         $this->actingAs($user)

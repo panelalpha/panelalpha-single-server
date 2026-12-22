@@ -74,7 +74,7 @@ class Import1xCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
         DB::beginTransaction();
         try {
-            $linked = ($export !== null ? WpCloudStagings::of($export) : WpCloudStagings::ofReport(self::savedNotCarried()))->linkImported();
+            $linked = ($export !== null ? WpCloudStagings::of($export) : self::savedStagings())->linkImported();
             $dryRun ? DB::rollBack() : DB::commit();
         } catch (Throwable $e) {
             DB::rollBack();
@@ -88,20 +88,10 @@ class Import1xCommand extends Command
         return self::SUCCESS;
     }
 
-    /**
-     * What the last import of this panel did not carry, from its saved report.
-     *
-     * @return list<string>
-     */
-    private static function savedNotCarried(): array
+    private static function savedStagings(): WpCloudStagings
     {
-        $file = storage_path(Report::FILE);
-        if (! is_file($file)) {
-            throw new RuntimeException("No export named and no saved import report at {$file}: export the old panel again and name the export.");
-        }
-        $report = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-
-        return is_array($report) ? Payload::strings($report['not_carried'] ?? []) : [];
+        return WpCloudStagings::ofSavedReport()
+            ?? throw new RuntimeException('No export named and no saved import report at '.storage_path(Report::FILE).': export the old panel again and name the export.');
     }
 
     private function printReport(Report $report): int

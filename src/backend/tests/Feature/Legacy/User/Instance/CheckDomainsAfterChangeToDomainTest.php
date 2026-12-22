@@ -154,22 +154,23 @@ class CheckDomainsAfterChangeToDomainTest extends TestCase
         $this->assertSame($subdomain, $application->fresh()->domain);
     }
 
+    /** The answer is the one of a change, without a rename to the name the project has. */
     public function test_can_change_to_domain_to_own_domain_without_www_prefix(): void
     {
         $user = User::factory()->create();
         $application = $this->application($user);
-
         $domain = $application->domain;
 
-        $response = $this->changeToDomain($user, $application, $domain);
-
+        // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
         // CA reads: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
-        $response->assertOk()
+        $this->actingAs($user)->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => $domain])
+            ->assertOk()
             ->assertJsonPath('data.domain', $domain)
             ->assertJsonPath('data.url', "https://{$domain}")
             ->assertJsonPath('data.status', 'active');
 
         $this->assertSame($domain, $application->fresh()->domain);
+        Http::assertNotSent(static fn ($request): bool => $request->method() === 'PUT');
     }
 
     public function test_can_change_to_domain_to_not_existing_addon_domain_without_www_prefix(): void
