@@ -131,11 +131,11 @@ describe('defaultTheme', () => {
     expect(result.style).not.toBe(source.style)
   })
 
-  it('falls back to the built-in defaults with allowToChangeMode false (D5)', () => {
+  it('falls back to the built-in defaults, which let users switch the mode', () => {
     for (const h of [home(), null]) {
       expect(defaultTheme(h)).toEqual({
         colors: { base: '#07C07E', lighten1: '#1FD895', lighten2: '#CDF2E5', lighten4: '#E6F9F2', darken1: '#0AAA71' },
-        style: { disableShadows: false, darkMode: false, allowToChangeMode: false },
+        style: { disableShadows: false, darkMode: false, allowToChangeMode: true },
         logo: false,
         darkLogo: false,
         favicon: false,

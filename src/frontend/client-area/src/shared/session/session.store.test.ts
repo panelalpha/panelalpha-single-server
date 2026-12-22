@@ -8,6 +8,7 @@ import {
   installTestCookies,
   setTestCookie,
 } from './cookie-jar.fixtures'
+import { currentPageUser } from './page-user'
 import { onSessionCleared, sessionSignal } from './session-reset'
 import * as sessionApi from './session.api'
 import { clearLoggedInFlag, setLoggedInFlag } from './session.gate'
@@ -395,12 +396,41 @@ describe('useSessionStore', () => {
     expect(session.home).toEqual(home)
   })
 
+  it('ssoLogin reads the signed-in /home although the signed-out boot /home was read in the same second', async () => {
+    setTestCookie('XSRF-TOKEN', 'token')
+    const signedIn = { app: { name: 'PanelAlpha' }, user: { email: 'sso@example.com' } }
+    apiGet.mockResolvedValueOnce({ data: { app: { name: 'PanelAlpha' }, user: null } } as never)
+    apiGet.mockResolvedValueOnce({ data: signedIn } as never)
+    vi.mocked(sessionApi.postSsoLogin).mockResolvedValueOnce(undefined)
+    const session = useSessionStore()
+    await session.ensureHome()
+
+    await expect(session.ssoLogin('abc')).resolves.toEqual(signedIn)
+
+    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(session.home).toEqual(signedIn)
+  })
+
   it('ssoLogin does not clear the cache', async () => {
     setTestCookie('XSRF-TOKEN', 'token')
     vi.mocked(sessionApi.postSsoLogin).mockResolvedValueOnce(undefined)
 
     const session = useSessionStore()
     expect(await clearsCache(() => session.ssoLogin('abc'))).toBe(false)
+  })
+
+  it('ssoLogin and login make the page the new user\'s', async () => {
+    setTestCookie('XSRF-TOKEN', 'token')
+    const session = useSessionStore()
+    session.hydrateHome({ app: {}, user: { id: 7 } })
+    vi.mocked(sessionApi.postSsoLogin).mockResolvedValueOnce(undefined)
+    vi.mocked(sessionApi.getHomeCached).mockResolvedValueOnce({ app: {}, user: { id: 8 } })
+    await session.ssoLogin('abc')
+    expect(currentPageUser()).toBe(8)
+
+    vi.mocked(sessionApi.login).mockResolvedValueOnce({ app: {}, user: { id: 9 } })
+    await session.login({ email: 'a@b.c', password: 'secret' })
+    expect(currentPageUser()).toBe(9)
   })
 
   it('ssoLogin does not mark logged in or GET /home when the POST rejects', async () => {
@@ -526,6 +556,15 @@ describe('useSessionStore', () => {
     await session.ensureHome()
 
     vi.setSystemTime(new Date('2026-10-08T12:00:01Z'))
+    await session.ensureHome(true)
+
+    expect(apiGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('ensureHome(true) asks for a fresh /home within the second of the last read', async () => {
+    const session = useSessionStore()
+    await session.ensureHome()
+
     await session.ensureHome(true)
 
     expect(apiGet).toHaveBeenCalledTimes(2)

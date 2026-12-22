@@ -144,6 +144,26 @@ describe('SendTestEmailModal', () => {
     wrapper.unmount()
   })
 
+  it('writes the refusal in the dialog, where the toast behind the overlay is not seen, and drops it on another address', async () => {
+    vi.mocked(emailSettingsApi.sendTestEmail).mockRejectedValue({
+      response: { status: 422, data: { message: 'refused', errors: { smtp_host: ['The host cannot be reached from the panel.'] } } },
+    })
+    const { wrapper } = await mountModal()
+    await openModal(wrapper)
+
+    byId('send-test-email-submit')!.click()
+    await flushPromises()
+
+    expect(byId('send-test-email-refusal')?.textContent).toContain('The host cannot be reached from the panel.')
+    expect(isOpen(wrapper)).toBe(true)
+
+    input().value = 'other@example.com'
+    input().dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(byId('send-test-email-refusal')).toBeNull()
+    wrapper.unmount()
+  })
+
   it('is persistent, hides the X and ignores Cancel while sending (M2)', async () => {
     const pending = deferred<void>()
     vi.mocked(emailSettingsApi.sendTestEmail).mockReturnValue(pending.promise)

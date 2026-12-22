@@ -11,6 +11,15 @@
     </AuthCard>
 
     <AuthCard
+      v-else-if="inviteUnchecked"
+      :title="t('heading.acceptInvitePage.retry.title')"
+    >
+      <div data-testid="accept-invite-retry">
+        {{ t('heading.acceptInvitePage.retry.info') }}
+      </div>
+    </AuthCard>
+
+    <AuthCard
       v-else-if="passwordRequired"
       :title="t('heading.acceptInvitePage.password.title')"
       title-tag="h5"
@@ -119,6 +128,7 @@
 
   const inviteLoading = ref(true)
   const inviteError = ref(false)
+  const inviteUnchecked = ref(false)
   const passwordRequired = ref(false)
 
   onMounted(async () => {
@@ -135,6 +145,7 @@
         token,
       })
       inviteError.value = outcome === 'error'
+      inviteUnchecked.value = outcome === 'retry'
       passwordRequired.value = outcome === 'password'
     } finally {
       inviteLoading.value = false

@@ -8,9 +8,11 @@ import {
 } from './cookie-jar.fixtures'
 import {
   acceptInvitation,
+  confirmPendingRecoveryCodes,
   fetchCsrfCookie,
   fetchHome,
   fetchHubLoginStartUrl,
+  fetchPendingRecoveryCodes,
   fetchSocialRedirectUrl,
   fetchTwoFactorRecoveryCodes,
   forgotPassword,
@@ -23,7 +25,6 @@ import {
   postSocialCallback,
   postSsoLogin,
   putUserLanguage,
-  regenerateTwoFactorRecoveryCodes,
   register,
   resendVerificationCode,
   resetPassword,
@@ -575,14 +576,24 @@ describe('session.api', () => {
     expect(codes).toEqual(['ABCD-EFGH', 'IJKL-MNOP'])
   })
 
-  it('POSTs /user/two-factor-recovery-codes after fetching the CSRF cookie', async () => {
+  it('GETs the pending backup codes without replacing the codes in use', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: ['ABCD-EFGH'] })
+
+    const codes = await fetchPendingRecoveryCodes()
+
+    expect(api.get).toHaveBeenCalledWith('/user/two-factor-recovery-codes/pending')
+    expect(api.post).not.toHaveBeenCalled()
+    expect(codes).toEqual(['ABCD-EFGH'])
+  })
+
+  it('POSTs /user/two-factor-recovery-codes/pending after fetching the CSRF cookie', async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: {} })
     vi.mocked(api.post).mockResolvedValueOnce({ data: '' })
 
-    await regenerateTwoFactorRecoveryCodes()
+    await confirmPendingRecoveryCodes()
 
     expect(api.get).toHaveBeenCalledWith('/csrf-cookie')
-    expect(api.post).toHaveBeenCalledWith('/user/two-factor-recovery-codes')
+    expect(api.post).toHaveBeenCalledWith('/user/two-factor-recovery-codes/pending')
     expect(vi.mocked(api.get).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.post).mock.invocationCallOrder[0])
   })
 })

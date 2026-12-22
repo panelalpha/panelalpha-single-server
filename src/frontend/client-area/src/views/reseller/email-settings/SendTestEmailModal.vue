@@ -26,6 +26,14 @@
             variant="outlined"
           />
         </LabeledField>
+
+        <p
+          v-if="refusal !== null"
+          class="mt-2 text-error"
+          data-testid="send-test-email-refusal"
+        >
+          {{ refusal }}
+        </p>
       </template>
     </basic-modal>
   </AppDialog>
@@ -37,8 +45,9 @@
   // The email is not reset on close, as legacy: the session email only fills an empty field. The card is 560px wide (one look; legacy 720px) and the label is the kit
   // `LabeledField` above the field (legacy: label in a 4/12 column beside the field).
   // The close button is the kit `ModalCloseButton` (`aria-label` from `button.close`, not in legacy).
+  // A refusal is also written in the dialog: the toast alone is lost behind the dialog's overlay.
   import { useTranslation } from 'i18next-vue'
-  import { computed, ref } from 'vue'
+  import { computed, ref, watch } from 'vue'
   import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { useSessionStore } from '@/shared/session/session.store'
@@ -58,6 +67,12 @@
 
   const submitting = ref(false)
   const email = ref('')
+  /** The refusal of the last send; another address drops it. */
+  const refusal = ref<string | null>(null)
+
+  watch(email, () => {
+    refusal.value = null
+  })
 
   // Footer of the kit card: Send over Cancel; `submitting` hides the X and blocks both while sending.
   const buttons = computed<ModalButton[]>(() => [
@@ -86,12 +101,14 @@
 
   async function submit (): Promise<void> {
     submitting.value = true
+    refusal.value = null
     try {
       await sendTestEmail(props.settings, email.value)
       alerts.addAlert({ success: true, successMessage: t('message.alertManager.success') })
       close()
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      refusal.value = getErrorMessage(error)
+      alerts.addAlert({ success: false, errorMessage: refusal.value })
     } finally {
       submitting.value = false
     }

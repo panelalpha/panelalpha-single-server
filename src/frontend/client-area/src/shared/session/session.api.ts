@@ -1,7 +1,7 @@
 import type { BrandColors } from '@/shared/theme/brand-theme'
 import type { LocationQueryValue } from 'vue-router'
 import i18next from 'i18next'
-import { cachedGet } from '@/shared/api/cached-get'
+import { cachedGet, clearCachedGet } from '@/shared/api/cached-get'
 import { api } from '@/shared/api/client'
 import { clearControlPanelUpgradeToken, readControlPanelUpgradeToken } from './control-panel-upgrade-token'
 import { getXsrfToken } from './session.gate'
@@ -27,6 +27,7 @@ export interface HomeService {
 
 export interface HomeUser {
   [key: string]: unknown
+  id?: number
   email?: string
   name?: string
   gravatar_hash?: string
@@ -240,9 +241,16 @@ export async function fetchTwoFactorRecoveryCodes (): Promise<string[]> {
   return data
 }
 
-export async function regenerateTwoFactorRecoveryCodes (): Promise<void> {
+/** A new set of backup codes, kept by the server until `confirmPendingRecoveryCodes()`: the codes in use stay valid until then. */
+export async function fetchPendingRecoveryCodes (): Promise<string[]> {
+  const { data } = await api.get<string[]>('/user/two-factor-recovery-codes/pending')
+  return data
+}
+
+/** Replaces the backup codes with the set `fetchPendingRecoveryCodes()` showed. */
+export async function confirmPendingRecoveryCodes (): Promise<void> {
   await fetchCsrfCookie()
-  await api.post('/user/two-factor-recovery-codes')
+  await api.post('/user/two-factor-recovery-codes/pending')
 }
 
 export async function fetchHome (): Promise<HomeResponse> {
@@ -257,10 +265,18 @@ export async function fetchHome (): Promise<HomeResponse> {
  */
 export const HOME_TIMEOUT_MS = 30_000
 
-/** `/home` goes through the cache, so `0` fetches again and a missing value uses the default TTL. */
+/** The cache key of `/home`. */
+const HOME_PATH = '/home'
+
+/** `/home` goes through the cache: `0` fetches again from the next second on, a missing value uses the default TTL. */
 export async function getHomeCached (seconds?: number | null): Promise<HomeResponse> {
-  const { data } = await cachedGet<HomeResponse>('/home', seconds, { timeout: HOME_TIMEOUT_MS })
+  const { data } = await cachedGet<HomeResponse>(HOME_PATH, seconds, { timeout: HOME_TIMEOUT_MS })
   return data
+}
+
+/** The cache keeps whole seconds, so only this makes the next read a new request within the second of the last one. */
+export function forgetCachedHome (): void {
+  clearCachedGet(HOME_PATH)
 }
 
 export async function logout (): Promise<void> {

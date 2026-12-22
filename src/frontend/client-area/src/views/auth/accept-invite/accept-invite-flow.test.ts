@@ -42,6 +42,17 @@ describe('runAcceptInviteFlow', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  it.each([429, 500, 503, undefined])('asks to try again when the answer says nothing about the invitation (%s)', async status => {
+    const navigate = vi.fn()
+    const error = new AxiosError('Request failed')
+    if (status !== undefined) {
+      error.response = { status, data: { message: 'Too Many Attempts.' } } as AxiosError['response']
+    }
+
+    await expect(runAcceptInviteFlow({ accept: vi.fn().mockRejectedValue(error), navigate, token: 't' })).resolves.toBe('retry')
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
   it('swallows a rejected navigation', async () => {
     const navigate = vi.fn().mockRejectedValue(new Error('aborted'))
     const accept = vi.fn().mockResolvedValue({ login_required: true })

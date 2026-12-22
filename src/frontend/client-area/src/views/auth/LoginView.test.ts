@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes } from '@/app/router'
-import { fetchHubLoginStartUrl, fetchTwoFactorRecoveryCodes, regenerateTwoFactorRecoveryCodes } from '@/shared/session/session.api'
+import { confirmPendingRecoveryCodes, fetchHubLoginStartUrl, fetchPendingRecoveryCodes } from '@/shared/session/session.api'
 import { useSessionStore } from '@/shared/session/session.store'
 import { fieldShape } from '@/test/field-shape'
 import { mountKit } from '@/test/mount-kit'
@@ -20,8 +20,8 @@ vi.mock('./login/recaptcha', () => ({
 vi.mock('@/shared/session/session.api', async importOriginal => ({
   ...await importOriginal<typeof SessionApi>(),
   fetchHubLoginStartUrl: vi.fn(),
-  fetchTwoFactorRecoveryCodes: vi.fn(),
-  regenerateTwoFactorRecoveryCodes: vi.fn(),
+  fetchPendingRecoveryCodes: vi.fn(),
+  confirmPendingRecoveryCodes: vi.fn(),
 }))
 
 async function mountLogin (app: Record<string, unknown> = {}, path = '/login') {
@@ -345,8 +345,7 @@ describe('LoginView card (kit-auth-card)', () => {
   it('2FA and recovery: h5 titles, Enter sends the code, recovery box with Copy, status warning and a gated Continue', async () => {
     const { wrapper, login } = await mountLogin()
     login.mockResolvedValueOnce({ two_factor: true } as never)
-    vi.mocked(regenerateTwoFactorRecoveryCodes).mockResolvedValueOnce(undefined)
-    vi.mocked(fetchTwoFactorRecoveryCodes).mockResolvedValueOnce(['ABCD-1234', 'EFGH-5678'])
+    vi.mocked(fetchPendingRecoveryCodes).mockResolvedValueOnce(['ABCD-1234', 'EFGH-5678'])
 
     await wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')
     await wrapper.get('form').trigger('submit')
@@ -379,6 +378,32 @@ describe('LoginView card (kit-auth-card)', () => {
     await wrapper.get('[data-testid="auth-recovery-confirm"] input').setValue(true)
     await flushPromises()
     expect(wrapper.get('[data-testid="auth-submit"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('a backup-code sign-in keeps the codes in use until Continue, then saves the set it showed', async () => {
+    const { wrapper, login } = await mountLogin()
+    login.mockResolvedValueOnce({ two_factor: true } as never)
+    vi.mocked(fetchPendingRecoveryCodes).mockResolvedValueOnce(['ABCD-1234', 'EFGH-5678'])
+    vi.mocked(confirmPendingRecoveryCodes).mockClear().mockResolvedValueOnce(undefined)
+
+    await wrapper.get('[data-testid="auth-field-email"] input').setValue('jane@example.com')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    vi.spyOn(useSessionStore(), 'completeTwoFactor').mockResolvedValue({ app: {} } as never)
+    const code = wrapper.get('[data-testid="auth-field-code"] input')
+    await code.setValue('RECOVERY-CODE-1')
+    await code.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="auth-recovery-code"]').text()).toContain('ABCD-1234')
+    expect(confirmPendingRecoveryCodes).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="auth-recovery-confirm"] input').setValue(true)
+    await wrapper.get('[data-testid="auth-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmPendingRecoveryCodes).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 })

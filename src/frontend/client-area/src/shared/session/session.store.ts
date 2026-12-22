@@ -2,8 +2,10 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { clearAllCachedGet } from '@/shared/api/cached-get'
 import { hubLoginDestination as readHubLoginDestination } from './hub-login-exchange'
+import { claimPageUser, forgetPageUser } from './page-user'
 import { renewSessionSignal, runSessionClearedHandlers } from './session-reset'
 import {
+  forgetCachedHome,
   getHomeCached,
   type HomeResponse,
   type HomeUser,
@@ -56,6 +58,7 @@ export const useSessionStore = defineStore('session', () => {
   function hydrateHome (data: HomeResponse) {
     home.value = data
     if (data.user) {
+      claimPageUser(data.user.id)
       renewSessionSignal()
     }
   }
@@ -75,6 +78,7 @@ export const useSessionStore = defineStore('session', () => {
 
   function clearSession () {
     clearLoggedInFlag()
+    forgetPageUser()
     home.value = null
     // Module-level caches of the signed-in user's data (e.g. the SSL certificates of an entity) register in `session-reset.ts`.
     runSessionClearedHandlers()
@@ -84,13 +88,16 @@ export const useSessionStore = defineStore('session', () => {
 
   /**
    * The shortcut skips the request while `/home` is loaded, otherwise the cached `/home`
-   * (`Api.cached`) is read, and `force` asks for a fresh one.
+   * (`Api.cached`) is read, and `force` asks for a fresh one, also within the second of the last read.
    */
   async function ensureHome (force = false): Promise<HomeResponse> {
     if (!force && home.value?.app) {
       return home.value
     }
 
+    if (force) {
+      forgetCachedHome()
+    }
     const data = await getHomeCached(force ? 0 : undefined)
     hydrateHome(data)
     return data
@@ -114,6 +121,7 @@ export const useSessionStore = defineStore('session', () => {
     const data = await loginRequest(payload)
 
     if (!isLoginIntermediate(data) && data.app) {
+      forgetPageUser()
       hydrateHome(data as HomeResponse)
       clearAllCachedGet()
       markLoggedIn()
@@ -129,6 +137,7 @@ export const useSessionStore = defineStore('session', () => {
     const data = await registerRequest(payload, options)
 
     if (!isRegisterIntermediate(data) && data.app) {
+      forgetPageUser()
       hydrateHome(data as HomeResponse)
       clearAllCachedGet()
       markLoggedIn()
@@ -141,6 +150,7 @@ export const useSessionStore = defineStore('session', () => {
     payload: TwoFactorChallengeRequest,
   ): Promise<HomeResponse> {
     await submitTwoFactorChallenge(payload)
+    forgetPageUser()
     const data = await getHomeCached(0)
     hydrateHome(data)
     clearAllCachedGet()
@@ -152,6 +162,7 @@ export const useSessionStore = defineStore('session', () => {
     const data = await verifyEmailCodeRequest(code)
 
     if (!isLoginIntermediate(data) && data.app) {
+      forgetPageUser()
       hydrateHome(data as HomeResponse)
       clearAllCachedGet()
       markLoggedIn()
@@ -174,6 +185,7 @@ export const useSessionStore = defineStore('session', () => {
     )
 
     if (data?.user) {
+      forgetPageUser()
       hydrateHome(data)
       clearAllCachedGet()
       markLoggedIn()
@@ -194,6 +206,7 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     ssoExchangeStarted = true
+    forgetPageUser()
     await postSsoLogin(token)
     markLoggedIn()
     return ensureHome(true)
@@ -212,6 +225,7 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     try {
+      forgetPageUser()
       hubLoginDestination.value = readHubLoginDestination(await postHubLogin(ticket))
       markLoggedIn()
     } catch {

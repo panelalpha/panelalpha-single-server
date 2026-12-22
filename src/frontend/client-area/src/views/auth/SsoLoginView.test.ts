@@ -61,14 +61,6 @@ describe('SsoLoginView default state', () => {
     expect(spy).toHaveBeenCalledExactlyOnceWith(token)
     wrapper.unmount()
   })
-
-  it('keeps the pending text when the flow resolves without a user', async () => {
-    const { wrapper } = await mountView(() => Promise.resolve({ app: {} } as never))
-
-    expect(wrapper.text()).toContain(SSO_PENDING_TEXT)
-    expect(wrapper.find('.v-application').exists()).toBe(false)
-    wrapper.unmount()
-  })
 })
 
 describe('SsoLoginView error state', () => {
@@ -78,6 +70,16 @@ describe('SsoLoginView error state', () => {
     expect(wrapper.find('.v-application').exists()).toBe(true)
     expect(wrapper.get('h1').text()).toBe('heading.errorPage.title')
     expect(wrapper.get('h1 + span').text()).toBe('heading.errorPage.subtitle')
+    expect(wrapper.text()).not.toContain(SSO_PENDING_TEXT)
+    expect(push).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('renders ErrorPage instead of the pending text for good when the exchange leaves no user, without navigating', async () => {
+    const { wrapper, push } = await mountView(() => Promise.resolve({ app: {} } as never))
+
+    expect(wrapper.find('.v-application').exists()).toBe(true)
+    expect(wrapper.get('h1').text()).toBe('heading.errorPage.title')
     expect(wrapper.text()).not.toContain(SSO_PENDING_TEXT)
     expect(push).not.toHaveBeenCalled()
     wrapper.unmount()

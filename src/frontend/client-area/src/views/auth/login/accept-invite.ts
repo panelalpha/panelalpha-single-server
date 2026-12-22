@@ -1,5 +1,7 @@
 import { acceptInvitation } from '@/shared/session/session.api'
 
+export type InviteAcceptOutcome = 'none' | 'accepted' | 'refused'
+
 /**
  * Read a string invite_token from a route query value (ignore arrays / absent).
  */
@@ -12,21 +14,20 @@ export function inviteTokenFromQuery (value: unknown): string | null {
 
 /**
  * POST /accept-invitation when a string invite_token is present.
- * Swallows failures so navigation can continue (legacy parity).
- * Returns true when an accept was attempted (token present), false when no-op.
+ * A refusal never blocks the sign-in; it is reported so the caller can say the invitation was not accepted.
  */
 export async function acceptInviteIfPresent (
   inviteToken: unknown,
   accept: (token: string) => Promise<unknown> = acceptInvitation,
-): Promise<boolean> {
+): Promise<InviteAcceptOutcome> {
   const token = inviteTokenFromQuery(inviteToken)
   if (!token) {
-    return false
+    return 'none'
   }
   try {
     await accept(token)
   } catch {
-    // Legacy resolves true on catch: do not block navigation.
+    return 'refused'
   }
-  return true
+  return 'accepted'
 }

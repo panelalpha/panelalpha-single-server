@@ -1,8 +1,8 @@
 import type { AcceptInvitationResponse } from '@/shared/session/session.api'
 import type { LocationQueryRaw } from 'vue-router'
-import { getErrorMessage } from '@/shared/api/error-message'
+import { getErrorMessage, isApiError } from '@/shared/api/error-message'
 
-export type AcceptInviteFlowResult = 'password' | 'error' | 'navigated'
+export type AcceptInviteFlowResult = 'password' | 'error' | 'retry' | 'navigated'
 
 type Navigate = (to: { path: string, query?: LocationQueryRaw }) => Promise<unknown>
 
@@ -14,9 +14,18 @@ async function go (navigate: Navigate, to: Parameters<Navigate>[0]): Promise<voi
   }
 }
 
+/** The request limit, a server error or no answer at all: nothing was said about the invitation, which may well be valid. */
+function invitationUnchecked (error: unknown): boolean {
+  if (!isApiError(error)) {
+    return false
+  }
+  const status = error.response?.status
+  return status === undefined || status === 429 || status >= 500
+}
+
 /**
  * One POST, then the password card, the redirect to /login (with the
- * token as a query object) or to `/`. A rejection shows the "Invalid Invitation" card.
+ * token as a query object) or to `/`. A refusal shows the "Invalid Invitation" card, an unchecked invitation asks to try again.
  */
 export async function runAcceptInviteFlow (deps: {
   accept: () => Promise<AcceptInvitationResponse>
@@ -26,8 +35,8 @@ export async function runAcceptInviteFlow (deps: {
   let response: AcceptInvitationResponse
   try {
     response = await deps.accept()
-  } catch {
-    return 'error'
+  } catch (error) {
+    return invitationUnchecked(error) ? 'retry' : 'error'
   }
 
   if (response.password_required) {

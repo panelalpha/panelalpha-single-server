@@ -17,20 +17,20 @@ describe('inviteTokenFromQuery', () => {
 describe('acceptInviteIfPresent', () => {
   it('is a no-op without a string token', async () => {
     const accept = vi.fn()
-    await expect(acceptInviteIfPresent(undefined, accept)).resolves.toBe(false)
-    await expect(acceptInviteIfPresent(['tok'], accept)).resolves.toBe(false)
+    await expect(acceptInviteIfPresent(undefined, accept)).resolves.toBe('none')
+    await expect(acceptInviteIfPresent(['tok'], accept)).resolves.toBe('none')
     expect(accept).not.toHaveBeenCalled()
   })
 
   it('calls accept with the token on success', async () => {
     const accept = vi.fn().mockResolvedValue(undefined)
-    await expect(acceptInviteIfPresent('tok-1', accept)).resolves.toBe(true)
+    await expect(acceptInviteIfPresent('tok-1', accept)).resolves.toBe('accepted')
     expect(accept).toHaveBeenCalledWith('tok-1')
   })
 
-  it('swallows accept failures and still reports attempted', async () => {
-    const accept = vi.fn().mockRejectedValue(new Error('boom'))
-    await expect(acceptInviteIfPresent('tok-1', accept)).resolves.toBe(true)
+  it('reports a refused accept (another account, a revoked or expired invitation) instead of hiding it', async () => {
+    const accept = vi.fn().mockRejectedValue({ response: { status: 422, data: { message: 'Invalid request' } } })
+    await expect(acceptInviteIfPresent('tok-1', accept)).resolves.toBe('refused')
     expect(accept).toHaveBeenCalledWith('tok-1')
   })
 })

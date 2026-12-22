@@ -600,19 +600,66 @@ describe('StyleManagerMenu Save and Restore Default', () => {
     expect(useSessionStore().home?.app?.default_theme?.style).toEqual(defaults.style)
   })
 
-  it('Restore Default without default_theme writes the built-in theme with allowToChangeMode false (D5)', async () => {
+  it('Restore Default without default_theme writes the built-in theme, which lets users switch the mode', async () => {
     await setupOpen({ reseller: true })
     withHome({})
     const store = useThemeStore()
     store.setDarkMode(true)
-    store.changeColorsTheme({ colors: { base: '#ff0000' }, style: { darkMode: true, disableShadows: true, allowToChangeMode: true }, logo: 'L' })
+    store.changeColorsTheme({ colors: { base: '#ff0000' }, style: { darkMode: true, disableShadows: true, allowToChangeMode: false }, logo: 'L' })
     await click('style-manager-restore')
 
     expect(store.colors.primary.base).toBe('#07C07E')
-    expect(store.style).toEqual({ disableShadows: false, darkMode: false, allowToChangeMode: false })
+    expect(store.style).toEqual({ disableShadows: false, darkMode: false, allowToChangeMode: true })
     expect(store.lightLogo).toBe(false)
     expect(document.body.classList.contains('is-light')).toBe(true)
-    expect(putResellerBranding).toHaveBeenCalledWith(expect.objectContaining({ style: { disableShadows: false, darkMode: false, allowToChangeMode: false } }))
+    expect(putResellerBranding).toHaveBeenCalledWith(expect.objectContaining({ style: { disableShadows: false, darkMode: false, allowToChangeMode: true } }))
+  })
+
+  it('"Let Users Switch" shows on for a theme without the field, as users may switch then', async () => {
+    await setupOpen({ reseller: true })
+    const allowMode = () => document.body.querySelector<HTMLInputElement>('[data-testid="style-manager-allow-mode"] input')!
+    useThemeStore().changeColorsTheme({ style: { disableShadows: false, darkMode: false } })
+    await flushPromises()
+    expect(allowMode().checked).toBe(true)
+    useThemeStore().changeColorsTheme({ style: { disableShadows: false, darkMode: false, allowToChangeMode: false } })
+    await flushPromises()
+    expect(allowMode().checked).toBe(false)
+  })
+
+  it('Restore Default during a running Save is saved after it', async () => {
+    const answers: (() => void)[] = []
+    vi.mocked(putResellerBranding).mockImplementation(() => new Promise(resolve => {
+      answers.push(() => resolve(undefined as never))
+    }))
+    await setupOpen({ reseller: true })
+    withHome({})
+    await pickColor('#9d5ead')
+    await click('style-manager-save')
+    await click('style-manager-restore')
+    expect(putResellerBranding).toHaveBeenCalledTimes(1)
+
+    answers[0]()
+    await flushPromises()
+    expect(putResellerBranding).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(putResellerBranding).mock.calls[1][0].colors).toMatchObject({ base: '#07C07E' })
+
+    answers[1]()
+    await flushPromises()
+    expect(saveBtn().hasAttribute('disabled')).toBe(true)
+  })
+
+  it('an edit during a running Save can still be saved', async () => {
+    let answer = () => {}
+    vi.mocked(putResellerBranding).mockImplementationOnce(() => new Promise(resolve => {
+      answer = () => resolve(undefined as never)
+    }))
+    await setupOpen({ reseller: true })
+    await pickColor('#9d5ead')
+    await click('style-manager-save')
+    await pickColor('#112233')
+    answer()
+    await flushPromises()
+    expect(saveBtn().hasAttribute('disabled')).toBe(false)
   })
 })
 

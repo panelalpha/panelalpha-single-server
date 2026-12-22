@@ -41,11 +41,13 @@
     void runSsoLoginFlow({
       exchange: () => session.ssoLogin(token),
       navigate: to => router.push(to),
+      onSsoPage: () => router.currentRoute.value.name === 'sso-login',
+      loadPage: to => window.location.assign(router.resolve(to).href),
       storage: localStorage,
       origin: window.location.origin,
       query: route.query,
     }).then(result => {
-      if (result === 'failed') {
+      if (result !== 'navigated') {
         // The error page sits inside v-app, which has its own font, so the pre-mount reset no longer applies.
         appRoot?.removeAttribute('data-pre-mount')
         failed.value = true

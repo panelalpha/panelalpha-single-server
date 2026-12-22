@@ -87,6 +87,11 @@ export interface ThemeStoreState {
   favicon: BrandLogo
 }
 
+/** The backend takes the users' mode switch away only for an explicit `false`; a theme without the field keeps it. */
+export function usersMaySwitchMode (style: ThemePayload['style']): boolean {
+  return style?.allowToChangeMode !== false
+}
+
 /** Body of Save and the `localStorage.theme` entry; `logo` is the light logo. */
 export function buildThemePayload (state: ThemeStoreState): ThemePayload {
   return {
@@ -100,7 +105,7 @@ export function buildThemePayload (state: ThemeStoreState): ThemePayload {
 
 /**
  * A copy of `home.app.default_theme` (never mutated), or the built-in defaults.
- * The built-in style carries `allowToChangeMode: false` (legacy wrote the unused `darkUserChangeMode`).
+ * The built-in style lets users switch the mode, as a panel without a saved theme does.
  */
 export function defaultTheme (home: HomeResponse | null | undefined): ThemePayload {
   const theme = home?.app?.default_theme
@@ -115,7 +120,7 @@ export function defaultTheme (home: HomeResponse | null | undefined): ThemePaylo
   }
   return {
     colors: { ...DEFAULT_BRAND_COLORS },
-    style: { disableShadows: false, darkMode: false, allowToChangeMode: false },
+    style: { disableShadows: false, darkMode: false, allowToChangeMode: true },
     logo: false,
     darkLogo: false,
     favicon: false,

@@ -1,6 +1,7 @@
 import type * as SessionApi from '@/shared/session/session.api'
 import type { DOMWrapper } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
+import { AxiosError } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
@@ -87,6 +88,18 @@ describe('AcceptInviteView', () => {
 
     expect(wrapper.get('[data-testid="auth-title"]').text()).toBe('heading.acceptInvitePage.error.title')
     expect(wrapper.get('[data-testid="accept-invite-info"]').text()).toBe('heading.acceptInvitePage.error.info')
+    wrapper.unmount()
+  })
+
+  it('asks to try again in a minute when the request limit answers, not that the invitation is invalid', async () => {
+    const limited = new AxiosError('Request failed')
+    limited.response = { status: 429, data: { message: 'Too Many Attempts.' } } as AxiosError['response']
+    vi.mocked(acceptInvitation).mockRejectedValueOnce(limited)
+    const { wrapper } = await mountAt('/accept-invite?token=t')
+
+    expect(wrapper.get('[data-testid="auth-title"]').text()).toBe('heading.acceptInvitePage.retry.title')
+    expect(wrapper.get('[data-testid="accept-invite-retry"]').text()).toBe('heading.acceptInvitePage.retry.info')
+    expect(wrapper.find('[data-testid="accept-invite-info"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

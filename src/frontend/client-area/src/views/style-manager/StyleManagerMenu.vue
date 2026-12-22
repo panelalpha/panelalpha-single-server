@@ -46,7 +46,7 @@
                   class="v-input--switch mt-0 pt-0 mr-3 text-primary"
                   data-testid="style-manager-allow-mode"
                   kind="toggle"
-                  :model-value="Boolean(themeStore.style.allowToChangeMode)"
+                  :model-value="usersMaySwitchMode(themeStore.style)"
                   @update:model-value="allowUserSelectMode(Boolean($event))"
                 />
 
@@ -211,7 +211,7 @@
   import AppButton from '@/shared/ui/buttons/AppButton.vue'
   import AppSwitch from '@/shared/ui/buttons/AppSwitch.vue'
   import DarkModeSwitch from '@/shared/ui/dark-mode-switch/DarkModeSwitch.vue'
-  import { buildThemePayload, defaultTheme, initialActivatorState, resolveSaveTarget, shouldOpenOnRoute } from './style-manager-rules'
+  import { buildThemePayload, defaultTheme, initialActivatorState, resolveSaveTarget, shouldOpenOnRoute, usersMaySwitchMode } from './style-manager-rules'
   import { putResellerBranding, putUserappBranding } from './style-manager.api'
   import StyleManagerChangeFavicon from './StyleManagerChangeFavicon.vue'
   import StyleManagerChangeLogo from './StyleManagerChangeLogo.vue'
@@ -300,14 +300,22 @@
     commitStyle(themeStore.style, colors)
   }
 
+  let runningSave: Promise<void> = Promise.resolve()
+
   // Commit, `localStorage.theme` and `isDarkMode`, then the PUT for the role.
   // Without an endpoint (no `home.admin`, e.g. the demo) only `localStorage` is written and `submitting` is not set.
   async function saveColorsTheme () {
     if (submitting.value || !changed.value) {
       return
     }
+    runningSave = sendColorsTheme()
+    await runningSave
+  }
+
+  async function sendColorsTheme () {
     const payload = buildThemePayload(themeStore)
     themeStore.changeColorsTheme(payload)
+    const sentTheme = themeKey()
 
     try {
       localStorage.setItem(STORED_THEME_KEY, JSON.stringify(payload))
@@ -318,13 +326,14 @@
 
     const target = resolveSaveTarget(props.reseller, sessionStore.home)
     if (!target) {
-      savedTheme.value = themeKey()
+      savedTheme.value = sentTheme
       return
     }
     submitting.value = true
     try {
       await (target === 'reseller' ? putResellerBranding(payload) : putUserappBranding(payload))
-      savedTheme.value = themeKey()
+      // The drawer may show another theme by now (Restore Default, an edit): that one is not saved yet.
+      savedTheme.value = sentTheme
       alerts.addAlert({ success: true, successMessage: t('notification.style.update.success') })
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
@@ -340,6 +349,7 @@
     themeStore.changeColorsTheme(theme)
     const dark = Boolean(themeStore.style.darkMode)
     applyBodyDarkClasses(dark)
+    await runningSave
     await saveColorsTheme()
   }
 

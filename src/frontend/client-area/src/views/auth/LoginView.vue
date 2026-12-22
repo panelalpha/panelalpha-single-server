@@ -330,6 +330,7 @@
   import { useTranslation } from 'i18next-vue'
   import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { RouterLink, useRoute, useRouter } from 'vue-router'
+  import { useAlertsStore } from '@/shared/alerts/alerts.store'
   import { getErrorMessage } from '@/shared/api/error-message'
   import { emit as emitAppEvent } from '@/shared/events/app-events'
   import {
@@ -339,12 +340,12 @@
   } from '@/shared/session/demo-mode'
   import { resolvePostLoginDestination } from '@/shared/session/login-redirect'
   import {
+    confirmPendingRecoveryCodes,
     fetchHubLoginStartUrl,
+    fetchPendingRecoveryCodes,
     fetchSocialRedirectUrl,
-    fetchTwoFactorRecoveryCodes,
     type HomeResponse,
     type LoginResponse,
-    regenerateTwoFactorRecoveryCodes,
   } from '@/shared/session/session.api'
   import { useSessionStore } from '@/shared/session/session.store'
   import AuthCard from '@/shared/ui/auth-frame/AuthCard.vue'
@@ -374,6 +375,7 @@
   const route = useRoute()
   const router = useRouter()
   const session = useSessionStore()
+  const alerts = useAlertsStore()
 
   const { adminPasswordRules, emailRules, policyPasswordRules } = useFormRules()
 
@@ -399,10 +401,14 @@
   /** True after acceptInviteIfPresent ran for this auth success (incl. before recovery). */
   let inviteAcceptAttempted = false
 
+  /** A refused invitation is a sticky alert: the sign-in still lands on the projects, where the shared project is missing. */
   async function runAcceptInviteIfPresent (): Promise<void> {
-    const attempted = await acceptInviteIfPresent(route.query.invite_token)
-    if (attempted) {
+    const outcome = await acceptInviteIfPresent(route.query.invite_token)
+    if (outcome !== 'none') {
       inviteAcceptAttempted = true
+    }
+    if (outcome === 'refused') {
+      alerts.addAlert({ success: false, errorMessage: t('heading.acceptInvitePage.error.info'), sticky: true })
     }
   }
 
@@ -631,8 +637,7 @@
       await runAcceptInviteIfPresent()
 
       if (code.length > 6) {
-        await regenerateTwoFactorRecoveryCodes()
-        recoveryCodes.value = await fetchTwoFactorRecoveryCodes()
+        recoveryCodes.value = await fetchPendingRecoveryCodes()
         step.value = 'recovery'
         return
       }
@@ -670,7 +675,17 @@
     }
   }
 
+  /** The new backup codes replace the old ones only here, on Continue: a tab closed before it leaves the printed codes valid. */
   async function finishAfterRecovery () {
+    loading.value = true
+    try {
+      await confirmPendingRecoveryCodes()
+    } catch (error) {
+      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      return
+    } finally {
+      loading.value = false
+    }
     if (!inviteAcceptAttempted) {
       await runAcceptInviteIfPresent()
     }
