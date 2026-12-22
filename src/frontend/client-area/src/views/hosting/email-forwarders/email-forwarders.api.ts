@@ -25,9 +25,9 @@ export async function createEmailForwarder (serviceId: number, domainId: number 
 }
 
 /**
- * `DELETE …/forwarders/{email}?forward_to={destination}`. As in legacy, the address goes
- * into the path unencoded (with its `@`) and the destination is encoded in the query. Do not make the two the same.
+ * `DELETE …/forwarders/{email}?forward_to={destination}`. The address is encoded in the path as the destination is in the query:
+ * a local part may have `/`, `?`, `#` or `%`.
  */
 export async function deleteEmailForwarder (serviceId: number, domainId: number | string, email: string, forwardTo: string): Promise<void> {
-  await api.delete(`/services/${serviceId}/email/domains/${domainId}/forwarders/${email}?forward_to=${encodeURIComponent(forwardTo)}`)
+  await api.delete(`/services/${serviceId}/email/domains/${domainId}/forwarders/${encodeURIComponent(email)}?forward_to=${encodeURIComponent(forwardTo)}`)
 }

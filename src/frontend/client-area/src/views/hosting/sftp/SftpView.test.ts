@@ -152,14 +152,14 @@ describe('SftpView', () => {
       wrapper.unmount()
     })
 
-    it('offers only Disconnect all, without Manage SSH access, also when the plan allows SSH access', async () => {
+    it('offers Manage SSH access after Disconnect all when the plan allows SSH access', async () => {
       const { wrapper } = await mountSftp(sshService)
 
       const items = await openActionsMenu(wrapper)
 
-      expect(items).toHaveLength(1)
+      expect(items).toHaveLength(2)
       expect(items[0]!.textContent).toContain('button.disconnect.all')
-      expect(wrapper.text()).not.toContain('button.manageSshAccess')
+      expect(items[1]!.textContent).toContain('button.manageSshAccess')
       wrapper.unmount()
     })
   })
@@ -287,14 +287,23 @@ describe('SftpView', () => {
       wrapper.unmount()
     })
 
-    it('titles the page as SFTP and offers only Disconnect all, also when the plan allows SSH access', async () => {
+    it('titles the page as SSH and offers Manage SSH access when the plan allows SSH access', async () => {
       const { wrapper } = await mountProject(sshService)
 
+      expect(wrapper.get('[data-testid="sftp-title"]').text()).toBe('heading.hosting.ssh.title')
+      expect(wrapper.get('[data-testid="sftp-add"]').text()).toBe('button.ssh.add')
+      const menu = await openActionsMenu(wrapper)
+      expect(menu).toHaveLength(2)
+      expect(menu[1]!.textContent).toContain('button.manageSshAccess')
+      wrapper.unmount()
+    })
+
+    it('titles the page as SFTP and offers only Disconnect all when the plan has no SSH access', async () => {
+      const { wrapper } = await mountProject()
+
       expect(wrapper.get('[data-testid="sftp-title"]').text()).toBe('heading.hosting.sftp.title')
-      expect(wrapper.get('[data-testid="sftp-add"]').text()).toBe('button.sftp.add')
       const menu = await openActionsMenu(wrapper)
       expect(menu).toHaveLength(1)
-      expect(menu[0]!.textContent).toContain('button.disconnect.all')
       wrapper.unmount()
     })
 
@@ -677,7 +686,7 @@ describe('SftpView', () => {
       wrapper.unmount()
     })
 
-    it('shows the SSH title and the sftp command on the SSH page type, and Close closes the dialog', async () => {
+    it('shows the SSH title and the ssh command for accounts with SSH access, and Close closes the dialog', async () => {
       vi.mocked(sftpApi.listSftpAccounts).mockResolvedValue({ data: accounts, meta: { access_type: 'ssh', actions: [] } })
       vi.mocked(sftpApi.getSftpServerInfo).mockResolvedValue({ host: '203.0.113.24', port: 2222 })
       const { wrapper } = await mountSftp(sshService)
@@ -686,7 +695,7 @@ describe('SftpView', () => {
       await flushPromises()
 
       expect(wrapper.findComponent(BasicModal).props('title')).toBe('heading.hosting.ssh.modal.loginDetails.title')
-      expect(wrapper.findComponent(BasicModal).get('[data-testid="login-details-command-value"]').text()).toBe('sftp -P 2222 example_deploy@203.0.113.24')
+      expect(wrapper.findComponent(BasicModal).get('[data-testid="login-details-command-value"]').text()).toBe('ssh -p 2222 example_deploy@203.0.113.24')
 
       const close = wrapper.findComponent(BasicModal).findAll('button').find(button => button.text() === 'button.close')
       await close!.trigger('click')
@@ -745,7 +754,7 @@ describe('SftpView', () => {
       vi.mocked(sftpApi.disconnectAllSftp).mockResolvedValue(undefined)
     })
 
-    /** Opens the Actions menu and clicks one item: 0 Disconnect all, the only one. */
+    /** Opens the Actions menu and clicks one item: 0 Disconnect all, 1 Manage SSH access (where the plan allows it). */
     async function clickActionsItem (wrapper: Mounted, index: number) {
       const items = await openActionsMenu(wrapper)
       items[index]!.click()
@@ -780,6 +789,52 @@ describe('SftpView', () => {
       expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: 'notification.hosting.sftp.disconnect.success' })
       expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(false)
       expect(sftpApi.listSftpAccounts).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('changes the access type from Manage SSH access, and shows the new one in the modal and the login details without a reload', async () => {
+      vi.mocked(sftpApi.setSftpAccessType).mockResolvedValue(undefined)
+      vi.mocked(sftpApi.getSftpServerInfo).mockResolvedValue({ host: '203.0.113.24', port: 22 })
+      const { wrapper, alerts } = await mountSftp(sshService)
+      const command = async () => {
+        await wrapper.findAll('.actions-row .v-btn')[0]!.trigger('click')
+        await flushPromises()
+        return wrapper.findComponent(BasicModal).get('[data-testid="login-details-command-value"]').text()
+      }
+      expect(await command()).toBe('sftp -P 22 example_deploy@203.0.113.24')
+
+      let modal = await clickActionsItem(wrapper, 1)
+      expect(modal.props('title')).toBe('heading.hosting.ssh.modal.manageSSH.title')
+      expect(modal.findComponent(VSelect).props('modelValue')).toBe('sftp')
+      modal.findComponent(VSelect).vm.$emit('update:modelValue', 'ssh')
+      await nextTick()
+      submitOf(modal).trigger('click')
+      await flushPromises()
+
+      expect(sftpApi.setSftpAccessType).toHaveBeenCalledWith(11, 'ssh')
+      expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: 'notification.hosting.ssh.setAccessType.success' })
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(false)
+      expect(sftpApi.listSftpAccounts).toHaveBeenCalledTimes(1)
+      modal = await clickActionsItem(wrapper, 1)
+      expect(modal.findComponent(VSelect).props('modelValue')).toBe('ssh')
+      expect(await command()).toBe('ssh -p 22 example_deploy@203.0.113.24')
+      wrapper.unmount()
+    })
+
+    it('keeps Manage SSH access open and the old access type when the change is refused', async () => {
+      vi.mocked(sftpApi.setSftpAccessType).mockRejectedValue({ response: { data: { message: 'Not in your plan' } } })
+      const { wrapper, alerts } = await mountSftp(sshService)
+      let modal = await clickActionsItem(wrapper, 1)
+      modal.findComponent(VSelect).vm.$emit('update:modelValue', 'ssh')
+      await nextTick()
+
+      submitOf(modal).trigger('click')
+      await flushPromises()
+
+      expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: false, errorMessage: 'Not in your plan' })
+      expect(wrapper.findComponent(VDialog).props('modelValue')).toBe(true)
+      modal = await clickActionsItem(wrapper, 1)
+      expect(modal.findComponent(VSelect).props('modelValue')).toBe('sftp')
       wrapper.unmount()
     })
 

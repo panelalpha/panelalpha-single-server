@@ -500,7 +500,7 @@ describe('EmailAddressesView', () => {
       wrapper.findComponent(BasicModal).vm.$emit('button-click', 'update')
       await flushPromises()
 
-      expect(api.put).toHaveBeenCalledWith('/services/1/email/domains/1/accounts/info@example.com', {
+      expect(api.put).toHaveBeenCalledWith('/services/1/email/domains/1/accounts/info%40example.com', {
         hiddenPassword: null,
         password: null,
         unlimited_quota: false,
@@ -553,9 +553,9 @@ describe('EmailAddressesView', () => {
   })
 
   describe('Delete, Details and webmail', () => {
-    const DETAILS_URL = '/services/1/email/domains/1/accounts/info@example.com'
-    const WEBMAIL_URL = '/services/1/email/domains/1/accounts/info@example.com/webmail-sso-url'
-    const DELETE_URL = '/services/1/email/domains/1/accounts/info@example.com'
+    const DETAILS_URL = '/services/1/email/domains/1/accounts/info%40example.com'
+    const WEBMAIL_URL = '/services/1/email/domains/1/accounts/info%40example.com/webmail-sso-url'
+    const DELETE_URL = '/services/1/email/domains/1/accounts/info%40example.com'
     const DETAILS_BODY = {
       smtp_username: 'info@example.com',
       inbox_host: 'mail.example.com',

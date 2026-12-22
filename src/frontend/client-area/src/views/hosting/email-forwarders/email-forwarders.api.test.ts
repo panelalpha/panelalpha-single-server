@@ -33,10 +33,10 @@ describe('email-forwarders.api', () => {
     expect(api.post).toHaveBeenCalledWith('/services/7/email/domains/3/forwarders', body)
   })
 
-  it('deleteEmailForwarder puts the address unencoded in the path and the encoded destination in the query', async () => {
+  it('deleteEmailForwarder puts the encoded address in the path and the encoded destination in the query', async () => {
     vi.mocked(api.delete).mockResolvedValue({ data: {} })
 
     await expect(deleteEmailForwarder(7, 3, 'info@example.com', 'me+tag@mail.com')).resolves.toBeUndefined()
-    expect(api.delete).toHaveBeenCalledWith('/services/7/email/domains/3/forwarders/info@example.com?forward_to=me%2Btag%40mail.com')
+    expect(api.delete).toHaveBeenCalledWith('/services/7/email/domains/3/forwarders/info%40example.com?forward_to=me%2Btag%40mail.com')
   })
 })

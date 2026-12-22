@@ -85,6 +85,15 @@ export function editDomainValues (row: HostingDomain): Record<string, unknown> {
   return { ...row }
 }
 
+/**
+ * The row as a container project's Edit dialog takes it: the redirect only. Its document root is not editable, so the dialog neither
+ * shows nor sends it.
+ */
+export function containerEditRow (row: HostingDomain): HostingDomain {
+  const { document_root: _documentRoot, ...rest } = row
+  return { ...rest, capabilities: { ...row.capabilities, can_update_document_root: false } }
+}
+
 /** The PUT body: the whole element with the edited fields over it (legacy sent the whole `formValues`). */
 export function updatePayload (row: HostingDomain, values: Record<string, unknown>): Record<string, unknown> {
   return { ...row, ...values }

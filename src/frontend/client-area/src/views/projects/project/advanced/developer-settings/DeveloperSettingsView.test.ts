@@ -251,6 +251,23 @@ describe('DeveloperSettingsView', () => {
       expect(modeSwitch(wrapper, MAINTENANCE_TITLE).props('modelValue')).toBe(false)
       expect(addAlert).toHaveBeenCalledWith(expect.objectContaining({ success: false }))
     })
+    it('shows the read error with Retry instead of a debug switch that would read off, and Retry reads the mode again', async () => {
+      vi.mocked(getInstanceMode)
+        .mockRejectedValueOnce({ response: { data: { message: 'Debug mode unavailable' } } })
+        .mockResolvedValueOnce(true)
+      const wrapper = await mountView(makeInstance(['hasManageDebugModePrivilege']))
+
+      const card = modeCard(wrapper, DEBUG_TITLE)
+      expect(card.get('[data-testid="instance-mode-load-error"]').text()).toContain('Debug mode unavailable')
+      expect(card.findComponent(ButtonSwitch).exists()).toBe(false)
+
+      await card.get('[data-testid="error-card-retry"]').trigger('click')
+      await flushPromises()
+
+      expect(getInstanceMode).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('[data-testid="instance-mode-load-error"]').exists()).toBe(false)
+      expect(modeSwitch(wrapper, DEBUG_TITLE).props('modelValue')).toBe(true)
+    })
   })
 
   describe('SSO cards', () => {

@@ -193,7 +193,7 @@
   import { createSftpAccount, deleteSftpAccount, disconnectAllSftp, getSftpServerInfo, killSftpAccountSessions, listSftpAccounts, setSftpAccessType, updateSftpAccount } from './sftp.api'
 
   // `project` is the frame of the project Advanced tab: a different header, no account selector,
-  // the page is always `sftp`, a menu with "Disconnect all" only and a reload only for a new, truthy account id.
+  // and a reload only for a new, truthy account id.
   const props = withDefaults(defineProps<{
     service: HostingService
     variant?: 'hosting' | 'project'
@@ -214,9 +214,8 @@
   const alerts = useAlertsStore()
 
   // The page is titled SSH when the plan allows SSH access, which also changes the keys below.
-  // `project`: constant `sftp`.
-  const pageType = computed(() => (isProject.value ? 'sftp' : sftpPageType(props.service)))
-  const menuActions = computed(() => sftpMenuActions(t, props.service, props.variant))
+  const pageType = computed(() => sftpPageType(props.service))
+  const menuActions = computed(() => sftpMenuActions(t, props.service))
 
   const serverAccount = ref<HostingServerAccount | null>(null)
 
@@ -225,7 +224,7 @@
   const itemsLoading = ref(true)
   // Message of the last failed list request; null when the last load worked. A failed load is not an empty list.
   const loadError = ref<string | null>(null)
-  // Set from the list response; the Manage access modal starts from it and a change never updates it.
+  // Set from the list response and by a change; the Manage access modal starts from it and the login details follow it.
   const accessType = ref<'ssh' | 'sftp' | null>(null)
   // What the table emits for a row (`HostingFtpTableRow`): the fields the row actions read.
   type SftpTableItem = Pick<SftpRow, 'user' | 'auth_method'> & { infoButtonLoading?: boolean }
@@ -471,7 +470,7 @@
     }
     item.infoButtonLoading = true
     try {
-      openModal(infoSftpModal(t, { pageType: pageType.value, item, info: await getSftpServerInfo(account.id) }))
+      openModal(infoSftpModal(t, { pageType: pageType.value, accessType: accessType.value, item, info: await getSftpServerInfo(account.id) }))
     } catch (error) {
       alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
     } finally {
@@ -551,7 +550,7 @@
   }
 
   // No validation and no loader, so the flags are only set in `finally`; the modal closes on success.
-  // No reload, and `accessType` stays as it was.
+  // No reload: the accounts stay the same, only the access type is the new one.
   async function submitAccess (accessMethod: 'ssh' | 'sftp'): Promise<void> {
     const account = serverAccount.value
     if (!account) {
@@ -559,6 +558,7 @@
     }
     try {
       await setSftpAccessType(account.id, accessMethod)
+      accessType.value = accessMethod
       alerts.addAlert({ success: true, successMessage: t(`notification.hosting.${pageType.value}.setAccessType.success`) })
       modalClose()
     } catch (error) {

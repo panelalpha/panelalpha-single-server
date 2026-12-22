@@ -166,9 +166,9 @@ export function editSftpModal (t: Translate, options: { pageType: SftpPageType, 
   return modal
 }
 
-/** The server's host and port for the account, shown by the login-details view. One primary Close. */
-export function infoSftpModal (t: Translate, options: { pageType: SftpPageType, item: { user: string }, info: SftpServerInfo }): SftpModal {
-  const { pageType, item, info } = options
+/** The server's host and port for the account and the command its current access type takes, shown by the login-details view. One primary Close. */
+export function infoSftpModal (t: Translate, options: { pageType: SftpPageType, accessType: SftpAccessType, item: { user: string }, info: SftpServerInfo }): SftpModal {
+  const { pageType, accessType, item, info } = options
   return {
     kind: 'info',
     title: t(`heading.hosting.${pageType}.modal.loginDetails.title`),
@@ -177,7 +177,7 @@ export function infoSftpModal (t: Translate, options: { pageType: SftpPageType, 
     buttons: [{ ...cancelButton(t), label: t('button.close'), color: 'primary', customClass: undefined }],
     fields: [],
     initialValues: {},
-    details: { kind: pageType, username: item.user, host: info.host, port: info.port },
+    details: { kind: accessType ?? 'sftp', username: item.user, host: info.host, port: info.port },
   }
 }
 

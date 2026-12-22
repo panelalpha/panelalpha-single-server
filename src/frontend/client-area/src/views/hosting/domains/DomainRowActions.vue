@@ -93,7 +93,7 @@
     mobile: boolean
     /** A project page: the public address button may show (the privilege is checked in `visibleActions`). */
     publicAddress?: boolean
-    /** A container project: its rows have no Edit. */
+    /** A container project: its rows offer Edit for the redirect only. */
     container?: boolean
   }>()
 

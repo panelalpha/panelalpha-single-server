@@ -52,21 +52,29 @@ describe('email-addresses.api', () => {
     expect(api.post).toHaveBeenCalledWith('/services/7/email/domains/3/accounts', body)
   })
 
-  it('updateEmailAccount puts the edit form to the account, with the address unencoded in the path as legacy', async () => {
+  it('updateEmailAccount puts the edit form to the account, with the address encoded in the path', async () => {
     vi.mocked(api.put).mockResolvedValue({ data: { success: true } })
     const body = { hiddenPassword: null, password: null, unlimited_quota: false, quota: 512 }
 
     await updateEmailAccount(7, 3, 'info@example.com', body)
 
-    expect(api.put).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/info@example.com', body)
+    expect(api.put).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/info%40example.com', body)
   })
 
-  it('deleteEmailAccount deletes the account with the address unencoded in the path, as legacy', async () => {
+  it('deleteEmailAccount deletes the account with the address encoded in the path', async () => {
     vi.mocked(api.delete).mockResolvedValue({ data: { success: true } })
 
     await deleteEmailAccount(7, 3, 'info@example.com')
 
-    expect(api.delete).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/info@example.com')
+    expect(api.delete).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/info%40example.com')
+  })
+
+  it('an address with a character URLs use stays one path segment', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: { success: true } })
+
+    await deleteEmailAccount(7, 3, 'a/b?c#d%e@example.com')
+
+    expect(api.delete).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/a%2Fb%3Fc%23d%25e%40example.com')
   })
 
   it('getEmailAccountDetails is cached: a second call makes no request (legacy Api.cached)', async () => {
@@ -77,7 +85,7 @@ describe('email-addresses.api', () => {
     await expect(getEmailAccountDetails(7, 3, 'info@example.com')).resolves.toEqual(details)
 
     expect(api.get).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(api.get).mock.calls[0]?.[0]).toBe('/services/7/email/domains/3/accounts/info@example.com')
+    expect(vi.mocked(api.get).mock.calls[0]?.[0]).toBe('/services/7/email/domains/3/accounts/info%40example.com')
   })
 
   it('getWebmailSsoUrl returns the one-time URL and is not cached: every click is a new request', async () => {
@@ -87,6 +95,6 @@ describe('email-addresses.api', () => {
     await getWebmailSsoUrl(7, 3, 'info@example.com')
 
     expect(api.get).toHaveBeenCalledTimes(2)
-    expect(api.get).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/info@example.com/webmail-sso-url')
+    expect(api.get).toHaveBeenCalledWith('/services/7/email/domains/3/accounts/info%40example.com/webmail-sso-url')
   })
 })

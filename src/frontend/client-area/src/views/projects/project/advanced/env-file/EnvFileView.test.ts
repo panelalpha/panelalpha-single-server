@@ -291,6 +291,8 @@ describe('EnvFileView', () => {
   })
 })
 
+const RESTARTING = 'Environment variables saved. The app container is restarting.'
+
 describe('EnvFileView Add modal', () => {
   const ADD_KEY = 'heading.instance.advanced.envFile.modal.add.title'
   const SAVED = 'heading.instance.advanced.envFile.saved'
@@ -348,6 +350,18 @@ describe('EnvFileView Add modal', () => {
       restart: true,
     })
     expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: RESTARTED })
+  })
+
+  it('says the container is restarting while the restart is only a queued task', async () => {
+    vi.mocked(envFileApi.putEnvFile).mockResolvedValue({ success: true, path: ENV_PATH, restarted: false, task_id: 7 })
+    const { wrapper, alerts } = await mountView()
+    const modal = await openAdd(wrapper)
+    await setField(wrapper, 'key', 'NEW_KEY')
+    await setField(wrapper, 'value', 'x')
+
+    await clickSave(modal)
+
+    expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: RESTARTING })
   })
 
   it('applies the saved variable by default: a save without touching the restart box sends restart true', async () => {
@@ -724,6 +738,17 @@ describe('EnvFileView Import modal', () => {
 
     expect(vi.mocked(envFileApi.putEnvFile).mock.calls[0]![2]).toMatchObject({ restart: true })
     expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: `${IMPORTED} ${RESTARTED}` })
+  })
+
+  it('appends that the container is restarting when the restart is a queued task', async () => {
+    vi.mocked(envFileApi.putEnvFile).mockResolvedValue({ success: true, path: ENV_PATH, restarted: false, task_id: 7 })
+    const { wrapper, alerts } = await mountView()
+    const modal = await openImport(wrapper)
+    await setField(wrapper, 'contents', 'NEW_KEY=x\n')
+
+    await clickImport(modal)
+
+    expect(alerts.activeAlerts.at(-1)).toMatchObject({ success: true, successMessage: `${IMPORTED} ${RESTARTING}` })
   })
 
   it('rejects a paste with no KEY=value line (importEmpty) and sends no request', async () => {

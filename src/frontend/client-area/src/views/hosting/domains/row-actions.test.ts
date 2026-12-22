@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  containerEditRow,
   deleteDomainButtons,
   deleteDomainFields,
   editDomainFields,
@@ -93,6 +94,17 @@ describe('normalizeRedirectUrl', () => {
     // eslint-disable-next-line unicorn/prefer-https
     expect(normalizeRedirectUrl('http://example.com')).toBe('http://example.com')
     expect(normalizeRedirectUrl('HTTPS://example.com')).toBe('HTTPS://example.com')
+  })
+})
+
+describe('containerEditRow', () => {
+  it('offers only the redirect and sends no document root', () => {
+    const row = { domain: 'a.com', type: 'addon', document_root: '/app', redirect_enabled: true, capabilities: { can_redirect: true, can_update_document_root: true } } as never
+    const edited = containerEditRow(row)
+
+    expect(names(editDomainFields(edited, t))).toEqual(['redirect_enabled', 'redirect_url'])
+    expect(updatePayload(edited, { redirect_enabled: false })).not.toHaveProperty('document_root')
+    expect(updatePayload(edited, { redirect_enabled: false })).toMatchObject({ domain: 'a.com', redirect_enabled: false })
   })
 })
 

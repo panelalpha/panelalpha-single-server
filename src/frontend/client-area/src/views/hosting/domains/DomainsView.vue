@@ -66,7 +66,7 @@
               :sort-by="sortBy"
               :sort-desc="sortDesc"
               @action-button-delete="actions.openDelete($event)"
-              @action-button-edit="actions.openEdit($event)"
+              @action-button-edit="actions.openEdit(isContainer ? containerEditRow($event) : $event)"
               @action-button-public-address="openPublicAddress"
               @action-button-set-primary-domain="actions.openSetPrimary($event)"
               @action-button-ssl-edit="openSslModal"
@@ -168,6 +168,7 @@
   import DomainsActionModal from './DomainsActionModal.vue'
   import HostingDomainsTable from './HostingDomainsTable.vue'
   import PublicAddressModal from './PublicAddressModal.vue'
+  import { containerEditRow } from './row-actions'
   import TransferDomainModal from './TransferDomainModal.vue'
   import { useDomainActions } from './use-domain-actions'
   import { useDomainsList } from './use-domains-list'

@@ -337,6 +337,29 @@ describe('transfer check', () => {
     expect(addDomain).toHaveBeenCalledTimes(2)
   })
 
+  it('checks and adds once when Add Domain is pressed twice while the form validates (a double click)', async () => {
+    const { actions, deps } = setup({}, { server_settings: { domain_transfer_allowed: true } })
+    actions.openAdd()
+    actions.values.domain = 'new.org'
+    let release: () => void = () => undefined
+    const validated = new Promise<void>(done => {
+      release = done
+    })
+    const slowValid = async () => {
+      await validated
+      return { valid: true }
+    }
+
+    const first = actions.onButton('submit', slowValid)
+    const second = actions.onButton('submit', slowValid)
+    release()
+    await Promise.all([first, second])
+    await vi.waitFor(() => expect(deps.addDomain).toHaveBeenCalled())
+
+    expect(deps.verifyDomain).toHaveBeenCalledTimes(1)
+    expect(deps.addDomain).toHaveBeenCalledTimes(1)
+  })
+
   it('closes the transfer dialog', async () => {
     const verifyDomain = vi.fn().mockResolvedValue({ verification_required: true })
     const { actions } = setup({ verifyDomain }, { server_settings: { domain_transfer_allowed: true } })
@@ -462,6 +485,24 @@ describe('delete', () => {
     expect(deps.reload).toHaveBeenCalledWith()
     expect(deps.addSuccessAlert).toHaveBeenCalledWith('notification.hosting.domain.delete.success:{"type":"Addon"}')
     expect(actions.open.value).toBe(false)
+  })
+
+  it('sends one delete when Delete is pressed again while the first request runs', async () => {
+    let finish: () => void = () => undefined
+    const deleteDomain = vi.fn(() => new Promise<void>(done => {
+      finish = done
+    }))
+    const { actions } = setup({ deleteDomain })
+    actions.openDelete(row)
+
+    const first = actions.onButton('submit', valid)
+    await vi.waitFor(() => expect(deleteDomain).toHaveBeenCalledTimes(1))
+    const second = actions.onButton('submit', valid)
+    finish()
+    await Promise.all([first, second])
+
+    expect(deleteDomain).toHaveBeenCalledTimes(1)
+    expect(actions.submitting.value).toBe(false)
   })
 
   it('alerts and stays open on an error', async () => {

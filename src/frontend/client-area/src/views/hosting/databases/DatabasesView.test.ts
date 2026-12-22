@@ -151,11 +151,26 @@ describe('DatabasesView', () => {
     wrapper.unmount()
   })
 
-  it('shows no tab without hosting.manage_mysql and loads no databases', async () => {
+  it('lists the databases read-only for the phpMyAdmin sign-in privilege alone', async () => {
     const { wrapper } = await mountDatabases(service({ privileges: ['hosting.phpmyadmin_sso'] }))
 
     expect(tabTestIds(wrapper)).toEqual([])
-    expect(databasesApi.listDatabases).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('example_shop')
+    expect(wrapper.text()).not.toContain('table.header.actions')
+    expect(wrapper.get('tbody tr td:last-child > div').classes()).toContain('justify-end')
+    for (const testId of ['databases-add', 'databases-row-edit', 'databases-row-delete']) {
+      expect(wrapper.find(`[data-testid="${testId}"]`).exists()).toBe(false)
+    }
+    expect(databasesApi.listUsers).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('offers no Add on the empty list for the phpMyAdmin sign-in privilege alone', async () => {
+    vi.mocked(databasesApi.listDatabases).mockResolvedValue({ ...databasesResponse, data: [] })
+    const { wrapper } = await mountDatabases(service({ privileges: ['hosting.phpmyadmin_sso'] }))
+
+    expect(wrapper.find('[data-testid="databases-empty"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('button.database.add')
     wrapper.unmount()
   })
 
@@ -1381,14 +1396,14 @@ describe('DatabasesView', () => {
       wrapper.unmount()
     })
 
-    it('shows no tab strip and makes no list request with only hosting.phpmyadmin_sso, and its title button logs in', async () => {
+    it('shows the databases without a tab strip with only hosting.phpmyadmin_sso, and its title button logs in', async () => {
       vi.mocked(getPhpMyAdminSsoUrl).mockResolvedValue('https://pma.example.com/sso')
       const open = vi.spyOn(window, 'open').mockReturnValue(null)
       const { wrapper } = await mountProject(service({ privileges: ['hosting.phpmyadmin_sso'] }))
 
       expect(tabTestIds(wrapper)).toEqual([])
       expect(wrapper.find('.v-tabs').exists()).toBe(false)
-      expect(databasesApi.listDatabases).not.toHaveBeenCalled()
+      expect(databasesApi.listDatabases).toHaveBeenCalledTimes(1)
       expect(databasesApi.listUsers).not.toHaveBeenCalled()
       expect(wrapper.get('[data-testid="databases-phpmyadmin-login"]').text()).toContain('button.login.phpmyadmin')
 

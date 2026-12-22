@@ -126,6 +126,7 @@ describe('infoSftpModal', () => {
   it.each(['sftp', 'ssh'] as const)('is a login-details modal for %s: title without the account name, key icon, details, no message', pageType => {
     const modal = infoSftpModal(t, {
       pageType,
+      accessType: pageType,
       item: { user: 'example_deploy' },
       info: { host: '203.0.113.24', port: 2222 },
     })
@@ -137,9 +138,16 @@ describe('infoSftpModal', () => {
     expect(modal.details).toEqual({ kind: pageType, username: 'example_deploy', host: '203.0.113.24', port: 2222 })
   })
 
+  it.each([['sftp', 'sftp'], [null, 'sftp'], ['ssh', 'ssh']] as const)('gives the login of the current access type %s, whatever the page is titled', (accessType, kind) => {
+    const modal = infoSftpModal(t, { pageType: 'ssh', accessType, item: { user: 'example_deploy' }, info: { host: '203.0.113.24', port: 22 } })
+
+    expect(modal.details?.kind).toBe(kind)
+  })
+
   it('has one primary Close button with the id cancel and no fields', () => {
     const modal = infoSftpModal(t, {
       pageType: 'sftp',
+      accessType: 'sftp',
       item: { user: 'example_deploy' },
       info: { host: '203.0.113.24', port: 2222 },
     })

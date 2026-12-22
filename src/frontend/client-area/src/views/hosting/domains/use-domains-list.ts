@@ -72,23 +72,28 @@ export function useDomainsList (
     })
   }
 
-  // The first answer (either certificate) removes the row's spinner. A failed request leaves it on (legacy never settles it).
-  function loadDetectedCertificate (row: HostingDomain, accountId: number): void {
+  /**
+   * The first certificate removes the row's spinner. "No certificate" does so only once the other request ended too, or the cell
+   * would read "No SSL" until the installed certificate arrives. Two failed requests leave it on (legacy never settles it).
+   */
+  function loadCertificates (row: HostingDomain, accountId: number): void {
     row.sslStatusLoading = true
     row.sslDetectedCert = null
-    getDetectedCertificate(accountId, row.domain).then(certificate => {
-      row.sslStatusLoading = false
-      row.sslDetectedCert = certificate
-    }).catch(() => undefined)
-  }
-
-  function loadInstalledCertificate (row: HostingDomain, accountId: number): void {
-    row.sslStatusLoading = true
     row.sslInstalledCert = null
-    getInstalledCertificate(accountId, row.domain).then(certificate => {
-      row.sslStatusLoading = false
-      row.sslInstalledCert = certificate
+    let answered = false
+    const detected = getDetectedCertificate(accountId, row.domain).then(certificate => {
+      answered = true
+      row.sslDetectedCert = certificate
+      row.sslStatusLoading &&= certificate === null
     }).catch(() => undefined)
+    const installed = getInstalledCertificate(accountId, row.domain).then(certificate => {
+      answered = true
+      row.sslInstalledCert = certificate
+      row.sslStatusLoading &&= certificate === null
+    }).catch(() => undefined)
+    void Promise.all([detected, installed]).then(() => {
+      row.sslStatusLoading &&= !answered
+    })
   }
 
   /** Reloads the list; pass `true` after an add or an edit, so the changed domain comes first. */
@@ -120,8 +125,7 @@ export function useDomainsList (
       // The reactive rows: what arrives later is written through them.
       for (const row of items.value) {
         verifyRow(row, current)
-        loadDetectedCertificate(row, current.id)
-        loadInstalledCertificate(row, current.id)
+        loadCertificates(row, current.id)
       }
     } catch (error) {
       if (ticket !== reloadTicket) {

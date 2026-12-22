@@ -101,13 +101,13 @@ describe('fields', () => {
   })
 
   // Engine/panel: packages/client-area/src/Hosting/DomainValidation.php:25 (NAME), the grammar the 422 of the add comes from.
-  it.each(['a_b.com', 'abc', 'a..com', '-a.com', 'a-.com', 'a.c', 'a.c0m', 'bad domain!', `${'a'.repeat(64)}.com`, `${'a'.repeat(230)}.com`])(
+  it.each(['a_b.com', 'abc', 'a..com', '-a.com', 'a-.com', 'a.c', 'a.c0m', 'a.xn--', 'a.xn--p1ai-', `a.xn--${'a'.repeat(60)}`, 'bad domain!', `${'a'.repeat(64)}.com`, `${'a'.repeat(230)}.com`])(
     'refuses %s as an addon domain, as the panel does', name => {
       expect(rulesOf(3).map(rule => rule(name))).toContainEqual(expect.stringContaining('form.validation.valid'))
       expect(isValidAddonDomain(name)).toBe(false)
     })
 
-  it.each(['example.com', 'Example.COM', 'a-b.co.uk', 'x1.io', `${'a'.repeat(63)}.com`])('accepts %s as an addon domain', name => {
+  it.each(['example.com', 'Example.COM', 'a-b.co.uk', 'x1.io', 'example.xn--p1ai', 'xn--e1afmkfd.XN--P1AI', `a.xn--${'a'.repeat(59)}`, `${'a'.repeat(63)}.com`])('accepts %s as an addon domain', name => {
     expect(rulesOf(3).every(rule => rule(name) === true)).toBe(true)
     expect(isValidAddonDomain(name)).toBe(true)
   })

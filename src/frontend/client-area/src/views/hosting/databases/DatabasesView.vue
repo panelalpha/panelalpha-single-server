@@ -23,6 +23,7 @@
         />
 
         <PageAddButton
+          v-if="canManageMysql"
           v-show="current.items.length > 0"
           data-testid="databases-add"
           :label="addText"
@@ -102,6 +103,7 @@
           />
 
           <PageAddButton
+            v-if="canManageMysql"
             v-show="current.items.length > 0"
             data-testid="databases-add"
             :label="addText"
@@ -117,7 +119,7 @@
       v-model="tab"
     >
       <v-window-item
-        v-if="canManageMysql"
+        v-if="canReadDatabases"
         :transition="false"
         :value="DATABASES"
       >
@@ -126,7 +128,7 @@
             <v-col cols="12">
               <div>
                 <DataTable
-                  :headers="databasesTable.headers"
+                  :headers="databaseHeaders"
                   :item-class="databaseItemClass"
                   :item-slots="['updated_at']"
                   :items="databasesTable.items"
@@ -163,7 +165,10 @@
                         <HostingDatabasesIllustration />
                       </template>
 
-                      <template #action>
+                      <template
+                        v-if="canManageMysql"
+                        #action
+                      >
                         <PageAddButton
                           :label="t('button.database.add')"
                           :loading="databasesTable.loading"
@@ -173,7 +178,10 @@
                     </EmptyState>
                   </template>
 
-                  <template #actions="row">
+                  <template
+                    v-if="canManageMysql"
+                    #actions="row"
+                  >
                     <!-- Edit on every width: legacy mobile showed only Delete, so a database could not be renamed from a phone although the API allows it. -->
                     <AppButton
                       v-if="row.can_rename"
@@ -214,7 +222,8 @@
                   </template>
 
                   <template #item.updated_at="{ item: row }">
-                    <div class="d-flex">
+                    <!-- The last column's header is right-aligned; without the actions this is the last one. -->
+                    <div :class="['d-flex', { 'justify-end': !canManageMysql }]">
                       <span>{{ row.updated_at_text }}</span>
                     </div>
                   </template>
@@ -586,6 +595,9 @@
 
   const canManageMysql = computed(() => hasPrivilege(props.service, HOSTING_PRIVILEGES.MANAGE_MYSQL))
   const canPhpmyadminSso = computed(() => hasPrivilege(props.service, HOSTING_PRIVILEGES.PHPMYADMIN_SSO))
+  // Either privilege opens the page and may read the databases; only `hosting.manage_mysql` changes them or sees the users.
+  const canReadDatabases = computed(() => canManageMysql.value || canPhpmyadminSso.value)
+  const databaseHeaders = computed(() => canManageMysql.value ? databasesTable.headers : databasesTable.headers.filter(header => header.value !== 'actions'))
   const selectedAccount = ref<HostingServerAccount | null>(props.service.server_accounts[0] ?? null)
   const showTabs = computed(() => selectedAccount.value !== null && !selectedAccount.value.diagnostic_mode)
 
@@ -1274,8 +1286,10 @@
       usersTable.loading = false
       return
     }
-    if (canManageMysql.value) {
+    if (canReadDatabases.value) {
       void reloadDatabases(account)
+    }
+    if (canManageMysql.value) {
       void reloadUsers(account)
     }
   }

@@ -31,10 +31,10 @@ export async function createEmailAccount (serviceId: number, domainId: number | 
 }
 
 /**
- * `PUT /services/{id}/email/domains/{domainId}/accounts/{email}`. The address goes into the path unencoded (with its `@`), as legacy does.
+ * `PUT /services/{id}/email/domains/{domainId}/accounts/{email}`. The address is encoded: a local part may have `/`, `?`, `#` or `%`.
  */
 export async function updateEmailAccount (serviceId: number, domainId: number | string, email: string, body: Record<string, unknown>): Promise<void> {
-  await api.put(`/services/${serviceId}/email/domains/${domainId}/accounts/${email}`, body)
+  await api.put(`/services/${serviceId}/email/domains/${domainId}/accounts/${encodeURIComponent(email)}`, body)
 }
 
 /** One `GET …/accounts/{email}` answer (`data`): the settings of the mail client. */
@@ -55,15 +55,15 @@ export interface EmailAccountDetails {
  * `Api.cached()` with the default TTL, so a second click on the same account does not request again (`cachedGet`).
  */
 export async function getEmailAccountDetails (serviceId: number, domainId: number | string, email: string): Promise<EmailAccountDetails> {
-  const { data } = await cachedGet<{ data: EmailAccountDetails }>(`/services/${serviceId}/email/domains/${domainId}/accounts/${email}`)
+  const { data } = await cachedGet<{ data: EmailAccountDetails }>(`/services/${serviceId}/email/domains/${domainId}/accounts/${encodeURIComponent(email)}`)
   return data.data
 }
 
 /**
- * `DELETE …/accounts/{email}`. The address goes into the path unencoded (with its `@`), as legacy does.
+ * `DELETE …/accounts/{email}`. The address is encoded, as in `updateEmailAccount`.
  */
 export async function deleteEmailAccount (serviceId: number, domainId: number | string, email: string): Promise<void> {
-  await api.delete(`/services/${serviceId}/email/domains/${domainId}/accounts/${email}`)
+  await api.delete(`/services/${serviceId}/email/domains/${domainId}/accounts/${encodeURIComponent(email)}`)
 }
 
 /**
@@ -71,6 +71,6 @@ export async function deleteEmailAccount (serviceId: number, domainId: number | 
  * fetches a fresh token. Legacy cached it with `Api.cached()`; that is a deliberate departure.
  */
 export async function getWebmailSsoUrl (serviceId: number, domainId: number | string, email: string): Promise<string> {
-  const { data } = await api.get<{ data: { url: string } }>(`/services/${serviceId}/email/domains/${domainId}/accounts/${email}/webmail-sso-url`)
+  const { data } = await api.get<{ data: { url: string } }>(`/services/${serviceId}/email/domains/${domainId}/accounts/${encodeURIComponent(email)}/webmail-sso-url`)
   return data.data.url
 }

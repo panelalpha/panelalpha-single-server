@@ -2,7 +2,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listProxyRules } from '@/views/hosting/containers/containers.api'
-import { listDomains, setPrimaryDomain } from '@/views/hosting/hosting.api'
+import { listDomains, setPrimaryDomain, updateDomain } from '@/views/hosting/hosting.api'
 import { makeService } from '@/views/hosting/hosting.fixtures'
 import { getDetectedCertificate, getInstalledCertificate, resetCertificateCache } from '@/entities/ssl/ssl-certificates.api'
 import { emit } from '@/shared/events/app-events'
@@ -313,6 +313,36 @@ describe('DomainsView', () => {
 
       expect(setPrimaryDomain).toHaveBeenCalledWith(11, 'b.test')
       expect(wrapper.emitted('primary-domain-set')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('lets a container project edit a redirect, without a document root in the dialog or the request', async () => {
+      vi.mocked(listDomains).mockResolvedValue({
+        data: [{
+          ...domain('r.test'),
+          document_root: '/app',
+          redirect_enabled: true,
+          redirect_url: 'https://example.com/',
+          capabilities: { can_redirect: true, can_update_document_root: true },
+        }],
+        meta: { domain_types: ['addon'] },
+      })
+      vi.mocked(updateDomain).mockResolvedValue(undefined)
+      const wrapper = await mountDomains(service(), { variant: 'project', instanceId: 3, isContainer: true })
+
+      await wrapper.get('[data-testid="domains-row-action-edit"]').trigger('click')
+      await flushPromises()
+      expect(document.body.textContent).toContain('form.label.redirectDomain')
+      expect(document.body.textContent).not.toContain('form.label.documentRoot')
+      const update = [...document.body.querySelectorAll('button')].find(candidate => candidate.textContent?.trim() === 'button.update')
+      update!.click()
+      await flushPromises()
+
+      expect(updateDomain).toHaveBeenCalledTimes(1)
+      const [accountId, name, body] = vi.mocked(updateDomain).mock.calls[0]!
+      expect([accountId, name]).toEqual([11, 'r.test'])
+      expect(body).toMatchObject({ redirect_enabled: true, redirect_url: 'https://example.com/' })
+      expect(body).not.toHaveProperty('document_root')
       wrapper.unmount()
     })
 

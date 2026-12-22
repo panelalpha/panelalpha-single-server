@@ -85,10 +85,10 @@ describe('LoginDetails', () => {
     wrapper.unmount()
   })
 
-  it.each(['sftp', 'ssh'] as const)('has the sftp Command row and the SFTP note for %s', async kind => {
+  it.each([['sftp', 'sftp -P'], ['ssh', 'ssh -p']] as const)('has the Command row of %s and the SFTP note', async (kind, command) => {
     const wrapper = await mountDetails(kind)
 
-    expect(value(wrapper, 'command')).toBe('sftp -P 2222 example_deploy@203.0.113.24')
+    expect(value(wrapper, 'command')).toBe(`${command} 2222 example_deploy@203.0.113.24`)
     expect(wrapper.get('[data-testid="login-details-command"]').text()).toContain('heading.hosting.loginDetails.command')
     expect(wrapper.get('[data-testid="login-details-password-note"]').text()).toBe('heading.hosting.loginDetails.passwordNote.sftp')
     wrapper.unmount()

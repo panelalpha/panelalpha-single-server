@@ -322,7 +322,7 @@
 </template>
 
 <script lang="ts" setup>
-  import type { EnvConfirmMethod, EnvFileMeta } from './env-file.api'
+  import type { EnvConfirmMethod, EnvFileMeta, EnvFileSaveResult } from './env-file.api'
   import type { EnvVariable } from './env-vars'
   import type { EnvFormValues, EnvModal } from './env-vars-modals'
   import type { InstanceResource } from '@/entities/project/instance-resource'
@@ -557,11 +557,19 @@
     }))
   }
 
+  /** What the save says about the restart; null when the container was not asked to restart. */
+  function restartMessageOf (result: EnvFileSaveResult): string | null {
+    if (result.task_id) {
+      return t(`${T}.restarting`, { defaultValue: 'Environment variables saved. The app container is restarting.' })
+    }
+    return result.restarted ? t(`${T}.restarted`) : null
+  }
+
   /**
    * A fresh read first, so a file changed elsewhere is not overwritten (`staleError`: the modal closes and the
    * rows reload). Then the PUT of the whole file in raw mode. The modal closes once the request is answered; errors only alert.
    */
-  async function mutate (fn: (text: string) => string, restart: boolean, successMessage?: (restarted: boolean) => string): Promise<void> {
+  async function mutate (fn: (text: string) => string, restart: boolean, successMessage?: (restart: string | null) => string): Promise<void> {
     submitting.value = true
     const target = path.value
     try {
@@ -581,9 +589,8 @@
       }))
       modalOpen.value = false
       void reloadData({ syncRaw: true })
-      const message = successMessage
-        ? successMessage(result.restarted)
-        : t(result.restarted ? `${T}.restarted` : `${T}.saved`)
+      const restartMessage = restartMessageOf(result)
+      const message = successMessage ? successMessage(restartMessage) : restartMessage ?? t(`${T}.saved`)
       alerts.addAlert({ success: true, successMessage: message })
     } catch (error) {
       // A confirmation the user cancelled leaves the dialog open with what they typed.
@@ -683,8 +690,8 @@
       await mutate(
         text => importVariables(text, pasted, options).text,
         restart === true,
-        restarted => t(`${T}.imported`, { added: counts.added, updated: counts.updated, skipped: counts.skipped })
-          + (restarted ? ' ' + t(`${T}.restarted`) : ''),
+        restartMessage => t(`${T}.imported`, { added: counts.added, updated: counts.updated, skipped: counts.skipped })
+          + (restartMessage === null ? '' : ' ' + restartMessage),
       )
     })
   }

@@ -175,15 +175,15 @@ describe('DomainRowActions', () => {
     wrapper.unmount()
   })
   describe('public address button', () => {
-    const previewService = makeService({ privileges: ['hosting.manage_domains', 'general.preview_instance'] })
+    const domainsService = makeService({ privileges: ['hosting.manage_domains'] })
 
-    function mountWith (publicAddress: boolean, svc = previewService) {
+    function mountWith (publicAddress: boolean, svc = domainsService) {
       return mountKit(DomainRowActions, { props: { item: row(), service: svc, mobile: false, publicAddress } })
     }
 
     it('sits between Edit and Delete and emits the row on click', async () => {
       const item = row()
-      const wrapper = await mountKit(DomainRowActions, { props: { item, service: previewService, mobile: false, publicAddress: true } })
+      const wrapper = await mountKit(DomainRowActions, { props: { item, service: domainsService, mobile: false, publicAddress: true } })
 
       const ids = wrapper.findAll('[data-testid^="domains-row-action-"]').map(button => button.attributes('data-testid'))
       expect(ids.indexOf('domains-row-action-public-address')).toBe(ids.indexOf('domains-row-action-edit') + 1)
@@ -197,23 +197,28 @@ describe('DomainRowActions', () => {
       wrapper.unmount()
     })
 
-    it('is hidden off a project page and without the preview privilege', async () => {
+    it('is hidden off a project page and without the domains privilege', async () => {
       const off = await mountWith(false)
       expect(off.find('[data-testid="domains-row-action-public-address"]').exists()).toBe(false)
       off.unmount()
 
-      const without = await mountWith(true, service)
+      const without = await mountWith(true, makeService({ privileges: ['general.preview_instance'] }))
       expect(without.find('[data-testid="domains-row-action-public-address"]').exists()).toBe(false)
       without.unmount()
     })
   })
 
   describe('container project', () => {
-    it('has no Edit, and no mail DNS button on any project', async () => {
+    it('has Edit for a redirect only, and no mail DNS button on any project', async () => {
       const container = await mountKit(DomainRowActions, { props: { item: row(), service, mobile: false, container: true } })
-      expect(container.find('[data-testid="domains-row-action-edit"]').exists()).toBe(false)
+      expect(container.find('[data-testid="domains-row-action-edit"]').exists()).toBe(true)
       expect(container.find('[data-testid="domains-row-action-mail-dns"]').exists()).toBe(false)
       container.unmount()
+
+      const noRedirect = row({ capabilities: { can_set_as_primary: true, can_manage_ssl: true, can_redirect: false, can_update_document_root: true } })
+      const container2 = await mountKit(DomainRowActions, { props: { item: noRedirect, service, mobile: false, container: true } })
+      expect(container2.find('[data-testid="domains-row-action-edit"]').exists()).toBe(false)
+      container2.unmount()
 
       const classic = await mountKit(DomainRowActions, { props: { item: row(), service, mobile: false } })
       expect(classic.find('[data-testid="domains-row-action-edit"]').exists()).toBe(true)

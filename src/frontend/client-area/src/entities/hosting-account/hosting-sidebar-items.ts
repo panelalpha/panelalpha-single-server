@@ -30,8 +30,8 @@ export interface SidebarContext {
   pages: readonly string[]
 }
 
-/** The page is titled SSH when the plan allows SSH access. */
-export function sftpPageType (service: HostingMenuService): 'ssh' | 'sftp' {
+/** The page is titled SSH when the plan allows SSH access (the panel says so only where the server has it). */
+export function sftpPageType (service: Pick<HostingMenuService, 'plan_settings'>): 'ssh' | 'sftp' {
   return service.plan_settings.default_ssh_access_enabled || service.plan_settings.allow_user_enable_ssh_access ? 'ssh' : 'sftp'
 }
 

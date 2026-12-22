@@ -6,8 +6,9 @@ describe('loginDetailsCommand', () => {
     expect(loginDetailsCommand('ftp', 'user', '203.0.113.24', 21)).toBeNull()
   })
 
-  it.each(['sftp', 'ssh'] as const)('is the sftp command for %s', kind => {
-    expect(loginDetailsCommand(kind, 'user', '203.0.113.24', 2222)).toBe('sftp -P 2222 user@203.0.113.24')
+  it('is the sftp command for SFTP and a shell for SSH', () => {
+    expect(loginDetailsCommand('sftp', 'user', '203.0.113.24', 2222)).toBe('sftp -P 2222 user@203.0.113.24')
+    expect(loginDetailsCommand('ssh', '1001-user', 'ssh.example.net', 22)).toBe('ssh -p 22 1001-user@ssh.example.net')
   })
 
   it.each([

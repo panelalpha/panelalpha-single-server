@@ -238,7 +238,7 @@
     documentationLink?: string
     /** A project page: the rows may offer the public address button. */
     publicAddress?: boolean
-    /** A container project: its rows have no Edit. */
+    /** A container project: its rows offer Edit for the redirect only. */
     container?: boolean
     searchTerm?: string
     sortBy?: LegacySortBy

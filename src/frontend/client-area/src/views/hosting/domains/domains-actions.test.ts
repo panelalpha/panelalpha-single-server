@@ -19,13 +19,14 @@ describe('visibleActions', () => {
     })
   })
 
-  it('shows the public address button only on a project page and with the preview privilege', () => {
+  it('shows the public address button only on a project page and with the domains privilege', () => {
+    const domains = { privileges: ['hosting.manage_domains'] }
     const preview = { privileges: ['general.preview_instance'] }
 
-    expect(visibleActions(row(), preview, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(true)
-    expect(visibleActions(row(), preview, { mobile: true, publicAddress: true }).publicAddress.visible).toBe(true)
-    expect(visibleActions(row(), preview, { mobile: false }).publicAddress.visible).toBe(false)
-    expect(visibleActions(row(), manage, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(false)
+    expect(visibleActions(row(), domains, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(true)
+    expect(visibleActions(row(), domains, { mobile: true, publicAddress: true }).publicAddress.visible).toBe(true)
+    expect(visibleActions(row(), domains, { mobile: false }).publicAddress.visible).toBe(false)
+    expect(visibleActions(row(), preview, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(false)
     expect(visibleActions(row(), noPrivileges, { mobile: false, publicAddress: true }).publicAddress.visible).toBe(false)
   })
 
@@ -60,12 +61,15 @@ describe('visibleActions', () => {
     expect(visibleActions(row({ capabilities: { can_redirect: false, can_update_document_root: false } }), manage, { mobile: false }).edit.visible).toBe(false)
   })
 
-  it('hides edit on a container project, desktop and mobile, whatever the capabilities', () => {
-    const capable = row({ capabilities: { can_redirect: true, can_update_document_root: true } })
+  it('shows edit on a container project for the redirect only, desktop and mobile', () => {
+    const redirect = row({ capabilities: { can_redirect: true, can_update_document_root: true } })
+    const documentRootOnly = row({ capabilities: { can_redirect: false, can_update_document_root: true } })
 
-    expect(visibleActions(capable, manage, { mobile: false, container: true }).edit.visible).toBe(false)
-    expect(visibleActions(capable, manage, { mobile: true, container: true }).edit.visible).toBe(false)
-    expect(visibleActions(capable, manage, { mobile: false, container: false }).edit.visible).toBe(true)
+    expect(visibleActions(redirect, manage, { mobile: false, container: true }).edit.visible).toBe(true)
+    expect(visibleActions(redirect, manage, { mobile: true, container: true }).edit.visible).toBe(true)
+    expect(visibleActions(documentRootOnly, manage, { mobile: false, container: true }).edit.visible).toBe(false)
+    expect(visibleActions(documentRootOnly, manage, { mobile: true, container: true }).edit.visible).toBe(false)
+    expect(visibleActions(documentRootOnly, manage, { mobile: false, container: false }).edit.visible).toBe(true)
   })
 
   it('lets a wp-cloud row (aliases) show the star by capability on any type', () => {
@@ -116,6 +120,32 @@ describe('sslCell', () => {
 
     expect(sslCell(row({ ssl_disabled: true, sslStatusLoading: false, sslDetectedCert: { self_signed: true, name_match: false } }))).toEqual(noSsl)
     expect(sslCell(row({ ssl_disabled: true, sslStatusLoading: true, ssl_order_status: 'pending', sslDetectedCert: null }))).toEqual(noSsl)
+  })
+
+  it('shows the installed certificate when the public DNS leads to none', () => {
+    const installed = { status: 'self_signed', self_signed: true, name_match: true, issuer_name: 'Example' }
+
+    expect(sslCell(row({ sslStatusLoading: false, sslDetectedCert: null, sslInstalledCert: installed }))).toEqual({
+      kind: 'indicator',
+      ssl: { certificate_installed: true, certificate: installed },
+      text: { kind: 'key', key: 'general.sslProvider.selfSigned' },
+      textClass: 'text-error',
+    })
+    // The Engine says of it that the domain does not point here.
+    expect(sslCell(row({ sslStatusLoading: false, sslDetectedCert: null, sslInstalledCert: { ...valid, points_here: false } })).text)
+      .toEqual({ kind: 'key', key: 'message.status.wrongDns' })
+  })
+
+  it('prefers the certificate visitors get over the installed one', () => {
+    const view = sslCell(row({ sslStatusLoading: false, sslDetectedCert: valid, sslInstalledCert: { self_signed: true, name_match: true } }))
+
+    expect(view.text).toEqual({ kind: 'issuer', value: 'Lets Encrypt' })
+  })
+
+  it('keeps the order status and "No SSL" of a domain without SSL as they were beside an installed certificate', () => {
+    expect(sslCell(row({ sslStatusLoading: false, ssl_order_status: 'failed', sslDetectedCert: null, sslInstalledCert: valid })).kind).toBe('pending')
+    expect(sslCell(row({ ssl_disabled: true, sslStatusLoading: false, sslDetectedCert: null, sslInstalledCert: valid })).text)
+      .toEqual({ kind: 'key', key: 'general.sslProvider.none' })
   })
 
   it('is red for an expired certificate and keeps the issuer text', () => {

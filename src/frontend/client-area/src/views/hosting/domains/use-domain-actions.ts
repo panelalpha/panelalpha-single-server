@@ -446,6 +446,10 @@ export function useDomainActions (deps: DomainActionsDeps) {
     await addDomain({ ...transfer.domain })
   }
 
+  // Set from the click to the end of its request, the form validation included: the dialog shows the request running only after
+  // the validation, so a double click would otherwise send two.
+  let clickInFlight = false
+
   /** A click on a button of the dialog; `validate` is the `BasicModal` form. */
   async function onButton (id: string, validate: ValidateForm): Promise<void> {
     const current = modal.value
@@ -456,7 +460,19 @@ export function useDomainActions (deps: DomainActionsDeps) {
       close()
       return
     }
-    if (current.mode === 'add-domain' && id === 'submit') {
+    if (id !== 'submit' || clickInFlight) {
+      return
+    }
+    clickInFlight = true
+    try {
+      await submit(current, validate)
+    } finally {
+      clickInFlight = false
+    }
+  }
+
+  async function submit (current: DomainModalState, validate: ValidateForm): Promise<void> {
+    if (current.mode === 'add-domain') {
       const result = await validate()
       if (!result.valid) {
         return
@@ -464,7 +480,7 @@ export function useDomainActions (deps: DomainActionsDeps) {
       await (deps.service().server_settings?.domain_transfer_allowed ? verifyDomain(addValues()) : addDomain(addValues()))
       return
     }
-    if (id !== 'submit' || !current.row) {
+    if (!current.row) {
       return
     }
     // Set as primary has no form, so there is nothing to validate; Edit and Delete validate first.

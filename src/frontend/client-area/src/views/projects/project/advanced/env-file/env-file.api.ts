@@ -33,11 +33,13 @@ export interface EnvFileSaveBody {
   restart: boolean
 }
 
-/** `PUT .../env-file` answer; `restarted` tells which success message to show. */
+/** `PUT .../env-file` answer; `restarted` and `task_id` tell which success message to show. */
 export interface EnvFileSaveResult {
   success: boolean
   path: string
   restarted: boolean
+  /** The Engine's task that restarts the container: the restart is queued, not done. */
+  task_id?: number
 }
 
 /** `GET /server-accounts/{hostingId}/instances/{id}/env-file/meta`: the bare JSON body. */

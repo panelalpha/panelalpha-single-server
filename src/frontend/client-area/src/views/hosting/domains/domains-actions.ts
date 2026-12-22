@@ -2,7 +2,6 @@ import type { HostingService } from '@/views/hosting/hosting.types'
 import type { HostingDomain } from './domains.types'
 import type { SslInfo } from '@/entities/ssl/ui/ssl-status'
 import { hasPrivilege, HOSTING_PRIVILEGES } from '@/entities/hosting-account/hosting-privileges'
-import { checkPrivilege, PRIVILEGES } from '@/entities/privileges/privileges'
 import { isSslOrderBlocking, shouldShowSslOrderStatus, type SslCertTextClass, sslCertTextClass, sslPointsElsewhere } from '@/entities/ssl/ssl-order-status'
 
 // What the action cell and the SSL cell of a row show.
@@ -15,15 +14,15 @@ export interface DomainActionsView {
   /** Edit SSL: disabled (with the pending tooltip) while an order is in flight. */
   ssl: { visible: boolean, disabled: boolean }
   edit: { visible: boolean }
-  /** Public address (tunnels): a project page only, with the preview privilege. */
+  /** Public address (tunnels): a project page only, with the domains privilege. */
   publicAddress: { visible: boolean }
   delete: { visible: boolean }
 }
 
 /**
  * Desktop needs `can_manage_ssl` and the privilege for the SSL button; the mobile list checks only the privilege (legacy quirk).
- * The public address button needs a project page (`publicAddress`: the tunnel routes belong to one project) and `general.preview_instance`
- * (the tunnel write area; the service of a project page carries the project's privileges).
+ * The public address button needs a project page (`publicAddress`: the tunnel routes belong to one project) and `hosting.manage_domains`
+ * (a public address lasts, so the server asks for the domains privilege; the service of a project page carries the project's privileges).
  */
 export function visibleActions (row: RowActionsRow, service: Pick<HostingService, 'privileges'>, options: { mobile: boolean, publicAddress?: boolean, container?: boolean }): DomainActionsView {
   const capabilities = row.capabilities
@@ -39,9 +38,9 @@ export function visibleActions (row: RowActionsRow, service: Pick<HostingService
       visible: options.mobile ? manageSsl : Boolean(capabilities.can_manage_ssl) && manageSsl,
       disabled: isSslOrderBlocking(row.ssl_order_status),
     },
-    // A container has no document root to edit (the dialog has nothing else), so its rows have no Edit.
-    edit: { visible: options.container !== true && Boolean(capabilities.can_redirect || capabilities.can_update_document_root) },
-    publicAddress: { visible: options.publicAddress === true && checkPrivilege(service.privileges, PRIVILEGES.PREVIEW_INSTANCE) },
+    // A container has no document root to edit, so its rows offer Edit for the redirect only.
+    edit: { visible: Boolean(capabilities.can_redirect || (options.container !== true && capabilities.can_update_document_root)) },
+    publicAddress: { visible: options.publicAddress === true && hasPrivilege(service, HOSTING_PRIVILEGES.MANAGE_DOMAINS) },
     delete: { visible: row.type !== 'main' },
   }
 }
@@ -50,28 +49,32 @@ export type SslCellKind = 'loading' | 'pending' | 'indicator'
 
 export interface SslCellView {
   kind: SslCellKind
-  /** The `ssl` prop of `SslIndicator` (the detected certificate). */
+  /** The `ssl` prop of `SslIndicator` (the detected certificate, or the installed one when none was detected). */
   ssl: SslInfo
   /** `message.status.wrongDns` (the domain points elsewhere), `general.sslProvider.selfSigned`, `general.sslProvider.none` or the issuer name. */
   text: { kind: 'key', key: string } | { kind: 'issuer', value: string | undefined }
   textClass: SslCertTextClass
 }
 
-type SslCellRow = Pick<HostingDomain, 'ssl_order_status' | 'sslStatusLoading' | 'sslDetectedCert' | 'ssl_disabled'>
+type SslCellRow = Pick<HostingDomain, 'ssl_order_status' | 'sslStatusLoading' | 'sslDetectedCert' | 'sslInstalledCert' | 'ssl_disabled'>
 
 /**
  * The SSL cell: a spinner while the certificates load, the pending/failed indicator (not behind a valid detected certificate), or
  * the indicator of the detected certificate. `textClass` is the verdict of the certificate (`sslCertTextClass`): green only for `trusted`,
  * warning when the domain points to another server, red otherwise and without a certificate.
+ *
+ * No certificate is detected while the public DNS of the domain does not reach a server (a domain added before its DNS is switched).
+ * The installed certificate, which the SSL dialog names too, stands in then: the row must not read "No SSL" for it.
  */
 export function sslCell (row: SslCellRow): SslCellView {
   // A domain added without SSL has no certificate: what answers on its port 443 is the server's fallback (self-signed)
   // one, which reads "Self Signed".
-  const certificate = row.ssl_disabled ? null : row.sslDetectedCert
+  const detected = row.ssl_disabled ? null : row.sslDetectedCert
+  const certificate = row.ssl_disabled ? null : (row.sslDetectedCert ?? row.sslInstalledCert)
   let kind: SslCellKind = 'indicator'
   if (!row.ssl_disabled && row.sslStatusLoading) {
     kind = 'loading'
-  } else if (!row.ssl_disabled && shouldShowSslOrderStatus(row.ssl_order_status, { loading: false, certificate })) {
+  } else if (!row.ssl_disabled && shouldShowSslOrderStatus(row.ssl_order_status, { loading: false, certificate: detected })) {
     kind = 'pending'
   }
   if (!certificate) {

@@ -32,9 +32,9 @@ export const DOMAIN_PATTERN = /^[\w.-]+$/
 
 /**
  * The name grammar of the panel (`DomainValidation::NAME` in the client-area package, which also lowercases the name): letters,
- * digits and hyphens, at least one dot, a letters-only TLD, at most 229 characters (the `(?!://)` of the PHP pattern is implied by the first label). An underscore or a name with no dot is a 422.
+ * digits and hyphens, at least one dot, a TLD of letters or in punycode (`xn--p1ai`), at most 229 characters (the `(?!://)` of the PHP pattern is implied by the first label). An underscore or a name with no dot is a 422.
  */
-export const ADDON_DOMAIN_PATTERN = /^(?=.{1,229}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
+export const ADDON_DOMAIN_PATTERN = /^(?=.{1,229}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])$/i
 
 /** The subdomain prefix: one or more such labels; the panel checks the joined `<prefix>.<parent>` against the same grammar. */
 export const SUBDOMAIN_PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i

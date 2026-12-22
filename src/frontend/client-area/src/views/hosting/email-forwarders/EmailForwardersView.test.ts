@@ -577,7 +577,7 @@ describe('EmailForwardersView', () => {
   })
 
   describe('Delete modal', () => {
-    const DELETE_URL = '/services/1/email/domains/1/forwarders/sales@example.com?forward_to=team%2Bsales%40mail.com'
+    const DELETE_URL = '/services/1/email/domains/1/forwarders/sales%40example.com?forward_to=team%2Bsales%40mail.com'
 
     beforeEach(() => {
       vi.mocked(api.delete).mockReset()
@@ -609,7 +609,7 @@ describe('EmailForwardersView', () => {
       wrapper.unmount()
     })
 
-    it('Delete sends the address unencoded and the destination encoded (a + and an @), then alerts, reloads and closes', async () => {
+    it('Delete sends the address and the destination encoded (a + and an @), then alerts, reloads and closes', async () => {
       vi.mocked(api.delete).mockResolvedValue({ data: { success: true } })
 
       const { wrapper, alerts } = await mountView()

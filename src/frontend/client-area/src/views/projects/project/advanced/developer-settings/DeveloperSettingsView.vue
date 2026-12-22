@@ -3,21 +3,25 @@
     <AdvancedPageLayout :title="t('heading.instance.advanced.developer.title')">
       <InstanceModeCard
         v-if="instance.hasManageDebugModePrivilege()"
+        :load-error="debugMode.loadError"
         :loading="debugMode.fetching"
         :saving="debugMode.saving"
         :status="debugMode.status"
         subtitle-key="heading.instance.advanced.developer.debug.subtitle"
         title-key="heading.instance.advanced.developer.debug.title"
+        @retry="fetchMode('debug-mode')"
         @toggle="onModeToggle('debug-mode')"
       />
 
       <InstanceModeCard
         v-if="instance.hasManageMaintenanceModePrivilege()"
+        :load-error="maintenanceMode.loadError"
         :loading="maintenanceMode.fetching"
         :saving="maintenanceMode.saving"
         :status="maintenanceMode.status"
         subtitle-key="heading.instance.advanced.developer.maintenance.subtitle"
         title-key="heading.instance.advanced.developer.maintenance.title"
+        @retry="fetchMode('maintenance-mode')"
         @toggle="onModeToggle('maintenance-mode')"
       />
 
@@ -108,23 +112,26 @@
     fetching: boolean
     saving: boolean
     status: boolean | null
+    loadError: string | null
   }
 
-  const debugMode = reactive<ModeState>({ fetching: true, saving: false, status: null })
-  const maintenanceMode = reactive<ModeState>({ fetching: true, saving: false, status: null })
+  const debugMode = reactive<ModeState>({ fetching: true, saving: false, status: null, loadError: null })
+  const maintenanceMode = reactive<ModeState>({ fetching: true, saving: false, status: null, loadError: null })
 
   function stateOf (mode: InstanceMode): ModeState {
     return mode === 'debug-mode' ? debugMode : maintenanceMode
   }
 
-  /** A plain GET with its own skeleton. A failure alerts and keeps `null`, so the switch stays disabled. */
+  /** A plain GET with its own skeleton. A failure alerts, keeps `null` and shows the error with Retry in place of the switch. */
   async function fetchMode (mode: InstanceMode): Promise<void> {
     const state = stateOf(mode)
     state.fetching = true
+    state.loadError = null
     try {
       state.status = await getInstanceMode(props.instance.id, mode)
     } catch (error) {
-      alerts.addAlert({ success: false, errorMessage: getErrorMessage(error) })
+      state.loadError = getErrorMessage(error)
+      alerts.addAlert({ success: false, errorMessage: state.loadError })
     } finally {
       state.fetching = false
     }

@@ -34,14 +34,13 @@ export interface SftpMenuAction {
   iconSize: string
 }
 
-/**
- * Only "Disconnect all". "Manage SSH access" stays hidden even when the plan
- * lets the user enable SSH: the Engine cannot change an account's access type
- * yet, so the panel refuses every value and the dialog could only fail.
- * `service` and `variant` stay for when it returns.
- */
-export function sftpMenuActions (t: Translate, _service: HostingService, _variant: 'hosting' | 'project' = 'hosting'): SftpMenuAction[] {
-  return [
+/** "Disconnect all", and "Manage SSH access" where the panel offers it: the plan allows it and the server can change it. */
+export function sftpMenuActions (t: Translate, service: Pick<HostingService, 'plan_settings'>): SftpMenuAction[] {
+  const actions: SftpMenuAction[] = [
     { id: 'disconnect', title: t('button.disconnect.all'), icon: '$logout', iconSize: '20' },
   ]
+  if (service.plan_settings.allow_user_enable_ssh_access) {
+    actions.push({ id: 'access', title: t('button.manageSshAccess'), icon: '$settings', iconSize: '20' })
+  }
+  return actions
 }

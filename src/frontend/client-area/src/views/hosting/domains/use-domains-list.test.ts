@@ -227,7 +227,40 @@ describe('useDomainsList', () => {
     expect(row!.sslInstalledCert).toEqual(cert)
   })
 
-  it('leaves the spinner on when a certificate request fails', async () => {
+  it('keeps the spinner on "no certificate detected" until the installed one is known', async () => {
+    let resolveInstalled: (value: typeof cert | null) => void = () => undefined
+    vi.mocked(getDetectedCertificate).mockResolvedValue(null)
+    vi.mocked(getInstalledCertificate).mockReturnValue(new Promise(done => {
+      resolveInstalled = done
+    }))
+    const { list } = setup()
+
+    await list.reload()
+    await flushPromises()
+    const [row] = list.items.value
+    expect(row!.sslStatusLoading).toBe(true)
+
+    resolveInstalled(cert)
+    await flushPromises()
+    expect(row!.sslStatusLoading).toBe(false)
+    expect(row!.sslInstalledCert).toEqual(cert)
+  })
+
+  it.each([
+    ['both answer without a certificate', () => Promise.resolve(null)],
+    ['the installed request fails', () => Promise.reject(new Error('boom'))],
+  ])('removes the spinner when none was detected and %s', async (_case, installed) => {
+    vi.mocked(getDetectedCertificate).mockResolvedValue(null)
+    vi.mocked(getInstalledCertificate).mockImplementation(installed)
+    const { list } = setup()
+
+    await list.reload()
+    await flushPromises()
+
+    expect(list.items.value[0]!.sslStatusLoading).toBe(false)
+  })
+
+  it('leaves the spinner on when both certificate requests fail', async () => {
     vi.mocked(getDetectedCertificate).mockRejectedValue(new Error('boom'))
     vi.mocked(getInstalledCertificate).mockRejectedValue(new Error('boom'))
     const { list } = setup()
