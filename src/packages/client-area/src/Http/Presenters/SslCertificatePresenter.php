@@ -120,6 +120,46 @@ final class SslCertificatePresenter
     }
 
     /**
+     * {@see presentServed()} for an alias of the checked domain, which the same
+     * site serves. The Engine judged the certificate for the domain only: one
+     * that does not name the alias is a `domain_mismatch` for it, ahead of who
+     * signed it as in the Engine's own verdict, and where the alias's DNS
+     * points is not known.
+     *
+     * @param  array<string, mixed>  $check  Engine `SslCheck` data of the domain
+     * @return array<string, mixed>|null
+     */
+    public function presentServedToAlias(array $check, string $alias): ?array
+    {
+        $served = $this->presentServed($check);
+        if ($served === null) {
+            return null;
+        }
+
+        $certificate = Payload::object(Payload::object($check['public'] ?? null)['certificate'] ?? null);
+        $served['points_here'] = null;
+        $served['name_match'] = self::namesCover(Payload::strings($certificate['names'] ?? null), $alias);
+        if (! $served['name_match'] && in_array($served['status'], ['trusted', 'self_signed', 'untrusted_issuer'], true)) {
+            $served['status'] = 'domain_mismatch';
+            $served['valid'] = false;
+        }
+
+        return $served;
+    }
+
+    /**
+     * @param  list<string>  $names  a certificate's names, wildcards for one label included
+     */
+    private static function namesCover(array $names, string $host): bool
+    {
+        $names = array_map(strtolower(...), $names);
+        $dot = strpos($host, '.');
+
+        return in_array($host, $names, true)
+            || ($dot !== false && in_array('*'.substr($host, $dot), $names, true));
+    }
+
+    /**
      * The SSL settings certificate (the installed file, for its PEM and names)
      * judged by what the project's webserver really serves: the verdict keys
      * come from `ssl-check`'s `engine` side, the file only supplies what a

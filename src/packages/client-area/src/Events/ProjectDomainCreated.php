@@ -21,9 +21,13 @@ final class ProjectDomainCreated
     /** The type of a project's main domain, the one the project was created with. */
     public const string MAIN = 'main';
 
+    /**
+     * @param  bool  $orderSsl  false when the client added it without ordering a certificate
+     */
     public function __construct(
         public readonly Application $application,
         public readonly string $domain,
         public readonly string $type,
+        public readonly bool $orderSsl = true,
     ) {}
 }

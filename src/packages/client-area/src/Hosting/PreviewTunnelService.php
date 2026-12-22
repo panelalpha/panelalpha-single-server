@@ -118,7 +118,7 @@ final class PreviewTunnelService
         return [
             'temp_host' => $hostname,
             'valid_until' => $validUntil,
-            'url' => self::swapHost($application->url(), $hostname),
+            'url' => self::swapHost($application->siteUrl(), $hostname),
         ];
     }
 

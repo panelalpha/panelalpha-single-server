@@ -38,6 +38,28 @@ final class ProjectDomains
     }
 
     /**
+     * The project's Engine domain that answers for the name, itself or by one
+     * of its aliases, and the name as it answers for it: the caller's may lack
+     * its `www.`.
+     *
+     * @return array{row: array<string, mixed>, name: string}|null
+     */
+    public function answeringFor(Application $application, string $name): ?array
+    {
+        $domains = (new DomainsApi($application->engine()))->domains($application->engineProject());
+
+        foreach ([$name, 'www.'.$name] as $candidate) {
+            foreach ($domains as $domain) {
+                if (in_array(strtolower($candidate), array_map(strtolower(...), self::hostNames([$domain])), true)) {
+                    return ['row' => $domain, 'name' => strtolower($candidate)];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Keep the names the project answers for (its domains and their aliases)
      * as its Engine lists them after a domain was added, changed or removed,
      * so the panel-wide "in use" check sees the change before the next sync
@@ -54,6 +76,25 @@ final class ProjectDomains
 
         $payload = is_array($application->engine_payload) ? $application->engine_payload : [];
         $payload['domain_names'] = self::hostNames($listed);
+        $application->engine_payload = $payload;
+        $application->save();
+    }
+
+    /**
+     * Keep the names the project answers for after its main domain was
+     * renamed, without another Engine call: the Engine moves the main domain
+     * and its `www.` alias, so the old name is free at once and not only
+     * after the next sync.
+     */
+    public function recordRenamedMain(Application $application, ?string $oldDomain, string $newDomain): void
+    {
+        $payload = is_array($application->engine_payload) ? $application->engine_payload : [];
+        $gone = $oldDomain === null ? [] : array_map(strtolower(...), [$oldDomain, 'www.'.$oldDomain]);
+        $kept = array_filter(
+            Payload::strings($payload['domain_names'] ?? null),
+            static fn (string $name): bool => ! in_array(strtolower($name), $gone, true),
+        );
+        $payload['domain_names'] = array_values(array_unique([...$kept, $newDomain, 'www.'.$newDomain]));
         $application->engine_payload = $payload;
         $application->save();
     }

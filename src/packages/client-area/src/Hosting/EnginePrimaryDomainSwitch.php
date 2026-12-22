@@ -32,6 +32,9 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
 
     public const string CONTAINER_ONLY_REFUSAL = 'This server cannot make another domain the primary domain of this project yet. Use Change Domain to move the project to the new domain.';
 
+    /** The project is opened over HTTPS on its main domain, which such a domain does not serve. */
+    public const string SSL_OFF_REFUSAL = 'This domain has SSL turned off, so it cannot be the project\'s primary domain.';
+
     public const string HOST_DOMAIN_REFUSAL = 'This domain is the server\'s own name, and the server operator has not allowed this project to use it.';
 
     /** Engine refusal codes (`MainDomainSwitch`, `HostDomain::CLAIM_REFUSED`) and the panel's answer to each. */
@@ -156,6 +159,9 @@ final class EnginePrimaryDomainSwitch implements PrimaryDomainSwitcher
         }
         if (($target['type'] ?? null) !== 'addon') {
             throw ValidationException::withMessages(['Invalid domain type.']);
+        }
+        if ((bool) (Payload::object($target['details'] ?? null)['ssl_disabled'] ?? false)) {
+            throw ValidationException::withMessages(['domain' => [self::SSL_OFF_REFUSAL]]);
         }
         if ($main === null) {
             throw ValidationException::withMessages(['Main Domain not found on the hosting account.']);

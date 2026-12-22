@@ -3,6 +3,7 @@
 namespace PanelAlpha\ClientArea\Http\Requests\Hosting;
 
 use Illuminate\Foundation\Http\FormRequest;
+use PanelAlpha\ClientArea\Hosting\DomainValidation;
 
 /**
  * POST /projects/{application}/cloudflare-tunnel/tunnels – a public hostname
@@ -11,7 +12,7 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 final class CloudflareTunnelStoreRequest extends FormRequest
 {
-    private const string HOSTNAME = '/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i';
+    private const string HOSTNAME = '/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+'.DomainValidation::TLD.'$/i';
 
     /**
      * @return array<string, mixed>

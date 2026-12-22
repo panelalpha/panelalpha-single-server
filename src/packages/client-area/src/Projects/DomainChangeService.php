@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use PanelAlpha\ClientArea\Hosting\EnginePrimaryDomainSwitch;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\PreviewTunnelService;
+use PanelAlpha\ClientArea\Hosting\ProjectDomains;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -17,6 +18,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineUnavailableException;
 use PanelAlpha\EngineClient\Exceptions\ProjectProtectedException;
 use PanelAlpha\ClientArea\Events\ProjectDomainChanged;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Support\DomainName;
 use PanelAlpha\ClientArea\Support\Payload;
 
 /**
@@ -39,6 +41,7 @@ final class DomainChangeService
         private readonly PreviewTunnelService $previews,
         private readonly DomainValidation $validation,
         private readonly DomainChangeBusyGuard $busy,
+        private readonly ProjectDomains $projectDomains,
     ) {}
 
     /**
@@ -79,12 +82,15 @@ final class DomainChangeService
         if (! $this->isHostname($domain)) {
             throw ValidationException::withMessages(['domain' => ['Invalid domain name.']]);
         }
+        if ($this->isCurrent($application, $domain)) {
+            return $domain;
+        }
         if ($this->isBlocked($domain)) {
             throw ValidationException::withMessages(['domain' => ['Domain name is not available.']]);
         }
         app(PlanDomainGuard::class)->assertProjectAllows($application, [$domain]);
         app(PlanDomainGuard::class)->assertProjectZoneFree($application, $domain);
-        $this->assertAvailable($application, $domain, $user);
+        $this->assertAvailable($domain, $user);
 
         $this->changeDomain($application, $domain);
 
@@ -117,9 +123,12 @@ final class DomainChangeService
         if (! $this->isHostname($full)) {
             throw ValidationException::withMessages(['subdomain' => ['Invalid domain name.']]);
         }
+        if ($this->isCurrent($application, $full)) {
+            return $full;
+        }
         app(PlanDomainGuard::class)->assertProjectAllows($application, [$full], 'subdomain');
         app(PlanDomainGuard::class)->assertProjectZoneFree($application, $full, 'subdomain');
-        $this->assertAvailable($application, $full, $user, 'subdomain');
+        $this->assertAvailable($full, $user, 'subdomain');
 
         $this->changeDomain($application, $full);
 
@@ -129,7 +138,8 @@ final class DomainChangeService
     /**
      * One main-domain change of a project at a time: two concurrent renames
      * would leave several `type: main` rows on the Engine. The second is
-     * refused with 409, under the lock the primary-domain switch takes too.
+     * refused with 409, under the lock the primary-domain switch and an
+     * import's start take too.
      *
      * @throws ValidationException
      */
@@ -149,6 +159,8 @@ final class DomainChangeService
 
     private function changeDomainLocked(Application $application, string $domain): void
     {
+        // An import recorded since the first check would read the main domain mid-rename.
+        app(DeployState::class)->refuseWhileInstalling($application->refresh(), 'domain');
         $this->assertRenamable($application, $domain);
         $oldDomain = Payload::nullableString($application->domain);
 
@@ -156,6 +168,7 @@ final class DomainChangeService
         $newDomain = Payload::nullableString($renamed['domain'] ?? null) ?? $domain;
         $application->domain = $newDomain;
         $application->save();
+        $this->projectDomains->recordRenamedMain($application, $oldDomain, $newDomain);
 
         ProjectDomainChanged::dispatch($application, $oldDomain, $newDomain);
     }
@@ -218,22 +231,27 @@ final class DomainChangeService
 
     /**
      * The domain step's checks (`GET …/domains/validate`, the create): taken by
-     * any project on any Engine, or below another user's domain. The project's
-     * own domain is left to the Engine.
+     * any project on any Engine, or below another user's domain.
      *
      * @throws ValidationException
      */
-    private function assertAvailable(Application $application, string $domain, Authenticatable $user, string $field = 'domain'): void
+    private function assertAvailable(string $domain, Authenticatable $user, string $field = 'domain'): void
     {
-        if ($domain === strtolower(trim((string) $application->domain))) {
-            return;
-        }
-
         try {
             $this->validation->assertAvailable($user, $domain);
         } catch (ValidationException $e) {
             throw ValidationException::withMessages([$field => $e->errors()['domain'] ?? ['Domain name is not available.']]);
         }
+    }
+
+    /**
+     * A project saved with the domain it has changes nothing: a rename to the
+     * same name would delete the domain's DNS zone and make it again, without
+     * the records the client added.
+     */
+    private function isCurrent(Application $application, string $domain): bool
+    {
+        return $domain === DomainName::of((string) $application->domain);
     }
 
     private function isHostname(string $domain): bool

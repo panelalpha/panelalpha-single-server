@@ -82,14 +82,32 @@ final class DomainProbe
     }
 
     /**
-     * The certificate one of the owner's domains serves (Engine `ssl-check`),
-     * or null when there is no owner or nothing was served.
+     * The certificate one of the names the owner answers for serves (Engine
+     * `ssl-check`), or null when there is no owner or nothing was served. The
+     * main domain is asked for as it is mirrored, any other name is first
+     * looked up on the Engine, which checks its domains, not their aliases.
      *
      * @return array<string, mixed>|null
      */
     public function certificate(string $host, ?Application $owner): ?array
     {
-        return $owner === null ? null : $this->certificates->servedCertificate($owner, $owner->engineDomainName($host));
+        if ($owner === null) {
+            return null;
+        }
+        $main = $owner->engineDomainName($host);
+        if ($main === (string) $owner->domain) {
+            return $this->certificates->servedCertificate($owner, $main);
+        }
+
+        $answering = $this->projectDomains->answeringFor($owner, $host);
+        if ($answering === null || ! self::servesHttps($answering['row'])) {
+            return null;
+        }
+        $domain = Payload::string($answering['row']['domain'] ?? '');
+
+        return strtolower($domain) === $answering['name']
+            ? $this->certificates->servedCertificate($owner, $domain)
+            : $this->certificates->servedToAlias($owner, $domain, $answering['name']);
     }
 
     /**

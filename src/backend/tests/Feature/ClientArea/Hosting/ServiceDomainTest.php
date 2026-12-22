@@ -15,6 +15,7 @@ use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
 use PanelAlpha\EngineClient\EngineClient;
 use PanelAlpha\EngineClient\EngineConnection;
+use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\HostResolver;
 use PanelAlpha\ClientArea\Hosting\PinnedProbe;
 use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
@@ -284,12 +285,12 @@ class ServiceDomainTest extends TestCase
             ->assertJsonPath('errors.domain.0', 'Domain is already in use.');
     }
 
-    public function test_validate_accepts_a_subdomain_of_the_users_own_domain(): void
+    public function test_validate_refuses_a_subdomain_of_the_users_own_domain_as_the_create_does(): void
     {
         // The old subdomain-of rule only looked at domains of *other* users
         // (User\DomainController::check, packages/api/app/Http/Controllers/User/
-        // DomainController.php:411-423). In Community the user sees every project, so
-        // a subdomain of their own domain is accepted and the rule never fires.
+        // DomainController.php:411-423), but the Engine refuses a new project
+        // below any project's domain, so validate refuses it too.
         $this->configureEngine();
         // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
         Http::fake(['engine.example.com/api/projects/all*' => Http::response(['data' => [
@@ -301,9 +302,11 @@ class ServiceDomainTest extends TestCase
         $this->actingAs($user)->getJson('/api/projects')->assertOk();
 
         // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
-        $this->actingAs($user)
-            ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=shop.base.example.com')
-            ->assertOk();
+        $response = $this->actingAs($user)
+            ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=shop.base.example.com');
+
+        $response->assertStatus(422);
+        $this->assertSame([sprintf(DomainValidation::BELOW_OWN_PROJECT, 'shop.base.example.com', 'base.example.com')], $response->json('errors.domain'));
     }
 
     public function test_validate_accepts_a_subdomain_of_the_allocated_base_domain(): void
@@ -450,9 +453,44 @@ class ServiceDomainTest extends TestCase
         $this->actingAs($user)
             ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=fresh.example.org')
             ->assertOk();
+    }
 
-        // The guard continued before the allocated-base read: no Engine call.
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/system/info'));
+    /**
+     * `www.` is dropped before the checks, so `www.<base>` asks for the
+     * Engine's shared base, which holds other projects' free names: validate
+     * and the create refuse it alike, naming the base, never another project.
+     */
+    public function test_the_shared_base_with_www_is_refused_alike_by_validate_and_the_create(): void
+    {
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> projects listAll
+        // Engine: core/app/Http/Controllers/SystemController.php:41 -> SystemController::info, `{data:{sites_base_domain}}`
+        Http::fake([
+            'engine.example.com/api/projects/all*' => Http::response(['data' => [
+                $this->engineProject(10, 'free', ['domain' => 'free.sites.example.net', 'domain_names' => ['free.sites.example.net']]),
+            ]]),
+            'engine.example.com/api/system/info' => Http::response(['data' => ['sites_base_domain' => 'sites.example.net']]),
+        ]);
+        $user = User::factory()->create();
+        // CA: src/frontend/client-area/src/entities/project/project-options.api.ts:37
+        $this->actingAs($user)->getJson('/api/projects')->assertOk();
+        $refusal = sprintf(DomainValidation::PLATFORM_BASE, 'sites.example.net');
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:130
+        // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingChooseDomainModal.vue:592 (`error.response.data.errors.domain`)
+        $this->actingAs($user)
+            ->getJson('/api/services/'.VirtualService::ID.'/domains/validate?domain=www.sites.example.net')
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain.0', $refusal);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:149
+        // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:332
+        $this->actingAs($user)
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'www.sites.example.net'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.domain.0', $refusal);
+
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST' && str_ends_with($request->url(), '/api/projects'));
     }
 
     public function test_resolve_returns_true_only_for_a_2xx_pinned_to_the_project_ip(): void

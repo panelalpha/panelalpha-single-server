@@ -2,14 +2,19 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use Closure;
 use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ApplicationProvisioner;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Git\RepositoryUrl;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
 use PanelAlpha\ClientArea\Hosting\HostGuard;
+use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Provisioning\ProvisionResult;
 use PanelAlpha\ClientArea\Services\HostingService;
@@ -52,12 +57,18 @@ final class OnboardingDomainStep
      */
     private const int NAME_SUFFIX_ATTEMPTS = 10;
 
+    public const string DOMAIN_BEING_CLAIMED = 'Another project is being created on this domain. Try again in a moment.';
+
+    /** Longer than a project create call may take. */
+    private const int DOMAIN_LOCK_SECONDS = 180;
+
     public function __construct(
         private readonly DomainValidation $validation,
         private readonly ApplicationProvisioner $provisioner,
         private readonly HostGuard $hosts,
         private readonly GitSourceAttacher $attacher,
         private readonly ServiceOnboarding $onboarding,
+        private readonly InstallTemplates $templates,
     ) {}
 
     /**
@@ -89,10 +100,61 @@ final class OnboardingDomainStep
             return $this->provisionAllocated($user, $service, $params);
         }
 
-        $this->validation->assertAvailable($user, $domain);
-        $this->assertPlanAllows($service, $domain);
+        return $this->whileDomainIsClaimed($domain, function () use ($user, $service, $params, $domain): ProvisionResult {
+            $this->assertDomainAllowed($user, $service, $domain);
 
-        return $this->createOnDomain($user, $service, $params, $domain);
+            return $this->createOnDomain($user, $service, $params, $domain);
+        });
+    }
+
+    /**
+     * The checks of the step's domain, the ones its `validate` answers too.
+     *
+     * @throws ValidationException
+     */
+    public function assertDomainAllowed(Authenticatable $user, HostingService $service, string $domain): void
+    {
+        $this->validation->assertAvailable($user, $domain);
+        // Before the server is asked for its base domains.
+        $this->assertPlanAllows($service, $domain);
+        $this->validation->assertFreeForNewProject($user, $domain);
+    }
+
+    /**
+     * Held by the check and the create of a project on the domain, `www.` or not.
+     */
+    public static function domainClaimLock(string $domain): Lock
+    {
+        return Cache::lock('client-area:project-domain:'.sha1(DomainName::withoutWww($domain)), self::DOMAIN_LOCK_SECONDS);
+    }
+
+    /**
+     * Runs the check and the create of a project on a domain under one
+     * panel-wide lock of the name. Each Engine refuses a second create only
+     * of its own projects, so two creates at once on two servers would both
+     * pass the check; under the lock the second one waits and then finds the name in use.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $create
+     * @return T
+     *
+     * @throws ValidationException 409 when the other create does not finish in time
+     */
+    private function whileDomainIsClaimed(string $domain, callable $create): mixed
+    {
+        $lock = self::domainClaimLock($domain);
+        try {
+            $lock->block(max(0, Payload::int(config('client-area.domain_claim_wait')) ?? 30));
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages(['domain' => [self::DOMAIN_BEING_CLAIMED]])->status(409);
+        }
+
+        try {
+            return $create();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -139,24 +201,67 @@ final class OnboardingDomainStep
     private function createOnDomain(Authenticatable $user, HostingService $service, array $params, string $domain): ProvisionResult
     {
         $sourceType = Payload::nullableString($params['source_type'] ?? null);
-        $gitRepo = $sourceType === 'git' ? $this->canonicalGitRepo($params) : null;
-        $gitToken = Payload::nullableString($params['token'] ?? null);
+        $git = $this->gitFields($params);
         $result = $this->provisionOn($user, new ProvisionRequest(
+            ...$git,
             domain: $domain,
             username: Payload::nullableString($params['username'] ?? null),
-            gitRepo: $gitRepo,
-            gitBranch: Payload::nullableString($params['branch'] ?? null),
-            gitToken: $gitToken,
             template: $sourceType === 'git' ? 'dind' : null,
             serviceId: $service->id,
+            serverCheck: $this->serverCheck($service, $params),
         ));
-
-        if ($gitRepo !== null) {
-            GitSourceRecord::store($result->application, $gitRepo, $gitToken);
-        }
-        $this->attacher->domainStepCreated($result->application, $sourceType);
+        $this->recordSource($result->application, $sourceType, $git);
 
         return $result;
+    }
+
+    /**
+     * A step that says a WordPress install follows is refused where the
+     * install's template cannot be installed.
+     *
+     * @param  array<string, mixed>  $params
+     * @return (Closure(int): void)|null
+     */
+    private function serverCheck(HostingService $service, array $params): ?Closure
+    {
+        $installsWordPress = ($params['install_type'] ?? null) !== null && ($params['source_type'] ?? null) === null;
+
+        return $installsWordPress ? $this->templates->serverCheck($service, $params) : null;
+    }
+
+    /**
+     * What the create call sends of the step's Git source; no repository for
+     * any other source, or while the client has not named one.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{gitRepo: string|null, gitBranch: string|null, gitToken: string|null}
+     *
+     * @throws ValidationException
+     */
+    private function gitFields(array $params): array
+    {
+        return [
+            'gitRepo' => ($params['source_type'] ?? null) === 'git' ? $this->canonicalGitRepo($params) : null,
+            'gitBranch' => Payload::nullableString($params['branch'] ?? null),
+            'gitToken' => Payload::nullableString($params['token'] ?? null),
+        ];
+    }
+
+    /**
+     * Keep on the row what the step created the project for. The wizard asks
+     * for the repository only after this step, so a Git project may have none
+     * yet and is marked as waiting for it ({@see Application::waitsForRepository()}).
+     *
+     * @param  array{gitRepo: string|null, gitBranch: string|null, gitToken: string|null}  $git
+     */
+    private function recordSource(Application $application, ?string $sourceType, array $git): void
+    {
+        if ($git['gitRepo'] !== null) {
+            GitSourceRecord::store($application, $git['gitRepo'], $git['gitToken']);
+        } elseif ($sourceType === 'git') {
+            $application->forceFill(['onboarding_git_at' => now()])->save();
+        }
+        $this->attacher->domainStepCreated($application, $sourceType);
     }
 
     /**
@@ -203,13 +308,25 @@ final class OnboardingDomainStep
             return $this->createContainer($user, $service, Payload::nullableString($params['name'] ?? null));
         }
 
-        // The same panel-side checks the plain domain step runs (syntax, taken,
-        // the plan's blacklists) before the Engine is asked.
-        $this->validation->assertAvailable($user, $domain);
-        $this->assertPlanAllows($service, $domain);
+        // No `domainStepCreated()`: that marker lets a later git deploy replace
+        // a *classic* project, and this one is already the container the git
+        // source attaches to.
+        return $this->whileDomainIsClaimed($domain, function () use ($user, $service, $params, $domain): ProvisionResult {
+            $this->assertDomainAllowed($user, $service, $domain);
 
+            return $this->provisionContainerOn($user, $service, $params, $domain);
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $params  the validated request
+     *
+     * @throws ValidationException
+     */
+    private function provisionContainerOn(Authenticatable $user, HostingService $service, array $params, string $domain): ProvisionResult
+    {
         try {
-            $result = $this->provisionOn($user, new ProvisionRequest(
+            return $this->provisionOn($user, new ProvisionRequest(
                 domain: $domain,
                 username: Payload::nullableString($params['username'] ?? null),
                 template: 'dind',
@@ -218,11 +335,6 @@ final class OnboardingDomainStep
         } catch (EngineUnavailableException|EngineRequestException|EngineNotConfiguredException $e) {
             throw $this->createFailure($e);
         }
-
-        // No `domainStepCreated()`: that marker lets a later git deploy replace
-        // a *classic* project, and this one is already the container the git
-        // source attaches to.
-        return $result;
     }
 
     /**
@@ -295,8 +407,9 @@ final class OnboardingDomainStep
     {
         $sourceType = Payload::nullableString($params['source_type'] ?? null);
         $suggested = ProjectName::suggest(trim(Payload::string($params['name'] ?? '')));
-        $result = $this->provisionFiles($user, $suggested, $service, $sourceType === 'git' ? 'dind' : null);
-        $this->attacher->domainStepCreated($result->application, $sourceType);
+        $git = $this->gitFields($params);
+        $result = $this->provisionFiles($user, $suggested, $service, $sourceType === 'git' ? 'dind' : null, $git, $this->serverCheck($service, $params));
+        $this->recordSource($result->application, $sourceType, $git);
 
         return $result;
     }
@@ -320,19 +433,22 @@ final class OnboardingDomainStep
      * no Engine configured answers 422 keyed `domain` with the Engine message,
      * never 502/503/504 the CA would read as a lost response.
      *
+     * @param  array{gitRepo?: string|null, gitBranch?: string|null, gitToken?: string|null}  $git
+     * @param  (Closure(int): void)|null  $serverCheck
+     *
      * @throws ValidationException
      */
-    private function provisionFiles(Authenticatable $user, ?string $suggested, HostingService $service, ?string $template): ProvisionResult
+    private function provisionFiles(Authenticatable $user, ?string $suggested, HostingService $service, ?string $template, array $git = [], ?Closure $serverCheck = null): ProvisionResult
     {
         if ($suggested === null) {
             // Nothing of the client's label survived: the Engine names it.
-            return $this->provisionNamed($user, null, $service, $template);
+            return $this->provisionNamed($user, null, $service, $template, $git, $serverCheck);
         }
 
         $name = $suggested;
         for ($attempt = 0; $attempt <= self::NAME_SUFFIX_ATTEMPTS; $attempt++) {
             try {
-                return $this->provisionNamed($user, $name, $service, $template);
+                return $this->provisionNamed($user, $name, $service, $template, $git, $serverCheck);
             } catch (EngineValidationException $e) {
                 if (! $this->isProjectNameProblem($e)) {
                     throw $e;
@@ -352,18 +468,23 @@ final class OnboardingDomainStep
      * One Engine create of a project without a domain, `$name` as its name
      * (null lets the Engine generate one).
      *
+     * @param  array{gitRepo?: string|null, gitBranch?: string|null, gitToken?: string|null}  $git
+     * @param  (Closure(int): void)|null  $serverCheck
+     *
      * @throws EngineValidationException the Engine refused the request
      * @throws EngineRequestException a project named `$name` is still being deleted
      * @throws ValidationException the Engine cannot be reached, is not configured or refused the request
      */
-    private function provisionNamed(Authenticatable $user, ?string $name, HostingService $service, ?string $template): ProvisionResult
+    private function provisionNamed(Authenticatable $user, ?string $name, HostingService $service, ?string $template, array $git, ?Closure $serverCheck): ProvisionResult
     {
         try {
             return $this->provisioner->provision($user, new ProvisionRequest(
+                ...$git,
                 // The Engine derives the username from `name` (NewProjectRules).
                 template: $template,
                 extra: $name === null ? [] : ['name' => $name],
                 serviceId: $service->id,
+                serverCheck: $serverCheck,
             ));
         } catch (EngineRequestException $e) {
             if ($name !== null && ProjectsApi::isNameBeingDeleted($e)) {

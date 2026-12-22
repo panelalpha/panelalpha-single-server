@@ -2507,6 +2507,27 @@ PEM;
             && $e->oldDomainKept);
     }
 
+    /** The project is opened over HTTPS on its main domain, which a domain with SSL turned off does not serve. */
+    public function test_set_as_primary_refuses_a_domain_with_ssl_turned_off(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Event::fake([ProjectDomainChanged::class]);
+        $domains = self::switchDomains();
+        $domains[1]['details']['ssl_disabled'] = true;
+        $writes = [];
+        $this->fakeSwitchEngine($domains, $writes);
+
+        $response = $this->actingAs($user)
+// CA: src/frontend/client-area/src/views/hosting/hosting.api.ts:90
+            ->putJson("/api/server-accounts/{$application->id}/domains/shop.example.com/set-as-primary");
+
+        $response->assertStatus(422);
+        $this->assertSame([EnginePrimaryDomainSwitch::SSL_OFF_REFUSAL], $response->json('errors.domain'));
+        $this->assertSame([], $writes);
+        Event::assertNotDispatched(ProjectDomainChanged::class);
+    }
+
     /** Domain names compare without case: an upper-case spelling names the same addon. */
     public function test_set_as_primary_takes_an_upper_case_spelling_of_the_addon(): void
     {
@@ -3648,9 +3669,7 @@ PEM;
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:91
             ->call('PUT', $url, [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'], '[{"directive":"memory_limit","value":"400M"')
-            ->assertStatus(422)
-// CA reads: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/PhpSettingsModal.vue:381 (errors group loop)
-            ->assertJsonValidationErrors('settings');
+            ->assertStatus(400);
 
         $this->actingAs($user)
 // CA: src/frontend/client-area/src/views/projects/project/advanced/developer-settings/developer-settings.api.ts:91

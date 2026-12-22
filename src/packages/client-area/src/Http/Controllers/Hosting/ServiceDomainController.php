@@ -5,6 +5,7 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Hosting;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
 use PanelAlpha\ClientArea\Contracts\PreCreatedSites;
 use PanelAlpha\ClientArea\Hosting\DomainValidation;
@@ -12,8 +13,11 @@ use PanelAlpha\ClientArea\Http\Concerns\ResolvesAuthenticatedUser;
 use PanelAlpha\ClientArea\Http\Concerns\ResolvesUserService;
 use PanelAlpha\ClientArea\Http\Presenters\ServiceDomainPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Hosting\ServiceDomainStoreRequest;
+use PanelAlpha\ClientArea\Jobs\Application\FollowDomainCreateJob;
 use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
+use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Projects\OnboardingDomainStep;
+use PanelAlpha\ClientArea\Provisioning\ProvisionResult;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\ClientArea\Support\QueryString;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
@@ -76,9 +80,7 @@ final class ServiceDomainController extends Controller
     {
         $hostingService = $this->userService($request, $service);
 
-        $domain = QueryString::from($request, 'domain');
-        $this->validation->assertAvailable($this->authenticatedUser($request), $domain);
-        $this->domainStep->assertPlanAllows($hostingService, $domain);
+        $this->domainStep->assertDomainAllowed($this->authenticatedUser($request), $hostingService, QueryString::from($request, 'domain'));
 
         return response()->json(['success' => true]);
     }
@@ -119,22 +121,40 @@ final class ServiceDomainController extends Controller
         if (($params['source_type'] ?? null) === null && trim(Payload::string($params['domain'] ?? '')) === '') {
             $site = $this->preCreated->offer($hostingService);
             if ($site !== null) {
+                RequestActivity::about($site);
+
                 return response()->json(['data' => $this->presenter->present($site)], 202);
             }
         }
 
         $result = $this->domainStep->create($this->authenticatedUser($request), $hostingService, $params);
-        $application = $result->application;
-        // Files-source onboarding: the Engine queues the create behind other
-        // deploys, so a job follows the task and marks the project for files
-        // onboarding; until then the upload answers "still being created".
-        if (($params['source_type'] ?? null) === 'files') {
-            FollowFilesCreateJob::begin($application, $result->taskId);
-            // A synchronous queue has already followed the task.
-            $application = $application->fresh() ?? $application;
-        }
+        $application = self::followCreate($result, Payload::nullableString($params['source_type'] ?? null));
+
+        RequestActivity::about($application);
 
         // The old `{id, domain}` shape, never the raw Application model.
         return response()->json(['data' => $this->presenter->present($application)], 202);
+    }
+
+    /**
+     * Files-source onboarding: the Engine queues the create behind other
+     * deploys, so a job follows the task and marks the project for files
+     * onboarding; until then the upload answers "still being created". A
+     * synchronous queue has already followed the task, so the row is read
+     * again. A plain domain step's create is followed to tell its failure.
+     */
+    private static function followCreate(ProvisionResult $result, ?string $sourceType): Application
+    {
+        $application = $result->application;
+        if ($sourceType === 'files') {
+            FollowFilesCreateJob::begin($application, $result->taskId);
+
+            return $application->fresh() ?? $application;
+        }
+        if ($sourceType === null && $result->taskId !== null) {
+            FollowDomainCreateJob::dispatch($application->id, $result->taskId);
+        }
+
+        return $application;
     }
 }

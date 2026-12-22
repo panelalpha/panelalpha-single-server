@@ -102,6 +102,25 @@ class DomainChangeTest extends TestCase
         ])]);
     }
 
+    public function test_a_change_to_the_domain_the_project_has_changes_nothing(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        Event::fake([ProjectDomainChanged::class]);
+
+        foreach (['site1.example.com', 'SITE1.EXAMPLE.COM'] as $domain) {
+            // CA: src/frontend/client-area/src/views/projects/project/instance.api.ts:131
+            // CA reads: src/frontend/client-area/src/views/projects/project/advanced/details/DetailsView.vue:182 (instance.domain)
+            $this->actingAs($user)
+                ->putJson("/api/projects/{$application->id}/change-domain/domain", ['domain' => $domain])
+                ->assertOk()
+                ->assertJsonPath('data.domain', 'site1.example.com');
+        }
+
+        Http::assertNotSent(static fn (HttpRequest $request): bool => $request->method() === 'PUT');
+        Event::assertNotDispatched(ProjectDomainChanged::class);
+    }
+
     public function test_options_returns_subdomain_bases_and_ips(): void
     {
         $user = User::factory()->create();

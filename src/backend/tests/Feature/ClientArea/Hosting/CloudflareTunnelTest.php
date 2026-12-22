@@ -245,6 +245,26 @@ final class CloudflareTunnelTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /**
+     * A tunnel added or removed on a domain is a lasting public name, so a role
+     * that holds the preview privilege but not the domains one (view-only,
+     * developer) can do neither, someone else's tunnel included.
+     */
+    public function test_the_domain_tunnel_writes_need_the_manage_domains_privilege_too(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        $this->denyPrivilege('hosting.manage_domains');
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/views/hosting/domains/tunnels.api.ts:40
+        $this->actingAs($user)->postJson("/api/projects/{$application->id}/domains/site1.example.com/tunnels", [])->assertForbidden();
+        // CA: src/frontend/client-area/src/views/hosting/domains/tunnels.api.ts:45
+        $this->actingAs($user)->deleteJson("/api/projects/{$application->id}/domains/site1.example.com/tunnels/preview-abcd1234.panelalpha.online")->assertForbidden();
+
+        Http::assertNotSent(static fn (HttpRequest $request): bool => str_contains($request->url(), '/tunnels'));
+    }
+
     public function test_an_engine_failure_is_answered_without_its_internals(): void
     {
         $user = User::factory()->create();

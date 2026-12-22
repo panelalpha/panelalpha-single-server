@@ -16,8 +16,15 @@ final class DnsHostResolver implements HostResolver
 
     private const int AAAA_RETRY_MICROSECONDS = 200_000;
 
+    /** No DNS name is longer; PHP's resolver warns on one over 255. */
+    private const int MAX_NAME_LENGTH = 253;
+
     public function addresses(string $host): array
     {
+        if (strlen(rtrim($host, '.')) > self::MAX_NAME_LENGTH) {
+            return [];
+        }
+
         $addresses = [];
 
         $a = gethostbynamel($host);

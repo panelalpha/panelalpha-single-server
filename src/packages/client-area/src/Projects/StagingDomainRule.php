@@ -26,6 +26,28 @@ final class StagingDomainRule
     }
 
     /**
+     * Without a domain the Engine names the copy below the site's own domain,
+     * which a plan with a fixed staging domain does not allow. A fixed domain
+     * in the PanelAlpha Online zone is the exception: only the Engine can
+     * register a name there.
+     *
+     * @throws ValidationException keyed `domain`
+     */
+    public function assertMayBeLeftOut(Application $parent): void
+    {
+        $service = app(ServiceDirectory::class)->ofApplication($parent);
+        if ($service->stagingDomainType !== 'fixed_subdomain') {
+            return;
+        }
+        $base = self::base($parent, $service);
+        if ($base === '' || StagingService::inOnlineZone($base)) {
+            return;
+        }
+
+        throw ValidationException::withMessages(['domain' => [sprintf(StagingService::STAGING_DOMAIN_REQUIRED, $base)]]);
+    }
+
+    /**
      * @throws ValidationException
      */
     private function assertDomainCanBeServed(string $domain): void

@@ -148,6 +148,23 @@ namespace Tests\Feature\ClientArea\Hosting {
             }
         }
 
+        public function test_a_name_longer_than_dns_allows_is_the_host_refusal_not_an_error(): void
+        {
+            // PHP's own resolver refuses such a name with a warning before it asks DNS.
+            self::$stubbing = false;
+            $host = str_repeat('a', 2500).'.example.com';
+
+            $this->assertSame([], (new DnsHostResolver)->addresses($host));
+
+            $this->app->instance(HostResolver::class, new DnsHostResolver);
+            try {
+                $this->app->make(DnsHostGuard::class)->assertAllowed($host);
+                $this->fail('A host that cannot exist was allowed.');
+            } catch (ValidationException $e) {
+                $this->assertSame(['host' => [HostGuard::REFUSAL]], $e->errors());
+            }
+        }
+
         public function test_the_guard_blocks_a_name_that_only_has_a_private_aaaa_record(): void
         {
             self::$aaaaRecords = ['v6bad.example.com' => [['ipv6' => 'fd00::1']]];

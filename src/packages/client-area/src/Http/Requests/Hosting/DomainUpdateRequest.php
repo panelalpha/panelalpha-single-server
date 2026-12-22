@@ -62,9 +62,10 @@ final class DomainUpdateRequest extends FormRequest
                 'not_regex:/[\s"\'\\\\$;{}`]/',
             ],
             'force_https_redirect' => ['sometimes', 'boolean'],
-            // `list`: an object's values would replace the alias list and drop `www.`.
-            'aliases' => ['sometimes', 'nullable', 'array', 'list'],
-            'aliases.*' => ['nullable', 'string'],
+            // `list`: an object's values would replace the alias list and drop `www.`. The Engine
+            // reads null as an empty list, so it would remove every alias: only `[]` does.
+            'aliases' => ['sometimes', 'array', 'list'],
+            'aliases.*' => ['nullable', 'string', 'distinct:ignore_case'],
         ];
     }
 

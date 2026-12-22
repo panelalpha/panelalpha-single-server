@@ -82,18 +82,15 @@ final class DomainProbeController extends Controller
     }
 
     /**
-     * The main domains of the user's projects.
+     * Every name the user's projects answer for: main and addon domains, subdomains and aliases.
      *
      * @param  Collection<int, Application>  $applications
      * @return list<string>
      */
     private static function domainsOf(Collection $applications): array
     {
-        /** @var list<string> */
-        return $applications->toBase()
-            ->map(static fn (Application $application): string => (string) ($application->domain ?? ''))
-            ->filter()
-            ->values()
-            ->all();
+        return array_values($applications->toBase()
+            ->flatMap(static fn (Application $application): array => $application->hostNames())
+            ->all());
     }
 }

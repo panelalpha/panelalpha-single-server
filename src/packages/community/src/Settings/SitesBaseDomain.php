@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\Community\Settings;
 
+use PanelAlpha\ClientArea\Contracts\EngineSystemInfoCache;
 use PanelAlpha\ClientArea\Support\Payload;
 use PanelAlpha\EngineClient\Api\SystemApi;
 use PanelAlpha\EngineClient\Contracts\EngineResolver;
@@ -12,7 +13,10 @@ use PanelAlpha\EngineClient\Contracts\EngineResolver;
  */
 final class SitesBaseDomain
 {
-    public function __construct(private readonly EngineResolver $engines) {}
+    public function __construct(
+        private readonly EngineResolver $engines,
+        private readonly EngineSystemInfoCache $systemInfo,
+    ) {}
 
     /**
      * `project_domain_bases` is the Engine's naming ladder for a project
@@ -39,13 +43,15 @@ final class SitesBaseDomain
 
     /**
      * An empty value clears it; the Engine refuses a name that cannot hold a
-     * public certificate with its 422 on `sites_base_domain`.
+     * public certificate with its 422 on `sites_base_domain`. The free
+     * subdomain bases `/home` offers follow at once.
      */
     public function save(mixed $domain): void
     {
         $this->system()->updateSslConfig([
             'sites_base_domain' => trim(Payload::string($domain)),
         ]);
+        $this->systemInfo->refreshNow();
     }
 
     /**

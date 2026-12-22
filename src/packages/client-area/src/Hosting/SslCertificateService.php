@@ -124,6 +124,21 @@ final class SslCertificateService
     }
 
     /**
+     * The certificate visitors of one of the domain's aliases get: the
+     * domain's own ({@see servedCertificate()}), judged for the alias.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function servedToAlias(Application $application, string $domain, string $alias): ?array
+    {
+        $check = $this->sslCheck($application, $domain);
+
+        return $check === null
+            ? $this->engineCertificate($application, $domain)
+            : $this->certificates->presentServedToAlias($check, $alias);
+    }
+
+    /**
      * The certificate the project's webserver really serves for the domain
      * (`ssl-check`'s `engine` side), in the installed route's shape; null
      * when it served none. The installed file stands in when the Engine has no
@@ -460,7 +475,7 @@ final class SslCertificateService
         return max(1, min(self::SSL_CHECK_BUSY_WAIT_SECONDS, $seconds));
     }
 
-    private function forgetSslCheck(Application $application, string $domain): void
+    public function forgetSslCheck(Application $application, string $domain): void
     {
         Cache::forget(self::sslCheckKey($application, $domain));
     }

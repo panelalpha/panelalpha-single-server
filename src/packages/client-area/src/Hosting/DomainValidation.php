@@ -24,8 +24,11 @@ use Throwable;
  */
 final class DomainValidation
 {
+    /** A top-level domain: letters, or the punycode form of an international one (`xn--p1ai`). */
+    public const string TLD = '(?:[a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])';
+
     /** The domain grammar of {@see isValidName()} and the domain requests (at most 229 characters, as the Engine). */
-    public const string NAME = '/^(?!:\/\/)(?=.{1,229}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/iD';
+    public const string NAME = '/^(?!:\/\/)(?=.{1,229}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+'.self::TLD.'$/iD';
 
     public function __construct(
         private readonly EngineResolver $engines,
@@ -41,6 +44,9 @@ final class DomainValidation
 
     /** A name above that base domain. */
     public const string ABOVE_PLATFORM_BASE = '%s contains %s, this server\'s shared base domain under which projects get their free names, so no project can use it.';
+
+    /** A new project's name below a name of one of the user's own projects. */
+    public const string BELOW_OWN_PROJECT = '%s is under %s, which belongs to another project.';
 
     /** How long the Engine's base domains are kept before `system/info` is read again. */
     public const int BASES_TTL_SECONDS = 300;
@@ -107,6 +113,54 @@ final class DomainValidation
     }
 
     /**
+     * The checks a new project's domain takes on top of {@see assertAvailable()},
+     * the ones the Engine makes on create, so the domain step's `validate` and
+     * its create agree: not below a name of the user's own projects (unlike an
+     * alias or an add-on domain) and no server's shared base domain.
+     *
+     * @throws ValidationException keyed `domain`
+     */
+    public function assertFreeForNewProject(Authenticatable $user, string $domain): void
+    {
+        $this->refuseBelowOwnProjects($user, $domain);
+        foreach ($this->answeringEngineIds() as $engineId) {
+            $this->refuseBases($domain, $this->basesOf($engineId), 'domain');
+        }
+    }
+
+    /**
+     * @throws ValidationException keyed `domain`
+     */
+    private function refuseBelowOwnProjects(Authenticatable $user, string $domain): void
+    {
+        $name = $this->normalize($domain);
+        foreach ($this->applications->forUser($user, refresh: false) as $application) {
+            foreach ($application->hostNames() as $hostName) {
+                $known = $this->normalize($hostName);
+                if ($known !== '' && str_ends_with($name, '.'.$known)) {
+                    throw ValidationException::withMessages(['domain' => [sprintf(self::BELOW_OWN_PROJECT, $name, $known)]]);
+                }
+            }
+        }
+    }
+
+    /**
+     * Every Engine's id; with more than one Engine, one whose breaker is open
+     * is left out without a call.
+     *
+     * @return list<int>
+     */
+    private function answeringEngineIds(): array
+    {
+        $engineIds = array_values($this->engines->engineIds());
+        if (count($engineIds) < 2) {
+            return $engineIds;
+        }
+
+        return array_values(array_filter($engineIds, fn (int $engineId): bool => ! $this->health->isDown($engineId)));
+    }
+
+    /**
      * Refuses the shared base domain of the project's Engine (`sites_base_domain`)
      * and every name above it: once one client's project holds it, the Engine
      * refuses every other project's free name below it and the client's vhost
@@ -116,12 +170,22 @@ final class DomainValidation
      */
     public function assertNotPlatformBase(Application $application, string $domain, string $field = 'domain'): void
     {
+        $this->refuseBases($domain, $this->basesOf((int) $application->engine_id), $field);
+    }
+
+    /**
+     * @param  list<string>  $bases
+     *
+     * @throws ValidationException keyed `$field`
+     */
+    private function refuseBases(string $domain, array $bases, string $field): void
+    {
         $name = trim($this->normalize($domain), '.');
         if ($name === '') {
             return;
         }
 
-        foreach ($this->basesOf($application) as $base) {
+        foreach ($bases as $base) {
             if ($name === $base) {
                 throw ValidationException::withMessages([$field => [sprintf(self::PLATFORM_BASE, $name)]]);
             }
@@ -132,17 +196,17 @@ final class DomainValidation
     }
 
     /**
-     * The base domains of the project's Engine, lower-case, read once per
+     * The base domains of an Engine, lower-case, read once per
      * {@see BASES_TTL_SECONDS}. A failed read is reported, not cached, and gives
      * no bases: this is only an early refusal and must not turn every domain
      * write into a 500.
      *
      * @return list<string>
      */
-    private function basesOf(Application $application): array
+    private function basesOf(int $engineId): array
     {
         try {
-            $engine = $application->engine();
+            $engine = $this->engines->forEngine($engineId);
             $connection = $engine->connection();
             $key = 'client-area:engine-base-domains:'.$connection->id.':'.md5($connection->url);
 
@@ -184,13 +248,7 @@ final class DomainValidation
      */
     private function isAllocatedBase(string $known): bool
     {
-        $engineIds = $this->engines->engineIds();
-        $multi = count($engineIds) > 1;
-        foreach ($engineIds as $engineId) {
-            if ($multi && $this->health->isDown($engineId)) {
-                continue;
-            }
-
+        foreach ($this->answeringEngineIds() as $engineId) {
             try {
                 $info = (new SystemApi($this->engines->forEngine($engineId)))->info();
             } catch (EngineException $e) {
@@ -212,7 +270,8 @@ final class DomainValidation
     /**
      * The application one of the user's known domains belongs to. The controller
      * passes it to `resolves()`/`addressFor()` so the probe targets that
-     * project's own IP, not the shared Engine host.
+     * project's own IP, not the shared Engine host. Its addon domains,
+     * subdomains and aliases are known domains too.
      *
      * @param  Collection<int, Application>  $applications
      */
@@ -221,7 +280,7 @@ final class DomainValidation
         $name = $this->normalize($domain);
 
         return $applications->first(
-            fn (Application $application): bool => $this->normalize((string) $application->domain) === $name,
+            fn (Application $application): bool => in_array($name, array_map($this->normalize(...), $application->hostNames()), true),
         );
     }
 
@@ -248,7 +307,7 @@ final class DomainValidation
     }
 
     /**
-     * At most 229 characters and a TLD of at most 63 letters, as the Engine
+     * At most 229 characters and a TLD of at most 63, as the Engine
      * requires: it names the vhost file after the domain, staged as
      * `<name>.conf.tmp-<16 hex>` in a 255-byte file name.
      */
