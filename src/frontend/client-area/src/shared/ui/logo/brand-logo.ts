@@ -21,6 +21,12 @@ function customLogoValue (values: BrandLogoValues | undefined, dark: boolean): s
   return trimmed.length > 0 ? trimmed : null
 }
 
+/** The address of a branding image. Raw SVG markup, which the branding API accepts, becomes a data URL. */
+export function brandImageUrl (image: string): string {
+  const trimmed = image.trim()
+  return trimmed.startsWith('<') ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}` : trimmed
+}
+
 /**
  * Resolve brand logo `img` src: custom theme logo/darkLogo, else default PanelAlpha SVG.
  * Raw SVG markup becomes a data URL (prefer img over v-html).
@@ -35,14 +41,5 @@ export function resolveBrandLogoSrc (
     return dark ? defaults.dark : defaults.light
   }
 
-  if (custom.startsWith('data:image/') || custom.startsWith('http://') || custom.startsWith('https://') || custom.startsWith('/')) {
-    return custom
-  }
-
-  // Legacy sometimes stored raw SVG markup (was v-html); encode safely for <img>.
-  if (custom.startsWith('<')) {
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(custom)}`
-  }
-
-  return custom
+  return brandImageUrl(custom)
 }
