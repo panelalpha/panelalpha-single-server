@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Http\Controllers\Project\AppHealthController;
 use PanelAlpha\ClientArea\Projects\DeployService;
 use PanelAlpha\ClientArea\Projects\DeployState;
+use PanelAlpha\ClientArea\Projects\OnboardingDeployService;
 use PanelAlpha\ClientArea\Projects\ProjectSourceReport;
 use PanelAlpha\ClientArea\Jobs\Application\WatchApplicationTaskJob;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
@@ -175,6 +176,39 @@ class DeployLogTest extends TestCase
         // The watcher deletes the archive it is told about: the redeploy must
         // hand it the same home-relative path.
         Queue::assertPushed(WatchDeployJob::class, fn (WatchDeployJob $job): bool => $job->archivePath === 'project/.panelalpha-upload/site.zip');
+    }
+
+    /**
+     * Two redeploys at once both read "nothing runs" from the Engine: the one
+     * that finds the project's deploy lock taken is refused and leaves the
+     * staged archive to the other.
+     */
+    public function test_a_redeploy_while_another_one_is_starting_is_refused_without_an_engine_call(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->application($user);
+        // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
+        Http::fake(['engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['status' => 'queued']], 202)]);
+
+        $lock = Cache::lock(OnboardingDeployService::deployLockKey($application->id), 30);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->actingAs($user)
+            // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
+                ->postJson("/api/projects/{$application->id}/redeploy", [
+                    'remote_filepath' => 'project/.panelalpha-upload/site.zip',
+                ])
+                ->assertStatus(409)
+                // CA reads: src/frontend/client-area/src/entities/project/use-issue-resolve.ts:55 (the error alert)
+                ->assertJsonPath('message', 'A deploy of this project is already running.');
+        } finally {
+            $lock->release();
+        }
+
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+        Queue::assertNotPushed(WatchDeployJob::class);
     }
 
     /**
@@ -806,9 +840,9 @@ class DeployLogTest extends TestCase
             ])
             ->assertStatus(422);
 
-        $this->assertStringNotContainsString('/home/', (string) $response->json('errors.zip_path.0'));
+        $this->assertStringNotContainsString('/home/', (string) $response->json('errors.remote_filepath.0'));
         // An archive already used up or deleted says so, instead of the generic refusal.
-        $this->assertSame(EngineText::ARCHIVE_NOT_FOUND, $response->json('errors.zip_path.0'));
+        $this->assertSame(EngineText::ARCHIVE_NOT_FOUND, $response->json('errors.remote_filepath.0'));
 
         Http::assertSent(fn ($request) => $request->method() === 'DELETE'
             && str_contains($request->url(), '/projects/site1/files/remove')

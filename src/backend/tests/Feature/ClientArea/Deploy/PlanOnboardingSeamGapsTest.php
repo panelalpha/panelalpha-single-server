@@ -4,12 +4,15 @@ namespace Tests\Feature\ClientArea\Deploy;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Contracts\ServiceOnboarding;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
+use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Projects\OnboardingGate;
 use PanelAlpha\ClientArea\Projects\WordPressInstallService;
 use PanelAlpha\ClientArea\Services\HostingService;
@@ -17,6 +20,7 @@ use PanelAlpha\ClientArea\Support\SimpleServiceOnboarding;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
+use Tests\Support\TestNetwork;
 use Tests\TestCase;
 
 /**
@@ -176,7 +180,7 @@ class PlanOnboardingSeamGapsTest extends TestCase
             ->postJson('/api/services/'.VirtualService::ID.'/domains', ['domain' => 'shop.example.com', 'source_type' => 'git', 'repo_url' => 'not a repository'])
             ->assertStatus(422)
             ->assertJsonPath('errors.repo_url.0', 'Invalid repository URL.');
-        Http::assertNothingSent();
+        Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
     }
 
     public function test_the_theme_browser_leaves_out_the_themes_a_plan_blocks(): void
@@ -231,21 +235,28 @@ class PlanOnboardingSeamGapsTest extends TestCase
         Queue::assertNotPushed(InstallWordPressJob::class);
     }
 
-    public function test_the_simple_install_form_ignores_a_template_type(): void
+    /**
+     * A template the plan does not give (none, a disabled or an unknown one) is
+     * refused in the simple form too: the client asked for that site, not a
+     * clean WordPress.
+     */
+    public function test_the_simple_install_form_refuses_a_template_it_does_not_give(): void
     {
         Queue::fake();
         $this->bindPlan(mode: ServiceOnboarding::SIMPLE);
         $user = User::factory()->create(['email' => 'owner@example.com']);
         $application = $this->domainStepProject($user);
 
-        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:496-505)
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (+ OnboardingStandardFormModal.vue:713-730 `install_type`, `instance_template_id`)
         $this->actingAs($user)->postJson('/api/projects/install', [
-            'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'install_type' => 'template',
+            'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'install_type' => 'template', 'instance_template_id' => 999,
         ])
-            // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171 (response.data.data)
-            ->assertCreated();
+            // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (the error alert)
+            ->assertStatus(422)
+            ->assertJsonPath('errors.instance_template_id', [__('client-area::general.template_not_offered')]);
 
-        Queue::assertPushed(InstallWordPressJob::class);
+        Queue::assertNotPushed(InstallWordPressJob::class);
+        $this->assertSame(WordPressInstall::FAILED, $application->fresh()?->wordpressInstall?->status);
     }
 
     /**
@@ -315,5 +326,36 @@ class PlanOnboardingSeamGapsTest extends TestCase
         $this->assertNotNull($service);
 
         return $service;
+    }
+
+    public function test_the_git_step_sends_its_repository_when_the_server_picks_the_domain(): void
+    {
+        $this->bindPlan(fields: ['ask_for_domain' => false]);
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+        $this->configureEngine();
+        // Engine: core/app/Http/Controllers/UserController.php:122 -> listAll; :300 -> storeAsync
+        Http::fake([
+            'engine.example.com/api/projects/all*' => Http::response(['data' => []]),
+            'engine.example.com/api/projects' => Http::response(['data' => ['id' => 55, 'username' => 'shop']], 202),
+        ]);
+        $user = User::factory()->create();
+        $step = fn (array $body) => $this->actingAs($user)
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:150
+            ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'git', 'name' => 'shop', ...$body])
+            ->assertStatus(202);
+
+        $step(['repo_url' => 'https://github.com/example/site.git', 'branch' => 'main', 'token' => 'ghp_secret']);
+
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && str_ends_with($request->url(), '/api/projects')
+            && ($request['git_repo'] ?? null) === 'https://github.com/example/site.git'
+            && $request['git_branch'] === 'main' && $request['git_token'] === 'ghp_secret' && ! isset($request['domain']));
+        $application = Application::query()->where('engine_username', 'shop')->sole();
+        $this->assertSame('https://github.com/example/site.git', $application->git_source);
+        $this->assertFalse($application->waitsForRepository());
+
+        // Without one, the project waits for it, as on a domain the client chose.
+        $application->delete();
+        $step([]);
+        $this->assertTrue(Application::query()->where('engine_username', 'shop')->sole()->waitsForRepository());
     }
 }

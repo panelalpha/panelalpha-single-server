@@ -38,6 +38,7 @@ final class SingleEngineProvisioner implements ApplicationProvisioner
         // A replacement is made on the Engine of the row it replaces
         // (ProvisionRequest::$replaces); Community has that one Engine.
         $engineId = $request->replaces !== null ? $request->replaces->engine_id : EngineConnection::DEFAULT_ID;
+        $request->assertServer($engineId);
         $projects = new ProjectsApi($this->engines->forEngine($engineId));
         // A copy takes only its name and domain (ProvisionRequest::$copyOf).
         $response = $request->copyOf !== null

@@ -2,6 +2,7 @@
 
 namespace PanelAlpha\ClientArea\Provisioning;
 
+use Closure;
 use PanelAlpha\ClientArea\Models\Application;
 
 /**
@@ -39,6 +40,10 @@ use PanelAlpha\ClientArea\Models\Application;
  * in the row's own service, never on the default Engine or in another
  * service, and the row it replaces does not count against the service's
  * project limit: it is the same project.
+ *
+ * serverCheck: asked with the id of the server a new empty project goes to,
+ * once it is chosen and before anything is made there; it throws to refuse
+ * the project (a template the site is to be made from is on another server).
  */
 final readonly class ProvisionRequest
 {
@@ -47,6 +52,7 @@ final readonly class ProvisionRequest
      * @param  array<string, mixed>  $extra  passed to the Engine unchanged (limits, recipe, stages…)
      * @param  int|null  $serviceId  the hosting service the project joins (never sent to the Engine; Community has one)
      * @param  array{admin_user: string, admin_email: string, admin_password: string}|null  $wordpressAdmin
+     * @param  (Closure(int): void)|null  $serverCheck
      */
     public function __construct(
         public ?string $domain = null,
@@ -63,7 +69,15 @@ final readonly class ProvisionRequest
         public ?TemplateSource $templateFrom = null,
         public ?array $wordpressAdmin = null,
         public ?Application $replaces = null,
+        public ?Closure $serverCheck = null,
     ) {}
+
+    public function assertServer(int $engineId): void
+    {
+        if ($this->serverCheck !== null) {
+            ($this->serverCheck)($engineId);
+        }
+    }
 
     /**
      * The Engine restore-into body (`BackupsApi::restoreInto()`): the new

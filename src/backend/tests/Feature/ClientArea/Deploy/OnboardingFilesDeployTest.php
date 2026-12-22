@@ -281,6 +281,49 @@ class OnboardingFilesDeployTest extends TestCase
             && $job->archivePath === 'project/.panelalpha-upload/site.zip');
     }
 
+    /**
+     * The empty project of the domain step is `active` on the Engine, but its
+     * image is still being built: the site answers 502 until the first deploy ends.
+     */
+    public function test_a_files_project_is_pending_until_its_first_deploy_ends(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind'], 'app' => ['status' => 'none']]);
+        $application->forceFill(['onboarding_files_at' => now()])->save();
+        Queue::fake();
+        $building = true;
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/FileController.php:54 -> files/exists
+            'engine.example.com/api/projects/site1/files/exists*' => Http::response(['exists' => true]),
+            // Engine: core/app/Http/Controllers/UserController.php:931 -> deploy-archive
+            'engine.example.com/api/projects/site1/deploy-archive' => Http::response(['data' => ['id' => 7]], 202),
+            // Engine: core/app/Http/Controllers/User/DeployHistoryController.php:61 -> index
+            'engine.example.com/api/projects/site1/deploys' => Http::response(['data' => [$this->engineDeploy(['status' => 'running', 'finished_at' => null])]]),
+            // Engine: core/app/Http/Controllers/TaskController.php:91 -> index (status=active)
+            'engine.example.com/api/tasks*' => static function () use (&$building) {
+                return Http::response(['data' => $building ? [['id' => 7, 'status' => 'running', 'username' => 'site1']] : [], 'meta' => ['last_page' => 1, 'total' => $building ? 1 : 0]]);
+            },
+        ]);
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:501
+        $this->actingAs($user)->postJson('/api/projects/deploy', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'source_type' => 'files',
+            'remote_filepath' => ['project/.panelalpha-upload/site.zip'],
+        ])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:153
+            ->assertJsonPath('data.display_status', 'pending');
+
+        app(ApplicationSynchronizer::class)->sync((int) $application->engine_id);
+        $this->assertSame('pending', $application->fresh()?->status);
+
+        $building = false;
+        app(ApplicationSynchronizer::class)->sync((int) $application->engine_id);
+        $this->assertSame('active', $application->fresh()?->status);
+    }
+
     public function test_deploy_alias_instances_is_registered(): void
     {
         $user = User::factory()->create();
@@ -1059,6 +1102,7 @@ class OnboardingFilesDeployTest extends TestCase
         // row for it is gone).
         $this->fakeEngineDeploys('site1', [$this->engineDeploy(['status' => 'success', 'kind' => 'install', 'source' => 'git', 'action' => 'attach_source', 'task_id' => 9])]);
         $application = $this->gitApplication($user);
+        $application->forceFill(['git_source' => 'https://github.com/example/site.git'])->save();
         $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
 
         Notification::fake();
@@ -1088,6 +1132,7 @@ class OnboardingFilesDeployTest extends TestCase
         $user = User::factory()->create();
         $this->fakeEngineDeploys('site1', [$this->engineDeploy(['status' => 'success', 'kind' => 'install', 'source' => 'git', 'action' => 'attach_source', 'task_id' => 9])]);
         $application = $this->gitApplication($user);
+        $application->forceFill(['git_source' => 'https://github.com/example/site.git'])->save();
         $application->forceFill(['git_token' => 'ghp_old'])->save();
         $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
 

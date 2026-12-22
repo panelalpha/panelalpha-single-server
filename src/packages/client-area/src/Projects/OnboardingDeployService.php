@@ -17,6 +17,7 @@ use PanelAlpha\EngineClient\Exceptions\EngineException;
 use PanelAlpha\EngineClient\Exceptions\EngineValidationException;
 use PanelAlpha\ClientArea\Jobs\Application\FollowFilesCreateJob;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Provisioning\ProvisionRequest;
 use PanelAlpha\ClientArea\Provisioning\ProvisionWaiter;
 use PanelAlpha\ClientArea\Git\RepositoryUrl;
@@ -55,6 +56,10 @@ final class OnboardingDeployService
      */
     public const string OTHER_REPOSITORY = 'Remote URL does not match the existing origin.';
 
+    public const string WORDPRESS_PROJECT = 'This project runs WordPress and cannot be deployed from git. Create a new project instead.';
+
+    public const string PROJECT_WITH_SITE = 'This project already holds a site and cannot be deployed from git. Create a new project instead.';
+
     public function __construct(
         private readonly ApplicationRepository $applications,
         private readonly DeployService $deploys,
@@ -62,6 +67,7 @@ final class OnboardingDeployService
         private readonly ApplicationProvisioner $provisioner,
         private readonly GitSourceAttacher $attacher,
         private readonly DeployState $deployState,
+        private readonly UntouchedOnboardingProject $untouched,
     ) {}
 
     /**
@@ -345,10 +351,7 @@ final class OnboardingDeployService
         try {
             $application = $application->refresh();
 
-            // A git install the Engine lists (running or succeeded) means this
-            // onboarding was already accepted; answer the same accepted state
-            // without another Engine attach (read from the Engine's deploys).
-            if ($this->deployState->hasGitInstall($application)) {
+            if ($this->gitInstallAccepted($application)) {
                 // Only for the same repository (a double submit); another one
                 // is refused rather than silently ignored.
                 if (! self::sameRepository($application->gitRepositoryUrl(), $source['git_repo'])) {
@@ -358,6 +361,7 @@ final class OnboardingDeployService
                 return new OnboardingStart($application, null);
             }
 
+            $this->refuseExistingSite($application);
             $result = $this->attacher->attach($application, $source, self::NOTIFY_FINISHED, self::NOTIFY_FAILED);
         } finally {
             $lock->release();
@@ -369,6 +373,49 @@ final class OnboardingDeployService
         }
 
         return new OnboardingStart($application, $result->accepted ? $result->taskId : null);
+    }
+
+    /**
+     * The domain step's marker outlives the install, import or upload that
+     * fills the project, and the git deploy deletes a marked project to
+     * replace it ({@see ClassicOnboardingGitAttacher}): only a new one may go.
+     *
+     * @throws ValidationException
+     */
+    private function refuseExistingSite(Application $application): void
+    {
+        if (self::runsWordPress($application)) {
+            throw ValidationException::withMessages(['domain_id' => [self::WORDPRESS_PROJECT]]);
+        }
+        if (ClassicOnboardingState::isUntouchedOnboardingProject($application) && ! $this->untouched->isNewSite($application)) {
+            throw ValidationException::withMessages(['domain_id' => [self::PROJECT_WITH_SITE]]);
+        }
+    }
+
+    /**
+     * Whether WordPress is installed on the project or its install is running;
+     * a failed install leaves the project free for another source.
+     */
+    private static function runsWordPress(Application $application): bool
+    {
+        $install = $application->wordpressInstall;
+
+        return $application->type === Application::TYPE_WORDPRESS
+            || ($install !== null && $install->status !== WordPressInstall::FAILED);
+    }
+
+    /**
+     * Whether this onboarding was already accepted, so the same accepted state
+     * is answered without another Engine attach: the Engine lists a git deploy
+     * that runs or succeeded. A project disconnected from git keeps its old
+     * git deploys in the Engine's history; without a repository only a deploy
+     * that still runs counts.
+     */
+    private function gitInstallAccepted(Application $application): bool
+    {
+        return $application->gitRepositoryUrl() === null
+            ? $this->deployState->hasRunningGitInstall($application)
+            : $this->deployState->hasGitInstall($application);
     }
 
     /**

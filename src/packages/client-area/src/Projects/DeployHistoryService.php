@@ -263,7 +263,7 @@ final class DeployHistoryService
             warning: $finished ? self::warningOf($item) : null,
             startedAt: self::time($item['started_at'] ?? null),
             finishedAt: self::time($item['finished_at'] ?? null),
-            waitingForFiles: DeployState::waitsForFiles($item),
+            waitingForFiles: DeployState::waitsForSource($application, $item),
         );
     }
 

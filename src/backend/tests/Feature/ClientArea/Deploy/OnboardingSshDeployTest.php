@@ -131,6 +131,34 @@ class OnboardingSshDeployTest extends TestCase
     }
 
     /**
+     * A double submit of Generate key: the second request finds the
+     * service's create lock taken and is refused before any Engine call.
+     */
+    public function test_generate_key_while_another_create_of_the_service_runs_is_refused_without_an_engine_call(): void
+    {
+        $this->configureEngine();
+        $user = User::factory()->create();
+        Http::fake();
+
+        $lock = Cache::lock(OnboardingDeployService::createLockKey($user, VirtualService::ID), 30);
+        $this->assertTrue($lock->get());
+
+        try {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:526 (Generate key)
+            // CA reads: src/frontend/client-area/src/views/onboarding/modals/OnboardingDeployFromGitModal.vue:356 (the refusal under the form)
+            $this->actingAs($user)
+                ->postJson('/api/projects/deploy-key', $this->deployKeyBody())
+                ->assertStatus(422)
+                ->assertJsonPath('errors.service_id.0', 'A project is already being created for this service. Try again in a moment.');
+        } finally {
+            $lock->release();
+        }
+
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST' && str_ends_with($request->url(), '/api/projects'));
+        $this->assertSame(0, Application::query()->count());
+    }
+
+    /**
      * The project made only to hold the key goes again when the Engine cannot
      * pin the host: the refusal leaves no `app<number>` project behind.
      */

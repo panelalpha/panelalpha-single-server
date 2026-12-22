@@ -16,6 +16,7 @@ use PanelAlpha\ClientArea\Jobs\WordPress\InstallFromTemplateJob;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
 use PanelAlpha\ClientArea\Models\Application;
 use PanelAlpha\ClientArea\Models\WordPressInstall;
+use PanelAlpha\ClientArea\Projects\RefusedInstall;
 use PanelAlpha\ClientArea\Services\HostingService;
 use PanelAlpha\ClientArea\Support\EngineText;
 use PanelAlpha\ClientArea\Support\NoOnboardingTemplate;
@@ -190,7 +191,7 @@ final class InstallFromTemplateTest extends TestCase
         $this->assertSame('admin', $install->params['admin_user']);
         $this->assertSame('owner@example.com', $install->params['admin_email']);
         $this->assertSame(16, strlen((string) $install->params['admin_password']));
-        $this->assertSame('My shop', $application->refresh()->site_name);
+        $this->assertSame(['My shop', 'pending'], [$application->refresh()->site_name, $application->status]);
     }
 
     public function test_the_install_records_the_forms_administrator_for_a_wordpress_template_only(): void
@@ -247,7 +248,7 @@ final class InstallFromTemplateTest extends TestCase
             ->assertJsonPath('errors.instance_template_id', [__('client-area::general.template_engine_outdated')]);
 
         Queue::assertNothingPushed();
-        $this->assertNull($application->refresh()->wordpressInstall);
+        $this->assertSame(WordPressInstall::FAILED, $application->refresh()->wordpressInstall?->status);
     }
 
     /**
@@ -275,7 +276,7 @@ final class InstallFromTemplateTest extends TestCase
             ->assertJsonPath('errors.instance_template_id', [__('client-area::general.template_other_server')]);
 
         Queue::assertNothingPushed();
-        $this->assertNull($application->refresh()->wordpressInstall);
+        $this->assertSame(WordPressInstall::FAILED, $application->refresh()->wordpressInstall?->status);
     }
 
     public function test_the_job_attaches_the_template_copy_and_follows_its_task(): void
@@ -362,6 +363,8 @@ final class InstallFromTemplateTest extends TestCase
         $application->refresh();
         $this->assertSame(WordPressInstall::FINISHED, $application->wordpressInstall?->status);
         $this->assertSame(Application::TYPE_WORDPRESS, $application->type);
+        $title = collect($this->sent)->first(fn (Request $request): bool => $request->method() === 'PUT' && str_ends_with($request->url(), '/site1/wp/options/blogname'));
+        $this->assertSame(['value' => 'My shop'], $title?->data());
         Event::assertDispatched(ClientAreaNotificationRequested::class, fn (ClientAreaNotificationRequested $event): bool => $event->type === InstallWordPressJob::FINISHED_TYPE
             && $event->application->id === $application->id);
         Event::assertDispatched(WordPressSiteCreated::class, fn (WordPressSiteCreated $event): bool => $event->origin === WordPressSiteCreated::TEMPLATE
@@ -533,6 +536,77 @@ final class InstallFromTemplateTest extends TestCase
         $this->actingAs($user)->putJson("/api/projects/{$application->id}/retry-install")->assertSuccessful();
         Queue::assertPushed(InstallFromTemplateJob::class, fn (InstallFromTemplateJob $job): bool => $job->applicationId === $application->id && $job->taskId === null);
         Queue::assertNotPushed(InstallWordPressJob::class);
+    }
+
+    /**
+     * The template was refreshed after the install failed: its earlier copy is
+     * deleted, and the retry fills the project with the new one.
+     */
+    public function test_a_retry_copies_the_templates_current_copy(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $application = $this->filledProject($user, self::ADMIN + ['type' => Application::TYPE_WORDPRESS]);
+        $application->wordpressInstall?->update(['status' => WordPressInstall::FAILED, 'error' => 'rsync failed']);
+        $this->fakeEngine();
+        $this->fillsWithCopy();
+        $refreshed = $this->template();
+        $refreshed->forceFill(['engine_username' => 'tplcopy2'])->save();
+        $this->bindTemplate($refreshed);
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
+        $this->actingAs($user)->putJson("/api/projects/{$application->id}/retry-install")->assertSuccessful();
+
+        $install = $application->refresh()->wordpressInstall;
+        $this->assertSame([WordPressInstall::IN_PROGRESS, 'tplcopy2', 'shopkeeper'], [$install?->status, $install?->params['template'], $install?->params['admin_user']]);
+    }
+
+    /**
+     * A container project cannot fill the PHP hosting project a WordPress
+     * install makes; the Engine would refuse it after the client was told the
+     * install had started.
+     */
+    public function test_a_container_projects_template_refuses_the_install(): void
+    {
+        Queue::fake();
+        $template = $this->template();
+        $template->forceFill(['type' => Application::TYPE_CUSTOM, 'engine_payload' => ['details' => ['template' => 'dind']]])->save();
+        $this->bindTemplate($template);
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        $application = $this->domainStepProject($user);
+        // After the domain step: configureEngine() records an Engine without features.
+        $this->fillsWithCopy();
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID,
+            'domain_id' => $application->id,
+            'install_method' => 'simple',
+        ])
+        // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (the error alert)
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.instance_template_id', [__('client-area::general.template_other_kind')]);
+
+        Queue::assertNothingPushed();
+        $this->assertTrue(RefusedInstall::is($application->refresh()->wordpressInstall));
+    }
+
+    /** The chosen template is recorded, so a retry finds it again. */
+    public function test_the_install_records_the_template_the_form_chose(): void
+    {
+        Queue::fake();
+        $this->bindTemplate($this->template());
+        $user = User::factory()->create(['email' => 'owner@example.com']);
+        $application = $this->domainStepProject($user);
+        $this->fillsWithCopy();
+
+        // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
+        $this->actingAs($user)->postJson('/api/projects/install', [
+            'service_id' => VirtualService::ID, 'domain_id' => $application->id, 'install_method' => 'advanced',
+            'install_type' => 'template', 'instance_template_id' => 7,
+        ])->assertCreated();
+
+        $this->assertSame(7, $application->refresh()->wordpressInstall?->params['instance_template_id']);
     }
 
     /**

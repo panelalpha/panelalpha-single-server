@@ -72,6 +72,7 @@ final class ClassicOnboardingGitAttacher implements GitSourceAttacher
         // `active` over an empty site; the sync keeps a pending row pending
         // while the Engine runs a task for it.
         $application->forceFill(['replacing_at' => now(), 'status' => 'pending'])->save();
+        RefusedInstall::forget($application);
         ReplaceClassicOnboardingProjectJob::dispatch($application->id, $source, $finishedType, $failedType);
 
         return GitSourceAttachResult::handled();

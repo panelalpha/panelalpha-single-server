@@ -185,12 +185,17 @@ final class ProjectSourceDetails
      * The newest deploy, in the CA's status
      * vocabulary (`finished`, `failed`, `running`, `cancelled`). A files project
      * whose files have not arrived yet is `running` and `waiting_for_files`: the
-     * Upload new version dialog uploads instead of waiting for its end.
+     * Upload new version dialog uploads instead of waiting for its end. A
+     * project that waits for its repository has no deploy to show.
      *
      * @return array{status: string, finished_at: string|null, waiting_for_files: bool}|null
      */
     private function lastDeploy(Application $application): ?array
     {
+        if ($application->waitsForRepository()) {
+            return null;
+        }
+
         try {
             $newest = $this->history->history($application)[0] ?? null;
         } catch (EngineException|EngineValidationException $e) {

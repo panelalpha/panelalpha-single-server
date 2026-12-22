@@ -60,7 +60,7 @@ final class ScreenshotService
     public function refresh(Application $application, bool $measure = false, bool $quiet = false): bool
     {
         try {
-            $report = $this->report($application, $application->url(), desktop: true, timeout: self::REFRESH_TIMEOUT_SECONDS);
+            $report = $this->report($application, $application->siteUrl(), desktop: true, timeout: self::REFRESH_TIMEOUT_SECONDS);
         } catch (EngineException|EngineValidationException $e) {
             if (! $quiet) {
                 report($e);
@@ -103,14 +103,14 @@ final class ScreenshotService
     private function measure(Application $application, array $desktopReport, bool $quiet): ?array
     {
         $desktop = self::performanceScore($desktopReport);
-        $status = PageScreenshot::fromReport($application->url(), true, $desktopReport)->statusCode;
+        $status = PageScreenshot::fromReport($application->siteUrl(), true, $desktopReport)->statusCode;
         if ($desktop === null || ($status !== null && $status >= 400)) {
             return null;
         }
 
         try {
             $mobileReport = (new ProjectsApi($application->engine()->withTimeout(self::REFRESH_TIMEOUT_SECONDS)))
-                ->lighthouseReport($application->url(), desktop: false, summary: true);
+                ->lighthouseReport($application->siteUrl(), desktop: false, summary: true);
             $mobile = self::performanceScore($mobileReport);
         } catch (EngineException|EngineValidationException $e) {
             if (! $quiet) {

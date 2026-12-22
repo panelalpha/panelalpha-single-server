@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Jobs\Application\WatchDeployJob;
 use PanelAlpha\ClientArea\Projects\DeployState;
 use PanelAlpha\ClientArea\Projects\DeployWatch;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
 
@@ -79,6 +80,35 @@ final class DeployFollowTest extends TestCase
 
         $this->assertNull($application->fresh()->onboarding_files_at);
         Queue::assertPushed(WatchDeployJob::class);
+    }
+
+    /**
+     * @param  array<string, mixed>  $project
+     */
+    #[DataProvider('projectsBeforeADeploy')]
+    public function test_only_a_projects_first_deploy_makes_it_pending(array $project, string $status): void
+    {
+        Queue::fake();
+        $application = $this->syncedApplication(User::factory()->create(), 'site1', $project);
+
+        app(DeployState::class)->follow($application, 7, new DeployWatch('done', 'failed'), DeployState::SOURCE_FILES);
+
+        $this->assertSame($status, $application->fresh()?->status);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string}>
+     */
+    public static function projectsBeforeADeploy(): array
+    {
+        return [
+            'empty' => [['app' => ['status' => 'none']], 'pending'],
+            'its first deploy failed' => [['app' => ['status' => 'failed'], 'details' => ['deployment_status' => 'failed']], 'pending'],
+            'live' => [['app' => ['status' => 'live'], 'details' => ['deployment_status' => 'success']], 'active'],
+            'a redeploy failed, the version before serves' => [['app' => ['status' => 'failed'], 'details' => ['deployment_status' => 'failed', 'deployed_before' => true]], 'active'],
+            'an Engine that does not say' => [[], 'active'],
+            'suspended' => [['status' => 'suspended', 'app' => ['status' => 'none']], 'suspended'],
+        ];
     }
 
     public function test_a_running_engine_deploy_counts_whoever_started_it(): void

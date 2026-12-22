@@ -222,7 +222,7 @@ final class InstallFromStoredTemplateTest extends TestCase
             // CA reads: src/frontend/client-area/src/views/onboarding/git-deploy.ts:63 (the install's error)
             ->assertJsonPath('errors.admin_username.0', WordPressInstallService::TEMPLATE_ADMIN_USER_REFUSED);
         Queue::assertNotPushed(InstallFromTemplateJob::class);
-        $this->assertSame(0, WordPressInstall::query()->where('application_id', $application->id)->count());
+        $this->assertSame(WordPressInstall::FAILED, $application->refresh()->wordpressInstall?->status);
 
         // A login the Engine takes: spaces, dots, @ and hyphens.
         // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:171
@@ -266,7 +266,7 @@ final class InstallFromStoredTemplateTest extends TestCase
 
         Queue::assertNotPushed(InstallFromTemplateJob::class);
         Queue::assertNotPushed(InstallWordPressJob::class);
-        $this->assertSame(0, WordPressInstall::query()->count());
+        $this->assertSame(WordPressInstall::FAILED, $application->refresh()->wordpressInstall?->status);
     }
 
     public function test_the_job_fills_the_project_from_the_store_with_the_administrator_in_the_source(): void

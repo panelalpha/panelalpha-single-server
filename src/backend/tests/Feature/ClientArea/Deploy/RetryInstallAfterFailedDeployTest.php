@@ -64,6 +64,30 @@ final class RetryInstallAfterFailedDeployTest extends TestCase
         Queue::assertPushed(InstallWordPressJob::class, 1);
     }
 
+    /**
+     * A create that failed before the account existed (a full disk) leaves the
+     * project without an outcome or an error: only its task failed.
+     */
+    public function test_retry_redeploys_a_project_whose_create_only_its_task_records_as_failed(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        // Engine: core/app/Http/Controllers/TaskController.php:91 -> index (newest first)
+        Http::fake(['engine.example.com/api/tasks*' => Http::response(['data' => [
+            ['id' => 8, 'job_type' => 'App\\Jobs\\DeployProject', 'status' => 'failed', 'username' => 'site1', 'details' => ['action' => 'deploy']],
+        ], 'meta' => ['last_page' => 1, 'total' => 1]])]);
+        $application = $this->failedInstall($user, [], 'none');
+
+        // CA: src/frontend/client-area/src/entities/project/instance-actions.api.ts:181
+        $this->actingAs($user)->putJson("/api/projects/{$application->id}/retry-install", [])
+            ->assertOk()
+            // CA reads: src/frontend/client-area/src/entities/project/instance-row-actions.ts:571 (the instance, installing again)
+            ->assertJsonPath('data.display_status', 'pending');
+
+        $this->assertContains('POST /api/projects/site1/rebuild', $this->calls);
+        Queue::assertPushed(InstallWordPressJob::class, 1);
+    }
+
     public function test_retry_of_an_install_on_a_deployed_project_does_not_redeploy(): void
     {
         Queue::fake();

@@ -6,8 +6,10 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
 use PanelAlpha\ClientArea\Contracts\ServiceDirectory;
 use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Projects\EngineGitSourceAttacher;
 use PanelAlpha\ClientArea\Projects\OnboardingDeployService;
 use PanelAlpha\ClientArea\Projects\OnboardingDomainStep;
 use PanelAlpha\ClientArea\Services\HostingService;
@@ -82,6 +84,44 @@ final class OnboardingStartTest extends TestCase
 
         $this->assertSame(9, $start->taskId);
         $this->assertSame($application->id, $start->application->id);
+    }
+
+    /** The Engine keeps the git deploys of a project that was disconnected from git since. */
+    public function test_start_from_git_onto_a_project_disconnected_from_git_attaches_the_repository(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind']]);
+        $this->assertNull($application->gitRepositoryUrl());
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy(['source' => 'git', 'status' => 'success'])]);
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+        // Engine: core/app/Http/Controllers/UserController.php:1045 -> attachSource (202 + TaskResource)
+        Http::fake(['engine.example.com/api/projects/site1/source' => Http::response(['data' => ['id' => 9, 'status' => 'queued']], 202)]);
+
+        $start = app(OnboardingDeployService::class)->startFromGit($user, $this->gitDeployOnto($application));
+
+        $this->assertSame(9, $start->taskId);
+        $this->assertSame(self::REPO, $application->fresh()?->gitRepositoryUrl());
+    }
+
+    public function test_start_from_git_says_so_when_the_engine_takes_no_repository_for_a_disconnected_project(): void
+    {
+        $user = User::factory()->create();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind', 'deployment_status' => 'success']]);
+        $this->fakeEngineDeploys('site1', [$this->engineDeploy(['source' => 'git', 'status' => 'success'])]);
+        $this->fakeHostResolver(['github.com' => [TestNetwork::routable(35)]]);
+        // Engine: core/app/Lib/Project/SourceAttacher.php:95-102 -> a project that produced an application is not eligible
+        Http::fake(['engine.example.com/api/projects/site1/source' => Http::response([
+            'message' => 'Not eligible.', 'problems' => [['field' => 'git_repo', 'code' => 'project_not_eligible', 'message' => 'Not eligible.']],
+        ], 409)]);
+
+        $this->expectExceptionObject(ValidationException::withMessages(['git_repo' => [EngineGitSourceAttacher::CLASSIC_REFUSAL]]));
+        app(OnboardingDeployService::class)->startFromGit($user, $this->gitDeployOnto($application));
+    }
+
+    /** @return array<string, mixed> */
+    private function gitDeployOnto(Application $application): array
+    {
+        return ['service_id' => VirtualService::ID, 'domain_id' => $application->id, 'source_type' => 'git', 'repo_url' => self::REPO];
     }
 
     public function test_the_domain_step_answers_the_create_task(): void

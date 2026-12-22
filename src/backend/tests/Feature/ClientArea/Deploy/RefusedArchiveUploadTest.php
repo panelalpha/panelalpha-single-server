@@ -100,6 +100,41 @@ class RefusedArchiveUploadTest extends TestCase
         Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/rebuild'));
     }
 
+    public function test_an_upload_refused_because_a_deploy_runs_leaves_the_staged_archive_deployable(): void
+    {
+        $user = User::factory()->create();
+        Queue::fake();
+        $application = $this->syncedApplication($user, 'site1', ['details' => ['template' => 'dind']]);
+        $running = true;
+        Http::fake([
+            // Engine: core/app/Http/Controllers/User/DeployHistoryController.php:39-42 -> index
+            'engine.example.com/api/projects/*/deploys' => function () use (&$running) {
+                return Http::response(['data' => [$this->engineDeploy(['source' => 'archive', 'status' => $running ? 'running' : 'success'])]]);
+            },
+            // Engine: core/app/Http/Controllers/TaskController.php:91 -> TaskController::index
+            'engine.example.com/api/tasks*' => Http::response(['data' => [], 'meta' => ['last_page' => 1, 'total' => 0]]),
+            // Engine: core/app/Http/Controllers/UserController.php:750 -> UserController::rebuild
+            'engine.example.com/api/projects/site1/rebuild' => Http::response(['data' => ['id' => 9]], 202),
+        ]);
+        Http::fake();
+
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:7
+        $this->actingAs($user)
+            ->call('POST', "/api/projects/{$application->id}/deploy/upload?filename=site.zip", [], [], [], [
+                'CONTENT_TYPE' => 'application/octet-stream',
+                'HTTP_ACCEPT' => 'application/json',
+            ], "PK\x03\x04ZIP-BYTES")
+            ->assertConflict();
+
+        $running = false;
+        // CA: src/frontend/client-area/src/entities/project/instance-files.api.ts:16
+        $this->actingAs($user)
+            ->postJson("/api/projects/{$application->id}/redeploy", ['remote_filepath' => self::ARCHIVE])
+            ->assertSuccessful();
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/rebuild'));
+    }
+
     /** A DinD project in files onboarding, as the domain step leaves it. */
     private function onboardingApplication(User $user): Application
     {

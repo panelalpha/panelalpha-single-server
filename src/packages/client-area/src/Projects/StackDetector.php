@@ -133,7 +133,7 @@ final class StackDetector
 
         return [
             'type' => $type,
-            'source_type' => $repo !== null ? 'git' : ($application->isContainer() ? 'files' : null),
+            'source_type' => $repo !== null || $application->waitsForRepository() ? 'git' : ($application->isContainer() ? 'files' : null),
             'repo_name' => ProjectStack::parseRepoName($repo),
         ];
     }

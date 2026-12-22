@@ -33,13 +33,18 @@ final class RetryProjectThumbnailJob implements ShouldQueue, ShouldBeUnique
      */
     public const int UNIQUE_FOR_SECONDS = 3600;
 
-    public int $tries = 1;
+    /** A panel update stops the long worker, and a run it cut off is taken again. */
+    public int $tries = 2;
+
+    public int $maxExceptions = 1;
 
     /**
      * One Lighthouse run ({@see ScreenshotService::REFRESH_TIMEOUT_SECONDS})
      * with room for storing the picture.
      */
     public int $timeout = 180;
+
+    public bool $failOnTimeout = true;
 
     public int $uniqueFor = self::UNIQUE_FOR_SECONDS;
 

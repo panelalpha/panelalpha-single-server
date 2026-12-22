@@ -2,8 +2,10 @@
 
 namespace PanelAlpha\ClientArea\Projects;
 
+use Closure;
 use PanelAlpha\ClientArea\Support\DemoMode;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use PanelAlpha\EngineClient\Api\ProjectsApi;
 use PanelAlpha\EngineClient\Api\TasksApi;
@@ -80,6 +82,42 @@ final class DeployService
     public function redeploy(Application $viewed, array $params): array
     {
         $target = $this->mirrorIfFirstDeployEnded($this->resolveTarget($viewed, (bool) ($params['deploy_staging'] ?? false)));
+
+        return $this->underDeployLock($target, fn (): array => $this->redeployTarget($target, $params));
+    }
+
+    /**
+     * The running-deploy check reads the Engine, so two redeploys at once would
+     * both pass it and deploy the same staged archive twice: the second one is
+     * refused as if the first were already running.
+     *
+     * @param  Closure(): array{deploy_log_id: null, target_id: int, mode?: string}  $redeploy
+     * @return array{deploy_log_id: null, target_id: int, mode?: string}
+     *
+     * @throws EngineRequestException 409 while another deploy of the project starts
+     */
+    private function underDeployLock(Application $target, Closure $redeploy): array
+    {
+        $lock = Cache::lock(OnboardingDeployService::deployLockKey($target->id), OnboardingDeployService::deployLockSeconds());
+        if (! $lock->get()) {
+            throw new EngineRequestException(409, 'A deploy of this project is already running.');
+        }
+
+        try {
+            return $redeploy();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * {@see redeploy()} under the project's deploy lock.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{deploy_log_id: null, target_id: int, mode?: string}
+     */
+    private function redeployTarget(Application $target, array $params): array
+    {
         $source = $this->assertRedeployable($target, $params);
 
         // Validate the source-specific input before touching the Engine.
@@ -190,8 +228,14 @@ final class DeployService
         } catch (EngineValidationException|EngineException $e) {
             $this->deleteStagedArchiveIfNoTask($target, $archive, $e);
 
-            throw $e;
+            throw $e instanceof EngineValidationException ? $e->withFieldsRenamed(self::requestField(...)) : $e;
         }
+    }
+
+    /** The redeploy request's name of an Engine field. */
+    private static function requestField(string $field): string
+    {
+        return $field === 'zip_path' ? 'remote_filepath' : $field;
     }
 
     /**
@@ -261,7 +305,8 @@ final class DeployService
      */
     private function retryWordPressInstall(Application $application): Application
     {
-        if ($this->wordpressInstalls->retryable($application) && self::firstDeployFailed($application)) {
+        RefusedInstall::refuseRetry($application->wordpressInstall);
+        if ($this->wordpressInstalls->retryable($application) && FirstDeploy::failure($application) !== null) {
             $this->assertNotRunning($application);
             (new ProjectsApi($application->engine()))->rebuild($application->engineProject());
         }
@@ -350,12 +395,15 @@ final class DeployService
         // next deploy of the path must be stopped for.
         DemoMode::refuse();
 
+        // A busy project says nothing about the archive: an earlier upload of
+        // the name stays deployable.
+        $this->assertNotRunning($target);
+        $this->assertNoEngineTask($target);
+
         // Until the Engine stores this upload, the path holds what an earlier
         // upload of the name left there: no deploy may read it meanwhile.
         RefusedArchives::remember($target, $dir.'/'.$filename);
         self::assertArchiveContents($filename, $contents);
-        $this->assertNotRunning($target);
-        $this->assertNoEngineTask($target);
 
         $this->storeArchive($target, $dir, $filename, $contents, $timeout);
         RefusedArchives::forget($target, $dir.'/'.$filename);
@@ -771,25 +819,6 @@ final class DeployService
      * Deploy-log/deploy-cancel/rebuild are container-only on the Engine; refuse
      * a classic project here instead of retrying a 403.
      */
-    /**
-     * Whether the Engine's last deploy of the project failed and none ever
-     * succeeded: the project was never set up, as {@see RunState} shows it. A
-     * deploy a reboot cut short counts too, though only the deploy log records it.
-     */
-    private static function firstDeployFailed(Application $application): bool
-    {
-        // The synced copy may predate the failure (the server was down when it
-        // happened); asked now, a server that does not answer is the 503.
-        try {
-            $project = (new ProjectsApi($application->engine()))->show($application->engineProject());
-        } catch (EngineRequestException|EngineValidationException $e) {
-            report($e);
-            $project = [];
-        }
-
-        return RunState::firstDeployFailed($project === [] ? $application : (clone $application)->forceFill(['engine_payload' => $project]));
-    }
-
     private function assertContainer(Application $application): void
     {
         if (! $application->isContainer()) {

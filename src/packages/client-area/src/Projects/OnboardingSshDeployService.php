@@ -55,18 +55,7 @@ final class OnboardingSshDeployService
 
         $domainId = Payload::int($params['domain_id'] ?? null);
         if ($domainId === null || $domainId <= 0) {
-            $result = $this->provisioner->provision($user, new ProvisionRequest(
-                template: 'dind',
-                serviceId: Payload::int($params['service_id'] ?? null),
-            ));
-
-            try {
-                return $this->withKey($result->application, $repoUrl);
-            } catch (Throwable $e) {
-                $this->discard($result->application);
-
-                throw $e;
-            }
+            return $this->createWithKey($user, Payload::int($params['service_id'] ?? null), $repoUrl);
         }
 
         $application = $this->applications->findForUser($user, $domainId);
@@ -95,6 +84,46 @@ final class OnboardingSshDeployService
             return $this->withKey($application, $repoUrl);
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * Makes the project that holds the key under the git create's lock, so a
+     * double submit does not make two projects.
+     *
+     * @return array{application: Application, deploy_key: array{public_key: string, fingerprint: string, created: bool}}
+     *
+     * @throws ValidationException another create of the service is running
+     */
+    private function createWithKey(Authenticatable $user, ?int $serviceId, string $repoUrl): array
+    {
+        $lock = Cache::lock(OnboardingDeployService::createLockKey($user, $serviceId), OnboardingDeployService::deployLockSeconds());
+        if (! $lock->get()) {
+            throw ValidationException::withMessages([
+                'service_id' => ['A project is already being created for this service. Try again in a moment.'],
+            ]);
+        }
+
+        try {
+            $result = $this->provisioner->provision($user, new ProvisionRequest(template: 'dind', serviceId: $serviceId));
+
+            return $this->withKeyOrDiscard($result->application, $repoUrl);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @return array{application: Application, deploy_key: array{public_key: string, fingerprint: string, created: bool}}
+     */
+    private function withKeyOrDiscard(Application $application, string $repoUrl): array
+    {
+        try {
+            return $this->withKey($application, $repoUrl);
+        } catch (Throwable $e) {
+            $this->discard($application);
+
+            throw $e;
         }
     }
 

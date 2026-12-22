@@ -70,6 +70,23 @@ class FilesSourceNameTest extends TestCase
             && ($request->data()['name'] ?? null) === 'uniczip');
     }
 
+    public function test_a_blank_name_is_refused_and_nothing_is_created(): void
+    {
+        Http::fake();
+
+        foreach (['', '   '] as $name) {
+            // CA: src/frontend/client-area/src/views/onboarding/onboarding.api.ts:478
+            $this->actingAs(User::factory()->create())
+                ->postJson('/api/services/'.VirtualService::ID.'/domains', ['source_type' => 'files', 'name' => $name])
+                ->assertStatus(422)
+                // CA reads: src/frontend/client-area/src/views/onboarding/files-deploy.ts:209 (new: a 4xx is not recovered by polling; the wizard shows it)
+                ->assertJsonValidationErrors('name');
+        }
+
+        Http::assertNothingSent();
+        $this->assertSame(0, Application::query()->count());
+    }
+
     public function test_a_file_name_taken_with_every_suffix_is_refused_and_nothing_is_created(): void
     {
         $message = "A project named 'readmemd' already exists. Choose another name.";

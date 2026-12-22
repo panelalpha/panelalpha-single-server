@@ -4,7 +4,12 @@ namespace PanelAlpha\ClientArea\Http\Controllers\Project;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\ValidationException;
+use PanelAlpha\ClientArea\Contracts\ApplicationRepository;
+use PanelAlpha\ClientArea\Models\Application;
+use PanelAlpha\ClientArea\Http\RequestActivity;
 use PanelAlpha\ClientArea\Http\Presenters\ProjectPresenter;
 use PanelAlpha\ClientArea\Http\Requests\Project\GitBranchesRequest;
 use PanelAlpha\ClientArea\Http\Requests\Project\InstallWordPressRequest;
@@ -38,6 +43,9 @@ final class OnboardingController extends Controller
 {
     use ResolvesAuthenticatedUser;
 
+    /** The domain step's action (`client-area.hosting.services.domains.store`). */
+    private const string PROJECT_CREATED = 'user.service.domain.create';
+
     public function __construct(
         private readonly OnboardingService $onboarding,
         private readonly OnboardingDeployService $deploySource,
@@ -47,6 +55,8 @@ final class OnboardingController extends Controller
         private readonly OnboardingGate $gate,
         private readonly PreCreatedSites $preCreated,
         private readonly ServiceStatusGate $status,
+        private readonly RequestActivity $activity,
+        private readonly ApplicationRepository $applications,
     ) {}
 
     public function testGitUrl(TestGitUrlRequest $request): JsonResponse
@@ -100,6 +110,7 @@ final class OnboardingController extends Controller
             $request,
             fn ($contents): array => $this->deploySource->uploadFiles($user, $params, $contents),
         );
+        RequestActivity::about($this->applications->findForUser($user, Payload::int($params['domain_id'] ?? null) ?? 0));
 
         return response()->json($result);
     }
@@ -124,6 +135,7 @@ final class OnboardingController extends Controller
         $start = $git ? $this->deploySource->startFromGit($user, $params) : null;
         $application = $start !== null ? $start->application : $this->deploySource->deployFromFiles($user, $params);
         $this->gate->share($user, $application, $shares);
+        $this->logProject($request, $application, $params);
 
         $project = $this->projects->present($application, $user);
         if ($start?->taskId !== null) {
@@ -172,6 +184,7 @@ final class OnboardingController extends Controller
 
         $result = $this->sshDeploy->create($user, $params);
         $this->gate->share($user, $result['application'], $shares);
+        $this->logProject($request, $result['application'], $params);
 
         return response()->json(['data' => [
             'project' => $this->projects->present($result['application'], $user),
@@ -198,12 +211,52 @@ final class OnboardingController extends Controller
             abort(403, $refusal);
         }
         $service = $this->assertPlanAllows($user, $params, ServiceOnboarding::TYPE_WORDPRESS);
-        $shares = $this->gate->shares($user, $params);
+        $shares = $this->installShares($user, $params);
 
         $application = $this->preCreated->take($user, $service, $params) ?? $this->wordpress->start($user, $params);
         $this->gate->share($user, $application, $shares);
+        RequestActivity::about($application);
 
         return response()->json(['data' => $this->projects->present($application, $user)], 201);
+    }
+
+    /**
+     * The request's entry is about the project. Without a domain step the
+     * request made the project too, which is logged as that step is.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function logProject(Request $request, Application $application, array $params): void
+    {
+        RequestActivity::about($application);
+        if ((Payload::int($params['domain_id'] ?? null) ?? 0) > 0) {
+            return;
+        }
+
+        $this->activity->record(
+            $request,
+            self::PROJECT_CREATED,
+            $this->authenticatedUser($request)->getAuthIdentifier(),
+            $application->id,
+            null,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return list<string>
+     *
+     * @throws ValidationException
+     */
+    private function installShares(Authenticatable $user, array $params): array
+    {
+        try {
+            return $this->gate->shares($user, $params);
+        } catch (ValidationException $e) {
+            $this->wordpress->recordRefusedForm($user, Payload::int($params['domain_id'] ?? null), $e);
+
+            throw $e;
+        }
     }
 
     /**

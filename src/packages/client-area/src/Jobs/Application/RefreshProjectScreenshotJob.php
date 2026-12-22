@@ -30,7 +30,10 @@ final class RefreshProjectScreenshotJob implements ShouldQueue, ShouldBeUnique
 
     public const DELAY_SECONDS = 30;
 
-    public int $tries = 1;
+    /** A panel update stops the long worker, and a run it cut off is taken again. */
+    public int $tries = 2;
+
+    public int $maxExceptions = 1;
 
     /**
      * The desktop run and the mobile one
@@ -39,6 +42,8 @@ final class RefreshProjectScreenshotJob implements ShouldQueue, ShouldBeUnique
      * (src/config/supervisord.conf `--timeout=1800`).
      */
     public int $timeout = 300;
+
+    public bool $failOnTimeout = true;
 
     /** Longer than one run ({@see $timeout}), so the lock outlives a running job. */
     public int $uniqueFor = 600;

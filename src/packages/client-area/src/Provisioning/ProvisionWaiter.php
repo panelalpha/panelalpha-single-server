@@ -59,7 +59,7 @@ final class ProvisionWaiter
      */
     public const NO_TASK = 'The Engine did not return a task for the project creation.';
 
-    private const CREATE_FAILED = 'The Engine could not create the project.';
+    public const CREATE_FAILED = 'The Engine could not create the project.';
 
     public function __construct(private readonly ApplicationSynchronizer $synchronizer) {}
 

@@ -257,11 +257,32 @@ final class DeployState
      */
     private static function waitingInstallation(Application $application, bool $failed): ?string
     {
-        if (Cache::has(self::acceptedKey($application->id))) {
+        if (self::justAccepted($application)) {
             return self::INSTALL_IN_PROGRESS;
         }
 
         return $failed ? self::INSTALL_FAILED : null;
+    }
+
+    /**
+     * Whether the panel handed the Engine a deploy a moment ago, which may not be listed yet ({@see self::ACCEPTED_SECONDS}).
+     */
+    private static function justAccepted(Application $application): bool
+    {
+        return Cache::has(self::acceptedKey($application->id));
+    }
+
+    /**
+     * Whether the listed deploy only set the project up and waits for what it
+     * deploys, with no deploy on its way: {@see self::ENGINE_WAITING}, or
+     * `running` from an older Engine ({@see self::waitsForFiles()}).
+     *
+     * @param  array<string, mixed>  $deploy
+     */
+    public static function waitsForSource(Application $application, array $deploy): bool
+    {
+        return self::waitsForFiles($deploy)
+            || (Payload::nullableString($deploy['status'] ?? null) === self::ENGINE_WAITING && ! self::justAccepted($application));
     }
 
     /** Refusal of a backup, restore or staging copy while {@see self::panelInstallRunning()}. */
@@ -360,9 +381,11 @@ final class DeployState
         // The first accepted deploy ends the files onboarding, whichever route
         // started it: the marker only silences the Engine's waiting-for-files
         // create deploy of that window.
-        if ($application->onboarding_files_at !== null) {
-            $application->forceFill(['onboarding_files_at' => null])->save();
+        if ($application->onboarding_files_at !== null || $application->onboarding_git_at !== null) {
+            $application->forceFill(['onboarding_files_at' => null, 'onboarding_git_at' => null])->save();
         }
+
+        self::holdPendingUntilDeployed($application);
 
         Cache::put(self::acceptedKey($application->id), true, now()->addSeconds(self::ACCEPTED_SECONDS));
 
@@ -374,6 +397,18 @@ final class DeployState
             archivePath: $watch->archivePath,
             sourceType: $sourceType,
         )->afterCommit();
+    }
+
+    /**
+     * The domain step's empty project is already `active` on the Engine, but
+     * its site answers only once the first deploy ends. The sync keeps the row
+     * `pending` while the Engine runs that deploy's task.
+     */
+    private static function holdPendingUntilDeployed(Application $application): void
+    {
+        if ($application->status === 'active' && RunState::nothingDeployed($application)) {
+            $application->forceFill(['status' => 'pending'])->save();
+        }
     }
 
     /**
@@ -518,7 +553,7 @@ final class DeployState
         return match ($engineSource) {
             'git', 'hook' => self::SOURCE_GIT,
             'archive' => self::SOURCE_FILES,
-            default => $application->gitRepositoryUrl() !== null ? self::SOURCE_GIT : self::SOURCE_FILES,
+            default => $application->gitRepositoryUrl() !== null || $application->waitsForRepository() ? self::SOURCE_GIT : self::SOURCE_FILES,
         };
     }
 }

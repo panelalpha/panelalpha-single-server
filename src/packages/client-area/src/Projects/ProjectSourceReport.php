@@ -116,7 +116,7 @@ final class ProjectSourceReport
             'available' => true,
             'stack' => $this->stack($inspect, $app),
             'database' => $inspect === [] ? null : $this->database($inspect, $app),
-            'last_deploy' => $latest === null ? null : $this->lastDeploy($application, $latest, $inspect),
+            'last_deploy' => $this->lastDeploy($application, $latest, $inspect),
             'deploy_steps' => $this->steps($app),
             'archive_modes' => self::archiveModes($application),
             // Inspect has no mid-deploy guard: it may read a checkout that is
@@ -233,13 +233,17 @@ final class ProjectSourceReport
     /**
      * The newest deploy of the history, with the project's own waiting state
      * (`applications.onboarding_files_at`): a files project that never got its
-     * archive is `running` and `waiting_for_files`.
+     * archive is `running` and `waiting_for_files`. A project that waits for
+     * its repository has no deploy to show.
      *
      * @param  array<string, mixed>  $inspect
-     * @return array{status: string, finished_at: string|null, commit: string|null, branch: string|null, waiting_for_files: bool}
+     * @return array{status: string, finished_at: string|null, commit: string|null, branch: string|null, waiting_for_files: bool}|null
      */
-    private function lastDeploy(Application $application, DeployEntry $latest, array $inspect): array
+    private function lastDeploy(Application $application, ?DeployEntry $latest, array $inspect): ?array
     {
+        if ($latest === null || $application->waitsForRepository()) {
+            return null;
+        }
         $deployment = Payload::object($inspect['deployment'] ?? null);
 
         return [

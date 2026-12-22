@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use PanelAlpha\ClientArea\Jobs\WordPress\InstallWordPressJob;
+use PanelAlpha\ClientArea\Models\WordPressInstall;
 use PanelAlpha\ClientArea\Support\VirtualService;
 use Tests\Feature\ClientArea\EngineFixtures;
 use Tests\TestCase;
@@ -61,7 +62,7 @@ class InstallNonAsciiAdminEmailTest extends TestCase
             // CA reads: src/frontend/client-area/src/views/onboarding/onboarding.store.ts:407 (the install call's error alert)
             ->assertJsonValidationErrors('admin_email');
 
-        $this->assertNull($application->refresh()->wordpressInstall);
+        $this->assertSame(WordPressInstall::FAILED, $application->refresh()->wordpressInstall?->status);
         Queue::assertNotPushed(InstallWordPressJob::class);
     }
 }

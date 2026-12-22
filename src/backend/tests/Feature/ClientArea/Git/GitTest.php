@@ -2547,6 +2547,16 @@ class GitTest extends TestCase
                 return true;
             }
 
+            public function changesSftpAccessType(?int $serverId): bool
+            {
+                return false;
+            }
+
+            public function newProjectEntries(?int $serverId): array
+            {
+                return [self::ENGINE_PLACEHOLDER];
+            }
+
             public function controlPanelSsoUrl(Application $application): string
             {
                 return 'https://panel.example.test/sso';
